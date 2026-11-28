@@ -1,6 +1,8 @@
 import { createReadStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
 
+export const MAX_RESPONSE_BYTES = 262144;
+
 const migrationStatuses = new Set(["NO_PENDING", "READY", "REQUIRES_OPERATOR", "DRIFT",
   "BACKUP_NOT_READY", "BASELINE_REQUIRED", "OUTCOME_UNKNOWN", "STALE_RUN"]);
 
@@ -44,7 +46,7 @@ export async function exchange(child, request, archive, timeoutMs = 20 * 60 * 10
     if (!child.stdin || !child.stdout || !child.stderr) throw new Error("Transport pipes are unavailable");
     child.stdout.on("data", chunk => {
       output += chunk.toString("utf8");
-      if (output.length > 65536) { oversized = true; child.kill("SIGKILL"); }
+      if (output.length > MAX_RESPONSE_BYTES) { oversized = true; child.kill("SIGKILL"); }
     });
     child.stderr.resume();
     child.stdin.on("error", () => undefined); // Completion still reports the failure.

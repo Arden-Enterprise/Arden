@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 let exchange;
-try { ({ exchange } = await import("./transport.mjs")); } catch (error) {
+let MAX_RESPONSE_BYTES;
+try { ({ exchange, MAX_RESPONSE_BYTES } = await import("./transport.mjs")); } catch (error) {
   if (error.code !== "ERR_MODULE_NOT_FOUND") throw error;
 }
 
@@ -61,11 +62,28 @@ test("untrusted receiver failure text is discarded", async () => {
   });
 });
 
+test("status responses carrying active and previous 92-migration receipts fit within the transport bound", async () => {
+  assert.ok(exchange, "Bounded process transport is not implemented");
+  const script = `const inv=Array.from({length:92},(_,i)=>({id:String(i+1).padStart(4,'0'),`
+    + `filename:String(i+1).padStart(4,'0')+'_example_operator_schema_migration.sql',`
+    + `sha256:'d'.repeat(64),rollout:'operator'}));`
+    + `const rel={manifest:{schema:2,migration_inventory:inv},migration_receipt:{migration_inventory:inv},`
+    + `staging_migration_receipt:{migration_inventory:inv}};`
+    + `const payload=JSON.stringify({ok:true,result:{active:rel,previous:rel,pending:null}});`
+    + `if(payload.length<=65536||payload.length>=${MAX_RESPONSE_BYTES})process.exit(2);`
+    + `process.stdout.write(payload+'\\n');`;
+  const child = spawn(process.execPath, ["-e", script], { stdio: ["pipe", "pipe", "pipe"] });
+  const result = await exchange(child, { op: "status" });
+  assert.equal(result.active.manifest.migration_inventory.length, 92);
+  assert.equal(result.previous.staging_migration_receipt.migration_inventory.length, 92);
+});
+
 test("hung or oversized receiver responses fail within the transport boundary", async () => {
   assert.ok(exchange, "Bounded process transport is not implemented");
   const hung = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { stdio: ["pipe", "pipe", "pipe"] });
   await assert.rejects(exchange(hung, { op: "status" }, undefined, 100));
-  const huge = spawn(process.execPath, ["-e", "process.stdout.write('x'.repeat(70000));"], { stdio: ["pipe", "pipe", "pipe"] });
+  const huge = spawn(process.execPath, ["-e", `process.stdout.write('x'.repeat(${MAX_RESPONSE_BYTES + 1}));`],
+    { stdio: ["pipe", "pipe", "pipe"] });
   await assert.rejects(exchange(huge, { op: "status" }));
 });
 
