@@ -1,10 +1,10 @@
 # Arden AI
 
-Read [AGENTS.md](AGENTS.md) before contributing. Code changes use the shared [three-repository workflow](https://github.com/Arden-Enterprise/Arden/blob/main/docs/engineering/team-knowledge.md): current Knowledge context, paired contract inspection, a private handoff for the latest PR heads, and finalization after merge. This is a contributor/agent rule with no new automated Knowledge checks.
+Read [AGENTS.md](AGENTS.md) and the root [AGENTS.md](../../AGENTS.md) before contributing. Keep all specs, ADRs, and Core/AI contract updates inside this repository in the same PR.
 
 Python service for Arden's permission-aware retrieval and generation pipeline.
 
-Feature scope and Core/service dependencies are mapped in Arden's [feature index](https://github.com/Arden-Enterprise/Arden/blob/main/docs/product/README.md). Use the shared [specification rule](https://github.com/Arden-Enterprise/Arden/blob/main/docs/engineering/rules/specifications.md) for accepted brainstorm records, conflicting decisions and per-criterion completion. Verify the actual integrated revision; branch-only or locally prepared documentation is not automatically available on main.
+Feature scope and Core/service dependencies are mapped in Arden's [feature index](../../docs/product/README.md). Use the shared [specification rule](../../docs/engineering/rules/specifications.md) for accepted brainstorm records, conflicting decisions, derived ERDs, and per-criterion completion. Verify the actual integrated revision; branch-only or locally prepared documentation is not automatically available on staging or main.
 
 ## Ownership boundary
 

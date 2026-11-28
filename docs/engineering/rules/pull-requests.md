@@ -45,6 +45,6 @@ If AI coverage is partial/unavailable, identify the affected files and coverage 
 - Human PR review is optional. Once merge is authorized and readiness requirements are satisfied, agents may merge without independent human approval or a human-review waiver. Do not add a mandatory human-review gate because an AI reviewer is unavailable.
 - Bot auto-approval or a high score does not establish correctness or replace executed verification.
 - Merge only when separately authorized; use the approved integration method. Maintain [repository settings](../repository-settings.md) rather than relying on a document to enforce GitHub protection.
-- Report the actual merge base/commit and verify reachability from the intended integration branch before claiming delivery there. A merge into a feature branch leaves main integration pending. Finalize the linked specification/Knowledge handoff against actual merged revisions.
+- Report the actual merge base/commit and verify reachability from the intended integration branch before claiming delivery there. A merge into a feature branch leaves staging or main integration pending. Keep linked specifications and derived ERDs updated in the same PR against the actual revisions.
 
 Report the PR link, actual checks/reviewer coverage, remaining risks, and next required decision. A completed implementation can await review; it is not automatically ready to merge.
