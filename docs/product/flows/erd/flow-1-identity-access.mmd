@@ -99,7 +99,7 @@ erDiagram
     }
     private_workspace {
         uuid id PK
-        uuid membership_id FK
+        uuid membership_id FK, UK
         text name
         text status
     }
@@ -182,7 +182,7 @@ erDiagram
     access_scope ||--o{ role_assignment : "bounded by"
     membership ||--o{ reviewer_grant : "reviews or grants"
     department |o--o{ reviewer_grant : "optional scope"
-    membership ||--o{ private_workspace : "owns"
+    membership ||--o| private_workspace : "owns"
     private_workspace ||--o{ private_folder : "organizes"
     private_folder |o--o{ private_folder : "nests"
     private_workspace ||--o{ private_document : "holds"

@@ -90,7 +90,7 @@ erDiagram
     }
     published_version {
         uuid id PK
-        uuid review_submission_id FK "nullable"
+        uuid review_submission_id FK, UK "nullable"
         uuid knowledge_base_id FK
         uuid published_by_id FK
         uuid author_id FK "nullable"
@@ -103,7 +103,7 @@ erDiagram
     current_publication {
         uuid document_id PK, FK
         uuid organization_id FK
-        uuid published_version_id FK
+        uuid published_version_id FK, UK
         uuid reader_policy_id FK "nullable"
         text target_scope
     }
@@ -111,7 +111,7 @@ erDiagram
         uuid published_version_id PK, FK
         uuid organization_id FK
         uuid document_id FK
-        uuid review_submission_id FK
+        uuid review_submission_id FK, UK
         date valid_until "nullable"
     }
     inspection {
@@ -138,7 +138,7 @@ erDiagram
     index_generation {
         uuid id PK
         uuid organization_id FK
-        uuid review_submission_id FK
+        uuid review_submission_id FK, UK
         uuid document_id FK
         uuid snapshot_version_id FK
         text status
@@ -162,20 +162,20 @@ erDiagram
     reader_policy |o--o{ review_submission : "proposed or approved"
     review_submission ||--o{ review_decision : "decided by"
     membership ||--o{ review_decision : "reviews"
-    review_submission |o--o{ published_version : "produces"
+    review_submission |o--o| published_version : "produces"
     knowledge_base ||--o{ published_version : "stores"
     reader_policy |o--o{ published_version : "governs reads"
     company_document ||--o| current_publication : "active pointer"
     published_version ||--o| current_publication : "currently active"
     reader_policy |o--o{ current_publication : "active readers"
     published_version ||--o| publication_renewal : "renewed by"
-    review_submission ||--o{ publication_renewal : "approved via"
+    review_submission ||--o| publication_renewal : "approved via"
     company_document ||--o{ inspection : "audited under"
     published_version ||--o{ inspection : "inspects version"
     membership ||--o{ inspection : "opened by admin"
     organization ||--o{ handbook : "organizes"
     company_document ||--o| handbook_placement : "placed once"
     handbook |o--o{ handbook_placement : "contains"
-    review_submission ||--o{ index_generation : "triggers"
+    review_submission ||--o| index_generation : "triggers"
     company_document ||--o{ index_generation : "indexes"
     working_version ||--o{ index_generation : "snapshot"

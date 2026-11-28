@@ -37,7 +37,7 @@ Document changes to audience, recovery, retention, providers, caching, permissio
 
 ## Current application safeguards
 
-- Audience readership, owner-private defaults, ReviewerGrant, Organization Admin, and Arden System Admin boundaries follow [decision 0010](../../decisions/0010-audiences-and-system-administration.md). Audience is readership only. Legacy role tables/columns are a migration projection and must not re-enter the product contract.
+- Publication readership uses Target Readers (`reader_policy`/`policy_reader`) exclusively; reader-group management and legacy `audience*` tables are retired under [decision 0039](../../decisions/0039-remove-reader-group-management.md) and the 54-table schema (`0078`–`0092`). Owner-private defaults, ReviewerGrant, Organization Admin, and isolated `arden_system.*` System Admin boundaries follow [decision 0010](../../decisions/0010-audiences-and-system-administration.md) as refined by decisions `0013`–`0015` and `0039`. Readership policies govern reading only.
 
 - Authenticate and authorize **every** entry point: HTTP, events, jobs, search, graph, downloads, exports, citations, AI context, and native IPC. Default-deny unknown scope or audience.
 - Bind content to an organization and authorized actor server-side. Membership/role and content grants are distinct. A manager does not automatically read private notes.

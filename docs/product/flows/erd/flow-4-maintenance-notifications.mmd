@@ -93,7 +93,7 @@ erDiagram
     }
     notification_outbox {
         uuid id PK
-        uuid notification_id FK
+        uuid notification_id FK, UK
         uuid organization_id FK
         text status
         integer attempt_count
@@ -123,7 +123,7 @@ erDiagram
     membership ||--o{ case_intake_key : "submits"
     organization ||--o{ notification : "scopes"
     membership ||--o{ notification : "receives"
-    notification ||--o{ notification_outbox : "dispatches"
+    notification ||--o| notification_outbox : "dispatches"
     organization ||--o{ audit_event : "records"
     membership |o--o{ audit_event : "actor"
     review_decision |o--o{ audit_event : "optional decision"
