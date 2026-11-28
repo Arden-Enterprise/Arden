@@ -33,6 +33,10 @@ The current approved `Change readers` workflow is the event source. This change 
 | `PRIMARY_DEPARTMENT_CHANGED` | The recipient's primary department changed. |
 | `REVIEWER_GRANT_CREATED` | The recipient received a reviewer grant. |
 | `REVIEWER_GRANT_REVOKED` | A reviewer grant was removed from the recipient. |
+| `PUBLICATION_EXPIRING` | A governed publication is nearing its validity expiry date. |
+| `PUBLICATION_RENEWAL_ON_BEHALF` | A renewal request was filed on behalf of the author. |
+| `DOCUMENT_SHARED_DIRECT` | A colleague shared a private note or PDF directly with the recipient (ADR 0034). |
+| `MAINTENANCE_CASE_UPDATED` | A Flow 4 Maintenance case was submitted, updated, or resolved (`0087`). |
 
 The API provides paged `all`/`unread` inbox reads with an unread count, mark-one-read, mark-all-read and a short-lived Realtime credential. Every request, item target and membership is checked using current server policy. A share notification names the person who requested the share and the published document title, without document body or excerpts. Core returns these details and a target only while the recipient can still read the current publication through PostgreSQL RLS; otherwise it returns generic unavailable text and no target.
 
@@ -114,3 +118,9 @@ shared staging migration, release and signed-in/Realtime acceptance are separate
 ### F21 direct-share notice (decision 0034)
 
 `DOCUMENT_SHARED_DIRECT` tells a member that a colleague shared a private note or PDF with them without review. It names the owner and the item, never content, and opens the read-only reader (`/shared/:id`). Core returns the details and target only while the item is still shared with the reader; otherwise the generic unavailable message is shown. Revocation sends no notice. Evidence and remaining checks are in [F03-SHR](identity-and-access.md#f03-shr-share-button-and-direct-sharing).
+
+### F21 maintenance notification consolidation — 2026-11-29 (`57b09d8` / PR #112)
+
+- Migration `0087_consolidate_maintenance_notifications.sql` retired `maintenance_notification` and `maintenance_notification_receipt`, migrating historical notices and read state into `notification` (`event_type = 'MAINTENANCE_CASE_UPDATED'`, `resource_type = 'MAINTENANCE_CASE'`, `event_key = 'maintenance:*'`, `message` column) and dispatching new case notices through `enqueue_maintenance_case_notice(...)` and `notification_outbox`.
+- `GET /notifications` now returns `MAINTENANCE_CASE_UPDATED` items (redacting unavailable cases), and `ArdenShell.tsx` navigates clicks to `reported-case` (`Home → My reports`) or `maintenance-case` (`Reviews → Maintenance`).
+- Physical table names are `notification` and `notification_outbox` (`0091`–`0092`); see the derived [Flow 4 Mermaid ERD](flows/erd/flow-4-maintenance-notifications.mmd).

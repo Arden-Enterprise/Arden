@@ -1,0 +1,123 @@
+%% Flow 3 — Knowledge Graph, Governed Discovery, Conversations & AI Telemetry (11 Flow 3 tables + anchors).
+%% Derived visual reference from SQL migrations 0001-0092 (staging 57b09d8, 2026-11-29).
+%% Specs and SQL migrations are the source of truth; this ERD is a derived view.
+%% Render monochrome PNG/SVG with ../mermaid-erd-style.json.
+erDiagram
+    direction TB
+
+    organization {
+        uuid id PK
+    }
+    membership {
+        uuid id PK
+        uuid organization_id FK
+    }
+    company_document {
+        uuid id PK
+        uuid organization_id FK
+    }
+    published_version {
+        uuid id PK
+    }
+    index_generation {
+        uuid id PK
+    }
+
+    document_relationship {
+        uuid id PK
+        uuid organization_id FK
+        uuid source_document_id FK
+        uuid target_document_id FK
+        text type
+        uuid created_by_id FK
+    }
+    relationship_request_key {
+        uuid organization_id PK, FK
+        uuid actor_id PK, FK
+        uuid idempotency_key PK
+        text operation
+        smallint http_status
+    }
+    conversation {
+        uuid id PK
+        uuid organization_id FK
+        uuid owner_id FK
+        text title
+        integer revision
+    }
+    conversation_turn {
+        uuid id PK
+        uuid conversation_id FK
+        uuid organization_id FK
+        integer sequence
+        uuid request_id
+        text status
+        jsonb surface "nullable"
+    }
+    turn_evidence {
+        uuid turn_id PK, FK
+        uuid generation_id PK, FK
+        text chunk_id PK
+        uuid organization_id FK
+        uuid published_version_id FK
+    }
+    turn_display_source {
+        uuid turn_id PK, FK
+        uuid published_version_id PK, FK
+        uuid organization_id FK
+        uuid document_id FK
+    }
+    answer_result {
+        uuid request_id PK
+        uuid organization_id FK
+        uuid owner_id FK
+        text type
+        text status
+        integer citation_count
+    }
+    answer_feedback {
+        uuid id PK
+        uuid request_id FK
+        uuid organization_id FK
+        uuid membership_id FK
+        text rating
+    }
+    ai_usage {
+        uuid id PK
+        uuid organization_id FK
+        uuid request_id
+        text operation
+        text provider
+        text model
+        boolean is_complete
+    }
+    price_book {
+        text price_book_version PK
+        text provider PK
+        text model PK
+        bigint input_micro_usd_per_million_tokens
+        bigint output_micro_usd_per_million_tokens
+    }
+    private_ai_feedback {
+        uuid vote_key PK
+        text feedback
+        timestamptz rated_at
+    }
+
+    company_document ||--o{ document_relationship : "source or target"
+    membership ||--o{ document_relationship : "creates"
+    membership ||--o{ relationship_request_key : "deduplicates"
+    organization ||--o{ conversation : "contains"
+    membership ||--o{ conversation : "owns"
+    conversation ||--o{ conversation_turn : "records"
+    conversation_turn ||--o{ turn_evidence : "cites"
+    index_generation ||--o{ turn_evidence : "from generation"
+    published_version ||--o{ turn_evidence : "from version"
+    conversation_turn ||--o{ turn_display_source : "binds surface to"
+    company_document ||--o{ turn_display_source : "references doc"
+    published_version ||--o{ turn_display_source : "references version"
+    organization ||--o{ answer_result : "tracks"
+    membership ||--o{ answer_result : "requested by"
+    answer_result ||--o{ answer_feedback : "rated by"
+    membership ||--o{ answer_feedback : "submits feedback"
+    organization ||--o{ ai_usage : "meters"
