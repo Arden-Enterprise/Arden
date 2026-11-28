@@ -2,7 +2,9 @@
 
 ## Current design baseline
 
-The review branches, based on staging `6110929`, wire the reader report, reviewer queue and case actions, exact-version comparison, analysis, Flow 2 proof, links and authorized history through shared web and Electron UI. The staged migration prefix is 0001–0042. Maintenance follows at 0043–0060, beginning with [case schema 0043](../../../apps/api/migrations/0043_maintenance_cases.sql). Case events, notices and access remain Core concerns. Arden-AI v2 accepts bounded source evidence for the opt-in provider. Read the [observed runtime evidence](STATUS.md#combined-staging-rehearsal-2026-11-20) before using the historical notes below.
+As of `origin/staging` `57b09d8` (2026-11-29, migrations `0001`–`0092`), Flow 4 runs on the 54-table schema (`maintenance_case`, `case_event`, `case_analysis`, `case_link`, `case_intake_key`, plus unified `notification` / `notification_outbox` for `MAINTENANCE_CASE_UPDATED` alerts). Legacy `publication_report`, `maintenance_report_import`, `maintenance_notification*`, and `team_tag`/`project_tag` are retired (`0087`–`0090`); PDF original preview (`PR #105`) and opt-in `services/ai` `/v1` & `/v2/maintenance-analyses` are integrated. See the derived [Flow 4 Mermaid ERD](../../product/flows/erd/flow-4-maintenance-notifications.mmd) (specs and migrations are the source of truth) and [observed runtime evidence](STATUS.md#combined-staging-rehearsal-2026-11-20). Historical pre-cutover notes below are retained for provenance.
+
+*(Historical baseline, 2026-11-20)* The review branches, based on staging `6110929`, wire the reader report, reviewer queue and case actions, exact-version comparison, analysis, Flow 2 proof, links and authorized history through shared web and Electron UI. The staged migration prefix is 0001–0042. Maintenance follows at 0043–0060, beginning with [case schema 0043](../../../apps/api/migrations/0043_maintenance_cases.sql). Case events, notices and access remain Core concerns. Arden-AI v2 accepts bounded source evidence for the opt-in provider.
 
 ## Historical implementation baseline — observed facts
 

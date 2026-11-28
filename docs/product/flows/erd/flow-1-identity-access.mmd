@@ -1,0 +1,196 @@
+%% Flow 1 — Identity, Access, Private Workspace, Direct Share & Isolated System Admin (21 tables).
+%% Derived visual reference from SQL migrations 0001-0092 (staging 57b09d8, 2026-11-29).
+%% Specs and SQL migrations are the source of truth; this ERD is a derived view.
+%% Render monochrome PNG/SVG with ../mermaid-erd-style.json.
+%% Note: arden_system__* entities map to tables in the isolated arden_system schema.
+erDiagram
+    direction TB
+
+    account {
+        uuid id PK
+        text email UK
+        text full_name
+        text display_name
+        text status
+    }
+    organization {
+        uuid id PK
+        text name
+        text slug UK
+        text status
+        uuid created_by_account_id
+        boolean direct_share_enabled
+        integer direct_share_recipient_limit
+        uuid direct_share_updated_by_id FK "nullable"
+    }
+    membership {
+        uuid id PK
+        uuid organization_id FK
+        uuid account_id FK
+        text status
+    }
+    department {
+        uuid id PK
+        uuid organization_id FK
+        text code
+        text name
+        text status
+        uuid default_role_id FK "nullable"
+    }
+    department_membership {
+        uuid id PK
+        uuid membership_id FK
+        uuid department_id FK
+        boolean is_primary
+        text status
+    }
+    invitation {
+        uuid id PK
+        uuid organization_id FK
+        uuid invited_by_id FK
+        uuid department_id FK "nullable"
+        text email
+        text status
+        uuid accepted_by_account_id FK "nullable"
+    }
+    role {
+        uuid id PK
+        uuid organization_id FK "nullable"
+        text code
+        text name
+        boolean is_system
+        text status
+        integer revision
+    }
+    permission {
+        uuid id PK
+        text code UK
+        text resource_type
+        text action
+        text status
+    }
+    role_permission {
+        uuid role_id PK, FK
+        uuid permission_id PK, FK
+    }
+    access_scope {
+        uuid id PK
+        uuid organization_id FK
+        uuid department_id FK "nullable"
+        text scope
+        text status
+    }
+    role_assignment {
+        uuid id PK
+        uuid membership_id FK
+        uuid role_id FK
+        uuid access_scope_id FK
+        text status
+    }
+    reviewer_grant {
+        uuid id PK
+        uuid organization_id FK
+        uuid reviewer_id FK
+        uuid department_id FK "nullable"
+        uuid granted_by_id FK
+        text scope
+        text level
+        text status
+    }
+    private_workspace {
+        uuid id PK
+        uuid membership_id FK, UK
+        text name
+        text status
+    }
+    private_folder {
+        uuid id PK
+        uuid workspace_id FK
+        uuid parent_folder_id FK "nullable"
+        text title
+        text status
+    }
+    private_document {
+        uuid id PK
+        uuid workspace_id FK
+        uuid folder_id FK "nullable"
+        text title
+        text status
+        integer current_version_no
+    }
+    private_version {
+        uuid id PK
+        uuid document_id FK
+        integer version_no
+        text mime_type
+        text content_hash
+        uuid created_by_id FK
+    }
+    direct_share {
+        uuid id PK
+        uuid organization_id FK
+        uuid document_id FK
+        uuid owner_id FK
+        uuid recipient_id FK
+        uuid revoked_by_id FK "nullable"
+    }
+    arden_system__administrator {
+        uuid id PK
+        text email UK
+        text status
+        boolean can_manage_system_admins
+        uuid granted_by_id FK "nullable"
+        uuid revoked_by_id FK "nullable"
+    }
+    arden_system__admin_session {
+        uuid id PK
+        uuid admin_id FK
+        timestamptz expires_at
+        timestamptz revoked_at "nullable"
+    }
+    arden_system__administration_event {
+        uuid id PK
+        uuid actor_id FK "nullable"
+        uuid target_id FK "nullable"
+        text event_type
+    }
+    arden_system__auth_throttle {
+        text bucket_key PK
+        integer failures
+        timestamptz locked_until "nullable"
+    }
+
+    account ||--o{ membership : "belongs through"
+    organization ||--o{ membership : "has"
+    organization ||--o{ department : "contains"
+    organization ||--o{ invitation : "issues"
+    organization ||--o{ role : "defines"
+    organization ||--o{ access_scope : "scopes"
+    organization ||--o{ reviewer_grant : "authorizes"
+    organization ||--o{ direct_share : "contains"
+    membership ||--o{ department_membership : "assigned"
+    department ||--o{ department_membership : "includes"
+    membership ||--o{ invitation : "invites"
+    department |o--o{ invitation : "optional department"
+    account |o--o{ invitation : "accepts"
+    role |o--o{ department : "default role"
+    role ||--o{ role_permission : "grants"
+    permission ||--o{ role_permission : "assigned via"
+    department |o--o{ access_scope : "optional department"
+    membership ||--o{ role_assignment : "holds"
+    role ||--o{ role_assignment : "assigned as"
+    access_scope ||--o{ role_assignment : "bounded by"
+    membership ||--o{ reviewer_grant : "reviews or grants"
+    department |o--o{ reviewer_grant : "optional scope"
+    membership ||--o| private_workspace : "owns"
+    private_workspace ||--o{ private_folder : "organizes"
+    private_folder |o--o{ private_folder : "nests"
+    private_workspace ||--o{ private_document : "holds"
+    private_folder |o--o{ private_document : "groups"
+    private_document ||--o{ private_version : "versions"
+    membership ||--o{ private_version : "creates"
+    private_document ||--o{ direct_share : "shared via"
+    membership ||--o{ direct_share : "shares or receives"
+    arden_system__administrator ||--o{ arden_system__admin_session : "authenticates"
+    arden_system__administrator |o--o{ arden_system__administration_event : "audits"
+    arden_system__administrator |o--o{ arden_system__administrator : "grants or revokes"

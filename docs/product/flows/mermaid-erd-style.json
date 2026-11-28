@@ -1,0 +1,29 @@
+{
+  "theme": "base",
+  "look": "classic",
+  "themeVariables": {
+    "fontFamily": "Arial, Helvetica, sans-serif",
+    "fontSize": "17px",
+    "background": "#ffffff",
+    "primaryColor": "#ffffff",
+    "primaryTextColor": "#000000",
+    "primaryBorderColor": "#000000",
+    "secondaryColor": "#ffffff",
+    "tertiaryColor": "#ffffff",
+    "lineColor": "#000000",
+    "textColor": "#000000",
+    "edgeLabelBackground": "#ffffff"
+  },
+  "er": {
+    "diagramPadding": 12,
+    "nodeSpacing": 50,
+    "rankSpacing": 50,
+    "entityPadding": 11,
+    "minEntityHeight": 42,
+    "minEntityWidth": 105,
+    "fontSize": 18,
+    "stroke": "#000000",
+    "fill": "#ffffff"
+  },
+  "themeCSS": ".er .entityBox, .er .attributeBoxOdd, .er .attributeBoxEven { fill: #ffffff !important; stroke: #000000 !important; } .er .entityLabel, .er .attributeBoxOdd text, .er .attributeBoxEven text { fill: #000000 !important; } .er .relationshipLine { stroke: #000000 !important; } .er .relationshipLabelBox { fill: #ffffff !important; } .er .er-relationshipLabel { color: #000000 !important; } .er rect, .er path { filter: none !important; }"
+}

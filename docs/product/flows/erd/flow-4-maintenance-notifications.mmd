@@ -1,0 +1,130 @@
+%% Flow 4 — Knowledge Maintenance, Unified Notifications & Audit (8 Flow 4 tables + anchors).
+%% Derived visual reference from SQL migrations 0001-0092 (staging 57b09d8, 2026-11-29).
+%% Specs and SQL migrations are the source of truth; this ERD is a derived view.
+%% Render monochrome PNG/SVG with ../mermaid-erd-style.json.
+erDiagram
+    direction TB
+
+    organization {
+        uuid id PK
+    }
+    department {
+        uuid id PK
+        uuid organization_id FK
+    }
+    membership {
+        uuid id PK
+        uuid organization_id FK
+    }
+    company_document {
+        uuid id PK
+        uuid organization_id FK
+    }
+    published_version {
+        uuid id PK
+    }
+    review_submission {
+        uuid id PK
+    }
+    review_decision {
+        uuid id PK
+    }
+    role_assignment {
+        uuid id PK
+    }
+
+    maintenance_case {
+        uuid id PK
+        uuid organization_id FK
+        text origin
+        uuid reporter_id FK "nullable"
+        uuid document_id FK
+        uuid published_version_id FK
+        uuid review_department_id FK
+        uuid author_id FK
+        uuid assignee_id FK "nullable"
+        text reporter_status
+        text outcome "nullable"
+        uuid remedy_version_id FK "nullable"
+        uuid remedy_request_id FK "nullable"
+        integer revision
+    }
+    case_event {
+        uuid id PK
+        uuid organization_id FK
+        uuid case_id FK
+        bigint sequence
+        uuid actor_id FK "nullable"
+        text event_type
+        text visibility
+        uuid source_report_id "nullable"
+    }
+    case_analysis {
+        uuid id PK
+        uuid organization_id FK
+        uuid case_id FK
+        text status
+        integer attempt
+        uuid fence_token "nullable"
+        uuid started_by_id
+    }
+    case_link {
+        uuid organization_id PK, FK
+        uuid left_case_id PK, FK
+        uuid right_case_id PK, FK
+    }
+    case_intake_key {
+        uuid organization_id PK, FK
+        uuid actor_id PK, FK
+        uuid idempotency_key PK
+        uuid case_id FK
+        text payload_hash
+    }
+    notification {
+        uuid id PK
+        uuid organization_id FK
+        uuid recipient_id FK
+        text event_key
+        text event_type
+        text resource_type
+        uuid resource_id
+        text message "nullable"
+        timestamptz read_at "nullable"
+    }
+    notification_outbox {
+        uuid id PK
+        uuid notification_id FK, UK
+        uuid organization_id FK
+        text status
+        integer attempt_count
+        uuid lease_owner_id "nullable"
+    }
+    audit_event {
+        uuid id PK
+        uuid organization_id FK
+        uuid actor_id FK "nullable"
+        uuid role_assignment_id FK "nullable"
+        uuid review_decision_id FK "nullable"
+        text event_type
+        text outcome
+    }
+
+    organization ||--o{ maintenance_case : "contains"
+    company_document ||--o{ maintenance_case : "tracks"
+    published_version ||--o{ maintenance_case : "pins or remedies"
+    review_submission |o--o{ maintenance_case : "remedy request"
+    department ||--o{ maintenance_case : "routes to"
+    membership |o--o{ maintenance_case : "reports, authors or claims"
+    maintenance_case ||--o{ case_event : "records history"
+    membership |o--o{ case_event : "acts in"
+    maintenance_case ||--o{ case_analysis : "runs analysis"
+    maintenance_case ||--o{ case_link : "links related cases"
+    maintenance_case ||--o{ case_intake_key : "deduplicates intake"
+    membership ||--o{ case_intake_key : "submits"
+    organization ||--o{ notification : "scopes"
+    membership ||--o{ notification : "receives"
+    notification ||--o| notification_outbox : "dispatches"
+    organization ||--o{ audit_event : "records"
+    membership |o--o{ audit_event : "actor"
+    review_decision |o--o{ audit_event : "optional decision"
+    role_assignment |o--o{ audit_event : "optional assignment"

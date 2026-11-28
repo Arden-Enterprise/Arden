@@ -1,0 +1,181 @@
+%% Flow 2 — Knowledge Lifecycle, Target Readers, Handbooks & Indexing (14 Flow 2 tables + Flow 1 anchors).
+%% Derived visual reference from SQL migrations 0001-0092 (staging 57b09d8, 2026-11-29).
+%% Specs and SQL migrations are the source of truth; this ERD is a derived view.
+%% Render monochrome PNG/SVG with ../mermaid-erd-style.json.
+erDiagram
+    direction TB
+
+    organization {
+        uuid id PK
+    }
+    department {
+        uuid id PK
+        uuid organization_id FK
+    }
+    membership {
+        uuid id PK
+        uuid organization_id FK
+    }
+    private_version {
+        uuid id PK
+    }
+
+    knowledge_base {
+        uuid id PK
+        uuid organization_id FK
+        uuid department_id FK "nullable"
+        text name
+        text scope
+        text status
+    }
+    reader_policy {
+        uuid id PK
+        uuid organization_id FK
+        text mode
+        uuid department_id FK "nullable"
+        integer revision
+    }
+    policy_reader {
+        uuid id PK
+        uuid reader_policy_id FK
+        uuid organization_id FK
+        uuid membership_id FK
+        smallint position
+    }
+    company_document {
+        uuid id PK
+        uuid organization_id FK
+        uuid author_id FK
+        uuid owner_department_id FK "nullable"
+        uuid reader_policy_id FK "nullable"
+        uuid source_private_version_id FK "nullable"
+        uuid source_published_version_id FK "nullable"
+        text title
+        text classification
+        text status
+        integer current_version_no
+    }
+    working_version {
+        uuid id PK
+        uuid document_id FK
+        integer version_no
+        text mime_type
+        text content_hash
+        bigint size_bytes
+    }
+    review_submission {
+        uuid id PK
+        uuid organization_id FK
+        uuid document_id
+        uuid working_version_id
+        uuid private_version_id FK "nullable"
+        uuid submitted_by_id FK
+        uuid owner_department_id FK "nullable"
+        uuid target_department_id FK "nullable"
+        uuid proposed_reader_policy_id FK "nullable"
+        uuid approved_reader_policy_id FK "nullable"
+        uuid target_published_version_id FK "nullable"
+        text request_type
+        text status
+        text publication_state
+        text review_rule
+    }
+    review_decision {
+        uuid id PK
+        uuid review_submission_id FK
+        uuid reviewer_id FK
+        uuid approved_reader_policy_id FK "nullable"
+        text decision
+        boolean is_snapshot_review
+    }
+    published_version {
+        uuid id PK
+        uuid review_submission_id FK, UK "nullable"
+        uuid knowledge_base_id FK
+        uuid published_by_id FK
+        uuid author_id FK "nullable"
+        uuid reader_policy_id FK "nullable"
+        uuid document_id
+        integer version_no
+        text title
+        text index_status
+    }
+    current_publication {
+        uuid document_id PK, FK
+        uuid organization_id FK
+        uuid published_version_id FK, UK
+        uuid reader_policy_id FK "nullable"
+        text target_scope
+    }
+    publication_renewal {
+        uuid published_version_id PK, FK
+        uuid organization_id FK
+        uuid document_id FK
+        uuid review_submission_id FK, UK
+        date valid_until "nullable"
+    }
+    inspection {
+        uuid id PK
+        uuid organization_id FK
+        uuid opened_by_id FK
+        uuid document_id FK
+        uuid published_version_id FK
+        timestamptz expires_at
+    }
+    handbook {
+        uuid id PK
+        uuid organization_id FK
+        text name
+        text status
+        integer revision
+    }
+    handbook_placement {
+        uuid document_id PK, FK
+        uuid organization_id FK
+        uuid handbook_id FK "nullable"
+        bigint revision
+    }
+    index_generation {
+        uuid id PK
+        uuid organization_id FK
+        uuid review_submission_id FK, UK
+        uuid document_id FK
+        uuid snapshot_version_id FK
+        text status
+        uuid job_id
+        text job_status
+        integer attempt_count
+    }
+
+    organization ||--o{ knowledge_base : "owns"
+    department |o--o{ knowledge_base : "optional scope"
+    organization ||--o{ reader_policy : "defines"
+    department |o--o{ reader_policy : "department mode"
+    reader_policy ||--o{ policy_reader : "lists selected readers"
+    membership ||--o{ policy_reader : "selected member"
+    membership ||--o{ company_document : "authors"
+    department |o--o{ company_document : "responsible for"
+    reader_policy |o--o{ company_document : "draft readers"
+    private_version |o--o{ company_document : "contributed from"
+    company_document ||--o{ working_version : "versions"
+    membership ||--o{ review_submission : "submits"
+    reader_policy |o--o{ review_submission : "proposed or approved"
+    review_submission ||--o{ review_decision : "decided by"
+    membership ||--o{ review_decision : "reviews"
+    review_submission |o--o| published_version : "produces"
+    knowledge_base ||--o{ published_version : "stores"
+    reader_policy |o--o{ published_version : "governs reads"
+    company_document ||--o| current_publication : "active pointer"
+    published_version ||--o| current_publication : "currently active"
+    reader_policy |o--o{ current_publication : "active readers"
+    published_version ||--o| publication_renewal : "renewed by"
+    review_submission ||--o| publication_renewal : "approved via"
+    company_document ||--o{ inspection : "audited under"
+    published_version ||--o{ inspection : "inspects version"
+    membership ||--o{ inspection : "opened by admin"
+    organization ||--o{ handbook : "organizes"
+    company_document ||--o| handbook_placement : "placed once"
+    handbook |o--o{ handbook_placement : "contains"
+    review_submission ||--o| index_generation : "triggers"
+    company_document ||--o{ index_generation : "indexes"
+    working_version ||--o{ index_generation : "snapshot"
