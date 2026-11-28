@@ -6,6 +6,11 @@ Provenance: the public records identify project lead/task-owner decisions; exact
 
 29 October 2026 reconciliation: inspected main `be27d2c` includes ADR 0011/0012. The requesting maintainer explicitly confirmed ADR 0013–0015 for this integration after comparison with main. References below to branch-only contracts and G1/G3 are historical: the selected contract is Semantic Document v1, mutable author drafts, immutable snapshots, Approve/Reject, preparation then index-ready atomic activation, primary-department responsibility and disjoint reader-derived reviewer scopes. This decision does not establish full-path acceptance or authorize resetting populated data.
 
+29 November 2026 reconciliation (`origin/staging` `57b09d8`, migrations `0078`–`0092`, ADR `0039`):
+- Target Readers (`reader_policy` / `policy_reader`) is now the sole read-authority model across authoring, review, and publication (`0081`, `0083`, `0086`); legacy `audience`, `audience_group_membership`, `shared_draft_audience`, and `audience_role_ids` are dropped.
+- Legacy `document_category`, `authorization_policy`, `knowledge_collection_document`, `knowledge_index_job` (folded into `index_generation` in `0085`), and `team_tag`/`project_tag` (`0090`) are retired.
+- Physical tables use the 54-table names (`company_document`, `working_version`, `review_submission`, `published_version`, `current_publication`, `handbook`, `handbook_placement`, `index_generation`). See the derived [Flow 2 Mermaid ERD](flows/erd/flow-2-knowledge-lifecycle.mmd) (specs and migrations remain the source of truth).
+
 ## F07 Creation and contribution
 
 Paths: start a new shared draft, or save a private note and explicitly contribute a separate copy → responsible department/audience metadata → saved working content. Private originals remain owner-only in both main and branch plans.

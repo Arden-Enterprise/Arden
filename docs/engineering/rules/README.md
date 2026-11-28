@@ -7,8 +7,9 @@ This directory holds the canonical development rules for Arden. [AGENTS.md](../.
 | Module | Owns | Read when |
 | --- | --- | --- |
 | [Current main context](main-context.md) | Main freshness, required current documentation, changes since the last inspection, checkout comparison and conflict handling | Before planning/acting on every task; resumed tasks with a changed baseline |
+| [Agent skills](agent-skills.md) | Required pre-dev, in-dev, and post-dev agent skills with upstream maker links and temporary contributor install tracker | Every task |
 | [Product contract](product-contract.md) | Accepted product/trust boundaries and unresolved decisions | Every task |
-| [Specifications](specifications.md) | Agreed brainstorm capture, originator/owner provenance, conflicting-spec decisions, coverage and resume checkpoints | Every task; planning or changing requirements |
+| [Specifications](specifications.md) | Agreed brainstorm capture, originator/owner provenance, conflicting-spec decisions, flow specs, derived Mermaid ERDs, coverage and resume checkpoints | Every task; planning or changing requirements |
 | [Task workflow](task-workflow.md) | Scope, acceptance, decisions, Linear tracking and issue budget, task completion, PR offer | Every task |
 | [Git workflow](git-workflow.md) | Branch/commit names, preservation, PR size, push batches | Every task; publishing |
 | [Security and knowledge](security.md) | Content authority, access, private-data and external-action boundaries | Every task |
