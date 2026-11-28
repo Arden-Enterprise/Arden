@@ -1686,13 +1686,15 @@ export class ArdenRepository implements ArdenDataRepository {
       if (existing) return existing.createRequestHash === createRequestHash
         ? { kind: "replayed", draft: existing.draft } : { kind: "idempotency-conflict" };
 
+      // Decision 0014: the author's primary department owns the draft from creation, so no extra save is needed.
+      const responsibleDepartmentId = await this.actorPrimaryDepartment(client, userId, organizationId);
       const inserted = await client.query<{ shared_draft_id: string }>(`
         INSERT INTO company_document (organization_id, author_id, source_private_version_id,
-                                  title, classification, create_request_id, create_request_hash)
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
+                                  title, classification, owner_department_id, create_request_id, create_request_hash)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         ON CONFLICT (author_id, create_request_id) WHERE create_request_id IS NOT NULL DO NOTHING
         RETURNING id AS shared_draft_id`, [organizationId, source.ownerMembershipId, input.sourceVersionId,
-        source.title, input.classification, input.idempotencyKey, createRequestHash]);
+        source.title, input.classification, responsibleDepartmentId, input.idempotencyKey, createRequestHash]);
       const draftId = inserted.rows[0]?.shared_draft_id;
       if (!draftId) {
         const raced = await this.findSharedDraftByCreateRequest(client, source.ownerMembershipId, organizationId, input.idempotencyKey);
@@ -1737,13 +1739,15 @@ export class ArdenRepository implements ArdenDataRepository {
       const existing = await this.findSharedDraftByCreateRequest(client, input.actorMembershipId, organizationId, input.idempotencyKey);
       if (existing) return existing.createRequestHash === createRequestHash
         ? { kind: "replayed", draft: existing.draft } : { kind: "idempotency-conflict" };
+      // Decision 0014: the author's primary department owns the draft from creation, so no extra save is needed.
+      const responsibleDepartmentId = await this.actorPrimaryDepartment(client, userId, organizationId);
       const inserted = await client.query<{ shared_draft_id: string }>(`
         INSERT INTO company_document (organization_id, author_id, title, classification,
-                                  create_request_id, create_request_hash)
-        VALUES ($1, $2, $3, $4, $5, $6)
+                                  owner_department_id, create_request_id, create_request_hash)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         ON CONFLICT (author_id, create_request_id) WHERE create_request_id IS NOT NULL DO NOTHING
         RETURNING id AS shared_draft_id`, [organizationId, input.actorMembershipId, input.title, input.classification,
-        input.idempotencyKey, createRequestHash]);
+        responsibleDepartmentId, input.idempotencyKey, createRequestHash]);
       const draftId = inserted.rows[0]?.shared_draft_id;
       if (!draftId) {
         const raced = await this.findSharedDraftByCreateRequest(client, input.actorMembershipId, organizationId, input.idempotencyKey);
