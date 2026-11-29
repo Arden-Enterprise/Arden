@@ -33,6 +33,10 @@ A reader who finds incorrect guidance can report the exact version and follow th
 
 Use **Home → My reports**, the reader's existing **Report a problem** action, and **Reviews → Maintenance** beside publication approvals. The UI currently labels this action **Report an issue** (decision 0022); which label to keep is an open owner decision. Home is the start page. The reader shows published date, version and validity. New forms follow the current date model. Historical snapshots can still carry a future applicability date and appear **Upcoming**. Use Flow 2/Core's eligibility and activation rules to determine whether a correction applies. [Home and reader decision](https://github.com/Arden-Enterprise/Arden/blob/0eae5b8/docs/decisions/0022-home-start-page-and-reader-validity.md) · [Staging governance reader](https://github.com/Arden-Enterprise/Arden/blob/af28915/docs/decisions/0023-organization-admin-governance-access.md)
 
+The report dialog keeps the published version in view. A missing description
+or invalid page is shown beside that input. If sending fails, the dialog keeps the
+description, page and passage. Retry uses the same request key for the same report.
+
 ## Actor and data access contract
 
 | Actor | Allowed behavior |

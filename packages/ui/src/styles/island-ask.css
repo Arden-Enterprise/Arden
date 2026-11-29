@@ -47,14 +47,13 @@
 .ask-examples-heading button:hover { color: var(--arden-text-primary); background: var(--arden-surface-hover); }
 .ask-starter-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
 .ask-starter-grid > button {
-  display: grid; align-content: start; gap: 6px; min-height: 108px; padding: 13px; border: 1px solid var(--arden-border);
+  display: grid; align-content: start; gap: 6px; min-height: 84px; padding: 13px; border: 1px solid var(--arden-border);
   border-radius: 8px; color: var(--arden-text-primary); background: rgb(255 255 255 / 1.5%); text-align: left; cursor: pointer;
   transition: border-color .16s ease, background .16s ease, transform .16s ease;
 }
 .ask-starter-grid > button:hover { border-color: var(--arden-border-strong); background: var(--arden-surface-hover); transform: translateY(-1px); }
 .ask-starter-grid > button svg { margin-bottom: 10px; color: var(--arden-text-secondary); }
-.ask-starter-grid strong { font-size: 12px; font-weight: 600; }
-.ask-starter-grid button > span { color: var(--arden-text-muted); font-size: 11px; line-height: 1.4; }
+.ask-starter-grid button > span { font-size: 12px; line-height: 1.4; }
 
 /* Composer proportions intentionally mirror the compact Linear agent input. */
 .ask-composer {
@@ -174,6 +173,7 @@
 .ask-thread-notice svg { flex: none; margin-top: 1px; color: var(--arden-warning); }
 .ask-message { display: grid; gap: 8px; margin-bottom: 30px; }
 .ask-message.is-member { justify-items: end; }
+.ask-message.is-member > .ask-thread-notice { margin-bottom: 0; }
 .ask-message-meta { display: flex; align-items: center; gap: 8px; color: var(--arden-text-muted); font-size: 11px; font-weight: 600; }
 .ask-message-meta small { padding: 2px 6px; border: 1px solid var(--arden-border); border-radius: 5px; color: var(--arden-text-muted); font-size: 10px; font-weight: 500; }
 .ask-message-body { max-width: 680px; color: #dedde6; font-size: 14px; line-height: 1.72; }

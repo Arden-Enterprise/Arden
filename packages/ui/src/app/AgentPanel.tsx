@@ -111,7 +111,7 @@ function AgentPanelView({ open, source, chat, basket, onClose, onOpenAskArden, o
           <img className="agent-panel-empty-mark" src={ardenMark} alt="" />
           <h2>{chat.privateNote ? "Ask this note" : "Ask about your knowledge"}</h2>
           <p>{source.kind === "private-note"
-            ? "Arden sends your question and passages from this saved note to the configured AI service. Each question stands on its own."
+            ? "Arden sends your question and passages from this saved note to the AI service. Each question stands on its own."
             : source.kind === "private-empty" ? source.hint
             : chat.canAsk ? "Answers use only documents you can read, with sources." : "Open an organization to ask Arden."}</p>
           {chat.canAsk && <div className="agent-panel-starters" aria-label="Starter prompts">

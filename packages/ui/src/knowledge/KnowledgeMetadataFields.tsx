@@ -31,7 +31,7 @@ export function effectiveVersion(version: string, minimum: string): string {
 }
 
 export function KnowledgeMetadataFields({ value, readers, departments, busy, isUpdate, platform, organizationId, onChange, onReaders,
-  documentFields, readersNote, versionFloor = formatVersionTenths(firstVersionTenths), publishedVersion = null, readerDepartment }: {
+  documentFields, readersNote, versionFloor = formatVersionTenths(firstVersionTenths), publishedVersion = null, readerDepartment, errors }: {
   value: KnowledgeMetadata; readers: TargetReaders | null;
   departments: Array<{ id: string; name: string }>; busy: boolean; isUpdate: boolean; platform: Platform; organizationId: string;
   onChange: (value: KnowledgeMetadata) => void; onReaders: (value: TargetReaders) => void;
@@ -45,8 +45,10 @@ export function KnowledgeMetadataFields({ value, readers, departments, busy, isU
   publishedVersion?: string | null;
   /** The author's department: Department readers are always this department. */
   readerDepartment?: { id: string; name: string } | null;
+  errors?: Partial<Record<"type" | "version" | "changeNote" | "readers", string>>;
 }) {
   const versionLabelId = useId();
+  const errorId = (field: string) => `${versionLabelId}-${field}-error`;
   const today = todayIso();
   const tomorrow = new Date(Date.parse(`${today}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
   const expirationError = expirationDateError(value, today);
@@ -59,8 +61,10 @@ export function KnowledgeMetadataFields({ value, readers, departments, busy, isU
       <h3>Document</h3>
       <div className="km-form-grid">
         {documentFields}
-        <label className="island-field">Type *<select disabled={busy} value={value.type ?? ""} onChange={event => onChange({ ...value, type: (event.target.value || null) as KnowledgeMetadata["type"] })}>
-          <option value="">Choose type</option>{knowledgeTypes.map(type => <option key={type}>{type}</option>)}</select></label>
+        <label className="island-field">Type *<select disabled={busy} aria-label="Type *"
+          aria-invalid={Boolean(errors?.type) || undefined} aria-describedby={errors?.type ? errorId("type") : undefined} value={value.type ?? ""} onChange={event => onChange({ ...value, type: (event.target.value || null) as KnowledgeMetadata["type"] })}>
+          <option value="">Choose type</option>{knowledgeTypes.map(type => <option key={type}>{type}</option>)}</select>
+          {errors?.type && <small id={errorId("type")} className="field-error" role="alert">{errors.type}</small>}</label>
       </div>
     </section>
     <section className="km-form-section" aria-label="Version">
@@ -68,27 +72,33 @@ export function KnowledgeMetadataFields({ value, readers, departments, busy, isU
       <div className="km-form-grid">
         <div className="island-field km-version-field">
           <span id={versionLabelId}>Version *</span>
-          <div className="km-version-stepper" role="group" aria-labelledby={versionLabelId}>
+          <div className="km-version-stepper" role="group" aria-labelledby={versionLabelId}
+            tabIndex={errors?.version ? -1 : undefined} aria-invalid={Boolean(errors?.version) || undefined}
+            aria-describedby={errors?.version ? errorId("version") : undefined}>
             <button type="button" className="secondary-button" aria-label="Decrease version" disabled={busy || tenths <= floor}
               onClick={() => step(-1)}>−</button>
             <output aria-live="polite" aria-labelledby={versionLabelId}>{version}</output>
             <button type="button" className="secondary-button" aria-label="Increase version" disabled={busy || tenths >= maximumVersionTenths}
               onClick={() => step(1)}>+</button>
           </div>
+          {errors?.version && <small id={errorId("version")} className="field-error" role="alert">{errors.version}</small>}
           {publishedVersion && <small>Current published version: {publishedVersion}</small>}
         </div>
         <label className="island-field">Valid until<input disabled={busy} type="date" min={tomorrow} value={value.expirationDate ?? ""}
-          aria-invalid={expirationError ? true : undefined} onChange={event => onChange({ ...value, expirationDate: event.target.value || null })} />
-          {expirationError ? <small className="field-error" role="alert">{expirationError}</small>
-            : <small>Optional. The document applies from approval.</small>}</label>
-        {isUpdate && <label className="island-field km-form-wide">Change Note *<textarea disabled={busy} rows={3} maxLength={1000} placeholder="What changed in this version?" value={value.changeNote} onChange={event => onChange({ ...value, changeNote: event.target.value })} /></label>}
+          aria-label="Valid until" aria-invalid={Boolean(expirationError) || undefined} aria-describedby={expirationError ? errorId("date") : undefined} onChange={event => onChange({ ...value, expirationDate: event.target.value || null })} />
+          {expirationError && <small id={errorId("date")} className="field-error" role="alert">{expirationError}</small>}</label>
+        {isUpdate && <label className="island-field km-form-wide">Change Note *<textarea disabled={busy} rows={3} maxLength={1000}
+          aria-label="Change Note *" aria-invalid={Boolean(errors?.changeNote) || undefined}
+          aria-describedby={errors?.changeNote ? errorId("change-note") : undefined} value={value.changeNote}
+          onChange={event => onChange({ ...value, changeNote: event.target.value })} />
+          {errors?.changeNote && <small id={errorId("change-note")} className="field-error" role="alert">{errors.changeNote}</small>}</label>}
       </div>
     </section>
     <section className="km-form-section" aria-label="Readers and review">
       <h3>Readers and review</h3>
       <div className="km-form-grid">
         <TargetReadersField readers={readers} departments={departments} busy={busy} platform={platform}
-          organizationId={organizationId} onReaders={onReaders} fixedDepartment={readerDepartment} />
+          organizationId={organizationId} onReaders={onReaders} fixedDepartment={readerDepartment} validationError={errors?.readers} />
         {readersNote && <div className="km-readers-note">{readersNote}</div>}
       </div>
     </section>

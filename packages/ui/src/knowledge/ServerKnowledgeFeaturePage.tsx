@@ -1,5 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { emptyKnowledgeMetadata, metadataSubmissionErrors, validityStatus, plainTextToSemanticDocument, serializeSemanticDocument, parseSemanticDocument, semanticDocumentHasText,
+import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
+import { emptyKnowledgeMetadata, expirationDateError, submittableVersion, validKnowledgeMetadata, validityStatus, plainTextToSemanticDocument, serializeSemanticDocument, parseSemanticDocument, semanticDocumentHasText,
   type KnowledgeMetadata, type SubmissionReviewPoint } from "@arden/domain";
 import { WorkspaceTopbar, type ContextControlProps } from "../shared/WorkspaceTopbar";
 import { SearchField } from "../shared/SearchField";
@@ -159,6 +159,11 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const [draft, setDraft] = useState<KnowledgeDraftRecord | null>(null);
   const [editor, setEditor] = useState<EditorValues | null>(null);
   const [replacementPdf, setReplacementPdf] = useState<File | null>(null);
+  const [replacementError, setReplacementError] = useState("");
+  const [submitAttempted, setSubmitAttempted] = useState(false);
+  const [submitError, setSubmitError] = useState<{ message: string; recovery: "retry" | "edit" | "blocked" } | null>(null);
+  const draftWorkspace = useRef<HTMLDivElement>(null);
+  const draftFieldId = useId();
   const [review, setReview] = useState<KnowledgeReviewDetail | null>(null);
   const [document, setDocument] = useState<PublishedKnowledge | null>(null);
   const [openedCitation, setOpenedCitation] = useState<(KnowledgeCitationReference & { navigationId: string }) | null>(null);
@@ -643,6 +648,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     void loadKnowledgeDraft(platform, organizationId, createdDraftId)
       .then((loaded) => {
         if (!present) return;
+        setReplacementPdf(null); setReplacementError(""); setSubmitAttempted(false); setSubmitError(null);
         setDraft(loaded); setEditor(valuesFromDraft(loaded)); setScreen("editor");
         setEditorEpoch(value => value + 1); setAutosave({ state: "idle" });
         setMessage("Draft created");
@@ -659,8 +665,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   };
 
   const openDraft = (id: string) => run(async () => {
-    setReplacementPdf(null);
     const loaded = await loadKnowledgeDraft(platform, organizationId, id);
+    setReplacementPdf(null); setReplacementError(""); setSubmitAttempted(false); setSubmitError(null);
     submitRequestKey.current = null;
     setDraft(loaded); setEditor(valuesFromDraft(loaded)); setScreen("editor");
     setEditorEpoch(value => value + 1); setAutosave({ state: "idle" });
@@ -686,7 +692,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   };
 
   const createDraft = () => void run(async () => {
-    if (!newTitle.trim()) { setNewTitleError("Enter a title for this draft."); window.document.getElementById("knowledge-new-title")?.focus(); return; }
+    if (!newTitle.trim()) { setNewTitleError("Enter a title."); window.document.getElementById("knowledge-new-title")?.focus(); return; }
     const pdfError = createMode === "pdf" ? validatePdfFile(newFile) : "";
     if (pdfError) { setNewFileError(pdfError); chooseFileButton.current?.focus(); return; }
     const key = createRequestKey.current ?? crypto.randomUUID();
@@ -698,6 +704,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         { title: newTitle.trim(), body: newBody }, key);
     createRequestKey.current = null;
     replaceRoute.current = true;
+    setReplacementPdf(null); setReplacementError(""); setSubmitAttempted(false); setSubmitError(null);
     setDraft(created); setEditor(valuesFromDraft(created)); setScreen("editor");
     setEditorEpoch(value => value + 1); setAutosave({ state: "idle" });
     setNewTitle(""); setNewBody(serializeSemanticDocument(
@@ -724,7 +731,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     if (!current || !values) return Promise.resolve(null);
     if (!values.title.trim()) {
       failedValues.current = { values, pdf };
-      setAutosave({ state: "error", message: "Add a title to save." });
+      setAutosave({ state: "error" });
       return Promise.resolve(null);
     }
     const sent = withVersion(values);
@@ -756,7 +763,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         failedValues.current = { values, pdf };
         setAutosave(cause instanceof ApiError && cause.status === 412
           ? { state: "conflict", message: "This draft changed in another window." }
-          : { state: "error", message: errorMessage(cause) });
+          : { state: "error" });
         return null;
       })
       .finally(() => { savingDraft.current = null; });
@@ -764,22 +771,46 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     return request;
   };
 
-  const submitDraft = () => void run(async () => {
-    let current = draft;
-    if (!current || !editor) return;
-    if (dirty || detailsOutOfSync || savingDraft.current) {
-      const saved = await persistDraft(detailsOutOfSync);
-      if (!saved) return;
-      current = saved;
+  const submitDraft = () => {
+    if (!draft || !editor) return;
+    setSubmitError(null);
+    setSubmitAttempted(true);
+    if (!ownerDepartmentId || invalidMetadata || dateError || titleError || typeError || versionError || changeNoteError || readerError || !hasContent || replacementError) {
+      requestAnimationFrame(() => {
+        const invalid = draftWorkspace.current?.querySelector<HTMLElement>('[aria-invalid="true"], [data-draft-invalid]');
+        (invalid?.querySelector<HTMLElement>('[contenteditable="true"]') ?? invalid)?.focus();
+      });
+      return;
     }
-    const key = submitRequestKey.current ?? crypto.randomUUID();
-    submitRequestKey.current = key;
-    const submission = await submitKnowledgeDraft(platform, organizationId, current.id, current.currentVersion.version, key);
-    submitRequestKey.current = null;
-    setDraft({ ...current, hasPendingSubmission: true });
-    setMessage(statusLabel(submission.status));
-    await refreshContributions();
-  });
+    void run(async () => {
+      let current = draft;
+      if (dirty || detailsOutOfSync || savingDraft.current) {
+        const saved = await persistDraft(detailsOutOfSync);
+        if (!saved) return;
+        current = saved;
+      }
+      const key = submitRequestKey.current ?? crypto.randomUUID();
+      submitRequestKey.current = key;
+      try {
+        const submission = await submitKnowledgeDraft(platform, organizationId, current.id, current.currentVersion.version, key);
+        submitRequestKey.current = null;
+        setSubmitAttempted(false);
+        setDraft({ ...current, hasPendingSubmission: true });
+        setMessage(statusLabel(submission.status));
+        await refreshContributions();
+      } catch (cause) {
+        if (cause instanceof ApiError && (cause.code === "SUBMISSION_CONFLICT" || cause.status === 412)) {
+          setAutosave({ state: "conflict", message: "This draft changed in another window." });
+        } else if (cause instanceof ApiError && cause.code === "DRAFT_NOT_READY") {
+          setSubmitError({ message: "Check the document details and try again.", recovery: "edit" });
+        } else if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403 || cause.status === 404)) {
+          setSubmitError({ message: cause.status === 401 ? "Sign in again to continue." : "This draft is unavailable.", recovery: "blocked" });
+        } else {
+          setSubmitError({ message: "Couldn’t submit this draft.", recovery: "retry" });
+        }
+      }
+    });
+  };
 
   const withdrawSubmission = (submissionId: string) => void run(async () => {
     const withdrawn = await withdrawKnowledgeSubmission(platform, organizationId, submissionId);
@@ -910,7 +941,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   // Versions step by 0.1 from 1.0, or from 0.1 above the highest published label of this document.
   const publishedOfDraft = draft ? submissions.filter(item => item.draftId === draft.id
     && ["PREPARING", "ACTIVE", "SUPERSEDED", "WITHDRAWN"].includes(item.publicationState)) : [];
-  const versionFloor = minimumVersion(publishedOfDraft.map(item => item.management?.version));
+  const publishedLabels = publishedOfDraft.map(item => item.management?.version);
+  const versionFloor = minimumVersion(publishedLabels);
   const publishedVersion = publishedOfDraft.find(item => item.publicationState === "ACTIVE")?.management?.version ?? null;
   // Decision 0014: a server that reports the member's primary department derives the responsible department itself.
   const { derived: ownerDerived, departmentId: ownerDepartmentId } = ownerDepartment(options?.primaryDepartmentId, editor?.responsibleDepartmentId ?? null);
@@ -964,14 +996,26 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   // A draft saved before decision 0014 (or before the author changed department) must be saved once to adopt it.
   const ownerOutOfSync = Boolean(ownerDerived && ownerDepartmentId && draft && draft.responsibleDepartmentId !== ownerDepartmentId);
   const detailsOutOfSync = ownerOutOfSync || versionOutOfSync || readersOutOfSync;
-  const metadataErrors = editor ? metadataSubmissionErrors(withVersion(editor).management, draft?.hasPublishedVersion ?? false, todayIso()) : [];
-  const versionAlreadyPublished = Boolean(editor && publishedOfDraft.some(item =>
-    item.management?.version === withVersion(editor).management.version));
-  const readersReady = targetReadersComplete(editor ? withVersion(editor).targetReaders : null);
+  const submittedValues = editor ? withVersion(editor) : null;
+  const invalidMetadata = Boolean(submittedValues && !validKnowledgeMetadata(submittedValues.management));
+  const dateError = submittedValues ? expirationDateError(submittedValues.management, todayIso()) : null;
+  const typeError = editor && !editor.management.type ? "Choose a type." : "";
+  const changeNoteError = draft?.hasPublishedVersion && !editor?.management.changeNote.trim() ? "Add a change note." : "";
+  const titleError = editor && !editor.title.trim() ? "Enter a title." : "";
+  const versionError = submittedValues && !submittableVersion(submittedValues.management.version,
+    publishedLabels)
+    ? "Choose a newer version." : "";
+  const readers = submittedValues?.targetReaders ?? null;
+  const readerError = targetReadersComplete(readers) ? ""
+    : readers?.mode === "SELECTED_MEMBERS"
+      ? (readers.memberIds.length > 100 ? "Select up to 100 members." : "Select at least 2 members.")
+      : "Choose who can read this document.";
   const parsedEditor = editor ? parseSemanticDocument(editor.body) : null;
   const hasContent = Boolean(draft?.currentVersion.mimeType === "application/pdf" || (parsedEditor?.ok ? semanticDocumentHasText(parsedEditor.document) : editor?.body.trim()));
-  const ready = Boolean(options && contributions.data && ownerDepartmentId && editor?.title.trim() && hasContent
-    && readersReady && !metadataErrors.length && !versionAlreadyPublished);
+  const saveFailed = autosave.state === "error" && failedValues.current?.values === editor
+    && failedValues.current.pdf === replacementPdf;
+  const showTitleError = Boolean(titleError && (submitAttempted || saveFailed));
+  const showBodyError = submitAttempted && !hasContent;
   const departmentName = (id: string | null) => options?.departments.find((item) => item.id === id)?.name ?? "Unassigned";
   const publicationDepartmentName = (item: PublishedKnowledge) =>
     item.responsibleDepartmentName?.trim() || departmentName(item.responsibleDepartmentId);
@@ -987,12 +1031,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   };
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const filteredDrafts = drafts.filter((item) => item.title.toLocaleLowerCase().includes(normalizedQuery));
-  const submitHint = draft?.hasPendingSubmission ? "Awaiting review"
-    : versionAlreadyPublished ? "Choose a newer version."
-        : !ready ? "Complete document details."
-        : snapshotAlreadySubmitted ? "Already submitted" : "Ready to submit";
   const autosaveLabel = !draft || draft.hasPendingSubmission ? ""
-    : autosave.state === "error" ? `Not saved · ${autosave.message ?? "Try again."}`
+    : saveFailed ? (titleError ? "" : "Couldn’t save changes.")
       : autosave.state === "conflict" ? autosave.message ?? ""
         : autosave.state === "saving" || dirty || detailsOutOfSync ? "Saving…"
           : autosave.state === "saved" ? "All changes saved" : "";
@@ -1001,13 +1041,13 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     if (!active || screen !== "editor" || !draft || !editor || draft.hasPendingSubmission || busy) return;
     if (!(dirty || detailsOutOfSync) || autosave.state === "conflict" || autosave.state === "saving") return;
     // A new title, field or chosen PDF is a new change, so it is saved even after a failed attempt.
-    if (autosave.state === "error" && failedValues.current?.values === editor && failedValues.current.pdf === replacementPdf) return;
+    if (saveFailed) return;
     // Typing waits for a pause; choosing a replacement PDF is a single deliberate action and saves at once.
     const timer = window.setTimeout(() => { void persistDraft(detailsOutOfSync); }, replacementPdf ? 0 : 1200);
     return () => window.clearTimeout(timer);
     // persistDraft reads the latest values through refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, screen, draft, editor, replacementPdf, dirty, detailsOutOfSync, busy, autosave.state]);
+  }, [active, screen, draft, editor, replacementPdf, dirty, detailsOutOfSync, busy, autosave.state, saveFailed]);
   const chooseFile = (file: File | null) => { setNewFile(file); setNewFileError(file ? validatePdfFile(file) : ""); createRequestKey.current = null; };
 
   const selectedContribution = drafts.find((item) => item.id === selectedContributionId) ?? null;
@@ -1471,14 +1511,14 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             <label className={createMode === "text" ? "is-selected" : ""}><input type="radio" name="knowledge-create-mode" checked={createMode === "text"} onChange={() => { setCreateMode("text"); createRequestKey.current = null; }} /><span className="island-tile" aria-hidden="true"><Icon name="document" size={16} /></span><span><strong>Write a document</strong></span></label>
           </fieldset>
           <div className="knowledge-create-fields">
-            <label className="island-field"><span>Title *</span><input aria-label="Title" id="knowledge-new-title" maxLength={160} value={newTitle} disabled={busy} aria-invalid={Boolean(newTitleError)} aria-describedby="knowledge-new-title-help" onChange={(event) => { setNewTitle(event.target.value); setNewTitleError(""); createRequestKey.current = null; }} /><small id="knowledge-new-title-help" className={newTitleError ? "field-error" : ""}>{newTitleError}</small></label>
+            <label className="island-field"><span>Title *</span><input aria-label="Title" id="knowledge-new-title" maxLength={160} value={newTitle} disabled={busy} aria-invalid={Boolean(newTitleError)} aria-describedby="knowledge-new-title-help" onChange={(event) => { setNewTitle(event.target.value); setNewTitleError(""); createRequestKey.current = null; }} /><small id="knowledge-new-title-help" className={newTitleError ? "field-error" : ""} role={newTitleError ? "alert" : undefined}>{newTitleError}</small></label>
           </div>
           {createMode === "pdf" ? <div className={`knowledge-pdf-choose${dragActive ? " is-drag-active" : ""}`} onDragOver={(event) => { event.preventDefault(); setDragActive(true); }} onDragLeave={() => setDragActive(false)} onDrop={(event) => { event.preventDefault(); setDragActive(false); chooseFile(event.dataTransfer.files[0] ?? null); }}>
             <span className="island-tile" aria-hidden="true"><Icon name="pdf" size={18} /></span>
-            <strong>Choose a PDF</strong><span>PDF · Max 5 MB</span>
+            <span>PDF · Max 5 MB</span>
             <input ref={fileInput} className="knowledge-hidden-file-input" tabIndex={-1} type="file" accept=".pdf,application/pdf" disabled={busy} aria-label="Choose PDF file" onChange={(event) => chooseFile(event.target.files?.[0] ?? null)} />
             <button ref={chooseFileButton} type="button" className="secondary-button" disabled={busy} aria-invalid={Boolean(newFileError)} aria-describedby="knowledge-pdf-help" onClick={() => fileInput.current?.click()}>Choose file</button>
-            <small id="knowledge-pdf-help" className={newFileError ? "field-error" : ""}>{newFileError}</small>
+            <small id="knowledge-pdf-help" className={newFileError ? "field-error" : ""} role={newFileError ? "alert" : undefined}>{newFileError}</small>
             {newFile && !newFileError && <div className="knowledge-selected-pdf"><strong>{newFile.name}</strong><span>{(newFile.size / 1024 / 1024).toFixed(1)} MB · ready to upload</span><button type="button" disabled={busy} onClick={() => { chooseFile(null); if (fileInput.current) fileInput.current.value = ""; }}>Remove</button></div>}
           </div> : <div className="arden-document-field"><span>Document text</span>
             <Suspense fallback={<DocumentSurfaceLoading />}><ArdenRichTextEditor key="new-shared-knowledge"
@@ -1492,7 +1532,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       </> : screen === "editor" && draft && editor ? <>
         <button type="button" className="knowledge-back-button knowledge-live-back" disabled={busy} onClick={cancelEditing}>← My Contributions</button>
         <h1 className="sr-only">{draft.title}</h1>
-        <div className="draft-workspace">
+        <div ref={draftWorkspace} className="draft-workspace">
           <section className="island island-panel draft-details knowledge-live-form" aria-labelledby="draft-metadata-title">
             <header className="draft-details-header">
               <div className="draft-details-heading">
@@ -1501,15 +1541,20 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
               </div>
               <div className="draft-actions" role="group" aria-label="Draft actions">
                 <button type="button" className="secondary-button" disabled={busy} onClick={cancelEditing}>Back</button>
-                <button type="button" className="primary-button" disabled={busy || draft.hasPendingSubmission || !ready
-                  || autosave.state === "conflict" || (snapshotAlreadySubmitted && !dirty && !detailsOutOfSync)} onClick={submitDraft}>Submit for review</button>
+                <button type="button" className="primary-button" disabled={busy || draft.hasPendingSubmission
+                  || !options || !contributions.data || !ownerDepartmentId || autosave.state === "conflict"
+                  || submitError?.recovery === "blocked" || (snapshotAlreadySubmitted && !dirty && !detailsOutOfSync)}
+                  aria-describedby={submitError ? `${draftFieldId}-submit` : undefined} onClick={submitDraft}>
+                  {submitError?.recovery === "retry" ? "Retry submission" : "Submit for review"}
+                </button>
               </div>
               <p className="island-meta draft-details-hint" aria-live="polite">
                 {autosaveLabel && <span className={`draft-save-state is-${autosave.state}`}>{autosaveLabel}</span>}
-                {autosave.state === "error" && <button type="button" className="island-link-button" onClick={() => void persistDraft()}>Retry</button>}
-                {autosave.state === "conflict" && <button type="button" className="island-link-button" onClick={() => void openDraft(draft.id)}>Reload</button>}
-                <span>{submitHint}</span>
+                {saveFailed && !titleError && <button type="button" className="island-link-button" onClick={() => void persistDraft()}>Retry</button>}
+                {autosave.state === "conflict" && <button type="button" className="island-link-button" onClick={() => guardDiscard(dirty, () => { void openDraft(draft.id); })}>Reload</button>}
               </p>
+              {submitError && <p id={`${draftFieldId}-submit`} className="field-error" role="alert">{submitError.message}</p>}
+              {submitAttempted && invalidMetadata && <p className="field-error" role="alert">Check the document details.</p>}
             </header>
             <section className="km-form-section" aria-label="Author">
               <h3>Author</h3>
@@ -1524,7 +1569,16 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
               departments={options?.departments ?? []} busy={busy} isUpdate={draft.hasPublishedVersion ?? false}
               platform={platform} organizationId={organizationId} versionFloor={versionFloor} publishedVersion={publishedVersion}
               documentFields={<label className="island-field"><span className="sr-only">Title</span><span aria-hidden="true">Title *</span>
-                <input maxLength={160} disabled={busy} value={editor.title} onChange={(event) => setEditor({ ...editor, title: event.target.value })} /></label>}
+                <input aria-label="Title" maxLength={160} disabled={busy} value={editor.title}
+                  aria-invalid={showTitleError || undefined} aria-describedby={showTitleError ? `${draftFieldId}-title` : undefined}
+                  onChange={(event) => setEditor({ ...editor, title: event.target.value })} />
+                {showTitleError && <small id={`${draftFieldId}-title`} className="field-error" role="alert">{titleError}</small>}</label>}
+              errors={submitAttempted ? {
+                type: typeError || undefined,
+                version: versionError || undefined,
+                changeNote: changeNoteError || undefined,
+                readers: readerError || undefined,
+              } : undefined}
               readerDepartment={ownerDepartmentId ? { id: ownerDepartmentId, name: departmentName(ownerDepartmentId) } : null}
               readersNote={<>
                 <dl className="km-readonly-fields"><div><dt>Reviewer</dt><dd>{editor.targetReaders?.mode === "ORGANIZATION"
@@ -1546,9 +1600,21 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
               <span className="island-meta">{draft.currentVersion.mimeType === "application/pdf" ? "PDF" : "Text"}</span>
               {draft.currentVersion.mimeType === "application/pdf" && <label className="km-replace-pdf secondary-button">
                 {replacementPdf ? replacementPdf.name : "Replace PDF"}<input type="file" accept=".pdf,application/pdf" disabled={busy}
-                  aria-label="Replace PDF" onChange={event => { const file = event.target.files?.[0] ?? null;
-                    const validation = file ? validatePdfFile(file) : ""; setError(validation); if (!validation) setReplacementPdf(file); }} />
+                  aria-label="Replace PDF" aria-invalid={Boolean(replacementError) || undefined}
+                  aria-describedby={replacementError ? `${draftFieldId}-pdf` : undefined}
+                  onChange={event => {
+                    const file = event.target.files?.[0];
+                    if (!file) return;
+                    const validation = validatePdfFile(file);
+                    setReplacementError(validation);
+                    if (!validation) setReplacementPdf(file);
+                    event.target.value = "";
+                  }} />
               </label>}
+              {replacementError && <><small id={`${draftFieldId}-pdf`} className="field-error" role="alert">{replacementError}</small>
+                <button type="button" className="island-link-button" onClick={() => setReplacementError("")}>
+                  {replacementPdf ? "Keep selected PDF" : "Keep current PDF"}
+                </button></>}
             </div>
             {latest?.status === "REJECTED" && latest.decisionComment && <KnowledgeNotice title="Reviewer note" tone="danger">
               {latest.decisionComment}
@@ -1556,7 +1622,10 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             <div className="draft-document-body knowledge-live-form">
               {draft.currentVersion.mimeType === "application/pdf" && draft.pdfBase64
                 ? <PdfDocument base64={draft.pdfBase64} title={draft.title} />
-                : <div className="arden-document-field"><span className="sr-only">Document text</span>
+                : <div className="arden-document-field" role="group" aria-label="Document text"
+                  data-draft-invalid={showBodyError || undefined} tabIndex={showBodyError ? -1 : undefined}
+                  aria-describedby={showBodyError ? `${draftFieldId}-body` : undefined}>
+                {showBodyError && <small id={`${draftFieldId}-body`} className="field-error" role="alert">Add text to the document.</small>}
                 <Suspense fallback={<DocumentSurfaceLoading />}><ArdenRichTextEditor
                   key={`${draft.id}:${editorEpoch}`} body={editor.body}
                   instanceKey={`${draft.id}:${editorEpoch}`}
@@ -1747,11 +1816,6 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             origin: "REVIEWER_INTAKE", documentId: document.draftId, publishedVersionId: document.id, description, anchor,
           }, requestKey);
           return created.caseId;
-        } catch (caught) {
-          if (caught instanceof ApiError && caught.status === 404) {
-            throw new Error("Only a reviewer whose grant covers this document, and who didn't write it, can start a review.");
-          }
-          throw caught;
         } finally { setBusy(false); }
       }} />}
     {viewedVersion && <KnowledgeDialog title={`Version ${viewedVersion.label}`} onClose={() => setViewedVersion(null)}>

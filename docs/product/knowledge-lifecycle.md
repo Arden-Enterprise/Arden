@@ -37,6 +37,11 @@ Paths: author/edit → persist a version → select exact snapshot → derive pr
 
 ## F09 Submission and review
 
+The draft editor shows submission requirements beside the input that needs attention
+and moves focus to the first invalid input. An incomplete draft stays editable.
+Failed saves keep the text and selected PDF available for Retry. If another
+window changed the draft, Reload asks before discarding local changes.
+
 Paths: complete metadata → freeze selected content/metadata/hash → assigned/scoped reviewer opens immutable submission → accepted decision → author sees outcome/history. Rejection, cancellation, revised submission and duplicate decisions need the selected contract. ARD-34/ARD-35/ARD-37/ARD-38/ARD-43 cover related work.
 
 | Acceptance ID | Complete path to verify | Evidence / remaining |

@@ -158,7 +158,6 @@ function AskArdenPageContent({ chat, basket, onOpenCitation, onSurfaceAction, ac
             <div className="ask-starter-grid" aria-label="Starter prompts">
               {starterPrompts.map((prompt, index) => <button key={prompt} type="button" onClick={() => ask(prompt)}>
                 <Icon name={index === 0 ? "review" : index === 1 ? "search" : "people"} size={14} />
-                <strong>{index === 0 ? "Understand a workflow" : index === 1 ? "Summarize guidance" : "Find a policy"}</strong>
                 <span>{prompt}</span>
               </button>)}
             </div>
