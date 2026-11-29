@@ -47,7 +47,6 @@ describe("decision 0032 validity for responsible people", () => {
   });
 
   it("filters Administration → Documents by Expiring soon and Expired and offers Renew where allowed", async () => {
-    vi.spyOn(api, "listPublicationReports").mockResolvedValue([]);
     vi.spyOn(api, "listGovernancePublications").mockResolvedValue([
       { documentId: "soon", publishedVersionId: "v1", title: "Soon", responsibleDepartmentId: "hr", readerMode: "ORGANIZATION",
         readerDepartmentId: null, versionLabel: "1.0", snapshotVersionNo: 1, publishedAt: "2026-10-01T00:00:00Z", openReports: 0, readable: true },

@@ -16,7 +16,6 @@ afterEach(() => { cleanup(); restoreDialogs(); vi.restoreAllMocks(); });
 describe("Home header actions", () => {
   it("keeps a single Collection management action in each Organization view and offers a quiet Refresh", async () => {
     const listPublished = vi.spyOn(api, "listPublishedKnowledge").mockResolvedValue([]);
-    vi.spyOn(api, "listPublicationReports").mockResolvedValue([]);
     vi.spyOn(api, "listKnowledgeDrafts").mockResolvedValue([]);
     vi.spyOn(api, "listKnowledgeSubmissions").mockResolvedValue([]);
     vi.spyOn(api, "listKnowledgeReviewBoard").mockResolvedValue({ items: [], decided: [] });
