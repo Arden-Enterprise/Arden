@@ -36,6 +36,10 @@ Migration 0022 adds disjoint Department/Organization reviewer grants and freezes
 
 ## 2. Dependency and TypeScript discipline
 
+### Core PDF comparison extraction approved 29 November 2026
+
+For [ADR 0040 rule 6](../decisions/0040-published-version-history-and-update-review-diff.md), the requesting maintainer chose deterministic PDF text extraction in Core rather than an Arden-AI endpoint. Core reuses the existing Apache-2.0 `pdfjs-dist` version pinned in the workspace (`5.4.624`), as an explicit API runtime dependency. This is preparation for a reviewer-only line comparison, not indexing, model inference or a second RAG implementation. Extract only authorized stored originals, keep evaluation disabled, bound input/extracted text and parser lifetime, and release parser resources. Unsupported, scanned, encrypted, malformed or oversized documents must have an explicit unavailable comparison with access to the originals, never an empty diff implying no changes. No OCR, remote document fetch or model-provider call is introduced. The existing UI PDF renderer and current-publication-only AI eligibility remain separate.
+
 - Use pnpm workspaces and the root `packageManager`; do not introduce npm/yarn/bun lockfiles or a second dependency graph. Node.js 24 is the tested baseline even though the current engine range is broader.
 - Check the relevant manifests and lockfile before choosing an API. Use official docs for that major/version; check peer dependencies and Electron's bundled runtime, not only host Node compatibility.
 - Add a dependency to the package that uses it. Keep tooling in `devDependencies`, runtime needs in `dependencies`, and React compatibility in shared UI peers. Use `workspace:*` for internal packages.

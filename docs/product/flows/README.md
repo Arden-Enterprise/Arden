@@ -22,7 +22,7 @@ flowchart LR
 
 ## Current 54-table Mermaid ERDs
 
-**Source-of-truth rule:** Product specifications, accepted ADRs, and SQL migrations (`apps/api/migrations/0001`–`0093`) are the source of truth. Mermaid ERDs are derived visual references — never treat an ERD as authority over a spec or migration.
+**Source-of-truth rule:** Product specifications, accepted ADRs, and SQL migrations (`apps/api/migrations/0001`–`0094`) are the source of truth. Mermaid ERDs are derived visual references — never treat an ERD as authority over a spec or migration.
 
 Whenever a new feature or spec change adds, removes, renames, or alters entities, keys, or relationships, update the matching ERD under `docs/product/flows/erd/` in the same PR using Arden's classic monochrome style config ([`mermaid-erd-style.json`](mermaid-erd-style.json)):
 
