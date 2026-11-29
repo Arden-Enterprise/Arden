@@ -37,7 +37,7 @@ import { ActionToast } from "../shared/ActionToast";
 import { DiscardChangesDialog } from "../shared/DiscardChangesDialog";
 import { draftStatus, statusLabel, validatePdfFile } from "./knowledgeStatus";
 import { KnowledgeDocumentDetail } from "./KnowledgeDocumentDetail";
-import { PublicationReportsPanel } from "./PublicationGovernance";
+import { ClosedPublicationReportsPanel } from "./PublicationGovernance";
 import { KnowledgeDialog } from "./KnowledgeDialog";
 import { ReportIssueDialog } from "../maintenance/ReportIssueDialog";
 import { MyReports } from "../maintenance/MyReports";
@@ -1243,7 +1243,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName,
             <p role="alert">{reviewBoard.error instanceof ApiError ? reviewBoard.error.message : "Couldn’t load reviews."}</p>
             <button type="button" className="secondary-button" onClick={() => void refreshReviews()}>Retry</button>
           </div> : <>
-            <PublicationReportsPanel platform={platform} organizationId={organizationId} departmentName={departmentName} />
+            <ClosedPublicationReportsPanel key={organizationId} platform={platform} organizationId={organizationId} />
             <ReviewList pending={reviews} decided={decidedReviews}
               departmentName={departmentName} busy={busy} onOpen={openReview}
               onRefresh={() => { setError(""); void refreshReviews(); }} />

@@ -159,8 +159,9 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
           await client.query("DELETE FROM review_submission WHERE organization_id = $1", [ids.organization]);
           await client.query("DELETE FROM knowledge_base WHERE organization_id = $1", [ids.organization]);
           await client.query("DELETE FROM reviewer_grant WHERE organization_id = $1", [ids.organization]);
-          await client.query("DELETE FROM working_version WHERE document_id IN (SELECT id AS shared_draft_id FROM company_document WHERE author_id = ANY($1::uuid[]))", [[ids.ownerMembership, ids.managerMembership]]);
-          await client.query("DELETE FROM company_document WHERE author_id = ANY($1::uuid[])", [[ids.ownerMembership, ids.managerMembership]]);
+          const draftAuthors = [ids.ownerMembership, ids.managerMembership, ids.organizationReviewerMembership];
+          await client.query("DELETE FROM working_version WHERE document_id IN (SELECT id AS shared_draft_id FROM company_document WHERE author_id = ANY($1::uuid[]))", [draftAuthors]);
+          await client.query("DELETE FROM company_document WHERE author_id = ANY($1::uuid[])", [draftAuthors]);
           await client.query("DELETE FROM policy_reader WHERE organization_id = $1", [ids.organization]);
           await client.query("DELETE FROM reader_policy WHERE organization_id = $1", [ids.organization]);
           await client.query("DELETE FROM direct_share WHERE organization_id = $1", [ids.organization]);
@@ -333,7 +334,8 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
       requestId: "integration-shared-create",
     };
     const created = await repository.createKnowledgeDraft(ids.owner, ids.organization, input);
-    expect(created).toMatchObject({ kind: "created", draft: { currentVersion: 1, sourcePrivateVersionId: source.versionId } });
+    expect(created).toMatchObject({ kind: "created", draft: { currentVersion: 1, sourcePrivateVersionId: source.versionId,
+      responsibleDepartmentId: ids.department } });
     if (created.kind !== "created") return;
     expect(created.draft.sourceUri).not.toBe(source.sourceUri);
     const firstVersion = await repository.listKnowledgeDraftVersions(ids.owner, ids.organization, created.draft.id);
@@ -689,6 +691,19 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
     });
     expect(created.kind).toBe("created");
     if (created.kind !== "created") return;
+    // Decision 0014: the new draft already belongs to the author's primary department, so no save is needed first.
+    expect(created.draft.responsibleDepartmentId).toBe(ids.department);
+    expect(created.draft.currentVersion).toBe(1);
+
+    const withoutDepartment = await repository.createNewKnowledgeDraft(ids.organizationReviewer, ids.organization, {
+      actorMembershipId: ids.organizationReviewerMembership,
+      title: "Author without a primary department",
+      classification: "INTERNAL",
+      idempotencyKey: randomUUID(),
+      content: { sourceUri: `arden-private-object://${randomUUID()}`, mimeType: "text/plain", contentHash },
+      requestId: "integration-flow2-create-no-department",
+    });
+    expect(withoutDepartment).toMatchObject({ kind: "created", draft: { responsibleDepartmentId: null } });
 
     const attached = await repository.updateKnowledgeDraft(ids.owner, ids.organization, created.draft.id, 1, {
       audienceRoleIds: [randomUUID()],

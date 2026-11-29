@@ -20,6 +20,7 @@ Paths: start a new shared draft, or save a private note and explicitly contribut
 | F07-AC1 | Active authorized authors create/reopen their own drafts and provide valid organization, responsibility and audience metadata; guessed IDs cannot expose another author's draft. | Main API/UI slices exist; actual-role evidence remains required. |
 | F07-AC2 | Only the private-note owner can create a contribution copy of the selected saved version; original body, ownership and visibility remain unchanged. | Verify both objects and their storage/authorization independently. |
 | F07-AC3 | Idempotent creation/retry, invalid metadata, revoked membership and failed content storage have explicit results without duplicate/orphaned records. | Include API, storage and database failure boundaries in affected implementation. |
+| F07-AC4 | A new shared draft, from a PDF or from a contributed private note, belongs to the author's primary department from creation (decision 0014), so no extra save is needed before Submit. An author without a primary department still creates the draft, which cannot be submitted. | Requested by the maintainer on 28 November 2026. Branch `fix/draft-create-primary-department`, not merged; covered by real PostgreSQL integration tests. |
 
 ## F08 Content versions and import
 

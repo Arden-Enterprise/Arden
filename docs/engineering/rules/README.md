@@ -14,7 +14,7 @@ This directory holds the canonical development rules for Arden. [AGENTS.md](../.
 | [Git workflow](git-workflow.md) | Branch/commit names, preservation, PR size, push batches | Every task; publishing |
 | [Security and knowledge](security.md) | Content authority, access, private-data and external-action boundaries | Every task |
 | [Pull requests](pull-requests.md) | Publication approval, preparation, review cycle, coverage, merge readiness | Every task; reviewing |
-| [Engineering](engineering.md) | Architecture boundaries, readable code, dependencies, compatibility | Application code |
+| [Engineering](engineering.md) | Architecture boundaries, schema minimality, readable code, dependencies, compatibility | Application code; schema changes |
 | [Design](design.md) | Research, flows, components, screen states, accessibility, design handoff | Product/UI/UX |
 | [Verification](verification.md) | Evidence, appropriate checks, documentation and release acceptance | Changed behavior or docs |
 | [Server operations](server-operations.md) | Project-local access resolution and authorized remote operations | Requested server work |
