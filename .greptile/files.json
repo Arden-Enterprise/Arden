@@ -22,7 +22,7 @@
     },
     {
       "path": "docs/engineering/rules/engineering.md",
-      "description": "Module boundaries, runtime validation, compatibility, and dependencies."
+      "description": "Module boundaries, schema minimality, runtime validation, compatibility, and dependencies."
     },
     {
       "path": "docs/engineering/rules/design.md",
