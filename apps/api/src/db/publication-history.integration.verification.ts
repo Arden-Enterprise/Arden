@@ -115,6 +115,13 @@ export function registerPublicationHistoryVerification() {
       expect(await list(oldReader!.account)).toEqual([]);
       expect(await list(newReader!.account)).toEqual([{ id: second.id, is_current: true }]);
       expect(await list(common!.account)).toEqual([{ id: second.id, is_current: true }, { id: first.id, is_current: false }]);
+      expect((await repo!.listReadableDocumentVersions(common!.account, org, document))?.map(row => [row.publishedVersionId, row.current]))
+        .toEqual([[second.id, true], [first.id, false]]);
+      expect(await repo!.listReadableDocumentVersions(oldReader!.account, org, document)).toBeNull();
+      expect(await repo!.getPublishedKnowledge(common!.account, org, first.id))
+        .toMatchObject({ id: first.id, earlier: true, currentPublishedVersionId: second.id });
+      expect(await repo!.getPublishedKnowledge(newReader!.account, org, first.id)).toBeNull();
+      expect(await repo!.getPublishedKnowledge(oldReader!.account, org, first.id)).toBeNull();
       expect(await runtime(newReader!.account, "SELECT id FROM published_version WHERE id=$1", [first.id])).toEqual([]);
       expect(await runtime(oldReader!.account, "SELECT id FROM published_version WHERE id=$1", [first.id])).toEqual([]);
       expect(await runtime(common!.account, "SELECT * FROM readable_document_versions($1)", [document], randomUUID())).toEqual([]);
@@ -163,6 +170,10 @@ export function registerPublicationHistoryVerification() {
       const grant = await pool!.query("INSERT INTO arden.reviewer_grant(organization_id,reviewer_id,department_id,granted_by_id,classifications,scope) VALUES($1,$2,$3,$4,ARRAY['INTERNAL'],'DEPARTMENT') RETURNING id",
         [org, reviewer!.membership, department, author]);
       expect(await base()).toEqual([{ published_version_id: second.id, file_uri: "arden-private-object://history-fixture" }]);
+      expect(await repo!.getReviewBaseVersion(reviewer!.account, org, third.id))
+        .toMatchObject({ publishedVersionId: second.id, sourceUri: "arden-private-object://history-fixture" });
+      expect((await repo!.getAssignedReview(reviewer!.account, org, third.id)))
+        .toMatchObject({ basePublishedVersionId: second.id, basePublishedVersionRecorded: true });
       expect(await runtime(reviewer!.account, "SELECT id FROM published_version WHERE id=$1", [second.id])).toEqual([]);
       expect(await runtime(reviewer!.account, "SELECT * FROM review_submission_base_version($1)", [third.id], randomUUID())).toEqual([]);
       await pool!.query("UPDATE arden.reviewer_grant SET status='INACTIVE' WHERE id=$1", [grant.rows[0].id]);

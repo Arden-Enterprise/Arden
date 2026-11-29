@@ -152,6 +152,8 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
           await client.query("DELETE FROM audit_event WHERE organization_id = $1", [ids.organization]);
           await client.query("DELETE FROM handbook WHERE organization_id = $1", [ids.organization]);
           await client.query("DELETE FROM current_publication WHERE organization_id = $1", [ids.organization]);
+          // Fixture-only cycle: submissions now reference earlier publications. User triggers are disabled above.
+          await client.query("UPDATE review_submission SET base_published_version_id = NULL WHERE organization_id = $1", [ids.organization]);
           await client.query(`DELETE FROM published_version
             WHERE review_submission_id IN (SELECT id AS submission_id FROM review_submission WHERE organization_id = $1)`, [ids.organization]);
           await client.query("DELETE FROM index_generation WHERE organization_id = $1", [ids.organization]);

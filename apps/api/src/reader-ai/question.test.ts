@@ -64,6 +64,7 @@ describe("stateless exact-document questions", () => {
   it.each(["denied", "foreign-version", "foreign-org", "hash", "generation", "manifest", "revoked-after-retrieve",
     "revoked-after-generate", "changed-query", "foreign-evidence", "bad-quote", "ambiguous-quote", "used-input", "bad-status"])("withholds %s", async mode => {
     const h = harness();
+    if (mode === "earlier") h.metadata.earlier = true;
     if (mode === "denied") h.repo.getPublishedKnowledge.mockResolvedValue(null);
     if (mode === "foreign-version") h.record.publishedVersionId = id(99);
     if (mode === "foreign-org") h.record.source.organizationId = id(99);
@@ -116,9 +117,10 @@ describe("stateless exact-document questions", () => {
     await expect(reader.answer(id(12), h.record.source.organizationId, h.record.publishedVersionId, id(7), "q")).rejects.toThrow();
     expect(h.ai.generate).not.toHaveBeenCalled();
   });
-  it.each(["ok", "anonymous", "denied", "history", "source", "querystring", "blank", "missing-id", "long",
+  it.each(["ok", "anonymous", "denied", "earlier", "history", "source", "querystring", "blank", "missing-id", "long",
     "unsupported", "failure", "no-ai", "busy"])("enforces HTTP %s", async mode => {
     const h = harness(), app = Fastify({ ajv: { customOptions: { removeAdditional: false } } });
+    if (mode === "earlier") h.metadata.earlier = true;
     if (mode === "denied") h.repo.getPublishedKnowledge.mockResolvedValue(null);
     if (mode === "unsupported") h.ai.generate.mockRejectedValue(new ArdenAiAnswerError("AI_SERVICE_HTTP_422"));
     if (mode === "failure") h.ai.generate.mockRejectedValue(new Error("private diagnostic payload"));
@@ -130,7 +132,7 @@ describe("stateless exact-document questions", () => {
         ...(mode === "history" ? { history: [] } : {}), ...(mode === "source" ? { generationId: id(4) } : {}) };
       const response = await app.inject({ method: "POST", url: `/api/v1/organizations/${h.record.source.organizationId}/knowledge/published/${h.record.publishedVersionId}/questions${mode === "querystring" ? "?all=1" : ""}`,
         payload: mode === "missing-id" ? { query: "q" } : body });
-      expect(response.statusCode).toBe(mode === "ok" || mode === "busy" ? 200 : mode === "anonymous" ? 401 : mode === "denied" ? 404
+      expect(response.statusCode).toBe(mode === "ok" || mode === "busy" ? 200 : mode === "anonymous" ? 401 : mode === "denied" || mode === "earlier" ? 404
         : mode === "unsupported" ? 422 : mode === "failure" || mode === "no-ai" ? 503 : 400);
       expect(response.headers["cache-control"]).toBe("no-store");
       expect(response.body).not.toContain("private diagnostic payload");
