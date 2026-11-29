@@ -165,7 +165,7 @@ describe("concise user-facing copy", () => {
     fireEvent.click(screen.getByRole("button", { name: "Back", exact: true }));
     fireEvent.click(await screen.findByRole("button", { name: "Keep working" }));
     expect((screen.getByRole("textbox", { name: "Title" }) as HTMLInputElement).value).toBe("Unsaved title");
-    expect(screen.getByText(/^Not saved/)).toBeTruthy();
+    expect(screen.getByText("Couldn’t save changes.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Back", exact: true }));
     fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
     expect(screen.queryByRole("heading", { name: "Document details" })).toBeNull();

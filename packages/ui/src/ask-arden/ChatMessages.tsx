@@ -23,7 +23,7 @@ export function ChatMessages({ chat, sourcesId, onSurfaceAction, onPrefillPrompt
       </div>}
     </div>}
     {chat.messages.map((message) => <article key={message.id} className={`ask-message is-${message.role}`}>
-      <div className="ask-message-meta"><span>{message.role === "member" ? "You" : "Arden"}</span>{message.insufficientEvidence && <small>Not enough information</small>}{message.unavailable && <small>Unavailable</small>}{message.unsent && <small>Not sent</small>}</div>
+      <div className="ask-message-meta"><span>{message.role === "member" ? "You" : "Arden"}</span>{message.unavailable && <small>Unavailable</small>}</div>
       {message.role === "assistant" && message.noteCoverage === "PARTIAL" && <div className="ask-thread-notice">
         <Icon name="warning" size={14} /><span>Based on selected passages. Other parts of this note were not reviewed.</span>
       </div>}
@@ -41,6 +41,11 @@ export function ChatMessages({ chat, sourcesId, onSurfaceAction, onPrefillPrompt
           />
           : <CitedAnswer body={message.body} citations={message.citations ?? []} onOpen={(citation, opener) => chat.showSources(message.id, opener, citation)} />)
         : <p>{message.body}</p>}</div>
+      {chat.questionFailure?.id === message.id && <div className="ask-thread-notice" role="alert">
+        <span>{chat.questionFailure.message}</span>
+        {chat.questionFailure.retryable && <button type="button" className="island-link-button"
+          onClick={() => void chat.retryQuestion()}>Retry</button>}
+      </div>}
       {message.role === "assistant" && !message.unavailable && <ResponseActions message={message}
         onRate={(chat.privateNote ? message.privateFeedbackToken : message.savedTurn) ? (feedback) => chat.rateAnswer(message, feedback) : undefined}
         onOpenSources={message.citations?.length ? (opener) => chat.showSources(message.id, opener) : undefined}

@@ -244,3 +244,7 @@ sequenceDiagram
 | `F3I-03` | Electron main | Read response within route budget and validate session | — | `desktopApi` | Streamed HTTP response bytes | Same session and body within limit | Response candidate or error | `F3I-04` |
 | `F3I-04` | Electron main | Apply current credential changes under the jar lock | — | `desktopApi`, secure storage | Cookies and credential revision | Same session with current revision or explicit account transition | Current credentials retained or securely replaced | `F3I-05` |
 | `F3I-05` | Electron main | Deliver the response for the current session | Web UI in Desktop renderer | `arden:api-request` | Status and bounded body | Session still current | Renderer updates its initiating view | `F3G-05a`, `F3A-11` / `F3A-12` or `F3H-08` according to route |
+
+A failed answer shows one notice beside its question. When Retry is available,
+it replays that question with the same request ID and any originally selected
+sources. Text already entered for the next question stays in the composer.

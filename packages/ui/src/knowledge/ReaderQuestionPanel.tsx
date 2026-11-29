@@ -46,11 +46,10 @@ export function ReaderQuestionPanel({ id, labelledBy, options, access }: { id: s
         {state.retry && <button className="secondary-button" type="button" disabled={operation.retryAfterSeconds > 0}
           onClick={() => void operation.retry()}>{operation.retryAfterSeconds > 0 ? `Retry in ${operation.retryAfterSeconds}s` : "Retry"}</button>}</div>}
       {state.status === "ready" && state.result && <div className="reader-ai-answer">
-        {query !== submitted && <p className="island-meta">Answer to: {submitted}</p>}
         {state.result.status === "INSUFFICIENT_EVIDENCE"
           ? <div className="reader-ai-notice is-warning"><Icon name="warning" size={15} /><p>{state.result.answer}</p></div>
           : <>
-            <ReaderAiGenerated><span>From this version</span></ReaderAiGenerated>
+            <ReaderAiGenerated />
             <div className="reader-ai-answer-text"><CitedAnswer body={state.result.answer} citations={[]} />{state.result.citations.map((citation, index) =>
               <button className="reader-ai-source" key={index} type="button" aria-label={`View answer source ${index + 1}`}
                 onClick={() => void operation.navigate(citation)}>{citation.page ? `p. ${citation.page}` : "Source"}</button>)}</div>
@@ -66,7 +65,7 @@ export function ReaderQuestionPanel({ id, labelledBy, options, access }: { id: s
       </div>}
     </div>
     <form className="reader-ai-composer" onSubmit={event => { event.preventDefault(); submit(); }}>
-      <p id={`${fieldId}-hint`}>Each question is answered on its own, from this version only.</p>
+      <p id={`${fieldId}-hint`}>Each question is answered on its own.</p>
       <div className="reader-ai-composer-field">
         <label className="sr-only" htmlFor={fieldId}>Your question</label>
         <textarea id={fieldId} value={query} maxLength={4_000} rows={2} placeholder="Ask about this document…" autoFocus

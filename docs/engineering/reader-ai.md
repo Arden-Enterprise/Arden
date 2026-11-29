@@ -667,8 +667,10 @@ consulted; the earlier RA-04/RA-05 UI notes remain the history of the replaced l
   choice again. Context, version and access changes behave as before.
 - Summary keeps the server's ordered points, kind labels and citation buttons (now
   compact `p. N` / Source chips after the sentence). Ask keeps standalone questions,
-  the fixed insufficient-evidence copy (now a warning notice), plain-text answers and
-  the "Answer to" label; Enter sends and Shift+Enter adds a line.
+  the insufficient-evidence warning and plain-text answers. Enter sends and
+  Shift+Enter adds a line. Retry reuses the submitted question and preserves any
+  text typed since. If opening a source failed during the access check, Retry
+  checks access again and reopens the same source.
 - Unchanged: routes, payloads, exact-version authorization, access rechecks, retries,
   deadlines and the absence of storage, cache or chat history.
 

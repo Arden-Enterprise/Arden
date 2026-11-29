@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from "react";
 import { KnowledgeDialog } from "../knowledge/KnowledgeDialog";
 import { Icon } from "../shared/Icon";
+import { ApiError } from "../shared/api-client";
 
 const versionChip = (label: string) => /^\d/.test(label) ? `v${label}` : label;
 
@@ -24,36 +25,55 @@ export function ReportIssueDialog({ title, versionLabel, busy, purpose = "report
   const passageId = useId();
   const helpId = useId();
   const errorId = useId();
+  const descriptionErrorId = useId();
+  const pageErrorId = useId();
+  const descriptionInput = useRef<HTMLTextAreaElement>(null);
+  const pageInput = useRef<HTMLInputElement>(null);
   const requestKey = useRef<{ payload: string; key: string } | null>(null);
   const [description, setDescription] = useState("");
   const [page, setPage] = useState("");
   const [passage, setPassage] = useState("");
-  const [error, setError] = useState("");
+  const [invalidField, setInvalidField] = useState<"description" | "page" | null>(null);
+  const [failure, setFailure] = useState<{ message: string; recovery: "retry" | "edit" | "blocked" } | null>(null);
   const [caseId, setCaseId] = useState<string | null>(null);
   const reviewing = purpose === "review";
-  const describedBy = error ? `${helpId} ${errorId}` : helpId;
+  const descriptionInvalid = invalidField === "description";
+  const pageInvalid = invalidField === "page";
+  const editField = (field?: "description" | "page") => {
+    if (invalidField === field) setInvalidField(null);
+    if (failure?.recovery !== "blocked") setFailure(null);
+  };
   const submit = async () => {
     const text = description.trim();
     if (text.length < 1) {
-      setError("Describe the issue.");
+      setInvalidField("description");
+      descriptionInput.current?.focus();
       return;
     }
     const parsedPage = page.trim() === "" ? undefined : Number(page);
     if (parsedPage !== undefined && (!Number.isInteger(parsedPage) || parsedPage < 1 || parsedPage > 10000)) {
-      setError("Enter a page from 1 to 10000, or leave it blank.");
+      setInvalidField("page");
+      pageInput.current?.focus();
       return;
     }
     // An unchanged retry reuses its key; edited text is a different report and gets a new key.
     const payload = JSON.stringify([text, parsedPage ?? null, passage.trim()]);
     if (requestKey.current?.payload !== payload) requestKey.current = { payload, key: crypto.randomUUID() };
-    setError("");
+    setInvalidField(null);
+    setFailure(null);
     try {
       setCaseId(await onSubmit(text, requestKey.current.key, {
         page: parsedPage,
         passage: passage.trim() || undefined,
       }));
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Couldn’t submit this report.");
+    } catch (cause) {
+      const status = cause instanceof ApiError ? cause.status : 0;
+      const blocked = status === 401 || status === 403 || status === 404;
+      const retryable = status === 0 || status === 408 || status === 429 || status >= 500;
+      const message = status === 401 ? "Sign in again to continue."
+        : status === 403 || status === 404 ? (reviewing ? "An assigned reviewer who didn’t author this document can start the review." : "This version is unavailable.")
+        : reviewing ? "Couldn’t start the review." : "Couldn’t send the report.";
+      setFailure({ message, recovery: blocked ? "blocked" : retryable ? "retry" : "edit" });
     }
   };
   return <KnowledgeDialog title={reviewing ? "Start review" : "Report an issue"} onClose={onClose} dismissible={!busy}>
@@ -76,33 +96,39 @@ export function ReportIssueDialog({ title, versionLabel, busy, purpose = "report
       <div className="maintenance-field">
         <label className="island-field" htmlFor={descriptionId}>
           <span>{reviewing ? "Review objective" : "What needs attention?"}</span>
-          <textarea id={descriptionId} required aria-required="true" aria-invalid={error ? true : undefined}
-            aria-describedby={describedBy} maxLength={4000} value={description} disabled={busy}
-            onChange={(event) => setDescription(event.target.value)} />
+          <textarea id={descriptionId} ref={descriptionInput} required aria-invalid={descriptionInvalid || undefined}
+            aria-describedby={descriptionInvalid ? descriptionErrorId : reviewing ? helpId : undefined}
+            maxLength={4000} value={description} disabled={busy}
+            onChange={(event) => { setDescription(event.target.value); editField("description"); }} />
         </label>
-        <small id={helpId}>{reviewing
-          ? "Only a reviewer whose grant covers this version can start a review. Otherwise, use Report an issue."
-          : "Required. It stays attached to this exact published version."}</small>
+        {descriptionInvalid && <small id={descriptionErrorId} className="field-error" role="alert">
+          {reviewing ? "Enter a review objective." : "Describe the issue."}
+        </small>}
+        {reviewing && <small id={helpId}>Only a reviewer assigned to this document can start a review.</small>}
       </div>
       <fieldset className="maintenance-location">
         <legend>Location <span>(optional)</span></legend>
-        <label className="island-field maintenance-location-page" htmlFor={pageId}>
-          <span>Page</span>
-          <input id={pageId} inputMode="numeric" value={page} disabled={busy} maxLength={5}
-            onChange={(event) => setPage(event.target.value)} />
-        </label>
+        <div className="maintenance-location-page">
+          <label className="island-field" htmlFor={pageId}>
+            <span>Page</span>
+            <input id={pageId} ref={pageInput} inputMode="numeric" value={page} disabled={busy} maxLength={5}
+              aria-invalid={pageInvalid || undefined} aria-describedby={pageInvalid ? pageErrorId : undefined}
+              onChange={(event) => { setPage(event.target.value); editField("page"); }} />
+          </label>
+          {pageInvalid && <small id={pageErrorId} className="field-error" role="alert">Enter a page from 1 to 10,000.</small>}
+        </div>
         <label className="island-field" htmlFor={passageId}>
           <span>Passage</span>
           <input id={passageId} value={passage} disabled={busy} maxLength={500}
-            onChange={(event) => setPassage(event.target.value)} />
+            onChange={(event) => { setPassage(event.target.value); editField(); }} />
         </label>
       </fieldset>
-      {error && <p id={errorId} className="field-error" role="alert">{error}</p>}
+      {failure && <p id={errorId} className="field-error" role="alert">{failure.message}</p>}
       <div className="dialog-actions">
         <button type="button" className="secondary-button" disabled={busy} onClick={onClose}>Cancel</button>
-        <button type="button" className="primary-button" disabled={busy} aria-busy={busy || undefined}
-          aria-describedby={error ? errorId : undefined} onClick={() => void submit()}>
-          {busy ? "Submitting…" : reviewing ? "Start review" : "Submit report"}
+        <button type="button" className="primary-button" disabled={busy || failure?.recovery === "blocked"} aria-busy={busy || undefined}
+          aria-describedby={failure ? errorId : undefined} onClick={() => void submit()}>
+          {busy ? "Submitting…" : failure?.recovery === "retry" ? "Retry" : reviewing ? "Start review" : "Submit report"}
         </button>
       </div>
     </div>}

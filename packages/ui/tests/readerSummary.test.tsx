@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createElement, StrictMode, useState } from "react";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KnowledgeDocumentDetail, type ReaderDocumentMetadata } from "../src/knowledge/KnowledgeDocumentDetail";
 import type { ReaderSummaryOptions } from "../src/knowledge/useReaderSummary";
@@ -115,7 +115,7 @@ describe("exact-version on-request Summary reader", () => {
   it("keeps temporary source failures retryable but does not retry a configuration failure", async () => {
     const h = fixture(); h.generation.mockRejectedValueOnce(new ApiError(503, "private", "SUMMARY_SOURCE_UNAVAILABLE", undefined, true));
     render(createElement(KnowledgeDocumentDetail, h.props)); chooseReaderTask("summary");
-    await screen.findByText("Summary is unavailable. Please retry shortly.");
+    await screen.findByText("Couldn’t prepare the summary.");
     h.generation.mockRejectedValueOnce(new ApiError(503, "private-key", "SUMMARY_PROVIDER_AUTH", undefined, false));
     fireEvent.click(screen.getByRole("button", { name: "Retry" })); await screen.findByText("Summary is unavailable.");
     expect(screen.queryByRole("button", { name: /^Retry/ })).toBeNull(); expect(screen.queryByText("private-key")).toBeNull();
@@ -180,6 +180,17 @@ describe("exact-version on-request Summary reader", () => {
     const visibility = tabVisibility(); visibility("hidden"); visibility("visible"); await screen.findByRole("alert");
     fireEvent.click(screen.getByRole("button", { name: "Retry" })); await screen.findByText("Only approved readers can use this guidance.");
     expect(h.generation).toHaveBeenCalledTimes(1); expect(h.check).toHaveBeenCalledTimes(2);
+  });
+  it("opens the same citation on Retry when its access check failed", async () => {
+    const h = fixture(); render(createElement(KnowledgeDocumentDetail, h.props)); chooseReaderTask("summary");
+    await screen.findByText("Only approved readers can use this guidance.");
+    h.check.mockRejectedValueOnce(new ApiError(0, "offline"));
+    fireEvent.click(screen.getByRole("button", { name: /View source for point 1/ }));
+    await screen.findByText("Couldn’t verify access.");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(h.options.onCitation).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 })));
+    expect(h.generation).toHaveBeenCalledOnce();
+    expect(h.check).toHaveBeenCalledTimes(2);
   });
   it("discards a ready result and its citation on version change without auto-generation", async () => {
     const h = fixture(), view = render(createElement(KnowledgeDocumentDetail, h.props));

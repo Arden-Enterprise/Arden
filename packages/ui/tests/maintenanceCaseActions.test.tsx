@@ -205,7 +205,8 @@ describe("start review from a document", () => {
     fireEvent.change(screen.getByLabelText("Review objective"), { target: { value: "Check the escalation steps." } });
     fireEvent.click(screen.getAllByRole("button", { name: "Start review" }).at(-1)!);
     expect((await screen.findByRole("alert")).textContent)
-      .toBe("Only a reviewer whose grant covers this document, and who didn't write it, can start a review.");
+      .toBe("An assigned reviewer who didn’t author this document can start the review.");
+    expect(screen.queryByRole("button", { name: "Retry", exact: true })).toBeNull();
   });
 
   it("does not offer a review of the reader's own document", async () => {
