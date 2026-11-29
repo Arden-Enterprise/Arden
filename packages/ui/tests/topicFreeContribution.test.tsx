@@ -26,7 +26,6 @@ function draft(overrides: Partial<api.KnowledgeDraftRecord> = {}): api.Knowledge
 
 async function open(value: api.KnowledgeDraftRecord, catalogUnavailable = false) {
   vi.spyOn(api, "listPublishedKnowledge").mockResolvedValue([]);
-  vi.spyOn(api, "listPublicationReports").mockResolvedValue([]);
   vi.spyOn(api, "loadKnowledgeOptions").mockResolvedValue({ departments: [{ id: "hr", name: "HR" }], audiences: [], primaryDepartmentId: "hr" });
   const catalog = vi.spyOn(api, "loadKnowledgeCatalog");
   if (catalogUnavailable) catalog.mockRejectedValue(new Error("Synthetic catalog outage"));

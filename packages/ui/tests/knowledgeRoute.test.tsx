@@ -21,7 +21,6 @@ function mockWorkspace() {
   vi.spyOn(api, "listKnowledgeSubmissions").mockResolvedValue([]);
   vi.spyOn(api, "listPublishedKnowledge").mockImplementation(async (_platform, _org, scope) => scope === "SHARED" ? [] : [published]);
   vi.spyOn(api, "loadPublishedKnowledge").mockResolvedValue(published);
-  vi.spyOn(api, "listPublicationReports").mockResolvedValue([]);
   vi.spyOn(api, "listClosedPublicationReports").mockResolvedValue({ items: [], nextCursor: null });
   vi.spyOn(api, "listKnowledgeReviewBoard").mockResolvedValue({ items: [], decided: [] });
   vi.spyOn(api, "listPublicationRenewals").mockResolvedValue([]);

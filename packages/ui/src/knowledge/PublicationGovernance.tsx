@@ -1,11 +1,10 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { ApiError, dismissPublicationReport, listClosedPublicationReports, listGovernancePublications, listPublicationReports, loadGovernanceInspection,
+import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { ApiError, listClosedPublicationReports, listGovernancePublications, loadGovernanceInspection,
   listPublicationRenewals, type PublicationRenewalState,
-  loadResponsiblePublication, openGovernanceInspection, withdrawPublication,
+  openGovernanceInspection, withdrawPublication,
   type GovernanceDocument, type GovernanceInspection, type GovernancePublication, type GovernanceReaderMode,
   type PublicationReport } from "../shared/api-client";
 import type { Platform } from "../shared/types";
-import { importOpenMaintenanceReports } from "../maintenance/maintenance-client";
 import { IslandCell, IslandRow, IslandTable } from "../shared/IslandTable";
 import type { IconName } from "../shared/Icon";
 import { KnowledgeDialog } from "./KnowledgeDialog";
@@ -99,150 +98,95 @@ function WithdrawPublicationDialog({ target, platform, organizationId, onDone, o
     onSubmit={async (reason) => { await withdrawPublication(platform, organizationId, target.documentId, reason); onDone(); }} />;
 }
 
-/**
- * Open and retained problem reports visible to the current governance actor.
- */
-export function PublicationReportsPanel({ platform, organizationId, departmentName, onInspect, refreshSignal = 0,
-  allowDirectWithdrawal = false }: {
-  platform: Platform; organizationId: string; departmentName: (id: string | null) => string;
-  /** Organization Admin path for a document they are not responsible for as a reviewer. */
-  onInspect?: (documentId: string, title: string) => void; refreshSignal?: number;
-  /** Admin surface only; the database independently rechecks current Admin authority. */
-  allowDirectWithdrawal?: boolean;
+// ADR 0028: retained dispositions are read-only and loaded on demand.
+export function ClosedPublicationReportsPanel({ platform, organizationId, refreshSignal = 0 }: {
+  platform: Platform; organizationId: string; refreshSignal?: number;
 }) {
-  const [reports, setReports] = useState<PublicationReport[] | null>(null);
-  const [disposition, setDisposition] = useState<"open" | "closed">("open");
-  const [closedAvailable, setClosedAvailable] = useState(false);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const heading = useId();
+  const content = useId();
+  const [expanded, setExpanded] = useState(false);
+  const [page, setPage] = useState<{ items: PublicationReport[]; nextCursor: string | null } | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
-  const [viewing, setViewing] = useState<GovernanceDocument | null>(null);
-  const [withdrawing, setWithdrawing] = useState<WithdrawTarget | null>(null);
-  const [busy, setBusy] = useState(false);
-  // Requests may settle after the page (or a test environment) is gone; never update state then.
-  const mounted = useRef(false);
-  const reportRequest = useRef(0);
-  const selectedDisposition = useRef(disposition);
-  selectedDisposition.current = disposition;
+  const [retry, setRetry] = useState(0);
+  const request = useRef(0);
+
   useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; reportRequest.current += 1; };
-  }, []);
-  // A secondary panel: when reports can't be loaded it stays hidden rather than adding an error to Reviews.
-  // Actions call the latest `load`, which always reloads the disposition selected when it runs.
-  const load = useCallback(() => {
-    const request = ++reportRequest.current;
-    const isCurrent = () => mounted.current && reportRequest.current === request;
-    setNextCursor(null);
+    if (!expanded) return;
+    const current = ++request.current;
+    setPage(null);
+    setError("");
     setLoadingMore(false);
-    if (selectedDisposition.current === "closed") {
-      void listClosedPublicationReports(platform, organizationId)
-        .then((page) => {
-          if (!isCurrent()) return;
-          setReports(page.items);
-          setNextCursor(page.nextCursor);
-        })
-        .catch((cause: unknown) => {
-          if (!isCurrent()) return;
-          setReports(null);
-          setError(failure(cause, "Couldn’t load closed reports."));
-        });
-      return;
-    }
-    setClosedAvailable(false);
-    void listPublicationReports(platform, organizationId)
-      .then(async (items) => {
-        if (!isCurrent()) return;
-        setReports(items);
-        if (items.length) return;
-        const closedPage = await listClosedPublicationReports(platform, organizationId);
-        if (isCurrent()) setClosedAvailable(closedPage.items.length > 0);
-      })
-      .catch(() => { if (isCurrent()) setReports([]); });
-  }, [platform, organizationId]);
-  useEffect(() => { load(); }, [load, refreshSignal, disposition]);
-  const loadMore = async () => {
-    if (!nextCursor || loadingMore) return;
-    const request = ++reportRequest.current;
-    const isCurrent = () => mounted.current && reportRequest.current === request;
+    void listClosedPublicationReports(platform, organizationId).then((result) => {
+      if (request.current === current) setPage(result);
+    }).catch((cause: unknown) => {
+      if (request.current === current) setError(failure(cause, "Couldn’t load closed reports."));
+    });
+    return () => { request.current += 1; };
+  }, [expanded, organizationId, platform, refreshSignal, retry]);
+
+  async function loadMore() {
+    if (!page?.nextCursor || loadingMore) return;
+    const current = ++request.current;
     setLoadingMore(true);
     setError("");
     try {
-      const page = await listClosedPublicationReports(platform, organizationId, nextCursor);
-      if (!isCurrent()) return;
-      if (!page.items.length) {
-        setReports([]);
-        load();
+      const result = await listClosedPublicationReports(platform, organizationId, page.nextCursor);
+      if (request.current !== current) return;
+      // An empty continuation can mean the current viewer lost access to the records.
+      if (!result.items.length) {
+        setPage(null);
+        setRetry((value) => value + 1);
         return;
       }
-      setReports((previous) => [...(previous ?? []), ...page.items]);
-      setNextCursor(page.nextCursor);
+      setPage({ items: [...page.items, ...result.items], nextCursor: result.nextCursor });
     } catch (cause) {
-      if (!isCurrent()) return;
-      if (cause instanceof ApiError && [401, 403, 404].includes(cause.status)) {
-        setReports([]);
-        setNextCursor(null);
-      }
+      if (request.current !== current) return;
+      if (cause instanceof ApiError && [401, 403, 404].includes(cause.status)) setPage(null);
       setError(failure(cause, "Couldn’t load more closed reports."));
     } finally {
-      if (isCurrent()) setLoadingMore(false);
+      if (request.current === current) setLoadingMore(false);
     }
-  };
-  const act = (work: () => Promise<void>) => { setBusy(true); setError(""); void work()
-    .catch((cause: unknown) => { if (mounted.current) setError(failure(cause, "Couldn’t complete this action.")); })
-    .finally(() => { if (mounted.current) setBusy(false); }); };
-  // Stay visible while an outcome message is shown, even after the last report closes.
-  if (disposition === "open" && !reports?.length && !closedAvailable && !error && !message) return null;
-  const closed = disposition === "closed";
-  return <section className="island governance-reports" aria-labelledby="governance-reports-title">
+  }
+
+  return <section className="island governance-reports" aria-labelledby={heading}>
     <div className="governance-section-head">
-      <h2 id="governance-reports-title">Reported problems</h2>
-      <span className="island-badge">{reports?.length ?? 0}</span>
-      <div className="island-seg governance-report-filters" role="group" aria-label="Report status">
-        <button type="button" aria-pressed={disposition === "open"}
-          onClick={() => { if (closed) { setDisposition("open"); setReports(null); setError(""); } }}>Open</button>
-        <button type="button" aria-pressed={closed}
-          onClick={() => { if (!closed) { setDisposition("closed"); setReports(null); setError(""); } }}>Closed</button>
-      </div>
-      {allowDirectWithdrawal && <button type="button" className="secondary-button governance-import" disabled={busy}
-        onClick={() => act(async () => {
-          const result = await importOpenMaintenanceReports(platform, organizationId);
-          setMessage(`Imported ${result.imported.length}. Held ${result.held.length}.`);
-          load();
-        })}>Import open reports</button>}
+      <h2 id={heading}>Reported problems</h2>
+      <button type="button" className="secondary-button" aria-expanded={expanded} aria-controls={content}
+        onClick={() => {
+          if (expanded) {
+            request.current += 1;
+            setPage(null);
+            setError("");
+            setLoadingMore(false);
+          }
+          setExpanded(!expanded);
+        }}>Closed</button>
     </div>
-    {error && <p role="alert" className="knowledge-live-error">{error}</p>}
-    {error && closed && reports === null && <button type="button" className="secondary-button"
-      onClick={() => { setError(""); load(); }}>Retry</button>}
-    {message && <p role="status" className="island-meta governance-report-message">{message}</p>}
-    <ul className="governance-report-list">
-      {(reports ?? []).map((report) => <li key={report.id} className="governance-report">
-        <div className="governance-report-copy">
-          <strong>{report.title}</strong>
-          <p>{report.message}</p>
-          <small>{report.reporterName} · {libraryDateLabel(report.createdAt)}
-            {!report.stillCurrent && " · A newer version is published"}</small>
-        </div>
-        {closed && report.resolution && <span className="island-chip has-dot tone-strong">{report.resolution === "DISMISSED" ? "Dismissed" : "Withdrawn"}</span>}
-        {!closed && <div className="governance-report-actions">
-          {report.canView && <button type="button" className="secondary-button" disabled={busy} onClick={() => act(async () => {
-            setViewing(await loadResponsiblePublication(platform, organizationId, report.documentId)); })}>View document</button>}
-          {!report.canView && onInspect && <button type="button" className="secondary-button" disabled={busy}
-            onClick={() => onInspect(report.documentId, report.title)}>Inspect</button>}
-          <button type="button" className="secondary-button" disabled={busy} onClick={() => act(async () => {
-            await dismissPublicationReport(platform, organizationId, report.id); setMessage("Report dismissed"); load(); })}>Dismiss</button>
-          {allowDirectWithdrawal && <button type="button" className="secondary-button governance-danger-text" disabled={busy}
-            onClick={() => setWithdrawing({ documentId: report.documentId, title: report.title })}>Withdraw</button>}
-        </div>}
-      </li>)}
-    </ul>
-    {closed && nextCursor && <button type="button" className="secondary-button" disabled={loadingMore}
-      onClick={() => void loadMore()}>{loadingMore ? "Loading…" : "Load more closed reports"}</button>}
-    {viewing && <GovernanceContentDialog document={viewing} onClose={() => setViewing(null)}
-      heading={<span>Responsible review · {governanceReadersLabel(viewing.readers.mode, viewing.readers.departmentId, departmentName)}</span>} />}
-    {withdrawing && <WithdrawPublicationDialog target={withdrawing} platform={platform} organizationId={organizationId}
-      onClose={() => setWithdrawing(null)} onDone={() => { setWithdrawing(null); setMessage("Publication withdrawn"); load(); }} />}
+    <div id={content} hidden={!expanded}>
+      {expanded && <>
+        {error && <p role="alert" className="knowledge-live-error">{error}</p>}
+        {page === null && (error
+          ? <button type="button" className="secondary-button" onClick={() => setRetry((value) => value + 1)}>Retry</button>
+          : <p role="status" className="island-meta">Loading closed reports…</p>)}
+        {page?.items.length === 0 && <p className="island-meta">No closed reports.</p>}
+        {page && page.items.length > 0 && <ul className="governance-report-list">
+          {page.items.map((report) => <li key={report.id} className="governance-report">
+            <div className="governance-report-copy">
+              <strong>{report.title}</strong>
+              <p>{report.message}</p>
+              <small>{report.reporterName} · {libraryDateLabel(report.createdAt)}
+                {!report.stillCurrent && " · A newer version is published"}</small>
+            </div>
+            {report.resolution && <span className="island-chip has-dot tone-strong">
+              {report.resolution === "DISMISSED" ? "Dismissed" : "Withdrawn"}
+            </span>}
+          </li>)}
+        </ul>}
+        {page?.nextCursor && <button type="button" className="secondary-button" disabled={loadingMore}
+          onClick={() => void loadMore()}>{loadingMore ? "Loading…" : "Load more closed reports"}</button>}
+      </>}
+    </div>
   </section>;
 }
 
@@ -291,8 +235,7 @@ export function GovernanceDocumentsPanel({ platform, organizationId, departmentN
       you can’t read requires a reason, is recorded, and lasts until 15 minutes of inactivity or 2 hours.</p>
     {error && <p role="alert" className="knowledge-live-error">{error}</p>}
     {message && <p role="status" className="island-meta">{message}</p>}
-    <PublicationReportsPanel platform={platform} organizationId={organizationId} departmentName={departmentName} allowDirectWithdrawal
-      refreshSignal={refresh} onInspect={(documentId, title) => setInspectTarget({ documentId, title })} />
+    <ClosedPublicationReportsPanel key={organizationId} platform={platform} organizationId={organizationId} refreshSignal={refresh} />
     <label className="island-field governance-search">Search documents
       <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Title" /></label>
     <label className="island-field governance-search">Validity

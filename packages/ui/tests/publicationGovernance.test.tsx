@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installTestDialogs } from "./dialogTestSupport";
 import * as api from "../src/shared/api-client";
-import { GovernanceDocumentsPanel, PublicationReportsPanel } from "../src/knowledge/PublicationGovernance";
+import { GovernanceDocumentsPanel, ClosedPublicationReportsPanel } from "../src/knowledge/PublicationGovernance";
 
 vi.mock("../src/knowledge/ArdenRichTextEditor", () => ({ ArdenDocumentView: ({ body }: { body: string }) => createElement("p", null, body) }));
 
@@ -24,7 +24,6 @@ const document: api.GovernanceDocument = { documentId: "doc", publishedVersionId
 describe("decision 0023 Administration → Documents", () => {
   function renderPanel(items: api.GovernancePublication[]) {
     const list = vi.spyOn(api, "listGovernancePublications").mockResolvedValue(items);
-    vi.spyOn(api, "listPublicationReports").mockResolvedValue([]);
     render(createElement(GovernanceDocumentsPanel, { platform: "web", organizationId: "org", departmentName }));
     return list;
   }
@@ -64,7 +63,6 @@ describe("decision 0023 Administration → Documents", () => {
 
   it("opens the document-specific audited-inspection reason dialog requested by Graph Monitor routing", async () => {
     vi.spyOn(api, "listGovernancePublications").mockResolvedValue([item()]);
-    vi.spyOn(api, "listPublicationReports").mockResolvedValue([]);
     const handled = vi.fn();
     render(createElement(GovernanceDocumentsPanel, {
       platform: "web",
@@ -107,132 +105,78 @@ describe("decision 0023 Administration → Documents", () => {
   });
 });
 
-describe("decision 0023 reported problems", () => {
+describe("ADR 0028 closed report history", () => {
   const report: api.PublicationReport = { id: "report", documentId: "doc", publishedVersionId: "version", title: "Salary bands",
-    message: "Wrong column", reporterName: "Avery", createdAt: "2026-11-16T00:00:00Z", stillCurrent: true, canView: true };
+    message: "Wrong column", reporterName: "Avery", createdAt: "2026-11-16T00:00:00Z", stillCurrent: true, canView: false,
+    resolution: "DISMISSED" };
+  const props = { platform: "web" as const, organizationId: "org" };
+  const openHistory = () => fireEvent.click(screen.getByRole("button", { name: "Closed", exact: true }));
 
-  it.each(["resolve", "reject"])("ignores a report request that %ss after the panel is gone", async (outcome) => {
-    let settle: () => void = () => undefined;
-    vi.spyOn(api, "listPublicationReports").mockReturnValue(new Promise((resolve, reject) => {
-      settle = () => outcome === "resolve" ? resolve([report]) : reject(new Error("Unavailable"));
-    }));
-    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const { unmount, container } = render(createElement(PublicationReportsPanel, { platform: "web", organizationId: "org", departmentName }));
-    unmount();
-    await act(async () => settle());
-    expect(container.innerHTML).toBe("");
-    expect(errors).not.toHaveBeenCalled();
+  it("loads no reports before the reviewer opens history and shows a readable empty state", async () => {
+    const list = vi.spyOn(api, "listClosedPublicationReports").mockResolvedValue({ items: [], nextCursor: null });
+    render(createElement(ClosedPublicationReportsPanel, props));
+    expect(list).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Open", exact: true })).toBeNull();
+    openHistory();
+    expect(await screen.findByText("No closed reports.")).toBeTruthy();
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Import open reports" })).toBeNull();
   });
 
-  it.each(["resolve", "reject"])("ignores a superseded report request that %ss after refresh", async (outcome) => {
-    let settle: () => void = () => undefined;
-    const list = vi.spyOn(api, "listPublicationReports").mockReturnValueOnce(new Promise((resolve, reject) => {
-      settle = () => outcome === "resolve" ? resolve([{ ...report, message: "Stale problem" }]) : reject(new Error("Unavailable"));
-    })).mockResolvedValue([{ ...report, message: "Latest problem" }]);
-    const props = { platform: "web" as const, organizationId: "org", departmentName };
-    const { rerender } = render(createElement(PublicationReportsPanel, props));
-    rerender(createElement(PublicationReportsPanel, { ...props, refreshSignal: 1 }));
-    expect(await screen.findByText("Latest problem")).toBeTruthy();
-    await act(async () => settle());
-    expect(screen.getByText("Latest problem")).toBeTruthy();
-    expect(screen.queryByText("Stale problem")).toBeNull();
-    expect(list).toHaveBeenCalledTimes(2);
-  });
-
-  it("stays hidden when there is nothing to show", async () => {
-    const list = vi.spyOn(api, "listPublicationReports").mockResolvedValue([]);
-    vi.spyOn(api, "listClosedPublicationReports").mockResolvedValue({ items: [], nextCursor: null });
-    const { container } = render(createElement(PublicationReportsPanel, { platform: "web", organizationId: "org", departmentName }));
-    await waitFor(() => expect(list).toHaveBeenCalled());
-    expect(container.innerHTML).toBe("");
-  });
-
-  it("lets reviewers open and page Closed reports when there are no open reports", async () => {
-    vi.spyOn(api, "listPublicationReports").mockResolvedValue([]);
-    const first = { ...report, resolution: "DISMISSED" as const };
+  it("preserves read-only dispositions and pages from the original cursor", async () => {
     const list = vi.spyOn(api, "listClosedPublicationReports").mockImplementation(async (_platform, _organization, cursor) =>
-      cursor ? { items: [{ ...first, id: "later", message: "Older report" }], nextCursor: null }
-        : { items: [first], nextCursor: first.id });
-    render(createElement(PublicationReportsPanel, { platform: "web", organizationId: "org", departmentName }));
-    fireEvent.click(await screen.findByRole("button", { name: "Closed", exact: true }));
+      cursor ? { items: [{ ...report, id: "later", message: "Older report", resolution: "WITHDRAWN" }], nextCursor: null }
+        : { items: [report], nextCursor: report.id });
+    render(createElement(ClosedPublicationReportsPanel, props));
+    openHistory();
     fireEvent.click(await screen.findByRole("button", { name: "Load more closed reports" }));
     expect(await screen.findByText("Older report")).toBeTruthy();
-    expect(screen.getByText("Wrong column")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
-    expect(list).toHaveBeenLastCalledWith("web", "org", "report");
+    expect(screen.getByText(report.message)).toBeTruthy();
+    expect(screen.getByText("Dismissed")).toBeTruthy();
+    expect(screen.getByText("Withdrawn")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /dismiss|withdraw|inspect|view document/i })).toBeNull();
+    expect(list).toHaveBeenLastCalledWith("web", "org", report.id);
   });
 
-  it("clears closed history when paging reports lost access", async () => {
-    vi.spyOn(api, "listPublicationReports").mockResolvedValue([]);
-    const first = { ...report, resolution: "DISMISSED" as const };
+  it("clears history when access is lost while opening a later page", async () => {
     vi.spyOn(api, "listClosedPublicationReports").mockImplementation(async (_platform, _organization, cursor) => {
       if (cursor) throw new api.ApiError(404, "History is unavailable");
-      return { items: [first], nextCursor: first.id };
+      return { items: [report], nextCursor: report.id };
     });
-    render(createElement(PublicationReportsPanel, { platform: "web", organizationId: "org", departmentName }));
-    fireEvent.click(await screen.findByRole("button", { name: "Closed", exact: true }));
-    expect(await screen.findByText(first.message)).toBeTruthy();
+    render(createElement(ClosedPublicationReportsPanel, props));
+    openHistory();
+    expect(await screen.findByText(report.message)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Load more closed reports" }));
     expect((await screen.findByRole("alert")).textContent).toBe("History is unavailable");
-    expect(screen.queryByText(first.message)).toBeNull();
+    expect(screen.queryByText(report.message)).toBeNull();
     expect(screen.queryByRole("button", { name: "Load more closed reports" })).toBeNull();
   });
 
-  it("lets the responsible reviewer view the document and dismiss the report", async () => {
-    const list = vi.spyOn(api, "listPublicationReports").mockResolvedValueOnce([report]).mockResolvedValue([]);
-    vi.spyOn(api, "loadResponsiblePublication").mockResolvedValue(document);
-    const dismiss = vi.spyOn(api, "dismissPublicationReport").mockResolvedValue();
-    render(createElement(PublicationReportsPanel, { platform: "web", organizationId: "org", departmentName }));
-    expect(await screen.findByText("Wrong column")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Withdraw", exact: true })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "View document" }));
-    const viewer = await screen.findByRole("dialog", { name: "Salary bands" });
-    expect(await within(viewer).findByText("Confidential body")).toBeTruthy();
-    fireEvent.click(within(viewer).getByRole("button", { name: /Close/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
-    await waitFor(() => expect(dismiss).toHaveBeenCalledWith("web", "org", "report"));
-    expect(list).toHaveBeenCalledTimes(2);
-    // The outcome stays visible after the last report closes.
-    expect(await screen.findByText("Report dismissed")).toBeTruthy();
-    expect(screen.queryByText("Wrong column")).toBeNull();
+  it("clears history and loads a fresh page if the continuation becomes invisible", async () => {
+    const list = vi.spyOn(api, "listClosedPublicationReports")
+      .mockResolvedValueOnce({ items: [report], nextCursor: report.id })
+      .mockResolvedValue({ items: [], nextCursor: null });
+    render(createElement(ClosedPublicationReportsPanel, props));
+    openHistory();
+    expect(await screen.findByText(report.message)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Load more closed reports" }));
+    expect(await screen.findByText("No closed reports.")).toBeTruthy();
+    expect(screen.queryByText(report.message)).toBeNull();
+    expect(list.mock.calls).toEqual([["web", "org"], ["web", "org", report.id], ["web", "org"]]);
   });
 
-  it("lets an Admin withdraw from reports only after a reason and confirmation", async () => {
-    vi.spyOn(api, "listGovernancePublications").mockResolvedValue([]);
-    vi.spyOn(api, "listPublicationReports").mockResolvedValue([report]);
-    const withdraw = vi.spyOn(api, "withdrawPublication").mockResolvedValue();
-    render(createElement(GovernanceDocumentsPanel, { platform: "web", organizationId: "org", departmentName }));
-    fireEvent.click(await screen.findByRole("button", { name: "Withdraw", exact: true }));
-    const dialog = screen.getByRole("dialog", { name: "Withdraw publication" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Withdraw", exact: true }));
-    expect(within(dialog).getByText("Enter a reason.")).toBeTruthy();
-    expect(withdraw).not.toHaveBeenCalled();
-    fireEvent.change(within(dialog).getByRole("textbox", { name: /Reason/ }), { target: { value: "Legal hold" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Withdraw", exact: true }));
-    await waitFor(() => expect(withdraw).toHaveBeenCalledWith("web", "org", "doc", "Legal hold"));
-    expect(await screen.findByText("Publication withdrawn")).toBeTruthy();
-  });
-
-  it("offers an Admin an inspection instead of the responsible view", async () => {
-    vi.spyOn(api, "listPublicationReports").mockResolvedValue([{ ...report, canView: false }]);
-    const inspect = vi.fn();
-    render(createElement(PublicationReportsPanel, { platform: "web", organizationId: "org", departmentName, onInspect: inspect }));
-    fireEvent.click(await screen.findByRole("button", { name: "Inspect" }));
-    expect(screen.queryByRole("button", { name: "View document" })).toBeNull();
-    expect(inspect).toHaveBeenCalledWith("doc", "Salary bands");
-  });
-
-  it("shows a closed report as read-only history", async () => {
-    vi.spyOn(api, "listPublicationReports").mockResolvedValue([report]);
-    const list = vi.spyOn(api, "listClosedPublicationReports").mockResolvedValue({
-      items: [{ ...report, resolution: "DISMISSED", canView: false }], nextCursor: null,
-    });
-    render(createElement(PublicationReportsPanel, { platform: "web", organizationId: "org", departmentName, allowDirectWithdrawal: true }));
-    expect(await screen.findByRole("button", { name: "Dismiss" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Closed" }));
-    expect(await screen.findByText(/Dismissed/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Withdraw" })).toBeNull();
-    expect(list).toHaveBeenCalledWith("web", "org");
+  it("ignores an earlier request if the reviewer closes and reopens history", async () => {
+    let resolveFirst = () => {};
+    vi.spyOn(api, "listClosedPublicationReports")
+      .mockReturnValueOnce(new Promise((resolve) => { resolveFirst = () => resolve({ items: [report], nextCursor: null }); }))
+      .mockResolvedValue({ items: [], nextCursor: null });
+    render(createElement(ClosedPublicationReportsPanel, props));
+    openHistory();
+    expect(screen.getByText("Loading closed reports…")).toBeTruthy();
+    openHistory();
+    openHistory();
+    expect(await screen.findByText("No closed reports.")).toBeTruthy();
+    await act(async () => resolveFirst());
+    expect(screen.queryByText(report.message)).toBeNull();
   });
 });
