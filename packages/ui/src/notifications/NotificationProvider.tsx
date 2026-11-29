@@ -26,6 +26,15 @@ type NotificationContextValue = {
 const NotificationContext = createContext<NotificationContextValue | null>(null);
 const notificationIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+/** Delays before replacing a live-update connection that failed or stayed down. */
+const reconnectDelaysMs = [2_000, 5_000, 15_000, 30_000, 60_000];
+/** How long an established connection may be interrupted before the offline notice is shown. */
+const offlineNoticeDelayMs = 4_000;
+
+class DesktopChannelUnavailable extends Error {
+  constructor() { super("Desktop notification channel is unavailable"); }
+}
+
 function realtimeWebSocketEndpoint(endpoint: string): string {
   const url = new URL(endpoint);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
@@ -147,130 +156,182 @@ function ScopedNotificationProvider({ platform, organizationId, onOpenTarget, ch
 
   useEffect(() => {
     if (!organizationId) return;
+    // Supervises one live connection at a time. A connection that fails to start, or a channel that the server
+    // closes (for example after its short-lived token expired while the tab was throttled or the device slept),
+    // is never revived by realtime-js itself, so the supervisor replaces it with backoff instead of leaving the
+    // inbox permanently "offline".
     let stopped = false;
-    let client: RealtimeClient | null = null;
-    let channel: RealtimeChannel | null = null;
-    let initialCredential: Awaited<ReturnType<typeof getNotificationRealtimeCredential>> | null = null;
-    let credentialPromise: Promise<string> | null = null;
-    const clearExpiredSession = () => {
-      if (stopped) return;
+    let ended = false;
+    let generation = 0;
+    let phase: "connecting" | "live" | "down" = "connecting";
+    let retryAttempt = 0;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let offlineTimer: ReturnType<typeof setTimeout> | null = null;
+    let teardown: (() => void) | null = null;
+    const isCurrent = (attempt: number) => !stopped && !ended && attempt === generation;
+    const clearTimers = () => {
+      if (retryTimer) clearTimeout(retryTimer);
+      if (offlineTimer) clearTimeout(offlineTimer);
+      retryTimer = null; offlineTimer = null;
+    };
+    const closeConnection = () => {
+      const close = teardown;
+      teardown = null;
+      close?.();
+    };
+    const markLive = (attempt: number, reconnected: boolean) => {
+      if (!isCurrent(attempt)) return;
+      phase = "live"; retryAttempt = 0;
+      clearTimers();
+      setRealtimeAvailable(true);
+      // Signals sent while this client was not subscribed are lost; reconcile from Core.
+      if (reconnected) void refreshRef.current();
+    };
+    const markDown = (attempt: number) => {
+      if (!isCurrent(attempt)) return;
+      const wasLive = phase === "live";
+      phase = "down";
+      // A brief transport blip that realtime-js rejoins on its own should not flash the offline notice.
+      if (wasLive) offlineTimer ??= setTimeout(() => { offlineTimer = null; setRealtimeAvailable(false); }, offlineNoticeDelayMs);
+      else setRealtimeAvailable(false);
+      if (retryTimer) return;
+      const delay = reconnectDelaysMs[Math.min(retryAttempt, reconnectDelaysMs.length - 1)];
+      retryAttempt++;
+      retryTimer = setTimeout(() => { retryTimer = null; connect(); }, delay);
+    };
+    const endSession = () => {
+      if (stopped || ended) return;
+      ended = true;
+      clearTimers();
       requestRef.current++;
       setInbox({ items: [], unreadCount: 0, nextCursor: null }); setLoading(false);
       setError("Notifications are no longer available.");
       setRealtimeAvailable(false);
-      const expiredClient = client;
-      const expiredChannel = channel;
-      client = null; channel = null; initialCredential = null;
-      if (expiredClient && expiredChannel) void expiredClient.removeChannel(expiredChannel);
-      expiredClient?.disconnect();
+      closeConnection();
     };
-    const readToken = async () => {
-      if (credentialPromise) return credentialPromise;
-      credentialPromise = (async () => {
-        if (!initialCredential || Date.parse(initialCredential.expiresAt) <= Date.now() + 45_000) {
-          try {
-            const next = await getNotificationRealtimeCredential(platform, organizationId);
-            if (initialCredential && (next.topic !== initialCredential.topic || next.endpoint !== initialCredential.endpoint)) {
-              throw new Error("Notification channel scope changed");
-            }
-            initialCredential = next;
-          } catch (cause) {
-            if (cause instanceof ApiError && (cause.status === 401 || cause.status === 404)) clearExpiredSession();
-            throw cause;
-          }
-        }
-        return initialCredential.accessToken;
-      })().finally(() => { credentialPromise = null; });
-      return credentialPromise;
-    };
+    const isSessionEnded = (cause: unknown) => cause instanceof ApiError && (cause.status === 401 || cause.status === 404);
 
-    const startWebStream = async () => {
-      if (platform === "desktop") {
-        const bridge = window.ardenDesktop;
-        if (!bridge?.startNotificationStream || !bridge.stopNotificationStream
-          || !bridge.subscribeNotificationEvents || !bridge.subscribeNotificationStatus) {
-          throw new Error("Desktop notification channel is unavailable");
-        }
-        const unsubscribeEvent = bridge.subscribeNotificationEvents(id => {
-          if (notificationIdPattern.test(id)) void refreshRef.current();
-        });
-        const unsubscribeStatus = bridge.subscribeNotificationStatus(status => {
-          if (status === "connected" || status === "reconnected") {
-            setRealtimeAvailable(true);
-            if (status === "reconnected") void refreshRef.current();
-          } else {
-            setRealtimeAvailable(false);
-            if (status === "session-ended") {
-              requestRef.current++;
-              setInbox({ items: [], unreadCount: 0, nextCursor: null }); setLoading(false);
-              setError("Notifications are no longer available.");
-            }
-          }
-        });
-        try { await bridge.startNotificationStream(organizationId); }
-        catch (cause) { unsubscribeEvent(); unsubscribeStatus(); throw cause; }
-        if (stopped) {
-          unsubscribeEvent(); unsubscribeStatus();
-          void bridge.stopNotificationStream?.(organizationId);
-          return undefined;
-        }
-        return () => {
-          unsubscribeEvent(); unsubscribeStatus();
-          void bridge.stopNotificationStream?.(organizationId);
-        };
+    const startDesktopStream = async (attempt: number): Promise<(() => void) | null> => {
+      const bridge = window.ardenDesktop;
+      const stopStream = bridge?.stopNotificationStream;
+      if (!bridge?.startNotificationStream || !stopStream
+        || !bridge.subscribeNotificationEvents || !bridge.subscribeNotificationStatus) {
+        throw new DesktopChannelUnavailable();
       }
+      const unsubscribeEvent = bridge.subscribeNotificationEvents(id => {
+        if (notificationIdPattern.test(id)) void refreshRef.current();
+      });
+      const unsubscribeStatus = bridge.subscribeNotificationStatus(status => {
+        if (status === "connected" || status === "reconnected") markLive(attempt, status === "reconnected" || attempt > 1);
+        else if (status === "session-ended") { if (isCurrent(attempt)) endSession(); }
+        else markDown(attempt);
+      });
+      const stop = () => {
+        unsubscribeEvent(); unsubscribeStatus();
+        // Issued synchronously so the main process handles it before a replacement start request.
+        void Promise.resolve(stopStream(organizationId)).catch(() => undefined);
+      };
+      try { await bridge.startNotificationStream(organizationId); }
+      catch (cause) { stop(); throw cause; }
+      return stop;
+    };
 
+    const startWebStream = async (attempt: number): Promise<(() => void) | null> => {
       const { RealtimeClient: RealtimeClientClass } = await import("@supabase/realtime-js");
-      try { initialCredential = await getNotificationRealtimeCredential(platform, organizationId); }
-      catch (cause) {
-        if (cause instanceof ApiError && (cause.status === 401 || cause.status === 404)) clearExpiredSession();
-        throw cause;
-      }
-      if (stopped) return;
-      client = new RealtimeClientClass(realtimeWebSocketEndpoint(initialCredential.endpoint), {
-        params: { apikey: initialCredential.apiKey },
+      let credential = await getNotificationRealtimeCredential(platform, organizationId);
+      if (!isCurrent(attempt)) return null;
+      let credentialPromise: Promise<string> | null = null;
+      const readToken = async () => {
+        if (credentialPromise) return credentialPromise;
+        credentialPromise = (async () => {
+          if (Date.parse(credential.expiresAt) <= Date.now() + 45_000) {
+            try {
+              const next = await getNotificationRealtimeCredential(platform, organizationId);
+              if (next.topic !== credential.topic || next.endpoint !== credential.endpoint) {
+                throw new Error("Notification channel scope changed");
+              }
+              credential = next;
+            } catch (cause) {
+              if (isSessionEnded(cause) && isCurrent(attempt)) endSession();
+              throw cause;
+            }
+          }
+          return credential.accessToken;
+        })().finally(() => { credentialPromise = null; });
+        return credentialPromise;
+      };
+      const client: RealtimeClient = new RealtimeClientClass(realtimeWebSocketEndpoint(credential.endpoint), {
+        params: { apikey: credential.apiKey },
         accessToken: readToken,
       });
-      await client.setAuth();
-      if (stopped) {
+      let channel: RealtimeChannel | null = null;
+      const stop = () => {
+        if (channel) void client.removeChannel(channel);
         client.disconnect();
-        client = null;
-        return undefined;
-      }
-      channel = client.channel(initialCredential.topic, { config: { private: true } });
+      };
+      await client.setAuth();
+      if (!isCurrent(attempt)) { client.disconnect(); return null; }
+      channel = client.channel(credential.topic, { config: { private: true } });
       channel.on("broadcast", { event: "notification" }, message => {
         const payload = message.payload as { notificationId?: unknown } | null;
         if (payload && typeof payload.notificationId === "string" && notificationIdPattern.test(payload.notificationId)) {
           void refreshRef.current();
         }
       });
-      let connected = false;
+      let subscribedBefore = false;
       channel.subscribe(status => {
         if (status === "SUBSCRIBED") {
-          setRealtimeAvailable(true);
-          if (connected) void refreshRef.current();
-          connected = true;
+          markLive(attempt, subscribedBefore || attempt > 1);
+          subscribedBefore = true;
         } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
-          setRealtimeAvailable(false);
+          // realtime-js rejoins after CHANNEL_ERROR/TIMED_OUT by itself; the supervisor only replaces the
+          // connection if it stays down past the retry delay. A CLOSED channel is never rejoined.
+          markDown(attempt);
         }
       });
-      return undefined;
+      return stop;
     };
 
-    let stopDesktop: (() => void) | undefined;
-    void startWebStream().then(stop => { stopDesktop = stop; }).catch(() => {
-      if (!stopped) setRealtimeAvailable(false);
-    });
-    const onFocus = () => { if (!document.hidden) void refresh(); };
+    function connect() {
+      if (stopped || ended) return;
+      const attempt = ++generation;
+      phase = "connecting";
+      closeConnection();
+      const start = platform === "desktop" ? startDesktopStream : startWebStream;
+      void start(attempt).then(stop => {
+        if (!stop) return;
+        if (isCurrent(attempt)) teardown = stop;
+        else stop();
+      }).catch(cause => {
+        if (!isCurrent(attempt)) return;
+        if (isSessionEnded(cause)) endSession();
+        else if (cause instanceof DesktopChannelUnavailable) { phase = "down"; setRealtimeAvailable(false); }
+        else markDown(attempt);
+      });
+    }
+
+    connect();
+    const reconnectNow = () => {
+      if (stopped || ended || phase !== "down" || !retryTimer) return;
+      clearTimeout(retryTimer); retryTimer = null;
+      retryAttempt = 0;
+      connect();
+    };
+    const onFocus = () => {
+      if (document.hidden) return;
+      void refresh();
+      reconnectNow();
+    };
     window.addEventListener("focus", onFocus);
+    window.addEventListener("online", reconnectNow);
     document.addEventListener("visibilitychange", onFocus);
     return () => {
       stopped = true;
+      clearTimers();
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("online", reconnectNow);
       document.removeEventListener("visibilitychange", onFocus);
-      stopDesktop?.();
-      if (client && channel) void client.removeChannel(channel);
-      client?.disconnect();
+      closeConnection();
     };
   }, [organizationId, platform]);
 
