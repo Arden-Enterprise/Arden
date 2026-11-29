@@ -152,6 +152,19 @@ describe("ADR 0028 closed report history", () => {
     expect(screen.queryByRole("button", { name: "Load more closed reports" })).toBeNull();
   });
 
+  it("clears history and loads a fresh page if the continuation becomes invisible", async () => {
+    const list = vi.spyOn(api, "listClosedPublicationReports")
+      .mockResolvedValueOnce({ items: [report], nextCursor: report.id })
+      .mockResolvedValue({ items: [], nextCursor: null });
+    render(createElement(ClosedPublicationReportsPanel, props));
+    openHistory();
+    expect(await screen.findByText(report.message)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Load more closed reports" }));
+    expect(await screen.findByText("No closed reports.")).toBeTruthy();
+    expect(screen.queryByText(report.message)).toBeNull();
+    expect(list.mock.calls).toEqual([["web", "org"], ["web", "org", report.id], ["web", "org"]]);
+  });
+
   it("ignores an earlier request if the reviewer closes and reopens history", async () => {
     let resolveFirst = () => {};
     vi.spyOn(api, "listClosedPublicationReports")
