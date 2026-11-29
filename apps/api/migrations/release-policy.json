@@ -552,6 +552,12 @@
       "filename": "0092_rename_schema_columns.sql",
       "sha256": "8ddd54b158e4deea262d1c28c3173e254ba4166c2e47cb96108b71e6f6e7b1ee",
       "rollout": "operator"
+    },
+    {
+      "id": "0093",
+      "filename": "0093_working_version_live_draft.sql",
+      "sha256": "8e49001137045d2f6e0ccfbe8e547bb6518edcae65587e3f97d0a79cece93571",
+      "rollout": "operator"
     }
   ]
 }

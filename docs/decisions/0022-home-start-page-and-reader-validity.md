@@ -1,6 +1,6 @@
 # 0022: Home start page and reader validity
 
-Status: accepted
+Status: accepted; the published-version history deferral is superseded by [0040](0040-published-version-history-and-update-review-diff.md)
 Date: 2026-11-15
 Decision owner/approval: project team leader (Ngô Quang Khôi), in the project conversation on 2026-11-15, after reviewing the Home and reader mockups
 Record author: Claude, from the team leader's explicit choices in that conversation

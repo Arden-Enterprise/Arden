@@ -1,5 +1,5 @@
 %% Flow 2 — Knowledge Lifecycle, Target Readers, Handbooks & Indexing (14 Flow 2 tables + Flow 1 anchors).
-%% Derived visual reference from SQL migrations 0001-0092 (staging 57b09d8, 2026-11-29).
+%% Derived visual reference from SQL migrations 0001-0093 (staging cfe944f + 0093 working_version.sealed_at, 2026-11-29).
 %% Specs and SQL migrations are the source of truth; this ERD is a derived view.
 %% Render monochrome PNG/SVG with ../mermaid-erd-style.json.
 erDiagram
@@ -62,6 +62,7 @@ erDiagram
         text mime_type
         text content_hash
         bigint size_bytes
+        timestamptz sealed_at "nullable; set on submit"
     }
     review_submission {
         uuid id PK

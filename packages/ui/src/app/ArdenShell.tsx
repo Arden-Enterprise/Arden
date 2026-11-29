@@ -1256,6 +1256,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
           platform={platform} organizationId={serverOrganizationId}
           organizationName={activeMembership?.organization.name}
           departmentName="Personal contribution"
+          authorName={memberName} authorEmail={serverSession?.actor.email ?? ""}
           isAdmin={liveAdmin}
           createdDraft={createdKnowledgeDraft?.organizationId === serverOrganizationId ? createdKnowledgeDraft : null}
           citationTarget={knowledgeCitationTarget}

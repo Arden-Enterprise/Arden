@@ -74,8 +74,9 @@ describe.skipIf(!pool)("governed AI published sources and private history with r
   });
 
   async function publish(readers: TargetReadersInput = { mode: "ORGANIZATION" }, expirationDate: string | null = null) {
+    // Submission refuses a Valid until that has already passed, so an expired fixture is backdated after activation.
     const updated = await repo!.updateKnowledgeDraft(owner, org, draftId, version, {
-      management: { type: "Guide", version: `${version}.0`, expirationDate,
+      management: { type: "Guide", version: `${version}.0`, expirationDate: null,
         changeNote: version > 1 ? "Updated guidance." : "" }, targetReaders: readers,
     }, null, "ai-update");
     if (updated.kind !== "updated") throw new Error(`Update fixture failed: ${updated.kind}`);
@@ -99,6 +100,18 @@ describe.skipIf(!pool)("governed AI published sources and private history with r
       markdownContentHash: createHash("sha256").update(text).digest("hex"),
       chunksDigest: createHash("sha256").update(JSON.stringify([chunk], Object.keys(chunk).sort())).digest("hex"), chunks: [chunk] };
     const publishedVersionId = await indexing.complete(job, worker, manifest);
+    if (expirationDate) {
+      const client = await pool!.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query("SET LOCAL session_replication_role = replica");
+        await client.query(`UPDATE arden.published_version
+          SET metadata = metadata || jsonb_build_object('expirationDate', $2::text) WHERE id = $1`,
+        [publishedVersionId, expirationDate]);
+        await client.query("COMMIT");
+      } catch (error) { await client.query("ROLLBACK"); throw error; }
+      finally { client.release(); }
+    }
     const reference: EvidenceReference = { generationId: job.generationId, publishedVersionId,
       snapshotVersionId: job.snapshotVersionId, snapshotContentHash: job.snapshotContentHash, chunkId: chunk.chunkId };
     return reference;

@@ -1,4 +1,7 @@
-import { knowledgeTypes, type KnowledgeMetadata } from "@arden/domain";
+import { useId, type ReactNode } from "react";
+import { expirationDateError, formatVersionTenths, knowledgeTypes, maximumVersionTenths, parseVersionTenths,
+  type KnowledgeMetadata } from "@arden/domain";
+import { todayIso } from "./KnowledgeLibraryBrowse";
 import type { TargetReaders } from "../shared/api-client";
 import type { Platform } from "../shared/types";
 import { TargetReadersField } from "./TargetReadersField";
@@ -17,19 +20,77 @@ export function targetReadersLabel(readers: TargetReaders | null | undefined, de
   return `${readers.memberIds.length} selected members`;
 }
 
-export function KnowledgeMetadataFields({ value, readers, departments, busy, isUpdate, platform, organizationId, onChange, onReaders }: {
+export { minimumVersion, parseVersionTenths } from "@arden/domain";
+const firstVersionTenths = 10;
+
+/** The draft's version when it is a valid step at or above the minimum; otherwise the minimum. */
+export function effectiveVersion(version: string, minimum: string): string {
+  const floor = parseVersionTenths(minimum) ?? firstVersionTenths;
+  const current = parseVersionTenths(version);
+  return formatVersionTenths(current !== null && current >= floor ? current : floor);
+}
+
+export function KnowledgeMetadataFields({ value, readers, departments, busy, isUpdate, platform, organizationId, onChange, onReaders,
+  documentFields, readersNote, versionFloor = formatVersionTenths(firstVersionTenths), publishedVersion = null, readerDepartment }: {
   value: KnowledgeMetadata; readers: TargetReaders | null;
   departments: Array<{ id: string; name: string }>; busy: boolean; isUpdate: boolean; platform: Platform; organizationId: string;
   onChange: (value: KnowledgeMetadata) => void; onReaders: (value: TargetReaders) => void;
+  /** Fields shown first in the Document section, such as the title. */
+  documentFields?: ReactNode;
+  /** Shown under Target Readers, such as who reviews the submission. */
+  readersNote?: ReactNode;
+  /** Lowest version the author may choose. */
+  versionFloor?: string;
+  /** Label of the current publication, shown beside an update's version. */
+  publishedVersion?: string | null;
+  /** The author's department: Department readers are always this department. */
+  readerDepartment?: { id: string; name: string } | null;
 }) {
+  const versionLabelId = useId();
+  const today = todayIso();
+  const tomorrow = new Date(Date.parse(`${today}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+  const expirationError = expirationDateError(value, today);
+  const version = effectiveVersion(value.version, versionFloor);
+  const tenths = parseVersionTenths(version) ?? firstVersionTenths;
+  const floor = parseVersionTenths(versionFloor) ?? firstVersionTenths;
+  const step = (delta: number) => onChange({ ...value, version: formatVersionTenths(tenths + delta) });
   return <div className="km-metadata-fields">
-    <label className="island-field">Type *<select disabled={busy} value={value.type ?? ""} onChange={event => onChange({ ...value, type: (event.target.value || null) as KnowledgeMetadata["type"] })}>
-      <option value="">Choose type</option>{knowledgeTypes.map(type => <option key={type}>{type}</option>)}</select></label>
-    <label className="island-field">Version *<input disabled={busy} maxLength={30} placeholder="e.g. 1.0" value={value.version} onChange={event => onChange({ ...value, version: event.target.value })} /></label>
-    <label className="island-field">Valid until<input disabled={busy} type="date" value={value.expirationDate ?? ""} onChange={event => onChange({ ...value, expirationDate: event.target.value || null })} />
-      <small>Optional. The document applies from approval.</small></label>
-    {isUpdate && <label className="island-field">Change Note *<textarea disabled={busy} rows={3} maxLength={1000} placeholder="What changed in this version?" value={value.changeNote} onChange={event => onChange({ ...value, changeNote: event.target.value })} /></label>}
-    <TargetReadersField readers={readers} departments={departments} busy={busy} platform={platform}
-      organizationId={organizationId} onReaders={onReaders} />
+    <section className="km-form-section" aria-label="Document">
+      <h3>Document</h3>
+      <div className="km-form-grid">
+        {documentFields}
+        <label className="island-field">Type *<select disabled={busy} value={value.type ?? ""} onChange={event => onChange({ ...value, type: (event.target.value || null) as KnowledgeMetadata["type"] })}>
+          <option value="">Choose type</option>{knowledgeTypes.map(type => <option key={type}>{type}</option>)}</select></label>
+      </div>
+    </section>
+    <section className="km-form-section" aria-label="Version">
+      <h3>Version</h3>
+      <div className="km-form-grid">
+        <div className="island-field km-version-field">
+          <span id={versionLabelId}>Version *</span>
+          <div className="km-version-stepper" role="group" aria-labelledby={versionLabelId}>
+            <button type="button" className="secondary-button" aria-label="Decrease version" disabled={busy || tenths <= floor}
+              onClick={() => step(-1)}>−</button>
+            <output aria-live="polite" aria-labelledby={versionLabelId}>{version}</output>
+            <button type="button" className="secondary-button" aria-label="Increase version" disabled={busy || tenths >= maximumVersionTenths}
+              onClick={() => step(1)}>+</button>
+          </div>
+          {publishedVersion && <small>Current published version: {publishedVersion}</small>}
+        </div>
+        <label className="island-field">Valid until<input disabled={busy} type="date" min={tomorrow} value={value.expirationDate ?? ""}
+          aria-invalid={expirationError ? true : undefined} onChange={event => onChange({ ...value, expirationDate: event.target.value || null })} />
+          {expirationError ? <small className="field-error" role="alert">{expirationError}</small>
+            : <small>Optional. The document applies from approval.</small>}</label>
+        {isUpdate && <label className="island-field km-form-wide">Change Note *<textarea disabled={busy} rows={3} maxLength={1000} placeholder="What changed in this version?" value={value.changeNote} onChange={event => onChange({ ...value, changeNote: event.target.value })} /></label>}
+      </div>
+    </section>
+    <section className="km-form-section" aria-label="Readers and review">
+      <h3>Readers and review</h3>
+      <div className="km-form-grid">
+        <TargetReadersField readers={readers} departments={departments} busy={busy} platform={platform}
+          organizationId={organizationId} onReaders={onReaders} fixedDepartment={readerDepartment} />
+        {readersNote && <div className="km-readers-note">{readersNote}</div>}
+      </div>
+    </section>
   </div>;
 }

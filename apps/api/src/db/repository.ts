@@ -1,5 +1,5 @@
 import type { Pool, PoolClient, QueryResult } from "pg";
-import { metadataSubmissionErrors, validKnowledgeMetadata, type KnowledgeMetadata } from "@arden/domain";
+import { metadataSubmissionErrors, submittableVersion, validKnowledgeMetadata, type KnowledgeMetadata } from "@arden/domain";
 import { PgKnowledgeCatalogStore, type KnowledgeCatalogStore } from "../knowledge/catalog-store.js";
 import { PgConversationStore, type AnswerFeedback, type ConversationStore } from "../answers/conversation-store.js";
 import { PgSurfaceHydrator, type UiSurfaceHydrator } from "../answers/ui-surface-hydrator.js";
@@ -137,7 +137,11 @@ export type UpdateSharedDraftResult =
   | { kind: "conflict"; currentVersion: number }
   | { kind: "invalid-metadata" }
   | { kind: "invalid-target-readers"; field: TargetReadersField; reason: string }
-  | { kind: "updated"; draft: SharedKnowledgeDraft };
+  /**
+   * Decision 0040: `replacedSourceUris` are content objects the save made unreachable (the open version was
+   * overwritten and nothing else uses them); the caller erases them after commit.
+   */
+  | { kind: "updated"; draft: SharedKnowledgeDraft; replacedSourceUris: string[] };
 export type SharedKnowledgeSubmission = {
   management?: KnowledgeMetadata | null;
   id: string;
@@ -1880,9 +1884,30 @@ export class ArdenRepository implements ArdenDataRepository {
         draftSelectionId, management ? JSON.stringify(management) : null]);
       const object = content ?? { sourceUri: current.sourceUri, mimeType: current.mimeType,
         contentHash: current.contentHash, contentSizeBytes: current.contentSizeBytes };
-      await client.query(`INSERT INTO working_version (document_id, version_no, file_uri, mime_type, content_hash, size_bytes)
-        VALUES ($1, $2, $3, $4, $5, $6)`, [draftId, expectedVersion + 1,
-        object.sourceUri, object.mimeType, object.contentHash, object.contentSizeBytes ?? null]);
+      // Decision 0040: a save overwrites the open version; only a sealed (submitted) version starts a new one.
+      const currentState = await client.query<{ sealed: boolean }>(`
+        SELECT (v.sealed_at IS NOT NULL OR EXISTS (SELECT 1 FROM review_submission s
+                  WHERE s.working_version_id = v.id)) AS sealed
+          FROM working_version v WHERE v.id = $1`, [current.versionId]);
+      const replacedSourceUris: string[] = [];
+      if (currentState.rows[0]?.sealed === false) {
+        await client.query(`UPDATE working_version SET version_no = $2, file_uri = $3, mime_type = $4,
+            content_hash = $5, size_bytes = $6
+          WHERE id = $1`, [current.versionId, expectedVersion + 1,
+          object.sourceUri, object.mimeType, object.contentHash, object.contentSizeBytes ?? null]);
+        await client.query(`UPDATE company_document SET current_version_no = $2 WHERE id = $1`,
+          [draftId, expectedVersion + 1]);
+        if (current.sourceUri !== object.sourceUri) {
+          // The replaced object is erased by the caller after commit unless another version or snapshot still uses it.
+          const used = await client.query(`SELECT 1 FROM working_version WHERE file_uri = $1
+            UNION ALL SELECT 1 FROM review_submission WHERE file_uri = $1 LIMIT 1`, [current.sourceUri]);
+          if (!used.rowCount) replacedSourceUris.push(current.sourceUri);
+        }
+      } else {
+        await client.query(`INSERT INTO working_version (document_id, version_no, file_uri, mime_type, content_hash, size_bytes)
+          VALUES ($1, $2, $3, $4, $5, $6)`, [draftId, expectedVersion + 1,
+          object.sourceUri, object.mimeType, object.contentHash, object.contentSizeBytes ?? null]);
+      }
       const membership = await client.query<{ membership_id: string }>(`
         SELECT id AS membership_id FROM membership WHERE account_id = $1 AND organization_id = $2
           AND status = 'ACTIVE'`, [userId, organizationId]);
@@ -1893,7 +1918,7 @@ export class ArdenRepository implements ArdenDataRepository {
       const updated = await client.query<SharedDraftRow>(`${sharedDraftSelect}
         WHERE d.organization_id = $1 AND d.id = $2`, [organizationId, draftId]);
       if (!updated.rows[0]) throw new Error("Updated shared draft is not readable");
-      return { kind: "updated", draft: mapSharedDraft(updated.rows[0], organizationId) };
+      return { kind: "updated", draft: mapSharedDraft(updated.rows[0], organizationId), replacedSourceUris };
     });
   }
 
@@ -1914,11 +1939,14 @@ export class ArdenRepository implements ArdenDataRepository {
         return { kind: "not-found" };
       }
       if (row.current_version_no !== expectedVersion) return { kind: "conflict" };
-      if (!row.management || metadataSubmissionErrors(row.management, row.has_published_version).length
+      // A Valid until date must still be in the future when the draft is submitted (UTC, as renewals use).
+      if (!row.management || metadataSubmissionErrors(row.management, row.has_published_version,
+        new Date().toISOString().slice(0, 10)).length
         || !row.readers_selection_id) return { kind: "not-ready" };
-      const reusedVersion = await client.query(`SELECT 1 FROM review_submission WHERE document_id = $1
-        AND publication_state IN ('ACTIVE', 'SUPERSEDED') AND metadata->>'version' = $2`, [draftId, row.management.version]);
-      if (reusedVersion.rowCount) return { kind: "not-ready" };
+      // A version is N.N and moves forward only: never equal to or below a version this document already published.
+      const publishedVersions = await client.query<{ version: string | null }>(`SELECT metadata->>'version' AS version
+        FROM review_submission WHERE document_id = $1 AND publication_state IN ('ACTIVE', 'SUPERSEDED', 'WITHDRAWN')`, [draftId]);
+      if (!submittableVersion(row.management.version, publishedVersions.rows.map(item => item.version))) return { kind: "not-ready" };
       if (!row.responsible_department_id) return { kind: "not-ready" };
       const proposedReaders = mapReaderSelection(row);
       if (!proposedReaders) return { kind: "not-ready" };
@@ -1946,6 +1974,9 @@ export class ArdenRepository implements ArdenDataRepository {
       const alreadySubmitted = await client.query(`SELECT 1 FROM review_submission
         WHERE working_version_id = $1`, [row.shared_draft_version_id]);
       if (alreadySubmitted.rowCount !== 0) return { kind: "conflict" };
+      // Decision 0040: the submitted snapshot is sealed; the next save after a decision opens a new version.
+      await client.query(`UPDATE working_version SET sealed_at = now()
+        WHERE id = $1 AND sealed_at IS NULL`, [row.shared_draft_version_id]);
       const submitted = await client.query<{ submission_id: string }>(`
         INSERT INTO review_submission (organization_id, document_id, working_version_id,
           snapshot_version_no,

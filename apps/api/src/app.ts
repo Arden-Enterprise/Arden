@@ -1395,6 +1395,7 @@ export function buildApp(dependencies: AppDependencies) {
           }
           return reply.code(404).send(resourceNotAvailable(request.id));
         }
+        await eraseReplaced(result.replacedSourceUris, request);
         const content: { body: string; pdfBase64?: string } = typeof semanticBody === "string" ? { body: semanticBody }
           : await readKnowledgeContent(dependencies.storage, result.draft.sourceUri, result.draft.contentHash, result.draft.mimeType);
         reply.header("Cache-Control", "no-store");

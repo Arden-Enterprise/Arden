@@ -73,22 +73,28 @@ describe("organization administration fixes", () => {
 });
 
 describe("contribution version history", () => {
-  it("opens a saved version as read-only content", async () => {
+  it("lists versions by the author's label and opens one read-only", async () => {
     vi.mocked(api.listKnowledgeDrafts).mockResolvedValue([{
       id: "draft", organizationId: "org", title: "Runbook", classification: "INTERNAL",
       responsibleDepartmentId: "department", targetScopeType: "DEPARTMENT", teamTag: null, projectTag: null,
-      audienceIds: [], versionId: "v2", mimeType: "text/plain", contentHash: "hash", currentVersion: 2,
+      audienceIds: [], versionId: "v3", mimeType: "text/plain", contentHash: "hash", currentVersion: 3,
       hasPendingSubmission: false, createdAt: "2026-11-01T00:00:00.000Z", updatedAt: "2026-11-02T00:00:00.000Z",
     }]);
-    vi.mocked(api.listKnowledgeSubmissions).mockResolvedValue([]);
+    const submission = (id: string, snapshotVersionId: string, version: string, status: api.KnowledgeSubmission["status"],
+      publicationState: api.KnowledgeSubmission["publicationState"], submittedAt: string): api.KnowledgeSubmission => ({
+      id, draftId: "draft", snapshotVersionId, title: "Runbook", classification: "INTERNAL", responsibleDepartmentId: "department",
+      targetScopeType: "DEPARTMENT", targetDepartmentId: "department", audienceIds: [], contentHash: "hash", status, publicationState,
+      submittedAt, publishedVersionId: null, decisionComment: null,
+      management: { type: "Guide", version, expirationDate: null, changeNote: "" },
+    });
+    vi.mocked(api.listKnowledgeSubmissions).mockResolvedValue([
+      submission("first", "v1", "1.0", "APPROVED", "ACTIVE", "2026-11-01T00:00:00.000Z"),
+      submission("rejected", "v2", "1.1", "REJECTED", "NONE", "2026-11-02T00:00:00.000Z"),
+    ]);
     vi.mocked(api.listPublishedKnowledge).mockResolvedValue([]);
     vi.mocked(api.listKnowledgeReviewBoard).mockResolvedValue({ items: [], decided: [] });
     vi.mocked(api.loadKnowledgeOptions).mockResolvedValue({ departments: [{ id: "department", name: "General" }],
       audiences: [], primaryDepartmentId: "department" });
-    vi.mocked(api.listKnowledgeDraftVersions).mockResolvedValue([
-      { id: "v2", version: 2, mimeType: "text/plain", createdAt: "2026-11-02T00:00:00.000Z" },
-      { id: "v1", version: 1, mimeType: "text/plain", createdAt: "2026-11-01T00:00:00.000Z" },
-    ]);
     vi.mocked(api.loadKnowledgeDraftVersion).mockResolvedValue({ id: "v1", version: 1,
       mimeType: "text/plain", createdAt: "2026-11-01T00:00:00.000Z", body: "Previous content" });
     render(createElement(ServerKnowledgeFeaturePage, { platform: "web", organizationId: "org",
@@ -96,9 +102,13 @@ describe("contribution version history", () => {
       contextOpen: false, onToggleContext: vi.fn() }));
     fireEvent.click(await screen.findByRole("tab", { name: /My Contributions/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Open details for Runbook" }));
-    fireEvent.click(await screen.findByRole("button", { name: "View version 1" }));
-    expect(await screen.findByRole("dialog", { name: "Version v1" })).toBeTruthy();
+    // Saves are not versions, and a rejected submission is not a version.
+    expect(screen.queryByRole("button", { name: "View version 1.1" })).toBeNull();
+    expect(screen.queryByText(/^v\d/)).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "View version 1.0" }));
+    expect(await screen.findByRole("dialog", { name: "Version 1.0" })).toBeTruthy();
     expect(await screen.findByText("Previous content")).toBeTruthy();
     expect(api.loadKnowledgeDraftVersion).toHaveBeenCalledWith("web", "org", "draft", "v1");
+    expect(api.listKnowledgeDraftVersions).not.toHaveBeenCalled();
   });
 });

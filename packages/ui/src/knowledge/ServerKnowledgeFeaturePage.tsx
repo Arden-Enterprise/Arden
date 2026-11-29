@@ -12,8 +12,8 @@ import {
   loadKnowledgeReview, loadPublishedKnowledge, type PublicationRenewalState, saveKnowledgeDraft, replaceKnowledgePdf,
   submitKnowledgeDraft, type KnowledgeDraftRecord, type KnowledgeReviewDetail,
   type KnowledgeSubmission, type PublishedKnowledge, type TargetReaders,
-  listKnowledgeDraftVersions, loadKnowledgeDraftVersion,
-  type KnowledgeDraftVersionRecord, type KnowledgeDraftVersionSummary,
+  loadKnowledgeDraftVersion,
+  type KnowledgeDraftVersionRecord,
 } from "../shared/api-client";
 import type { Platform } from "../shared/types";
 import { PdfDocument, pdfFileName, pdfSizeLabel, usePdfObjectUrl } from "./PdfDocument";
@@ -25,13 +25,13 @@ import { reviewRequestPresentation } from "./reviewRequest";
 import { libraryDateLabel } from "./libraryDisplay";
 import { ownerDepartment } from "./readerSelection";
 import { KnowledgeCatalogEditor } from "./KnowledgeCatalogEditor";
-import { emptyLibraryFilters, type LibraryFilters } from "./KnowledgeLibraryBrowse";
+import { emptyLibraryFilters, todayIso, type LibraryFilters } from "./KnowledgeLibraryBrowse";
 import { KnowledgeHomeBrowse } from "./KnowledgeHomeBrowse";
 import { useHomePublications, type HomeSource } from "./useHomePublications";
 import { useKnowledgeScreenData } from "./useKnowledgeScreenData";
 import { KnowledgeHomeNavigation, type HomeTab } from "./KnowledgeHomeNavigation";
 import { DirectSharesSection, SharedItemReader } from "./DirectShares";
-import { KnowledgeMetadataFields, editableKnowledgeMetadata, targetReadersLabel } from "./KnowledgeMetadataFields";
+import { KnowledgeMetadataFields, editableKnowledgeMetadata, effectiveVersion, minimumVersion, targetReadersLabel } from "./KnowledgeMetadataFields";
 import { targetReadersComplete } from "./TargetReadersField";
 import { ActionToast } from "../shared/ActionToast";
 import { DiscardChangesDialog } from "../shared/DiscardChangesDialog";
@@ -81,6 +81,9 @@ type Props = ContextControlProps & {
   platform: Platform;
   organizationId: string;
   organizationName: string;
+  /** Signed-in member; only the author edits a draft, so this is the draft's author. */
+  authorName?: string;
+  authorEmail?: string;
   view: "knowledge" | "review-queue";
   /** Opens Reviews, where Maintenance cases are worked. */
   onOpenReviews?: () => void;
@@ -142,7 +145,7 @@ function commandKey(slot: { current: CommandKey | null }, ...payload: unknown[])
 export function ServerKnowledgeFeaturePage(props: Props) {
   return <ConnectedKnowledgePage key={`${props.platform}:${props.organizationId}`} {...props} />;
 }
-function ConnectedKnowledgePage({ platform, organizationId, organizationName,
+function ConnectedKnowledgePage({ platform, organizationId, organizationName, authorName = "", authorEmail = "",
   view, active, createdDraftId, citationTarget, requestedReviewId, onReviewTargetHandled,
   requestedContributionId, onContributionTargetHandled, routeRequest, onRouteChange, onRouteSettled,
   onAssignedReviewCount, onDirtyChange, awaitingAssignment = false,
@@ -218,10 +221,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName,
   const reassignKey = useRef<CommandKey | null>(null);
   const messageRequest = useRef<{ caseId: string; text: string; revision: number; key: string } | null>(null);
   const [selectedContributionId, setSelectedContributionId] = useState<string | null>(null);
-  const [historyVersions, setHistoryVersions] = useState<{ draftId: string; items: KnowledgeDraftVersionSummary[] } | null>(null);
-  const [historyError, setHistoryError] = useState("");
-  const [historyRetry, setHistoryRetry] = useState(0);
-  const [viewedVersion, setViewedVersion] = useState<KnowledgeDraftVersionRecord | null>(null);
+  const [viewedVersion, setViewedVersion] = useState<(KnowledgeDraftVersionRecord & { label: string }) | null>(null);
   const viewedVersionRequest = useRef(0);
   const [queries, setQueries] = useState<Record<HomeTab, string>>({ organization: "", shared: "", other: "", drafts: "", reports: "" });
   const query = queries[libraryTab];
@@ -232,6 +232,9 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName,
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [autosave, setAutosave] = useState<{ state: "idle" | "saving" | "saved" | "error" | "conflict"; message?: string }>({ state: "idle" });
+  /** Changes only when a draft is loaded, so the text editor is not rebuilt by its own saves. */
+  const [editorEpoch, setEditorEpoch] = useState(0);
   const [comment, setComment] = useState("");
   const [commentSubmitted, setCommentSubmitted] = useState(false);
   const [decisionToConfirm, setDecisionToConfirm] = useState<"APPROVE" | "REJECT" | null>(null);
@@ -626,23 +629,12 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName,
 
   const historyDraftId = screen === "editor" ? draft?.id ?? null
     : screen === "library" && libraryTab === "drafts" ? selectedContributionId : null;
-  const historyRevision = screen === "editor" ? draft?.currentVersion.version
-    : drafts.find((item) => item.id === selectedContributionId)?.currentVersion;
   const historyContext = useRef({ active, organizationId, historyDraftId });
   historyContext.current = { active, organizationId, historyDraftId };
   useEffect(() => {
     viewedVersionRequest.current += 1;
     setViewedVersion(null);
   }, [active, historyDraftId, organizationId]);
-  useEffect(() => {
-    if (!active || !historyDraftId) { setHistoryVersions(null); return; }
-    let present = true;
-    setHistoryVersions(null); setHistoryError("");
-    void listKnowledgeDraftVersions(platform, organizationId, historyDraftId)
-      .then((items) => { if (present) setHistoryVersions({ draftId: historyDraftId, items }); })
-      .catch((cause) => { if (present) setHistoryError(errorMessage(cause)); });
-    return () => { present = false; };
-  }, [active, historyDraftId, historyRevision, historyRetry, organizationId, platform]);
 
   useEffect(() => {
     if (!active || !createdDraftId || openedCreatedDraftId.current === createdDraftId) return;
@@ -652,6 +644,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName,
       .then((loaded) => {
         if (!present) return;
         setDraft(loaded); setEditor(valuesFromDraft(loaded)); setScreen("editor");
+        setEditorEpoch(value => value + 1); setAutosave({ state: "idle" });
         setMessage("Draft created");
       })
       .catch((cause) => { if (present) setError(errorMessage(cause)); });
@@ -670,8 +663,9 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName,
     const loaded = await loadKnowledgeDraft(platform, organizationId, id);
     submitRequestKey.current = null;
     setDraft(loaded); setEditor(valuesFromDraft(loaded)); setScreen("editor");
+    setEditorEpoch(value => value + 1); setAutosave({ state: "idle" });
   });
-  const openHistoryVersion = (draftId: string, versionId: string) => {
+  const openHistoryVersion = (draftId: string, versionId: string, label: string) => {
     const request = ++viewedVersionRequest.current;
     const requestedOrganizationId = organizationId;
     void loadKnowledgeDraftVersion(platform, requestedOrganizationId, draftId, versionId)
@@ -679,7 +673,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName,
         const current = historyContext.current;
         if (request === viewedVersionRequest.current && current.active
           && current.organizationId === requestedOrganizationId && current.historyDraftId === draftId) {
-          setViewedVersion(loaded);
+          setViewedVersion({ ...loaded, label });
         }
       })
       .catch((cause) => {
@@ -705,35 +699,77 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName,
     createRequestKey.current = null;
     replaceRoute.current = true;
     setDraft(created); setEditor(valuesFromDraft(created)); setScreen("editor");
+    setEditorEpoch(value => value + 1); setAutosave({ state: "idle" });
     setNewTitle(""); setNewBody(serializeSemanticDocument(
       plainTextToSemanticDocument("", () => crypto.randomUUID()),
     )); setNewFile(null); setNewFileError(""); setNewTitleError("");
     setMessage("Draft created");
   });
 
-  const saveDraft = () => void run(async () => {
-    if (!draft || !editor) return;
-    if (!editor.title.trim()) { setError("The title cannot be empty."); return; }
+  // Decision 0040: the editor saves itself and Submit is the author's only action. A save overwrites the
+  // draft's open version, so frequent saves add no versions; a save never resets what was typed meanwhile.
+  const latestDraft = useRef(draft); latestDraft.current = draft;
+  const latestEditor = useRef(editor); latestEditor.current = editor;
+  const latestPdf = useRef(replacementPdf); latestPdf.current = replacementPdf;
+  const savingDraft = useRef<Promise<KnowledgeDraftRecord | null> | null>(null);
+  /** What the server last accepted for a draft revision, so normalised server values never look unsaved. */
+  const savedValues = useRef<{ key: string; json: string } | null>(null);
+  /** The values and file whose save failed: autosave waits for a new change (or Retry) instead of repeating it. */
+  const failedValues = useRef<{ values: unknown; pdf: File | null } | null>(null);
+  const persistDraft = (): Promise<KnowledgeDraftRecord | null> => {
+    if (savingDraft.current) return savingDraft.current.then(() => persistDraft());
+    const current = latestDraft.current;
+    const values = latestEditor.current;
+    const pdf = latestPdf.current;
+    if (!current || !values) return Promise.resolve(null);
+    if (!values.title.trim()) {
+      failedValues.current = { values, pdf };
+      setAutosave({ state: "error", message: "Add a title to save." });
+      return Promise.resolve(null);
+    }
+    const sent = withVersion(values);
     // With a derived owner the client sends no department; the server applies the author's primary department.
-    const values = options?.primaryDepartmentId !== undefined ? { ...editor, responsibleDepartmentId: null } : editor;
-    const { body, targetReaders, ...metadata } = values;
-    const patch = { ...metadata, ...(targetReaders ? { targetReaders } : {}), ...(draft.currentVersion.mimeType === "application/pdf" ? {} : { body }) };
-    const saved = replacementPdf
-      ? await replaceKnowledgePdf(platform, organizationId, draft.id, draft.currentVersion.version, replacementPdf, patch)
-      : await saveKnowledgeDraft(platform, organizationId, draft.id, draft.currentVersion.version, patch);
-    submitRequestKey.current = null;
-    setDraft(saved); setEditor(valuesFromDraft(saved));
-    setReplacementPdf(null);
-    await refreshContributions(); setMessage("Draft saved");
-  });
+    const outgoing = options?.primaryDepartmentId !== undefined ? { ...sent, responsibleDepartmentId: null } : sent;
+    const { body, targetReaders, ...metadata } = outgoing;
+    const patch = { ...metadata, ...(targetReaders ? { targetReaders } : {}),
+      ...(current.currentVersion.mimeType === "application/pdf" ? {} : { body }) };
+    setAutosave({ state: "saving" });
+    const request = (pdf
+      ? replaceKnowledgePdf(platform, organizationId, current.id, current.currentVersion.version, pdf, patch)
+      : saveKnowledgeDraft(platform, organizationId, current.id, current.currentVersion.version, patch))
+      .then((saved) => {
+        submitRequestKey.current = null;
+        savedValues.current = { key: `${saved.id}:${saved.currentVersion.version}`, json: JSON.stringify(sent) };
+        setDraft(saved);
+        if (latestPdf.current === pdf) setReplacementPdf(null);
+        setAutosave({ state: "saved" });
+        void refreshContributions();
+        return saved;
+      }, (cause: unknown) => {
+        failedValues.current = { values, pdf };
+        setAutosave(cause instanceof ApiError && cause.status === 412
+          ? { state: "conflict", message: "This draft changed in another window." }
+          : { state: "error", message: errorMessage(cause) });
+        return null;
+      })
+      .finally(() => { savingDraft.current = null; });
+    savingDraft.current = request;
+    return request;
+  };
 
   const submitDraft = () => void run(async () => {
-    if (!draft || !editor) return;
+    let current = draft;
+    if (!current || !editor) return;
+    if (dirty || detailsOutOfSync || savingDraft.current) {
+      const saved = await persistDraft();
+      if (!saved) return;
+      current = saved;
+    }
     const key = submitRequestKey.current ?? crypto.randomUUID();
     submitRequestKey.current = key;
-    const submission = await submitKnowledgeDraft(platform, organizationId, draft.id, draft.currentVersion.version, key);
+    const submission = await submitKnowledgeDraft(platform, organizationId, current.id, current.currentVersion.version, key);
     submitRequestKey.current = null;
-    setDraft({ ...draft, hasPendingSubmission: true });
+    setDraft({ ...current, hasPendingSubmission: true });
     setMessage(statusLabel(submission.status));
     await refreshContributions();
   });
@@ -864,7 +900,27 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName,
     const previous = latestByDraft.get(submission.draftId);
     if (!previous || Date.parse(submission.submittedAt) > Date.parse(previous.submittedAt)) latestByDraft.set(submission.draftId, submission);
   }
-  const dirty = Boolean(replacementPdf || (draft && editor && JSON.stringify(editor) !== JSON.stringify(valuesFromDraft(draft))));
+  // Versions step by 0.1 from 1.0, or from 0.1 above the highest published label of this document.
+  const publishedOfDraft = draft ? submissions.filter(item => item.draftId === draft.id
+    && ["ACTIVE", "SUPERSEDED", "WITHDRAWN"].includes(item.publicationState)) : [];
+  const versionFloor = minimumVersion(publishedOfDraft.map(item => item.management?.version));
+  const publishedVersion = publishedOfDraft.find(item => item.publicationState === "ACTIVE")?.management?.version ?? null;
+  // Decision 0014: a server that reports the member's primary department derives the responsible department itself.
+  const { derived: ownerDerived, departmentId: ownerDepartmentId } = ownerDepartment(options?.primaryDepartmentId, editor?.responsibleDepartmentId ?? null);
+  // Department readers are always the author's department (maintainer rule, 28 November 2026).
+  const withVersion = (values: EditorValues): EditorValues => ({ ...values,
+    management: { ...values.management, version: effectiveVersion(values.management.version, versionFloor) },
+    targetReaders: values.targetReaders?.mode === "DEPARTMENT" && ownerDepartmentId
+      ? { ...values.targetReaders, departmentId: ownerDepartmentId } : values.targetReaders });
+  const savedJson = draft ? (savedValues.current?.key === `${draft.id}:${draft.currentVersion.version}`
+    ? savedValues.current.json : JSON.stringify(withVersion(valuesFromDraft(draft)))) : "";
+  const dirty = Boolean(replacementPdf || (draft && editor && JSON.stringify(withVersion(editor)) !== savedJson));
+  const savedVersion = draft?.management?.version ?? "";
+  // A stale saved label (or a missing one on an otherwise saved draft) must be saved before submitting.
+  const versionOutOfSync = Boolean(draft && savedVersion !== effectiveVersion(savedVersion, versionFloor)
+    && (savedVersion.trim() || (draft.management?.type && draft.targetReaders)));
+  const readersOutOfSync = Boolean(draft?.targetReaders?.mode === "DEPARTMENT" && ownerDepartmentId
+    && draft.targetReaders.departmentId !== ownerDepartmentId);
   const creationDirty = Boolean(newTitle || newFile || newBody !== newBodyBaseline.current);
   const unsaved = (screen === "create" && creationDirty) || (screen === "editor" && dirty) || Boolean(review && comment.trim());
   useEffect(() => { onDirtyChange?.(unsaved); }, [unsaved, onDirtyChange]);
@@ -879,24 +935,28 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName,
     setNewFileError(""); setNewTitleError(""); setDragActive(false); createRequestKey.current = null;
   };
   const cancelCreation = () => guardDiscard(creationDirty, () => { resetCreation(); setError(""); setScreen("library"); });
-  const cancelEditing = () => guardDiscard(dirty, () => {
+  const leaveEditor = () => {
     if (draft) setEditor(valuesFromDraft(draft));
-    setReplacementPdf(null);
+    setReplacementPdf(null); setAutosave({ state: "idle" });
     setError(""); setLibraryTab("drafts"); setScreen("library"); void refreshContributions();
-  });
+  };
+  const cancelEditing = () => {
+    if (busy) return;
+    if (!dirty && !savingDraft.current) { leaveEditor(); return; }
+    void persistDraft().then((saved) => { if (saved) leaveEditor(); else guardDiscard(true, leaveEditor); });
+  };
   const latest = draft ? latestByDraft.get(draft.id) : undefined;
   const currentDraftStatus = draft ? draftStatus({ hasPendingSubmission: draft.hasPendingSubmission,
     responsibleDepartmentId: draft.responsibleDepartmentId,
     targetReaders: draft.targetReaders, versionId: draft.currentVersion.id }, latest) : null;
   const snapshotAlreadySubmitted = Boolean(latest && draft && latest.snapshotVersionId === draft.currentVersion.id);
-  // Decision 0014: a server that reports the member's primary department derives the responsible department itself.
-  const { derived: ownerDerived, departmentId: ownerDepartmentId } = ownerDepartment(options?.primaryDepartmentId, editor?.responsibleDepartmentId ?? null);
   // A draft saved before decision 0014 (or before the author changed department) must be saved once to adopt it.
   const ownerOutOfSync = Boolean(ownerDerived && ownerDepartmentId && draft && draft.responsibleDepartmentId !== ownerDepartmentId);
-  const metadataErrors = editor ? metadataSubmissionErrors(editor.management, draft?.hasPublishedVersion ?? false) : [];
-  const versionAlreadyPublished = Boolean(draft && editor && submissions.some(item => item.draftId === draft.id
-    && ["ACTIVE", "SUPERSEDED"].includes(item.publicationState) && item.management?.version === editor.management.version));
-  const readersReady = targetReadersComplete(editor?.targetReaders);
+  const detailsOutOfSync = ownerOutOfSync || versionOutOfSync || readersOutOfSync;
+  const metadataErrors = editor ? metadataSubmissionErrors(withVersion(editor).management, draft?.hasPublishedVersion ?? false, todayIso()) : [];
+  const versionAlreadyPublished = Boolean(editor && publishedOfDraft.some(item =>
+    item.management?.version === withVersion(editor).management.version));
+  const readersReady = targetReadersComplete(editor ? withVersion(editor).targetReaders : null);
   const parsedEditor = editor ? parseSemanticDocument(editor.body) : null;
   const hasContent = Boolean(draft?.currentVersion.mimeType === "application/pdf" || (parsedEditor?.ok ? semanticDocumentHasText(parsedEditor.document) : editor?.body.trim()));
   const ready = Boolean(options && contributions.data && ownerDepartmentId && editor?.title.trim() && hasContent
@@ -917,10 +977,26 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName,
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const filteredDrafts = drafts.filter((item) => item.title.toLocaleLowerCase().includes(normalizedQuery));
   const submitHint = draft?.hasPendingSubmission ? "Awaiting review"
-    : dirty ? "Save your changes before submitting."
-      : versionAlreadyPublished ? "Enter a new version."
+    : versionAlreadyPublished ? "Choose a newer version."
         : !ready ? "Complete document details."
         : snapshotAlreadySubmitted ? "Already submitted" : "Ready to submit";
+  const autosaveLabel = !draft || draft.hasPendingSubmission ? ""
+    : autosave.state === "error" ? `Not saved · ${autosave.message ?? "Try again."}`
+      : autosave.state === "conflict" ? autosave.message ?? ""
+        : autosave.state === "saving" || dirty || detailsOutOfSync ? "Saving…"
+          : autosave.state === "saved" ? "All changes saved" : "";
+  // Save shortly after the author stops typing. A failed save waits for the next change or Retry.
+  useEffect(() => {
+    if (!active || screen !== "editor" || !draft || !editor || draft.hasPendingSubmission || busy) return;
+    if (!(dirty || detailsOutOfSync) || autosave.state === "conflict" || autosave.state === "saving") return;
+    // A new title, field or chosen PDF is a new change, so it is saved even after a failed attempt.
+    if (autosave.state === "error" && failedValues.current?.values === editor && failedValues.current.pdf === replacementPdf) return;
+    // Typing waits for a pause; choosing a replacement PDF is a single deliberate action and saves at once.
+    const timer = window.setTimeout(() => { void persistDraft(); }, replacementPdf ? 0 : 1200);
+    return () => window.clearTimeout(timer);
+    // persistDraft reads the latest values through refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, screen, draft, editor, replacementPdf, dirty, detailsOutOfSync, busy, autosave.state]);
   const chooseFile = (file: File | null) => { setNewFile(file); setNewFileError(file ? validatePdfFile(file) : ""); createRequestKey.current = null; };
 
   const selectedContribution = drafts.find((item) => item.id === selectedContributionId) ?? null;
@@ -1398,10 +1474,57 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName,
         <button type="button" className="knowledge-back-button knowledge-live-back" disabled={busy} onClick={cancelEditing}>← My Contributions</button>
         <h1 className="sr-only">{draft.title}</h1>
         <div className="draft-workspace">
+          <section className="island island-panel draft-details knowledge-live-form" aria-labelledby="draft-metadata-title">
+            <header className="draft-details-header">
+              <div className="draft-details-heading">
+                <h2 id="draft-metadata-title">Document details</h2>
+                <span className={`island-chip has-dot ${chipTone(currentDraftStatus?.tone ?? "")}`}>{currentDraftStatus?.label}</span>
+              </div>
+              <div className="draft-actions" role="group" aria-label="Draft actions">
+                <button type="button" className="secondary-button" disabled={busy} onClick={cancelEditing}>Back</button>
+                <button type="button" className="primary-button" disabled={busy || draft.hasPendingSubmission || !ready
+                  || autosave.state === "conflict" || (snapshotAlreadySubmitted && !dirty && !detailsOutOfSync)} onClick={submitDraft}>Submit for review</button>
+              </div>
+              <p className="island-meta draft-details-hint" aria-live="polite">
+                {autosaveLabel && <span className={`draft-save-state is-${autosave.state}`}>{autosaveLabel}</span>}
+                {autosave.state === "error" && <button type="button" className="island-link-button" onClick={() => void persistDraft()}>Retry</button>}
+                {autosave.state === "conflict" && <button type="button" className="island-link-button" onClick={() => void openDraft(draft.id)}>Reload</button>}
+                <span>{submitHint}</span>
+              </p>
+            </header>
+            <section className="km-form-section" aria-label="Author">
+              <h3>Author</h3>
+              <dl className="km-form-grid km-readonly-fields">
+                <div><dt>Author</dt><dd>{authorName || "—"}{authorEmail && <small>{authorEmail}</small>}</dd></div>
+                <div><dt>Department</dt><dd className={ownerDepartmentId ? undefined : "is-missing"}>
+                  {ownerDepartmentId ? departmentName(ownerDepartmentId) : <><Icon name="warning" size={14} />Ask an admin to assign your department.</>}
+                </dd></div>
+              </dl>
+            </section>
+            <KnowledgeMetadataFields value={editor.management} readers={editor.targetReaders}
+              departments={options?.departments ?? []} busy={busy} isUpdate={draft.hasPublishedVersion ?? false}
+              platform={platform} organizationId={organizationId} versionFloor={versionFloor} publishedVersion={publishedVersion}
+              documentFields={<label className="island-field"><span className="sr-only">Title</span><span aria-hidden="true">Title *</span>
+                <input maxLength={160} disabled={busy} value={editor.title} onChange={(event) => setEditor({ ...editor, title: event.target.value })} /></label>}
+              readerDepartment={ownerDepartmentId ? { id: ownerDepartmentId, name: departmentName(ownerDepartmentId) } : null}
+              readersNote={<>
+                <dl className="km-readonly-fields"><div><dt>Reviewer</dt><dd>{editor.targetReaders?.mode === "ORGANIZATION"
+                  ? "Organization reviewer" : ownerDepartmentId ? `${departmentName(ownerDepartmentId)} reviewer` : "Department reviewer"}</dd></div></dl>
+                {editor.targetReaders?.mode === "ORGANIZATION"
+                  && options?.organizationReviewerAvailable === false
+                  && <p className="island-note is-warning" role="note"><Icon name="warning" size={14} />
+                    <span>No organization reviewer assigned.</span></p>}
+              </>}
+              onChange={management => setEditor({ ...editor, management })} onReaders={targetReaders => setEditor({ ...editor, targetReaders })} />
+            {Boolean(optionsRequest.error) && <p role="alert">Couldn’t load document options. <button type="button" className="island-link-button" onClick={() => void optionsRequest.refresh()}>Retry options</button></p>}
+            {Boolean(contributions.error) && <p role="alert">Couldn’t load submission history. <button type="button" className="island-link-button" onClick={() => void refreshContributions()}>Retry history</button></p>}
+            <section className="km-form-section" aria-label="Versions"><h3>Versions</h3>
+              <div><DocumentVersions draftId={draft.id} submissions={submissions} busy={busy} onOpen={openHistoryVersion} /></div>
+            </section>
+          </section>
           <article className="island draft-document" aria-label="Draft">
             <div className="draft-document-toolbar">
-              <span className={`island-chip has-dot ${chipTone(currentDraftStatus?.tone ?? "")}`}>{currentDraftStatus?.label}</span>
-              <span className="island-meta">{draft.currentVersion.mimeType === "application/pdf" ? "PDF" : "Text"}{dirty ? " · Unsaved changes" : ""}</span>
+              <span className="island-meta">{draft.currentVersion.mimeType === "application/pdf" ? "PDF" : "Text"}</span>
               {draft.currentVersion.mimeType === "application/pdf" && <label className="km-replace-pdf secondary-button">
                 {replacementPdf ? replacementPdf.name : "Replace PDF"}<input type="file" accept=".pdf,application/pdf" disabled={busy}
                   aria-label="Replace PDF" onChange={event => { const file = event.target.files?.[0] ?? null;
@@ -1412,54 +1535,17 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName,
               {latest.decisionComment}
             </KnowledgeNotice>}
             <div className="draft-document-body knowledge-live-form">
-              <label className="draft-title-field"><span className="sr-only">Title</span><span aria-hidden="true" className="km-title-required">Title *</span><input maxLength={160} disabled={busy} value={editor.title} onChange={(event) => setEditor({ ...editor, title: event.target.value })} /></label>
               {draft.currentVersion.mimeType === "application/pdf" && draft.pdfBase64
                 ? <PdfDocument base64={draft.pdfBase64} title={draft.title} />
                 : <div className="arden-document-field"><span className="sr-only">Document text</span>
                 <Suspense fallback={<DocumentSurfaceLoading />}><ArdenRichTextEditor
-                  key={`${draft.id}:${draft.currentVersion.version}`} body={editor.body}
-                  instanceKey={`${draft.id}:${draft.currentVersion.version}`}
+                  key={`${draft.id}:${editorEpoch}`} body={editor.body}
+                  instanceKey={`${draft.id}:${editorEpoch}`}
                   disabled={busy} platform={platform} organizationId={organizationId}
                   onChange={(body) => setEditor({ ...editor, body })} /></Suspense>
               </div>}
             </div>
           </article>
-          <aside className="island island-panel draft-metadata knowledge-live-form" aria-labelledby="draft-metadata-title">
-            <h2 id="draft-metadata-title">Document details</h2>
-            {ownerDerived ? <p className={`draft-owner${ownerDepartmentId ? "" : " is-missing"}`}>
-              <Icon name={ownerDepartmentId ? "people" : "warning"} size={14} />
-              <span>{ownerDepartmentId ? <>Department: <strong>{departmentName(ownerDepartmentId)}</strong></>
-                : "Ask an admin to assign your department."}</span></p> : <>
-            <label className="island-field">Responsible department<select disabled={busy} value={editor.responsibleDepartmentId ?? ""} onChange={(event) => {
-              const responsibleDepartmentId = event.target.value || null;
-              setEditor({ ...editor, responsibleDepartmentId });
-            }}>
-              <option value="">Choose department</option>{options?.departments.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-            </>}
-            <KnowledgeMetadataFields value={editor.management} readers={editor.targetReaders}
-              departments={options?.departments ?? []} busy={busy} isUpdate={draft.hasPublishedVersion ?? false}
-              platform={platform} organizationId={organizationId}
-              onChange={management => setEditor({ ...editor, management })} onReaders={targetReaders => setEditor({ ...editor, targetReaders })} />
-            <p className="island-note">Reviewer: {editor.targetReaders?.mode === "ORGANIZATION"
-              ? "Organization reviewer" : ownerDepartmentId ? `${departmentName(ownerDepartmentId)} reviewer` : "Department reviewer"}</p>
-            {editor.targetReaders?.mode === "ORGANIZATION"
-              && options?.organizationReviewerAvailable === false
-              && <p className="island-note is-warning" role="note"><Icon name="warning" size={14} />
-                <span>No organization reviewer assigned.</span></p>}
-            <div className="draft-actions" role="group" aria-label="Draft actions">
-              <button type="button" className="secondary-button" disabled={busy} onClick={cancelEditing}>{dirty ? "Cancel" : "Back"}</button>
-              <button type="button" className="secondary-button" disabled={busy || !options || !(dirty || ownerOutOfSync)} onClick={saveDraft}>{busy ? "Saving…" : "Save changes"}</button>
-              <button type="button" className="primary-button" disabled={busy || draft.hasPendingSubmission || dirty || ownerOutOfSync || !ready || snapshotAlreadySubmitted} onClick={submitDraft}>Submit for review</button>
-              <span className="island-meta" aria-live="polite">{dirty ? "Unsaved changes · " : ""}{ownerOutOfSync && !dirty ? "Save changes before submitting." : submitHint}</span>
-            </div>
-            {Boolean(optionsRequest.error) && <p role="alert">Couldn’t load document options. <button type="button" className="island-link-button" onClick={() => void optionsRequest.refresh()}>Retry options</button></p>}
-            {Boolean(contributions.error) && <p role="alert">Couldn’t load submission history. <button type="button" className="island-link-button" onClick={() => void refreshContributions()}>Retry history</button></p>}
-            <section className="island-detail-section" aria-label="Review history"><h3>History</h3>
-              <DraftVersionHistory draftId={draft.id} versions={historyVersions?.draftId === draft.id ? historyVersions.items : null}
-                error={historyError} currentVersion={draft.currentVersion.version} submissions={submissions}
-                busy={busy} onOpen={openHistoryVersion} onRetry={() => setHistoryRetry((value) => value + 1)} />
-            </section>
-          </aside>
         </div>
       </> : screen === "document" && document ? <KnowledgeDocumentDetail
         focusTarget={openedCitation}
@@ -1590,11 +1676,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName,
             {selectedContributionLatest?.status === "APPROVED" && selectedContributionLatest.publicationState === "FAILED"
               && <PublicationFailureNotice failure={selectedContributionLatest.publicationFailure ?? "SYSTEM"} busy={busy}
                 onRetry={() => retryPublication(selectedContributionLatest.id)} />}
-            <section className="island-detail-section" aria-label="History"><h3>History</h3>
-              <DraftVersionHistory draftId={selectedContribution.id}
-                versions={historyVersions?.draftId === selectedContribution.id ? historyVersions.items : null}
-                error={historyError} currentVersion={selectedContribution.currentVersion} submissions={submissions}
-                busy={busy} onOpen={openHistoryVersion} onRetry={() => setHistoryRetry((value) => value + 1)} />
+            <section className="island-detail-section" aria-label="Versions"><h3>Versions</h3>
+              <DocumentVersions draftId={selectedContribution.id} submissions={submissions} busy={busy} onOpen={openHistoryVersion} />
             </section>
             {selectedContributionLatest?.status === "PENDING_REVIEW" && withdrawConfirmId === selectedContributionLatest.id
               && <div className="island-box contribution-withdraw" role="alertdialog" aria-labelledby="withdraw-title" aria-describedby="withdraw-body">
@@ -1652,11 +1735,11 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName,
           throw caught;
         } finally { setBusy(false); }
       }} />}
-    {viewedVersion && <KnowledgeDialog title={`Version v${viewedVersion.version}`} onClose={() => setViewedVersion(null)}>
-      <p className="island-meta">Saved {new Date(viewedVersion.createdAt).toLocaleString()} · Read only</p>
+    {viewedVersion && <KnowledgeDialog title={`Version ${viewedVersion.label}`} onClose={() => setViewedVersion(null)}>
+      <p className="island-meta">Read only</p>
       <div className="knowledge-version-preview">
         {viewedVersion.mimeType === "application/pdf" && viewedVersion.pdfBase64
-          ? <PdfDocument base64={viewedVersion.pdfBase64} title={`Version v${viewedVersion.version}`} showToolbar={false} />
+          ? <PdfDocument base64={viewedVersion.pdfBase64} title={`Version ${viewedVersion.label}`} showToolbar={false} />
           : <Suspense fallback={<DocumentSurfaceLoading />}><ArdenDocumentView
             key={viewedVersion.id} body={viewedVersion.body} instanceKey={viewedVersion.id} /></Suspense>}
       </div>
@@ -1703,24 +1786,32 @@ function PublicationFailureNotice({ failure, busy, onRetry }: {
   </div>;
 }
 
-function DraftVersionHistory({ draftId, versions, error, currentVersion, submissions, busy, onOpen, onRetry }: {
-  draftId: string; versions: KnowledgeDraftVersionSummary[] | null; error: string;
-  currentVersion: number; submissions: KnowledgeSubmission[]; busy: boolean;
-  onOpen: (draftId: string, versionId: string) => void;
-  onRetry: () => void;
+const publicationLabels: Record<KnowledgeSubmission["publicationState"], string> = {
+  NONE: "", PREPARING: "Preparing publication", ACTIVE: "Current", FAILED: "Not published",
+  SUPERSEDED: "Replaced", WITHDRAWN: "Withdrawn",
+};
+
+/**
+ * A document's versions are its approved submissions, named by the author's label, plus the one awaiting review.
+ * Saves are not versions; rejected and withdrawn requests are not versions either.
+ */
+function DocumentVersions({ draftId, submissions, busy, onOpen }: {
+  draftId: string; submissions: KnowledgeSubmission[]; busy: boolean;
+  onOpen: (draftId: string, versionId: string, label: string) => void;
 }) {
-  if (error) return <div className="knowledge-version-error" role="alert"><p className="field-error">{error}</p>
-    <button type="button" className="secondary-button" onClick={onRetry}>Retry history</button></div>;
-  if (!versions) return <p role="status" className="island-meta">Loading versions…</p>;
-  if (!versions.length) return <p className="island-meta">No saved versions yet.</p>;
+  const versions = submissions
+    .filter(item => item.draftId === draftId && (item.requestType ?? "CONTENT") === "CONTENT"
+      && (item.status === "PENDING_REVIEW" || item.status === "APPROVED"))
+    .sort((left, right) => Date.parse(right.submittedAt) - Date.parse(left.submittedAt));
+  if (!versions.length) return <p className="island-meta">No versions yet. The first approved submission becomes the first version.</p>;
   return <ol className="island-timeline">
-    {versions.map((version) => {
-      const submission = submissions.find((item) => item.snapshotVersionId === version.id);
-      return <li key={version.id}><button type="button" className="knowledge-version-link" disabled={busy}
-        onClick={() => onOpen(draftId, version.id)} aria-label={`View version ${version.version}`}>
-        <strong>v{version.version}{version.version === currentVersion ? " · current version" : ""}</strong>
-        <small>Saved {new Date(version.createdAt).toLocaleDateString()}
-          {submission ? ` · ${statusLabel(submission.status)}` : ""}</small>
+    {versions.map((item) => {
+      const label = item.management?.version?.trim() || "Not recorded";
+      const state = item.status === "PENDING_REVIEW" ? statusLabel(item.status) : publicationLabels[item.publicationState] || statusLabel(item.status);
+      return <li key={item.id}><button type="button" className="knowledge-version-link" disabled={busy}
+        onClick={() => onOpen(draftId, item.snapshotVersionId, label)} aria-label={`View version ${label}`}>
+        <strong>{label}</strong>
+        <small>{state} · Submitted {new Date(item.submittedAt).toLocaleDateString()}</small>
       </button></li>;
     })}
   </ol>;
