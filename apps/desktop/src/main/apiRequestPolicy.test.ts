@@ -809,3 +809,13 @@ describe("desktop API request allowlist", () => {
     }
   });
 });
+
+it("allows exact read-only version history and review changes paths", () => {
+  for (const suffix of [`documents/${sourcePrivateVersionId}/versions`, `reviews/${sourcePrivateVersionId}/changes`]) {
+    const path = `/api/v1/organizations/${organizationId}/knowledge/${suffix}`;
+    assert.equal(validateDesktopApiRequest({ path, method: "GET" }), true);
+    for (const change of [{ method: "POST" }, { body: "{}" }, { path: `${path}?all=true` }, { ifMatch: '"1"' }, { idempotencyKey }]) {
+      assert.equal(validateDesktopApiRequest({ path, method: "GET", ...change }), false);
+    }
+  }
+});

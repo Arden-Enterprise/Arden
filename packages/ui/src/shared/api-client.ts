@@ -209,6 +209,8 @@ export type KnowledgeReviewDetail = KnowledgeSubmission & {
   submittedByMembershipId: string;
 };
 export type PublishedKnowledge = {
+  earlier?: boolean;
+  currentPublishedVersionId?: string;
   id: string;
   draftId: string;
   title: string;
@@ -1103,4 +1105,19 @@ async function request<T>(platform: Platform, path: string, init: RequestInit = 
 function requireDesktopBridge() {
   if (!window.ardenDesktop) throw new ApiError(0, "Secure desktop session storage is unavailable.");
   return window.ardenDesktop;
+}
+
+export type PublishedVersionChoice = { publishedVersionId: string; label: string | null; publishedAt: string; current: boolean };
+export function listPublishedVersions(platform: Platform, organizationId: string, documentId: string): Promise<{ items: PublishedVersionChoice[] }> {
+  return request(platform, `${knowledgePath(organizationId)}/documents/${documentId}/versions`);
+}
+export type ReviewOriginal = { mimeType: "text/plain" | "application/pdf"; body: string; pdfBase64?: string };
+export type ReviewChanges =
+  | { status: "FIRST_PUBLICATION" | "NOT_RECORDED" }
+  | { status: "AVAILABLE"; base: { publishedVersionId: string; label: string | null; publishedAt: string } & Partial<ReviewOriginal>;
+      rows: import("../maintenance/VersionChanges").VersionRow[]; proposed?: ReviewOriginal & { snapshotVersionId: string } }
+  | { status: "UNAVAILABLE"; reason: "TOO_LARGE" | "NO_TEXT"; base: ReviewOriginal & { publishedVersionId: string; label: string | null; publishedAt: string };
+      proposed: ReviewOriginal & { snapshotVersionId: string } };
+export function loadReviewChanges(platform: Platform, organizationId: string, submissionId: string): Promise<ReviewChanges> {
+  return request(platform, `${knowledgePath(organizationId)}/reviews/${submissionId}/changes`);
 }
