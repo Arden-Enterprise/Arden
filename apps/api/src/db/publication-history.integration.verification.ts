@@ -130,6 +130,29 @@ export function registerPublicationHistoryVerification() {
       const third = await submit({ mode: "SELECTED_MEMBERS", memberIds: [common!.membership, newReader!.membership] });
       expect((await pool!.query("SELECT base_published_version_id,base_published_version_recorded FROM arden.review_submission WHERE id=$1", [third.id])).rows)
         .toEqual([{ base_published_version_id: second.id, base_published_version_recorded: true }]);
+      // Replace only this synthetic pending row within a rollback transaction,
+      // avoiding the one-submission-per-snapshot uniqueness rule. Insert as the
+      // real runtime author, bypassing the repository command, with a forged
+      // older base and marker. The BEFORE trigger must overwrite both fields.
+      const spoof = await pool!.connect();
+      try {
+        await spoof.query("BEGIN");
+        await spoof.query("SET LOCAL search_path TO arden, public");
+        const snapshot = (await spoof.query("SELECT to_jsonb(s) AS row FROM review_submission s WHERE id=$1", [third.id])).rows[0].row;
+        await spoof.query("DELETE FROM review_submission WHERE id=$1", [third.id]);
+        await spoof.query("SET LOCAL ROLE arden_runtime");
+        await spoof.query("SELECT set_config('arden.actor_id',$1,true),set_config('arden.organization_id',$2,true)", [owner, org]);
+        const inserted = await spoof.query(`INSERT INTO review_submission
+          SELECT * FROM jsonb_populate_record(NULL::review_submission,$1::jsonb)
+          RETURNING base_published_version_id,base_published_version_recorded`,
+        [JSON.stringify({ ...snapshot, id: randomUUID(), submit_request_id: randomUUID(),
+          base_published_version_id: first.id, base_published_version_recorded: false })]);
+        expect(inserted.rows).toEqual([{ base_published_version_id: second.id, base_published_version_recorded: true }]);
+        await spoof.query("SET CONSTRAINTS ALL IMMEDIATE");
+      } finally {
+        await spoof.query("ROLLBACK");
+        spoof.release();
+      }
       await expect(pool!.query("UPDATE arden.review_submission SET base_published_version_id=$2 WHERE id=$1", [third.id, first.id]))
         .rejects.toMatchObject({ code: "55000" });
       await expect(pool!.query("UPDATE arden.review_submission SET base_published_version_recorded=false WHERE id=$1", [third.id]))
