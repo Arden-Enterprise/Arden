@@ -10,8 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "deploy" / "release
 from management import migration_role_name, migration_role_probe_sql, valid_migration_role_probe
 
 
-REVIEWED_FULL_SCHEMA_MIGRATION_COUNT = 93
-REVIEWED_BASELINE_DEFINER_COUNT = 42
+REVIEWED_FULL_SCHEMA_MIGRATION_COUNT = 94
+REVIEWED_BASELINE_DEFINER_COUNT = 45
 # Isolated System Admin executors (0072/0074). They stay superuser-owned and outside the transfer.
 REVIEWED_SYSTEM_DEFINERS = {
     "console_report(uuid, text, uuid, timestamp with time zone, timestamp with time zone, text, text, integer, integer)",
@@ -72,6 +72,9 @@ def verify_full_schema(container):
                         "WHERE n.nspname='arden' AND p.prosecdef AND "
                         "p.proowner='postgres'::regrole").splitlines())
     reviewed = REVIEWED_MAINTENANCE_DEFINERS | REVIEWED_GRAPH_DEFINERS | {
+        "capture_review_submission_base()",
+        "publication_history_access_ids(uuid)",
+        "review_submission_base_version(uuid)",
         "update_organization_direct_share_settings(uuid, boolean, integer, text)",
     }
     if (len(preserved) != REVIEWED_BASELINE_DEFINER_COUNT + len(REVIEWED_MAINTENANCE_DEFINERS)

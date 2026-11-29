@@ -558,6 +558,12 @@
       "filename": "0093_working_version_live_draft.sql",
       "sha256": "65110d6edf4e48dd246a5617dc2ec4ab495b8e7ed6c1b03101c8e88d938bda46",
       "rollout": "operator"
+    },
+    {
+      "id": "0094",
+      "filename": "0094_publication_history_and_review_base.sql",
+      "sha256": "b0b8dec947da2cb7369c7293a7e3886373e29aaea9501813eefbccbc24c34e35",
+      "rollout": "operator"
     }
   ]
 }
