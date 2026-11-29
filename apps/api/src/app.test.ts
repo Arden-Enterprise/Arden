@@ -2387,6 +2387,28 @@ describe("API auth and private draft routes", () => {
         expect(list).toHaveBeenCalledWith(ownerId, organizationId);
       });
 
+      it("excludes only the caller's authorship from SHARED without changing readable or Organization lists", async () => {
+        await publish(organizationReaders);
+        const base = repository.publication!;
+        const ownCommon = { ...base, authoredByActor: true, authorName: "Same display name" };
+        const ownDepartment = { ...ownCommon, id: missingVersionId, targetReaders: departmentReaders };
+        const ownSelected = { ...ownCommon, id: otherGenerationId, targetReaders: selectedReaders };
+        const colleague = { ...base, id: otherId, targetReaders: departmentReaders,
+          authoredByActor: false, authorName: "Same display name" };
+        vi.spyOn(repository, "listPublishedKnowledge").mockResolvedValue([ownCommon, ownDepartment, ownSelected, colleague]);
+        const headers = await ownerHeaders();
+        const read = async (scope: string) => {
+          const response = await app.inject({ method: "GET", url: `${root}/knowledge/published?scope=${scope}`, headers });
+          expect(response.statusCode).toBe(200);
+          expect(response.body).not.toContain("authoredByActor");
+          expect(response.body).not.toContain("authorMembershipId");
+          return response.json().items.map((item: { id: string }) => item.id);
+        };
+        expect(await read("SHARED")).toEqual([otherId]);
+        expect(await read("ORGANIZATION")).toEqual([versionId]);
+        expect(await read("ALL_READABLE")).toEqual([versionId, missingVersionId, otherGenerationId, otherId]);
+      });
+
       it.each(["ALL_READABLE", "ORGANIZATION", "SHARED"])("does not let %s bypass current authorization", async scope => {
         await publish({ mode: "DEPARTMENT", departmentId: engineeringDepartmentId, memberIds: [] });
         const headers = await ownerHeaders();

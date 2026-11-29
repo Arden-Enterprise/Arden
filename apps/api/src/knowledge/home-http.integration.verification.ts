@@ -248,7 +248,44 @@ export function registerHomeHttpVerification(context: () => Context) {
       const restricted = await publish({ mode: "DEPARTMENT", departmentId: department });
       await request(owner, published(restricted.publication));
       await request(colleague, published(restricted.publication), 404);
-      expect(rows((await request(owner, `${knowledge()}/published?scope=SHARED`)).body).some(row => row.id === restricted.publication)).toBe(true);
+      expect(rows((await request(owner, `${knowledge()}/published?scope=SHARED`)).body).some(row => row.id === restricted.publication)).toBe(false);
+      const setDepartmentMembership = async (present: boolean) => {
+        const client = await pool.connect();
+        try {
+          await client.query("BEGIN");
+          await client.query("SET LOCAL search_path TO arden, public");
+          await client.query(present
+            ? "INSERT INTO department_membership (membership_id,department_id,is_primary) VALUES ($1,$2,true)"
+            : "DELETE FROM department_membership WHERE membership_id=$1 AND department_id=$2", [context().memberId, department]);
+          await client.query("COMMIT");
+        } catch (error) { await client.query("ROLLBACK"); throw error; }
+        finally { client.release(); }
+      };
+      await setDepartmentMembership(true);
+      try {
+        expect(rows((await request(member, `${knowledge()}/published?scope=SHARED`)).body).some(row => row.id === restricted.publication)).toBe(true);
+        expect((await request(owner, published(restricted.publication))).body.isAuthor).toBe(true);
+        expect((await request(member, published(restricted.publication))).body.isAuthor).toBe(false);
+      } finally {
+        await setDepartmentMembership(false);
+      }
+    }, 30_000);
+
+    it("keeps authored Organization publications and readable Selected originals while excluding authors from Shared", async () => {
+      const { owner, member, repository, organization, memberId } = context();
+      const authorId = (await repository.requireActiveMembership(owner, organization))!.membershipId;
+      const common = await publish({ mode: "ORGANIZATION" });
+      const selected = await publish({ mode: "SELECTED_MEMBERS", memberIds: [authorId, memberId] });
+      const shared = rows((await request(owner, `${knowledge()}/published?scope=SHARED`)).body);
+      expect(shared.some(row => row.id === selected.publication)).toBe(false);
+      expect(rows((await request(member, `${knowledge()}/published?scope=SHARED`)).body).some(row => row.id === selected.publication)).toBe(true);
+      const organizationItems = rows((await request(owner, `${knowledge()}/published?scope=ORGANIZATION`)).body);
+      expect(organizationItems.some(row => row.id === common.publication)).toBe(true);
+      const all = rows((await request(owner, `${knowledge()}/published?scope=ALL_READABLE`)).body);
+      expect(all.some(row => row.id === selected.publication)).toBe(true);
+      expect(all.every(row => !("authoredByActor" in row) && !("authorMembershipId" in row))).toBe(true);
+      expect((await request(owner, published(selected.publication))).body.isAuthor).toBe(true);
+      expect((await request(owner, `${knowledge()}/drafts`)).body.items).toEqual(expect.arrayContaining([expect.objectContaining({ id: selected.id })]));
     }, 30_000);
 
     it("uses exact-version Summary/Q&A then denies subsequent and in-flight disclosure after real revocation", async () => {

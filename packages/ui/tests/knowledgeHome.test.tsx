@@ -45,6 +45,34 @@ const tab = (name: RegExp) => screen.getByRole("tab", { name });
 const read = (title: string) => screen.queryByRole("button", { name: `Read ${title}` });
 
 describe("Home source contract", () => {
+  it.each(["web", "desktop"] as const)("returns an author's notification or citation to Contributions on %s", async platform => {
+    setup();
+    const own = { ...department, isAuthor: true };
+    vi.mocked(api.loadPublishedKnowledge).mockResolvedValue(own);
+    const page = render(createElement(ServerKnowledgeFeaturePage, { ...props, platform, citationTarget: {
+      kind: "publication" as const, versionId: own.id, navigationId: "own-notification" } }));
+    await screen.findByRole("heading", { name: "Document information" });
+    fireEvent.click(screen.getByRole("button", { name: "Home" }));
+    expect(tab(/My Contributions/).getAttribute("aria-selected")).toBe("true");
+    page.rerender(createElement(ServerKnowledgeFeaturePage, { ...props, platform, citationTarget: {
+      documentId: own.draftId, versionId: own.id, excerpt: "Exact document content", navigationId: "own-citation" } }));
+    await screen.findByRole("heading", { name: "Document information" });
+    fireEvent.click(screen.getByRole("button", { name: "Home" }));
+    expect(tab(/My Contributions/).getAttribute("aria-selected")).toBe("true");
+  });
+  it("counts the API's Shared list while the author's publications remain readable elsewhere", async () => {
+    const lists = setup();
+    const own = { ...department, id: "own-version", draftId: "own-doc", title: "My authored guide", authorName: "Same name" };
+    lists.mockImplementation(async (_platform, _org, scope) => scope === "ORGANIZATION" ? [common]
+      : scope === "SHARED" ? [{ ...department, authorName: "Same name" }] : [common, department, own]);
+    render(createElement(ServerKnowledgeFeaturePage, props));
+    await screen.findByRole("button", { name: `Read ${common.title}` });
+    expect(tab(/Organization/).textContent).toBe("Organization1");
+    expect(tab(/Shared with me/).textContent).toBe("Shared with me1");
+    fireEvent.click(tab(/Shared with me/));
+    expect(read(department.title)).toBeTruthy();
+    expect(read(own.title)).toBeNull();
+  });
   it("keeps an unsaved contribution when cancelling a share notification navigation", async () => {
     Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true,
       value: function (this: HTMLDialogElement) { this.open = true; } });

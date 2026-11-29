@@ -1,5 +1,49 @@
 # Implementation status and rollout boundaries
 
+## Shared excludes authored publications — local refinement, 29 November 2026
+
+On `fix/shared-excludes-authored`, based on staging `56dbf5b` (inspected main
+`2b796c9`), Core excludes the caller's authored Department/Selected publications
+only from `scope=SHARED`. The repository derives an internal boolean from draft
+author membership; list responses strip it. Authorized detail exposes `isAuthor`
+without an author membership ID, so notification/citation entry returns own
+documents to My Contributions. Organization and default readable lists retain
+their scope. No schema, RLS, indexing or reader-permission change is needed.
+The [accepted refinement](knowledge-organization-phases.md#authored-publications-refinement--29-november-2026)
+records the requesting maintainer's decision and pending Linear tracking.
+
+| Acceptance | Implementation and local evidence |
+| --- | --- |
+| KM2-P1-AUTH-1 | Real HTTP/PostgreSQL tests exclude the author from Department and explicitly selected-self Shared lists while keeping the permitted colleague. |
+| KM2-P1-AUTH-2 | Real HTTP tests retain own Organization publications, ALL_READABLE access and own drafts; API scope regression covers all four publication fixtures. |
+| KM2-P1-AUTH-3 | HTTP tests verify actor-relative detail and absence of internal flags/author IDs in lists. Home tests cover counts and notification/citation return on web/desktop configurations. Synthetic Chromium checks confirm counts, same-department colleague visibility, both return paths, keyboard focus and 390 px navigation. |
+| KM2-P1-AUTH-4 | API and Home regressions use identical display names for different authors; classification uses only the Core projection. |
+
+Verification used pinned pnpm 11.19.0: workspace `typecheck` and `build`; domain
+**55**, desktop policy/session **47**, and remote workflow **16** tests passed.
+The complete API run (`--filter @arden/api exec vitest run src --maxWorkers=2`)
+reported **790 passed, 11 timed out, 1 skipped** during concurrent build/UI load;
+the sole affected file, `src/db/repository.integration.test.ts`, then passed all
+**54** tests alone with `--maxWorkers=1`, including the four complete Home HTTP
+paths. UI (`--filter @arden/ui exec vitest run --maxWorkers=2`) reported **706
+passed, 4 timed out**; the four affected files then passed all **37** tests with
+one worker. Existing timeout limits and assertions were retained. This is evidence
+across the full runs and targeted reruns, not a claim of one uninterrupted green
+full run. The disposable PostgreSQL 17/pgvector database ran migrations `0001`–
+`0094` and full-schema production ownership verification before runtime tests.
+
+The initial new department-membership fixture lacked the trigger search path;
+it was corrected using a transaction with `SET LOCAL search_path` and verified
+in the final database rerun. Temporary browser fixtures and the ID-verified owned
+disposable database container were removed. Browser
+checks used real shared components with synthetic HTTP responses, not an
+authenticated live deployment. Native Electron, hosted CI, staging rollout and
+real-data checks remain unverified. At this local verification checkpoint, no
+commit, push, PR, merge or deployment was claimed. The maintainer subsequently
+authorized committing, pushing and opening a PR into staging; the PR records the
+published revision. Merge and deployment remain separate. Linear updates await an
+available connector.
+
 ## Published version history and review Changes (ADR 0040) — local implementation, 29 November 2026
 
 Branch `feat/published-version-history` starts from staging `443fa31` (PR #122, rules 1–3). It implements rules 4–6: permission-filtered publication history, read-only earlier publications, and reviewer Changes against the base frozen at submission. Migration `0094_publication_history_and_review_base.sql` adds two columns to `review_submission`; the schema remains 54 tables. A trusted insert trigger records actual provenance, the existing immutability trigger freezes it, and legacy rows retain unknown provenance rather than an inferred base. Reader history requires both frozen reader policies. A separate narrowly granted review function admits the recorded base only for an authorized pending review. Current-only AI eligibility is unchanged.
