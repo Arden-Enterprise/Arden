@@ -395,20 +395,16 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
       departmentId: ids.department,
       classifications: ["INTERNAL"],
       level: "STANDARD",
-      teamTag: null,
-      projectTag: null,
       validUntil: null,
     }, "integration-reviewer-grant");
     expect(grant).toMatchObject({ reviewerMembershipId: ids.managerMembership, status: "ACTIVE" });
     const grantInput = {
       reviewerMembershipId: ids.managerMembership, scope: "DEPARTMENT" as const,
       departmentId: ids.department, classifications: ["INTERNAL" as const],
-      level: "STANDARD" as const, teamTag: null, projectTag: null, validUntil: null,
+      level: "STANDARD" as const, validUntil: null,
     };
     await expect(repository.createReviewerGrant(ids.owner, ids.organization, grantInput,
       "integration-duplicate-grant")).rejects.toBeInstanceOf(ReviewerGrantConflictError);
-    await expect(repository.createReviewerGrant(ids.owner, ids.organization,
-      { ...grantInput, teamTag: "operations" }, "integration-retired-tag")).resolves.toBeNull();
     const confidentialGrant = { ...grantInput, classifications: ["CONFIDENTIAL" as const] };
     const concurrent = await Promise.allSettled([
       repository.createReviewerGrant(ids.owner, ids.organization, confidentialGrant, "integration-confidential-a"),
@@ -452,8 +448,6 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
       scope: "ORGANIZATION",
       departmentId: null,
       classifications: ["INTERNAL", "CONFIDENTIAL", "RESTRICTED"],
-      teamTag: null,
-      projectTag: null,
       validUntil: null,
     }, "integration-organization-reviewer-grant");
     expect(grant).toMatchObject({
@@ -655,8 +649,6 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
       departmentId: ids.department,
       classifications: ["INTERNAL"],
       level: "SPECIALIST",
-      teamTag: null,
-      projectTag: null,
       validUntil: null,
     }, "integration-legacy-specialist-grant");
     expect(specialist).toMatchObject({ scope: "DEPARTMENT", level: "SPECIALIST" });
@@ -705,11 +697,6 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
     });
     expect(withoutDepartment).toMatchObject({ kind: "created", draft: { responsibleDepartmentId: null } });
 
-    const attached = await repository.updateKnowledgeDraft(ids.owner, ids.organization, created.draft.id, 1, {
-      audienceRoleIds: [randomUUID()],
-    }, null, "integration-flow2-removed-audience");
-    expect(attached.kind).toBe("invalid-metadata");
-
     const configured = await repository.updateKnowledgeDraft(ids.owner, ids.organization, created.draft.id, 1, {
       targetReaders: { mode: "SELECTED_MEMBERS", memberIds: [ids.ownerMembership, ids.organizationReviewerMembership] },
       management: { type: "Guide", version: "1.0", expirationDate: null, changeNote: "" },
@@ -728,14 +715,12 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
       departmentId: ids.department,
       classifications: ["INTERNAL" as const],
       level: "STANDARD" as const,
-      teamTag: null,
-      projectTag: null,
       validUntil: null,
     };
     const existingGrant = (await repository.listReviewerGrants(ids.owner, ids.organization))?.find((item) =>
       item.reviewerMembershipId === ids.managerMembership && item.scope === "DEPARTMENT"
       && item.departmentId === ids.department && item.level === "STANDARD" && item.status === "ACTIVE"
-      && item.teamTag === null && item.projectTag === null && item.validUntil === null
+      && item.validUntil === null
       && item.classifications.length === 1 && item.classifications[0] === "INTERNAL");
     const grant = existingGrant ?? await repository.createReviewerGrant(ids.owner, ids.organization,
       grantInput, "integration-flow2-reviewer-grant");
@@ -936,11 +921,11 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
     const readers = readerFixtures.map((reader) => reader.membershipId);
     expect(await repository.createReviewerGrant(ids.owner, ids.organization, {
       reviewerMembershipId: ids.organizationReviewerMembership, scope: "ORGANIZATION", departmentId: null,
-      classifications: ["INTERNAL"], teamTag: null, projectTag: null, validUntil: null,
+      classifications: ["INTERNAL"], validUntil: null,
     }, "t21-organization-grant")).not.toBeNull();
     expect(await repository.createReviewerGrant(ids.owner, ids.organization, {
       reviewerMembershipId: ids.managerMembership, scope: "DEPARTMENT", departmentId: ids.department,
-      classifications: ["INTERNAL"], level: "SENIOR", teamTag: null, projectTag: null, validUntil: null,
+      classifications: ["INTERNAL"], level: "SENIOR", validUntil: null,
     }, "t21-department-grant")).not.toBeNull();
 
     const submit = async (title: string, targetReaders: TargetReadersInput) => {

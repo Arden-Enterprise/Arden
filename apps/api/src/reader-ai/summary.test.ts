@@ -25,7 +25,7 @@ function harness() {
     source: { ...input.request.snapshot, sourceUri: `arden-private-object://${id(9)}`, mimeType: "text/plain" }, manifest: input.manifest };
   const publication: PublishedKnowledge = { id: record.publishedVersionId, draftId: record.documentId, title: "Reader fixture",
     classification: "INTERNAL", responsibleDepartmentId: id(10), responsibleDepartmentName: "Engineering",
-    contentHash: record.source.snapshotContentHash, sourceUri: record.source.sourceUri, audienceRoleIds: [],
+    contentHash: record.source.snapshotContentHash, sourceUri: record.source.sourceUri,
     targetReaders: { mode: "ORGANIZATION", departmentId: null, memberIds: [] }, publishedAt: new Date(0), validFrom: new Date(0), validUntil: null };
   const repository = { getTargetReaderActor: vi.fn(async () => ({ membershipId: id(11), organizationId: org,
     status: "ACTIVE" as const, departmentIds: [] })), getPublishedKnowledge: vi.fn(async () => publication as PublishedKnowledge | null),

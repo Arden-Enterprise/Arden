@@ -13,7 +13,7 @@ const collection = { id: "collection", name: "Employee handbook", description: "
 const catalog: api.KnowledgeCatalog = { canManage: false, collections: [collection] };
 const publication: api.PublishedKnowledge = { id: "readable", draftId: "draft", title: "Working together", classification: "INTERNAL",
   targetReaders: { mode: "ORGANIZATION", departmentId: null },
-  responsibleDepartmentId: "hr", responsibleDepartmentName: "HR", audienceIds: [], contentHash: "hash",
+  responsibleDepartmentId: "hr", responsibleDepartmentName: "HR", contentHash: "hash",
   publishedAt: "2026-11-12T10:00:00Z", validFrom: "2026-11-12T10:00:00Z", validUntil: null,
   management: { type: "Guide", version: "1.0",
     expirationDate: null, changeNote: "", releaseKind: "NEW" } };

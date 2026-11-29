@@ -64,29 +64,19 @@ There are three ways to create a draft. Each requires a UUID `Idempotency-Key` h
   - It requires `If-Match: "<current version>"`: missing → 428 `PRECONDITION_REQUIRED`; stale → 412 `VERSION_CONFLICT`.
   - A PDF draft's body cannot be edited (400).
   - Invalid metadata returns 400 `INVALID_METADATA`.
-- The author chooses **who can read it**: the organization audience, their department's audience, and/or audience groups. Per-person audiences and "deny" entries do not exist (0010). Historical: Target Readers replaced this choice, and [decision 0039](../decisions/0039-remove-reader-group-management.md) removed reader group management.
-- The UI derives the **target scope** from those readers and sends it with the draft; the server validates the scope/audience pairing:
-
-  | Readers | Scope |
-  |---|---|
-  | Organization audience | Organization |
-  | Department audience | Department |
-  | Groups only | Organization, unless the author ticks "only members who are also in my department" (then Department) |
-
-  The organization audience is valid only at Organization scope, and a department audience only at Department scope.
+- The author chooses **Target Readers**: everyone in the organization, one department, or selected members. Core validates the reader selection and determines the review scope. [Decision 0039](../decisions/0039-remove-reader-group-management.md) retired audience groups.
 - **Ownership (0014):** the author owns the draft. Its responsible department is the author's active **primary department**, set by the server on every save.
   - A client may omit the field or repeat that value. Any other department is rejected.
   - The UI shows "Owned by you · reviewed by {department}" instead of a department picker.
-- Optional team/project tags (Advanced) narrow which reviewer grants apply.
 - `GET /options` returns:
-  - the active departments and audiences;
+  - the available departments;
   - `primaryDepartmentId`;
   - `organizationReviewerAvailable` — only whether an active organization reviewer exists, never who.
 - The working draft stays editable while a submission is pending. The frozen submission does not change.
 
-### Target Readers (Flow 2 T1.1/T1.3/T1.4 — additive, in progress)
+### Target Readers rollout (historical notes)
 
-Target Readers are the per-document reader model planned to replace audience groups. This slice adds them **alongside** audiences; nothing is removed.
+These notes record the transitional API and database used before the schema cutover. Current authoring, review, and publication use Target Readers as described in the [product contract](../product/knowledge-lifecycle.md).
 
 - **Provenance:** Flow 2 task list (team planning artifact, exported 2026-11-10; BM04 RF-03/RF-04), tasks T1.1, T1.3 and T1.4, requested by the maintainer for implementation. Accountable decision owner: unknown; confirmation needed. Decision state: proposed for the audience replacement (T1.2/T1.6 still need an informed decision against [0010](../decisions/0010-audiences-and-system-administration.md)); the additive slice below is implemented.
 - **Modes:** `ORGANIZATION` (every active member), `DEPARTMENT` (active members whose current department — an active department membership in an active department — matches), `SELECTED_MEMBERS` (2–100 distinct active members of the same organization).
@@ -118,13 +108,13 @@ Target Readers are the per-document reader model planned to replace audience gro
 
 - `POST /drafts/:id/submit` requires `If-Match` and an `Idempotency-Key`. It freezes the exact current version:
   - content URI and hash, MIME type and title;
-  - responsible department, scope, team/project tags and audience IDs;
+  - responsible department, review scope, and proposed Target Readers;
   - the legacy classification value;
   - `review_rule = GRANT_SCOPE`.
 - Submission is ready only when:
   - the author has an active primary department, and it equals the stored responsible department;
   - a target scope is set;
-  - at least one valid, enforceable audience is chosen.
+  - a valid, enforceable Target Readers selection is set.
 - A draft that is not ready returns 409 `DRAFT_NOT_READY`. Another open submission, or an already-submitted version, returns 409 `SUBMISSION_CONFLICT`.
 - `GET /submissions` lists the actor's own submissions. My Contributions uses it for status and history.
 - **Withdraw (T5.1, FR-DOC-06, migration 0029):** `POST /submissions/:id/withdraw` lets the author withdraw their own `PENDING_REVIEW` submission. It becomes `WITHDRAWN`, leaves every review queue and frees the document for a new submission; the draft is kept. Another member's or an unknown submission → 404 `RESOURCE_NOT_AVAILABLE`; a decided one → 409 `SUBMISSION_NOT_PENDING`; repeating a completed withdrawal returns it again (200). A trigger makes `WITHDRAWN` reachable only from `PENDING_REVIEW` and final; an RLS policy lets only the submitting author make that change.
@@ -148,15 +138,21 @@ no decision. This corrects presentation of existing approved T6.2 behavior; it a
 request-management capability or permission. `reviewRequest.test.tsx` exercises the real page
 with synthetic API boundaries for all three request types.
 
+### Retired Audience and Team/Project API fields
+
+Draft, submission, review, publication, and reviewer-grant responses omit `audienceIds`, `teamTag`, and `projectTag`. Draft updates (including PDF replacement) and reviewer-grant creation reject these keys with `400 INVALID_REQUEST` even when the value is null or an empty array. Validation happens before the write. A draft update without `targetReaders` preserves the saved selection.
+
+Release the updated Web and Core together. Before enabling the strict contract, verify that supported installed Electron versions and other consumers send the current payloads. The fields were already removed from PostgreSQL in the 54-table cutover.
+
 ## 5. Reviewer grants (Organization Admin)
 
 - `GET /reviewer-grants` lists the organization's grants (Organization Admin only).
 - `POST /reviewer-grants` creates one:
   - `scope` is `DEPARTMENT` (default) or `ORGANIZATION`.
   - `departmentId` is required for Department scope and forbidden for Organization scope (400 otherwise).
-  - Optional team/project tags and `validUntil`.
+  - `validUntil` is optional.
   - `classifications` and `level` are optional legacy fields: new grants store all classifications and `STANDARD`, and the product no longer shows levels.
-  - A second effective grant with the same reviewer, scope, department, team/project tags and legacy classification/level coverage returns 409 `REVIEWER_GRANT_EXISTS`. Different tags are allowed. Migration `0031` deactivates earlier exact duplicates, keeps the oldest grant, and records an audit event; distinct legacy classification/level coverage remains available for frozen pending submissions. Apply it only through the reviewed migration path after a disposable database rehearsal.
+  - A second effective grant with the same reviewer, scope, department and legacy classification/level coverage returns 409 `REVIEWER_GRANT_EXISTS`. Migration `0031` deactivates earlier exact duplicates, keeps the oldest grant, and records an audit event; distinct legacy classification/level coverage remains available for frozen pending submissions. Apply it only through the reviewed migration path after a disposable database rehearsal.
 - `POST /reviewer-grants/:grantId/deactivate` deactivates a grant (204).
 - Every queue, detail and decision request rechecks the reviewer's current membership and grant.
 
@@ -170,7 +166,7 @@ with synthetic API boundaries for all three request types.
 
 - Scopes are disjoint (0015). An organization grant does not decide department or group snapshots, and a department grant does not decide new organization-wide snapshots.
 - Group composition never changes who reviews.
-- Grant tags and the validity window must match. Since decision 0033 a reviewer whose current grant matches may decide their own submission of any type; a wrong-scope grant is still refused. Renewals asked on behalf of an active author are decided by that author alone for 3 days or until expiry (decision 0032), then by matching reviewers and Admins.
+- The grant must match the review scope and be within its validity window. Since decision 0033 a reviewer whose current grant matches may decide their own submission of any type; a wrong-scope grant is still refused. Renewals asked on behalf of an active author are decided by that author alone for 3 days or until expiry (decision 0032), then by matching reviewers and Admins.
 - **Transition:** submissions that existed before migration 0022 carry `review_rule = LEGACY`.
   - A legacy organization-wide submission may also be decided by a Department grant for the responsible department with level `SPECIALIST` or `SENIOR`.
   - Legacy `CONFIDENTIAL` and `RESTRICTED` values keep their classification checks; `RESTRICTED` still needs `SPECIALIST` or `SENIOR`.
@@ -235,15 +231,9 @@ Approval hands the exact snapshot to the Mainflow 3 indexing pipeline (migration
 ## 8. Reading published knowledge
 
 - `GET /published` and `GET /published/:id` return only the current active publication. The detail route rechecks authorization after reading protected content.
-- **Readership follows the publication's audiences (0010):**
-  - The organization audience admits every active member.
-  - A department audience admits active members of that department.
-  - A group audience admits its active, currently valid members, from any department.
-  - A Department-scope publication additionally requires active membership in its target department.
-- Approving a snapshot does not make the reviewer or Organization Admin a reader. They need an audience rule like anyone else.
-- **Database bridge:** publication RLS (`actor_in_publication_audience`, migration 0012) still evaluates audiences through the legacy role projection kept by migration 0017. Audience IDs equal the legacy role IDs, and role-backed shadow data keeps those checks working. This bridge remains until the Phase 5 contraction in the [audience/system-admin implementation plan](audience-system-admin-implementation.md); it is not part of the product or API contract.
+- **Readership follows the publication's approved Target Readers (0039).** Core and PostgreSQL policies check the reader selection and current membership. Any reviewer or Organization Admin using the normal reading routes must also qualify under that selection.
 - Only current active publications are eligible for Search and Ask Arden (Mainflow 3).
-- **Target Readers in the API (T1.3, closes BM02 R-01):** the library list, the document detail and the Ask Arden allow-list call `TargetReaderPolicy.canRead` in the route, not only RLS. A publication's readers are `published_knowledge_version.reader_selection_id` (copied from the submission's approved readers on activation, and onto the current pointer); a publication without one keeps the audience behaviour above. From 0025 a restrictive RLS policy on the current pointer applies the same rule (`actor_in_reader_selection`), so the published version, Ask Arden generations and citations are narrowed in the database too; an approver or author outside A cannot read the publication. Unreadable and missing documents return the same 404 `RESOURCE_NOT_AVAILABLE`; Ask Arden rechecks after generation, so an unreadable document is never cited. Library responses expose only `targetReaders.mode`/`departmentId`, never the member list.
+- Unreadable and missing documents return the same 404 `RESOURCE_NOT_AVAILABLE`. Ask Arden also rechecks sources after generation. Publication responses expose the reader mode and department ID, with selected member identities kept private.
 
 ## 9. Error responses (current codes)
 

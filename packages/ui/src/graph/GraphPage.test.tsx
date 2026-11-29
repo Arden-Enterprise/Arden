@@ -604,7 +604,6 @@ describe("GraphPage", () => {
       classification: "INTERNAL",
       responsibleDepartmentId: "dept-eng",
       responsibleDepartmentName: "Engineering",
-      audienceIds: [],
       contentHash: "h",
       publishedAt: "2026-11-20T00:00:00Z",
       validFrom: "2026-11-20T00:00:00Z",

@@ -4,14 +4,14 @@ import type { KnowledgeDraftSummary, KnowledgeSubmission } from "../src/shared/a
 
 const draft: KnowledgeDraftSummary = {
   id: "draft", organizationId: "org", title: "Guide", classification: "INTERNAL",
-  responsibleDepartmentId: null, targetScopeType: null, teamTag: null, projectTag: null,
-  audienceIds: [], versionId: "version-2", mimeType: "application/pdf", contentHash: "hash",
+  responsibleDepartmentId: null, targetScopeType: null,
+  versionId: "version-2", mimeType: "application/pdf", contentHash: "hash",
   currentVersion: 2, hasPendingSubmission: false, createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-02T00:00:00Z",
 };
 const submission: KnowledgeSubmission = {
   id: "submission", draftId: "draft", snapshotVersionId: "version-2", title: "Guide",
   classification: "INTERNAL", responsibleDepartmentId: "dept", targetScopeType: "DEPARTMENT",
-  targetDepartmentId: "dept", audienceIds: ["audience"], contentHash: "hash", status: "APPROVED",
+  targetDepartmentId: "dept", contentHash: "hash", status: "APPROVED",
   publicationState: "ACTIVE",
   submittedAt: "2026-10-02T00:00:00Z", publishedVersionId: "published", decisionComment: null,
 };
