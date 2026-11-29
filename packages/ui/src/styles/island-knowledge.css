@@ -652,3 +652,15 @@ button.review-row:disabled { cursor: progress; }
 .review-change-original > .pdf-reader { height: min(68vh, 720px); min-height: 420px; }
 .knowledge-reader-title-version select { border: 1px solid var(--arden-border); border-radius: 8px; background: var(--arden-surface-base); color: var(--arden-text-primary); font: inherit; padding: 4px 8px; }
 .knowledge-reader-title-version select:focus-visible { outline: 2px solid var(--arden-focus-ring); outline-offset: 2px; }
+
+/* Reader layout also adapts when mounted outside the named knowledge-page container. */
+.knowledge-reader-page { container: reader-page / inline-size; }
+@container reader-page (max-width: 820px) {
+  .knowledge-reader-layout { grid-template-columns: minmax(0, 1fr); }
+  .knowledge-reader-information { position: static; }
+}
+@container reader-page (max-width: 520px) {
+  .knowledge-reader-surface-bar { flex-wrap: wrap; padding-block: 8px; }
+  .knowledge-reader-title-version { max-width: 100%; flex-basis: 100%; }
+  .knowledge-reader-content { padding: 8px; }
+}

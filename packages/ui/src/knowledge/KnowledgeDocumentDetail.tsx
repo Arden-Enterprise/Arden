@@ -69,7 +69,7 @@ function dateLabel(value: string): string {
  * Reading layout: document information on the left, the viewer on the right. The title appears once,
  * in the viewer bar (the page h1); status and classification live in the information panel.
  */
-export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, informationActions, focusTarget, onBack, onVersionChange, summaryOptions, versionError, onRetryVersions }: {
+export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, informationActions, focusTarget, onBack, onVersionChange, summaryOptions, versionError, versionBusy, onRetryVersions }: {
   metadata: ReaderDocumentMetadata;
   content: ReactNode;
   /** Actions for the viewer bar, such as Download PDF. */
@@ -81,6 +81,7 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
   onVersionChange?: (versionId: string) => void;
   summaryOptions?: ReaderSummaryOptions;
   versionError?: boolean;
+  versionBusy?: boolean;
   onRetryVersions?: () => void;
 }) {
   const earlier = metadata.earlier === true;
@@ -175,7 +176,7 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
     </button>
     {versionError && <div className="island-note" role="status">Couldn’t load versions. <button type="button" className="island-link-button" onClick={onRetryVersions}>Try again</button></div>}
     {earlier && <div className="island-note is-warning knowledge-reader-expired" role="note">
-      <span>Earlier version · <button type="button" className="island-link-button"
+      <span>Earlier version · <button type="button" className="island-link-button" disabled={versionBusy}
         onClick={() => metadata.currentPublishedVersionId && onVersionChange?.(metadata.currentPublishedVersionId)}>View current version</button></span>
     </div>}
     {activeVersion.status === "EXPIRED" && <div className="island-note is-warning knowledge-reader-expired" role="note">
@@ -232,7 +233,7 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
           <Icon name="pdf" size={14} />
           <h1 title={metadata.title}>{metadata.title}</h1>
           {canChooseVersion ? <label className="knowledge-reader-title-version"><span className="sr-only">Document version</span><select
-            value={activeVersion.id} onChange={event => onVersionChange?.(event.target.value)}>
+            value={activeVersion.id} disabled={versionBusy} onChange={event => onVersionChange?.(event.target.value)}>
             {metadata.versions.map(version => <option key={version.id} value={version.id}>{version.label || "Not recorded"}{version.publishedAt ? ` · ${dateLabel(version.publishedAt)}` : ""}</option>)}
           </select></label> : activeVersion.label && <small>v{activeVersion.label}</small>}
           {(surfaceActions || summaryOptions) && <div className="knowledge-reader-surface-actions">

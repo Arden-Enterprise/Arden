@@ -872,19 +872,27 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     return () => { present = false; };
   }, [platform, organizationId, document?.id, screen, readerVersionsAttempt]);
 
-  const openPublished = (id: string) => run(async () => {
+  const publicationRequest = useRef(0);
+  useEffect(() => () => { publicationRequest.current += 1; }, [screen, active, organizationId, view]);
+  const openPublished = (id: string) => {
+    const request = ++publicationRequest.current;
+    return run(async () => {
     try {
       const loaded = await loadPublishedKnowledge(platform, organizationId, id);
+      if (request !== publicationRequest.current) return;
       setOpenedCitation(null); setDocument(loaded); setScreen("document");
     } catch (cause) {
+      if (request !== publicationRequest.current) return;
       // 410: the document expired (decision 0032); the server message names the date and owner department.
       if (cause instanceof ApiError && [401, 403, 404, 410].includes(cause.status)) { home.forget(id); void home.refresh(); }
       throw cause;
     }
-  });
+    });
+  };
 
   useEffect(() => {
     if (!active || view !== "knowledge" || !citationTarget || openedCitationId.current === citationTarget.navigationId) return;
+    publicationRequest.current += 1;
     openedCitationId.current = citationTarget.navigationId;
     let present = true;
     let loading = false;
@@ -1113,6 +1121,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   }, [routeKey, onRouteChange]);
 
   const closeHomeScreen = () => {
+    publicationRequest.current += 1;
     if (screen === "document" && document) readerReturnId.current = document.id;
     if (screen === "editor") {
       if (draft) setEditor(valuesFromDraft(draft));
@@ -1592,6 +1601,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         key={document.id}
         focusTarget={document.earlier ? null : openedCitation}
         onVersionChange={id => void openPublished(id)}
+        versionBusy={busy}
         versionError={readerVersionsError}
         onRetryVersions={() => setReaderVersionsAttempt(value => value + 1)}
         summaryOptions={document.earlier ? undefined : { platform, active: active && view === "knowledge", context: { organizationId,
@@ -1615,7 +1625,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             : [{ id: document.id, label: document.management?.version || document.versionLabel || "", publishedAt: document.publishedAt,
               ...(document.earlier ? { status: "EARLIER" as const } : readerValidity(document)) }],
         }}
-        onBack={() => { readerReturnId.current = document.id; setOpenedCitation(null); setManageLinksOpen(false); setScreen("library"); }}
+        onBack={() => { publicationRequest.current += 1; readerReturnId.current = document.id; setOpenedCitation(null); setManageLinksOpen(false); setScreen("library"); }}
         informationActions={!document.earlier && (shellBridge || document.canEditRelationships) ? <>
           {shellBridge && <button type="button" className="secondary-button" onClick={() => shellBridge.dispatchGraphIntent({ type: "focus_nodes", documentIds: [document.draftId] })}>
             <Icon name="graph" size={13} />View in Graph</button>}

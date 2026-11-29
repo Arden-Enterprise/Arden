@@ -1,3 +1,4 @@
+import { parsePublishedVersions, parseReviewChanges } from "../knowledge/versionHistoryResponse";
 import type { Platform } from "./types";
 import { rememberReturnPath } from "../app/workspaceRoute";
 import type {
@@ -1108,8 +1109,8 @@ function requireDesktopBridge() {
 }
 
 export type PublishedVersionChoice = { publishedVersionId: string; label: string | null; publishedAt: string; current: boolean };
-export function listPublishedVersions(platform: Platform, organizationId: string, documentId: string): Promise<{ items: PublishedVersionChoice[] }> {
-  return request(platform, `${knowledgePath(organizationId)}/documents/${documentId}/versions`);
+export async function listPublishedVersions(platform: Platform, organizationId: string, documentId: string): Promise<{ items: PublishedVersionChoice[] }> {
+  return parsePublishedVersions(await request<unknown>(platform, `${knowledgePath(organizationId)}/documents/${documentId}/versions`));
 }
 export type ReviewOriginal = { mimeType: "text/plain" | "application/pdf"; body: string; pdfBase64?: string };
 export type ReviewChanges =
@@ -1118,6 +1119,6 @@ export type ReviewChanges =
       rows: import("../maintenance/VersionChanges").VersionRow[]; proposed?: ReviewOriginal & { snapshotVersionId: string } }
   | { status: "UNAVAILABLE"; reason: "TOO_LARGE" | "NO_TEXT"; base: ReviewOriginal & { publishedVersionId: string; label: string | null; publishedAt: string };
       proposed: ReviewOriginal & { snapshotVersionId: string } };
-export function loadReviewChanges(platform: Platform, organizationId: string, submissionId: string): Promise<ReviewChanges> {
-  return request(platform, `${knowledgePath(organizationId)}/reviews/${submissionId}/changes`);
+export async function loadReviewChanges(platform: Platform, organizationId: string, submissionId: string): Promise<ReviewChanges> {
+  return parseReviewChanges(await request<unknown>(platform, `${knowledgePath(organizationId)}/reviews/${submissionId}/changes`, {}, platform === "web" ? 45_000 : undefined));
 }

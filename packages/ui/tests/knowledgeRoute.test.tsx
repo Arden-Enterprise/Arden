@@ -123,3 +123,27 @@ describe("Reviews loading", () => {
     expect(api.listKnowledgeReviewBoard).toHaveBeenLastCalledWith("web", "new");
   });
 });
+it.each(["Home", "citation"])("discards an earlier-version response after navigating to %s", async destination => {
+ mockWorkspace();
+ vi.spyOn(api, "listPublishedVersions").mockResolvedValue({items: [
+  {publishedVersionId:"v1", label:"2.0", publishedAt:published.publishedAt, current:true},
+  {publishedVersionId:"v0", label:"1.0", publishedAt:"2026-10-01T00:00:00Z", current:false}]});
+ const pending = deferred<api.PublishedKnowledge>();
+ vi.mocked(api.loadPublishedKnowledge).mockImplementation(async (_platform, _org, id) => id === "v0" ? pending.promise : id === "cited" ? {...published,id:"cited",title:"Cited document"} : published);
+ const props = {platform:"web" as const,organizationId:"org",organizationName:"Test",active:true,view:"knowledge" as const,
+  createdDraftId:null,contextOpen:false,onToggleContext:vi.fn()};
+ const page = render(createElement(ServerKnowledgeFeaturePage, props));
+ page.rerender(createElement(ServerKnowledgeFeaturePage,{...props,routeRequest:{location:{kind:"document",id:"v1"},navigationId:"open"}}));
+ const selector = await screen.findByRole("combobox",{name:"Document version"});
+ fireEvent.change(selector,{target:{value:"v0"}});
+ await waitFor(() => expect((selector as HTMLSelectElement).disabled).toBe(true));
+ if (destination === "Home") fireEvent.click(screen.getByRole("button",{name:"Home"}));
+ else {
+  page.rerender(createElement(ServerKnowledgeFeaturePage,{...props,citationTarget:{kind:"publication",versionId:"cited",navigationId:"citation"}}));
+  await screen.findByRole("heading",{name:"Cited document"});
+ }
+ await act(async () => {pending.resolve({...published,id:"v0",title:"Earlier stale response",earlier:true,currentPublishedVersionId:"v1"});});
+ expect(screen.queryByRole("heading",{name:"Earlier stale response"})).toBeNull();
+ if(destination === "Home") expect(screen.queryByRole("combobox",{name:"Document version"})).toBeNull();
+ else expect(screen.getByRole("heading",{name:"Cited document"})).toBeTruthy();
+});
