@@ -1,3 +1,4 @@
+import { parsePublishedVersions, parseReviewChanges } from "../knowledge/versionHistoryResponse";
 import type { Platform } from "./types";
 import { rememberReturnPath } from "../app/workspaceRoute";
 import type {
@@ -209,6 +210,8 @@ export type KnowledgeReviewDetail = KnowledgeSubmission & {
   submittedByMembershipId: string;
 };
 export type PublishedKnowledge = {
+  earlier?: boolean;
+  currentPublishedVersionId?: string;
   id: string;
   draftId: string;
   title: string;
@@ -1103,4 +1106,19 @@ async function request<T>(platform: Platform, path: string, init: RequestInit = 
 function requireDesktopBridge() {
   if (!window.ardenDesktop) throw new ApiError(0, "Secure desktop session storage is unavailable.");
   return window.ardenDesktop;
+}
+
+export type PublishedVersionChoice = { publishedVersionId: string; label: string | null; publishedAt: string; current: boolean };
+export async function listPublishedVersions(platform: Platform, organizationId: string, documentId: string): Promise<{ items: PublishedVersionChoice[] }> {
+  return parsePublishedVersions(await request<unknown>(platform, `${knowledgePath(organizationId)}/documents/${documentId}/versions`));
+}
+export type ReviewOriginal = { mimeType: "text/plain" | "application/pdf"; body: string; pdfBase64?: string };
+export type ReviewChanges =
+  | { status: "FIRST_PUBLICATION" | "NOT_RECORDED" }
+  | { status: "AVAILABLE"; base: { publishedVersionId: string; label: string | null; publishedAt: string } & Partial<ReviewOriginal>;
+      rows: import("../maintenance/VersionChanges").VersionRow[]; proposed?: ReviewOriginal & { snapshotVersionId: string } }
+  | { status: "UNAVAILABLE"; reason: "TOO_LARGE" | "NO_TEXT"; base: ReviewOriginal & { publishedVersionId: string; label: string | null; publishedAt: string };
+      proposed: ReviewOriginal & { snapshotVersionId: string } };
+export async function loadReviewChanges(platform: Platform, organizationId: string, submissionId: string): Promise<ReviewChanges> {
+  return parseReviewChanges(await request<unknown>(platform, `${knowledgePath(organizationId)}/reviews/${submissionId}/changes`, {}, platform === "web" ? 45_000 : undefined));
 }

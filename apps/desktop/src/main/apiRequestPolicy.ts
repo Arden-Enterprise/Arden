@@ -42,6 +42,8 @@ const knowledgeRenewalRequest = new RegExp(`^/api/v1/organizations/${uuid}/knowl
 // Decision 0023 governance: reads, and actions that carry a reason or message body.
 const governanceRead = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/(governance/publications|governance/inspections/${uuid}|documents/${uuid}/responsible-view)$`);
 const governanceWithBody = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/(governance/publications/${uuid}/inspections|documents/${uuid}/withdrawal)$`);
+const knowledgeReviewChanges = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/reviews/${uuid}/changes$`);
+const knowledgeVersionHistory = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/(documents/${uuid}/versions|reviews/${uuid}/changes)$`);
 const knowledgeReviewItem = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/reviews/${uuid}$`);
 const knowledgeReviewDecision = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/reviews/${uuid}/decisions$`);
 const knowledgeReviewAi = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/reviews/${uuid}/ai-review$`);
@@ -124,6 +126,7 @@ function parseRequestPathname(path: string): string | null {
 export function desktopApiResponseLimit(request: DesktopApiRequest): number {
   const pathname = parseRequestPathname(request.path);
   if (!pathname) return 1024 * 1024;
+  if (request.method === "GET" && knowledgeReviewChanges.test(pathname)) return 24 * 1024 * 1024;
   const pdfCreate = request.method === "POST" && pdfKnowledgeDraft.test(pathname);
   const privatePdfRead = request.method === "GET" && (privatePdfFile.test(pathname) || sharedWithMePdf.test(pathname));
   const knowledgeDetail = ((request.method === "GET" || request.method === "PATCH")
@@ -139,6 +142,7 @@ export function desktopApiResponseLimit(request: DesktopApiRequest): number {
 export function desktopApiTimeout(request: DesktopApiRequest): number | undefined {
   const pathname = parseRequestPathname(request.path);
   if (!pathname) return request.timeoutMs;
+  if (request.method === "GET" && knowledgeReviewChanges.test(pathname)) return 45_000;
   if (request.method === "POST" && knowledgeReviewAi.test(pathname)) return 85_000;
   if (request.method === "POST" && aiAnswerPath.test(pathname)) return 120_000;
   if (request.method === "POST" && writingActionPath.test(pathname)) return 90_000;
@@ -303,7 +307,7 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
     Boolean(request.body) && Boolean(request.idempotencyKey) && !request.ifMatch && !url.search;
   const knowledgeGet = (knowledgeCollection.test(url.pathname) || knowledgeDraftItem.test(url.pathname)
     || knowledgeDraftVersions.test(url.pathname)
-    || knowledgeReviewItem.test(url.pathname) || publishedKnowledgeItem.test(url.pathname))
+    || knowledgeReviewItem.test(url.pathname) || (knowledgeVersionHistory.test(url.pathname) && request.timeoutMs === undefined) || publishedKnowledgeItem.test(url.pathname))
     && request.method === "GET" && !request.body && !request.ifMatch && !request.idempotencyKey;
   const knowledgeCreate = newKnowledgeDraft.test(url.pathname) && request.method === "POST"
     && Boolean(request.body) && Boolean(request.idempotencyKey) && !request.ifMatch;

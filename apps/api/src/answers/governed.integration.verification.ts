@@ -140,8 +140,8 @@ describe.skipIf(!pool)("governed AI published sources and private history with r
     expect(await repo!.readerSources.resolve(member, randomUUID(), latest.publishedVersionId)).toBeNull();
     expect(await repo!.readerSources.resolve(member, org, randomUUID())).toBeNull();
     expect((await sources(member)).map(s => s.publishedVersionId)).toEqual([latest.publishedVersionId]);
-    // Superseded versions are not revived for citations or file reads.
-    expect(await repo!.getPublishedKnowledge(member, org, baseline.publishedVersionId)).toBeNull();
+    // Reader history is available with both frozen policies; AI still resolves only the current version.
+    expect(await repo!.getPublishedKnowledge(member, org, baseline.publishedVersionId)).toMatchObject({ earlier: true });
     const restricted = await publish({ mode: "SELECTED_MEMBERS", memberIds: [memberId, otherId] });
     expect(await sources(owner)).toEqual([]); // Org Admin is not an automatic reader.
     expect(await repo!.readerSources.resolve(owner, org, restricted.publishedVersionId)).toBeNull();
@@ -157,7 +157,7 @@ describe.skipIf(!pool)("governed AI published sources and private history with r
     expect(await sources(member)).toEqual([]);
     await publish();
     expect(await sources(member)).toHaveLength(1); // a new publication is usable immediately
-    expect(await repo!.getPublishedKnowledge(member, org, baseline.publishedVersionId)).toBeNull();
+    expect(await repo!.getPublishedKnowledge(member, org, baseline.publishedVersionId)).toMatchObject({ earlier: true });
   }, 30_000);
 
   it("persists private turns atomically under runtime RLS, rejects stale evidence and serializes writers", async () => {

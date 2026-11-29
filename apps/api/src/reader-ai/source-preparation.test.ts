@@ -63,8 +63,9 @@ describe("Reader exact-version source gate", () => {
     await expect(h.run()).rejects.toMatchObject({ code: "INVALID_SOURCE" });
   });
 
-  it.each(["missing", "suspended", "other-org", "no-readership", "unavailable"])("blocks %s before storage/AI", async mode => {
+  it.each(["missing", "suspended", "other-org", "no-readership", "earlier", "unavailable"])("blocks %s before storage/AI", async mode => {
     const h = harness();
+    if (mode === "earlier") h.publication.earlier = true;
     if (mode === "missing") h.repository.getPublishedKnowledge.mockResolvedValue(null);
     if (mode === "suspended") h.setActor({ membershipId: id(11), organizationId: h.input.request.snapshot.organizationId, status: "SUSPENDED", departmentIds: [] });
     if (mode === "other-org") h.setActor({ membershipId: id(11), organizationId: id(30), status: "ACTIVE", departmentIds: [] });

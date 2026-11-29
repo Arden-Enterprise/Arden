@@ -1,5 +1,5 @@
 %% Flow 2 — Knowledge Lifecycle, Target Readers, Handbooks & Indexing (14 Flow 2 tables + Flow 1 anchors).
-%% Derived visual reference from SQL migrations 0001-0093 (staging cfe944f + 0093 working_version.sealed_at, 2026-11-29).
+%% Derived visual reference from SQL migrations 0001-0094 (staging 443fa31 + 0094 recorded review base and readable history, 2026-11-29).
 %% Specs and SQL migrations are the source of truth; this ERD is a derived view.
 %% Render monochrome PNG/SVG with ../mermaid-erd-style.json.
 erDiagram
@@ -76,6 +76,8 @@ erDiagram
         uuid proposed_reader_policy_id FK "nullable"
         uuid approved_reader_policy_id FK "nullable"
         uuid target_published_version_id FK "nullable"
+        uuid base_published_version_id FK "nullable; recorded at content submit"
+        boolean base_published_version_recorded "false for legacy submissions"
         text request_type
         text status
         text publication_state
@@ -164,6 +166,7 @@ erDiagram
     review_submission ||--o{ review_decision : "decided by"
     membership ||--o{ review_decision : "reviews"
     review_submission |o--o| published_version : "produces"
+    published_version |o--o{ review_submission : "recorded comparison base in same organization"
     knowledge_base ||--o{ published_version : "stores"
     reader_policy |o--o{ published_version : "governs reads"
     company_document ||--o| current_publication : "active pointer"

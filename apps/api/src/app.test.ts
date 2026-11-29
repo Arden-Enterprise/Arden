@@ -3,16 +3,17 @@ import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { comparisonPdf } from "./knowledge/pdf-text.test-support.js";
 import { buildApp } from "./app.js";
 import type { AuthProvider, SupabaseSignUp } from "./auth/provider.js";
-import { ReviewerGrantConflictError, type ActiveMembership, type ArdenDataRepository, type DecidedReview, type AuthorizedAiSource, type CreatedOrganization, type CreateSharedDraftResult, type OrganizationSetup, type DecideReviewResult, type DeleteDepartmentResult, type DraftCursor, type DraftListItem, type DraftPatch, type DraftUpdateResult, type DraftWrite, type KnowledgeDraftVersion, type KnowledgeOptions, type MembershipSummary, type OrganizationAdminData, type PrivateContributionSource, type PrivateDraft, type PublishedKnowledge, type ReviewerGrantInput, type ReviewerGrantRecord, type ReviewDetail, type SharedDraftPatch, type SharedKnowledgeDraft, type SharedKnowledgeSubmission, type StoredContentFields, type SubmitKnowledgeDraftResult, type UpdateSharedDraftResult, type WithdrawKnowledgeSubmissionResult, type RetryKnowledgePublicationResult, type GovernancePublication, type GovernanceInspectionView, type GovernanceDocumentView, type PublicationReport, type OpenGovernanceInspectionResult, type DirectWithdrawalResult, type ReportPublicationResult, type PublicationChangeInput, type RequestPublicationChangeResult, type PublicationRenewalInput, type PublicationRenewalState, type RequestPublicationRenewalResult } from "./db/repository.js";
+import { ReviewerGrantConflictError, type ReviewBaseVersion, type PublishedVersionSummary, type ActiveMembership, type ArdenDataRepository, type DecidedReview, type AuthorizedAiSource, type CreatedOrganization, type CreateSharedDraftResult, type OrganizationSetup, type DecideReviewResult, type DeleteDepartmentResult, type DraftCursor, type DraftListItem, type DraftPatch, type DraftUpdateResult, type DraftWrite, type KnowledgeDraftVersion, type KnowledgeOptions, type MembershipSummary, type OrganizationAdminData, type PrivateContributionSource, type PrivateDraft, type PublishedKnowledge, type ReviewerGrantInput, type ReviewerGrantRecord, type ReviewDetail, type SharedDraftPatch, type SharedKnowledgeDraft, type SharedKnowledgeSubmission, type StoredContentFields, type SubmitKnowledgeDraftResult, type UpdateSharedDraftResult, type WithdrawKnowledgeSubmissionResult, type RetryKnowledgePublicationResult, type GovernancePublication, type GovernanceInspectionView, type GovernanceDocumentView, type PublicationReport, type OpenGovernanceInspectionResult, type DirectWithdrawalResult, type ReportPublicationResult, type PublicationChangeInput, type RequestPublicationChangeResult, type PublicationRenewalInput, type PublicationRenewalState, type RequestPublicationRenewalResult } from "./db/repository.js";
 import type { AssignedReview } from "./knowledge/review-queue.js";
 import type { ReviewAction } from "./knowledge/review-decision.js";
 import { LocalPrivateContentStorage } from "./private-notes/content-storage.js";
 import { MemoryPrivateOrganizationStore } from "./private-notes/organization.test-support.js";
 import type { InvitationEmail, InvitationMailer } from "./email/smtp-mailer.js";
 import { LocalFlow1TestInvitationMailer } from "./email/local-flow1-test-mailer.js";
-import { parseSemanticDocument } from "@arden/domain";
+import { parseSemanticDocument, ARDEN_DOCUMENT_PREFIX } from "@arden/domain";
 import type { AskArdenClient } from "./answers/ai-client.js";
 import { evidenceManifest, evidenceText, MemoryConversationStore } from "./answers/conversation.test-support.js";
 import type { RetrievalRequest, RetrievalResponse, GenerationRequest, GenerationResponse } from "./answers/governed-contracts.js";
@@ -2135,6 +2136,53 @@ describe("API auth and private draft routes", () => {
       return { owner, reviewer, submissionId, decide };
     }
 
+    it("returns recorded first publication and historical missing-base states only to the assigned reviewer", async () => {
+      const { owner, reviewer, submissionId } = await submitted({ mode: "ORGANIZATION" });
+      const path = `${root}/reviews/${submissionId}/changes`;
+      expect((await app.inject({ url: path, headers: owner })).statusCode).toBe(404);
+      const legacy = await app.inject({ url: path, headers: reviewer });
+      expect(legacy.json()).toEqual({ status: "NOT_RECORDED" });
+      const detail = await repository.getAssignedReview(otherId, organizationId, submissionId);
+      vi.spyOn(repository, "getAssignedReview").mockResolvedValue({ ...detail!, basePublishedVersionRecorded: true, basePublishedVersionId: null });
+      const first = await app.inject({ url: path, headers: reviewer });
+      expect(first.json()).toEqual({ status: "FIRST_PUBLICATION" });
+      expect(first.headers["cache-control"]).toBe("no-store");
+    });
+
+    it.each(["available", "no-text", "too-large", "revoked"])("compares the recorded base and proposed source: %s", async mode => {
+      const { reviewer, submissionId } = await submitted({ mode: "ORGANIZATION" });
+      const detail = await repository.getAssignedReview(otherId, organizationId, submissionId);
+      const before = await storage.write(mode === "too-large" ? "x".repeat(200001) : mode === "no-text" ? `${ARDEN_DOCUMENT_PREFIX}invalid` : "Old body");
+      const base = { publishedVersionId: versionId, label: "1.0", publishedAt: new Date("2026-11-01T00:00:00Z"),
+        sourceUri: before.sourceUri, contentHash: before.contentHash, mimeType: "text/plain" };
+      vi.spyOn(repository, "getAssignedReview").mockResolvedValue({ ...detail!, basePublishedVersionRecorded: true, basePublishedVersionId: versionId });
+      const baseRead = vi.spyOn(repository, "getReviewBaseVersion").mockResolvedValue(base);
+      if (mode === "revoked") baseRead.mockResolvedValueOnce(base).mockResolvedValue(null);
+      const response = await app.inject({ url: `${root}/reviews/${submissionId}/changes`, headers: reviewer });
+      if (mode === "revoked") { expect(response.statusCode).toBe(404); return; }
+      expect(response.statusCode).toBe(200);
+      if (mode === "available") expect(response.json()).toMatchObject({ status: "AVAILABLE", base: { label: "1.0" },
+        rows: expect.arrayContaining([{ kind: "removed", text: "Old body" }, { kind: "added", text: "Body" }]) });
+      else expect(response.json()).toMatchObject({ status: "UNAVAILABLE", reason: mode === "too-large" ? "TOO_LARGE" : "NO_TEXT",
+        base: { body: expect.any(String) }, proposed: { body: expect.stringContaining("Body") } });
+    });
+
+    it("compares actual PDF text and always includes both original PDFs", async () => {
+      const { reviewer, submissionId } = await submitted({ mode: "ORGANIZATION" });
+      const detail = await repository.getAssignedReview(otherId, organizationId, submissionId);
+      const before = await storage.writePdf(comparisonPdf("Before approval"));
+      const after = await storage.writePdf(comparisonPdf("After approval"));
+      vi.spyOn(repository, "getAssignedReview").mockResolvedValue({ ...detail!, sourceUri: after.sourceUri, mimeType: "application/pdf",
+        submission: { ...detail!.submission, contentHash: after.contentHash }, basePublishedVersionRecorded: true, basePublishedVersionId: versionId });
+      vi.spyOn(repository, "getReviewBaseVersion").mockResolvedValue({ publishedVersionId: versionId, label: "1.0",
+        publishedAt: new Date("2026-11-01T00:00:00Z"), sourceUri: before.sourceUri, contentHash: before.contentHash, mimeType: "application/pdf" });
+      const response = await app.inject({ url: `${root}/reviews/${submissionId}/changes`, headers: reviewer });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({ status: "AVAILABLE", base: { pdfBase64: comparisonPdf("Before approval").toString("base64") },
+        proposed: { pdfBase64: comparisonPdf("After approval").toString("base64") }, rows: expect.arrayContaining([
+          { kind: "removed", text: "Before approval" }, { kind: "added", text: "After approval" }]) });
+    });
+
     it("returns the proposed readers to the reviewer and approves them as proposed by default", async () => {
       const proposed = { mode: "SELECTED_MEMBERS", departmentId: null, memberIds: activeMemberIds.slice(0, 3) };
       const { owner, reviewer, submissionId, decide } = await submitted(proposed);
@@ -2250,6 +2298,44 @@ describe("API auth and private draft routes", () => {
     async function ownerHeaders() {
       return { cookie: await desktopSession(app, "owner@example.test"), origin: "http://localhost:5180" };
     }
+
+    it("returns the authorized newest-first version list without caching", async () => {
+      const headers = await ownerHeaders();
+      vi.spyOn(repository, "listReadableDocumentVersions").mockResolvedValue([
+        { publishedVersionId: sharedVersionId, label: "1.1", publishedAt: new Date("2026-11-02T00:00:00Z"), current: true },
+        { publishedVersionId: versionId, label: null, publishedAt: new Date("2026-11-01T00:00:00Z"), current: false },
+      ]);
+      const response = await app.inject({ url: `${root}/knowledge/documents/${sharedDraftId}/versions`, headers });
+      expect(response.statusCode).toBe(200);
+      expect(response.headers["cache-control"]).toBe("no-store");
+      expect(response.json().items).toEqual([
+        { publishedVersionId: sharedVersionId, label: "1.1", publishedAt: "2026-11-02T00:00:00.000Z", current: true },
+        { publishedVersionId: versionId, label: null, publishedAt: "2026-11-01T00:00:00.000Z", current: false },
+      ]);
+    });
+
+    it.each(["readable", "old-reader-denied", "current-reader-denied", "revoked", "superseded-during-load"])("gates earlier reader content with both frozen policies: %s", async mode => {
+      await publish({ mode: "ORGANIZATION", departmentId: null, memberIds: [] });
+      const headers = await ownerHeaders();
+      const earlier = { ...repository.publication!, earlier: true, currentPublishedVersionId: sharedVersionId };
+      const current = { ...earlier, id: sharedVersionId, earlier: false };
+      const denied = { mode: "SELECTED_MEMBERS" as const, departmentId: null, memberIds: [otherId] };
+      if (mode === "old-reader-denied") earlier.targetReaders = denied;
+      if (mode === "current-reader-denied") current.targetReaders = denied;
+      let oldReads = 0;
+      vi.spyOn(repository, "getPublishedKnowledge").mockImplementation(async (_user, _org, id) => {
+        if (id === sharedVersionId) return current;
+        oldReads++;
+        if (mode === "revoked" && oldReads > 1) return null;
+        if (mode === "superseded-during-load" && oldReads === 1) return { ...earlier, earlier: false, currentPublishedVersionId: versionId };
+        return earlier;
+      });
+      const response = await app.inject({ url: `${root}/knowledge/published/${versionId}`, headers });
+      if (mode === "readable") expect(response.json()).toMatchObject({ earlier: true, currentPublishedVersionId: sharedVersionId, canEditRelationships: false });
+      else { expect(response.statusCode).toBe(404); expect(response.json().error.code).toBe("RESOURCE_NOT_AVAILABLE"); }
+      expect((await app.inject({ method: "POST", url: `${root}/knowledge/published/${versionId}/reports`, headers,
+        payload: { message: "Outdated" } })).statusCode).toBe(404);
+    });
 
     describe("publication scope foundation (KM2-P1)", () => {
       const organizationReaders = { mode: "ORGANIZATION" as const, departmentId: null, memberIds: [] };
@@ -3517,6 +3603,9 @@ class MemoryRepository implements ArdenDataRepository {
     this.reminderRuns += 1;
     return 0;
   }
+
+  async listReadableDocumentVersions(_user: string, _org: string, _document: string): Promise<PublishedVersionSummary[] | null> { return null; }
+  async getReviewBaseVersion(_user: string, _org: string, _submission: string): Promise<ReviewBaseVersion | null> { return null; }
 
   async getPublishedKnowledge(userId: string, requestedOrganization: string, publishedVersionId: string): Promise<PublishedKnowledge | null> {
     return userId === ownerId && requestedOrganization === organizationId && this.publication?.id === publishedVersionId

@@ -627,3 +627,37 @@ button.review-row:disabled { cursor: progress; }
 
 /* Paged Home register: the table and its pager move together; scroll-margin keeps the first row clear of the topbar. */
 .library-register-frame { display: grid; gap: 10px; min-width: 0; scroll-margin-top: 96px; }
+
+
+/* The native select provides the same keyboard behavior in web and desktop. */
+.knowledge-reader-title-version { min-width: 0; max-width: 50%; }
+.knowledge-reader-title-version select { width: 100%; min-width: 0; max-width: 100%; }
+.review-content-switch { display: flex; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--arden-border); }
+.review-content-switch [aria-pressed="true"] { color: var(--arden-accent); border-color: var(--arden-accent); }
+.review-changes-document { overflow: auto; }
+.review-changes-section { padding: 16px; }
+.review-change-originals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+.review-change-original { min-width: 0; overflow: hidden; border: 1px solid var(--arden-border); border-radius: 12px; }
+.review-change-original h3 { padding: 12px; font-size: 14px; }
+.review-change-original pre { padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+@media (max-width: 760px) {
+  .review-change-originals { grid-template-columns: minmax(0, 1fr); }
+  .knowledge-reader-surface-bar { flex-wrap: wrap; }
+  .knowledge-reader-title-version { max-width: 100%; flex-basis: 100%; }
+}
+
+.review-change-original > .pdf-reader { height: min(68vh, 720px); min-height: 420px; }
+.knowledge-reader-title-version select { border: 1px solid var(--arden-border); border-radius: 8px; background: var(--arden-surface-base); color: var(--arden-text-primary); font: inherit; padding: 4px 8px; }
+.knowledge-reader-title-version select:focus-visible { outline: 2px solid var(--arden-focus-ring); outline-offset: 2px; }
+
+/* Reader layout also adapts when mounted outside the named knowledge-page container. */
+.knowledge-reader-page { container: reader-page / inline-size; }
+@container reader-page (max-width: 820px) {
+  .knowledge-reader-layout { grid-template-columns: minmax(0, 1fr); }
+  .knowledge-reader-information { position: static; }
+}
+@container reader-page (max-width: 520px) {
+  .knowledge-reader-surface-bar { flex-wrap: wrap; padding-block: 8px; }
+  .knowledge-reader-title-version { max-width: 100%; flex-basis: 100%; }
+  .knowledge-reader-content { padding: 8px; }
+}

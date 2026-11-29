@@ -9,7 +9,7 @@ import { IslandCell, IslandRow, IslandTable } from "../shared/IslandTable";
 import {
   ApiError, createNewKnowledgeDraft, createPdfKnowledgeDraft, decideKnowledgeReview, loadKnowledgeDraft,
   withdrawKnowledgeSubmission, retryKnowledgePublication,
-  loadKnowledgeReview, loadPublishedKnowledge, type PublicationRenewalState, saveKnowledgeDraft, replaceKnowledgePdf,
+  listPublishedVersions, type PublishedVersionChoice, loadKnowledgeReview, loadPublishedKnowledge, type PublicationRenewalState, saveKnowledgeDraft, replaceKnowledgePdf,
   submitKnowledgeDraft, type KnowledgeDraftRecord, type KnowledgeReviewDetail,
   type KnowledgeSubmission, type PublishedKnowledge, type TargetReaders,
   loadKnowledgeDraftVersion,
@@ -19,6 +19,7 @@ import type { Platform } from "../shared/types";
 import { PdfDocument, pdfFileName, pdfSizeLabel, usePdfObjectUrl } from "./PdfDocument";
 import { PdfReader, type PdfReaderFocus } from "./PdfReader";
 import { clearHighlight, paintHighlight, quoteRanges } from "./citationHighlight";
+import { ReviewChangesSection } from "./ReviewChangesSection";
 import { ReviewList, initialsOf } from "./ReviewList";
 import { SubmissionReviewAi } from "./SubmissionReviewAi";
 import { reviewRequestPresentation } from "./reviewRequest";
@@ -165,6 +166,10 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const draftWorkspace = useRef<HTMLDivElement>(null);
   const draftFieldId = useId();
   const [review, setReview] = useState<KnowledgeReviewDetail | null>(null);
+  const [readerVersions, setReaderVersions] = useState<PublishedVersionChoice[]>([]);
+  const [readerVersionsError, setReaderVersionsError] = useState(false);
+  const [readerVersionsAttempt, setReaderVersionsAttempt] = useState(0);
+  const [reviewContentTab, setReviewContentTab] = useState<"document" | "changes">("document");
   const [document, setDocument] = useState<PublishedKnowledge | null>(null);
   const [openedCitation, setOpenedCitation] = useState<(KnowledgeCitationReference & { navigationId: string }) | null>(null);
   const [newTitle, setNewTitle] = useState("");
@@ -869,7 +874,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   });
 
   // A newly opened submission starts at the top of its document, and a pending confirmation never carries over to it.
-  useEffect(() => { reviewBodyRef.current?.scrollTo?.({ top: 0 }); setDecisionToConfirm(null); setApprovedReaders(null); }, [review?.id]);
+  useEffect(() => { setReviewContentTab("document"); reviewBodyRef.current?.scrollTo?.({ top: 0 }); setDecisionToConfirm(null); setApprovedReaders(null); }, [review?.id]);
   // After a decision clears the submission and the queue refreshes, open its neighbour if it is still listed.
   useEffect(() => {
     if (busy) return;
@@ -888,19 +893,37 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     return () => { present = false; };
   }, [busy, review, reviews, platform, organizationId]);
 
-  const openPublished = (id: string) => run(async () => {
+  useEffect(() => {
+    setReaderVersions([]); setReaderVersionsError(false);
+    if (!document || screen !== "document") return;
+    let present = true;
+    void listPublishedVersions(platform, organizationId, document.draftId).then(result => {
+      if (present) setReaderVersions(result.items);
+    }, () => { if (present) setReaderVersionsError(true); });
+    return () => { present = false; };
+  }, [platform, organizationId, document?.id, screen, readerVersionsAttempt]);
+
+  const publicationRequest = useRef(0);
+  useEffect(() => () => { publicationRequest.current += 1; }, [screen, active, organizationId, view]);
+  const openPublished = (id: string) => {
+    const request = ++publicationRequest.current;
+    return run(async () => {
     try {
       const loaded = await loadPublishedKnowledge(platform, organizationId, id);
+      if (request !== publicationRequest.current) return;
       setOpenedCitation(null); setDocument(loaded); setScreen("document");
     } catch (cause) {
+      if (request !== publicationRequest.current) return;
       // 410: the document expired (decision 0032); the server message names the date and owner department.
       if (cause instanceof ApiError && [401, 403, 404, 410].includes(cause.status)) { home.forget(id); void home.refresh(); }
       throw cause;
     }
-  });
+    });
+  };
 
   useEffect(() => {
     if (!active || view !== "knowledge" || !citationTarget || openedCitationId.current === citationTarget.navigationId) return;
+    publicationRequest.current += 1;
     openedCitationId.current = citationTarget.navigationId;
     let present = true;
     let loading = false;
@@ -1070,7 +1093,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     decide(action);
   };
   const openCreate = (mode: "text" | "pdf") => { resetCreation(); setCreateMode(mode); setScreen("create"); };
-  const readerPdfUrl = usePdfObjectUrl(screen === "document" && document?.mimeType === "application/pdf" ? document.pdfBase64 : null);
+  const readerPdfUrl = usePdfObjectUrl(screen === "document" && !document?.earlier && document?.mimeType === "application/pdf" ? document.pdfBase64 : null);
   const reviewPdfUrl = usePdfObjectUrl(view === "review-queue" && review?.mimeType === "application/pdf" ? review.pdfBase64 : null);
   const reviewKey = review && view === "review-queue" ? `${organizationId}:${review.id}:${review.snapshotVersionId}` : null;
   const activeReviewSource = reviewSource?.key === reviewKey ? reviewSource : null;
@@ -1138,6 +1161,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   }, [routeKey, onRouteChange]);
 
   const closeHomeScreen = () => {
+    publicationRequest.current += 1;
     if (screen === "document" && document) readerReturnId.current = document.id;
     if (screen === "editor") {
       if (draft) setEditor(valuesFromDraft(draft));
@@ -1400,8 +1424,15 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
               onClick={() => { const previous = reviews[reviewIndex - 1]; if (previous) openReview(previous.submissionId); }}><Icon name="arrow-up" size={14} /></button>
           </span>
         </header>
+        {(!review.requestType || review.requestType === "CONTENT") && <div className="review-content-switch" role="group" aria-label="Review content">
+          <button type="button" className="secondary-button" aria-pressed={reviewContentTab === "document"} onClick={() => setReviewContentTab("document")}>Document</button>
+          <button type="button" className="secondary-button" aria-pressed={reviewContentTab === "changes"} onClick={() => setReviewContentTab("changes")}>Changes</button>
+        </div>}
         <div className="review-detail-body">
-          {review.mimeType === "application/pdf" && review.pdfBase64
+          {reviewContentTab === "changes" ? <div className="review-detail-document review-changes-document">
+            <h1 id="review-detail-title">{review.title}</h1>
+            <ReviewChangesSection key={review.id} platform={platform} organizationId={organizationId} submissionId={review.id} title={review.title} />
+          </div> : review.mimeType === "application/pdf" && review.pdfBase64
             ? <div ref={reviewBodyRef} className="review-detail-document is-pdf" aria-label={`Submitted PDF: ${review.title}`}>
               <h1 id="review-detail-title" className="sr-only">{review.title}</h1>
               <div className="review-pdf-toolbar">
@@ -1636,8 +1667,13 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
           </article>
         </div>
       </> : screen === "document" && document ? <KnowledgeDocumentDetail
-        focusTarget={openedCitation}
-        summaryOptions={{ platform, active: active && view === "knowledge", context: { organizationId,
+        key={document.id}
+        focusTarget={document.earlier ? null : openedCitation}
+        onVersionChange={id => void openPublished(id)}
+        versionBusy={busy}
+        versionError={readerVersionsError}
+        onRetryVersions={() => setReaderVersionsAttempt(value => value + 1)}
+        summaryOptions={document.earlier ? undefined : { platform, active: active && view === "knowledge", context: { organizationId,
           documentId: document.draftId, versionId: document.id, contentHash: document.contentHash },
           onCitation: citation => setOpenedCitation(previous => citation ? { ...citation, navigationId: `reader-summary:${crypto.randomUUID()}` }
             : previous?.navigationId.startsWith("reader-summary:") ? null : previous),
@@ -1649,25 +1685,30 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
           type: document.management?.type ?? undefined,
           publishedDate: document.publishedAt, expirationDate: document.management?.expirationDate ?? undefined,
           readers: publishedReadersLabel(document),
+          earlier: document.earlier, currentPublishedVersionId: document.currentPublishedVersionId,
           activeVersionId: document.id,
-          versions: [{ id: document.id, label: document.management?.version || document.versionLabel || "",
-            ...readerValidity(document) }],
+          versions: readerVersions.length ? readerVersions.map(version => ({ id: version.publishedVersionId,
+            label: version.label || "", publishedAt: version.publishedAt,
+            ...(version.publishedVersionId === document.id && !document.earlier ? readerValidity(document)
+              : { status: version.current ? "PUBLISHED" as const : "EARLIER" as const }) }))
+            : [{ id: document.id, label: document.management?.version || document.versionLabel || "", publishedAt: document.publishedAt,
+              ...(document.earlier ? { status: "EARLIER" as const } : readerValidity(document)) }],
         }}
-        onBack={() => { readerReturnId.current = document.id; setOpenedCitation(null); setManageLinksOpen(false); setScreen("library"); }}
-        informationActions={(shellBridge || document.canEditRelationships) ? <>
+        onBack={() => { publicationRequest.current += 1; readerReturnId.current = document.id; setOpenedCitation(null); setManageLinksOpen(false); setScreen("library"); }}
+        informationActions={!document.earlier && (shellBridge || document.canEditRelationships) ? <>
           {shellBridge && <button type="button" className="secondary-button" onClick={() => shellBridge.dispatchGraphIntent({ type: "focus_nodes", documentIds: [document.draftId] })}>
             <Icon name="graph" size={13} />View in Graph</button>}
           {document.canEditRelationships && <button type="button" className="secondary-button" onClick={() => setManageLinksOpen(true)}>
             <Icon name="branch" size={13} />Manage links</button>}
         </> : undefined}
-        surfaceActions={<>
+        surfaceActions={document.earlier ? undefined : <>
           {readerPdfUrl && <a className="secondary-button" href={readerPdfUrl} download={pdfFileName(document.title)}><Icon name="download" size={13} />Download</a>}
           <button type="button" className="secondary-button" onClick={() => setReportOpen(true)}>
             <Icon name="flag" size={13} />Report an issue</button>
           {draftRequest.data && !draftRequest.data.some(draft => draft.id === document.draftId)
             && <button type="button" className="secondary-button" onClick={() => setReviewOpen(true)}>Start review</button>}</>}
         content={document.mimeType === "application/pdf" && document.pdfBase64
-          ? <PdfReader base64={document.pdfBase64} title={document.title} focus={openedCitation} />
+          ? <PdfReader base64={document.pdfBase64} title={document.title} focus={document.earlier ? null : openedCitation} />
           : <Suspense fallback={<DocumentSurfaceLoading />}><ArdenDocumentView
             key={`published:${document.id}:${document.contentHash}`} body={document.body ?? ""}
             instanceKey={`published:${document.id}:${document.contentHash}`} /></Suspense>}

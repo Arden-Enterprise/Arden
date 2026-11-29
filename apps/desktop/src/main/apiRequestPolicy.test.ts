@@ -809,3 +809,22 @@ describe("desktop API request allowlist", () => {
     }
   });
 });
+
+it("allows exact read-only version history and review changes paths", () => {
+  for (const suffix of [`documents/${sourcePrivateVersionId}/versions`, `reviews/${sourcePrivateVersionId}/changes`]) {
+    const path = `/api/v1/organizations/${organizationId}/knowledge/${suffix}`;
+    assert.equal(validateDesktopApiRequest({ path, method: "GET" }), true);
+    for (const change of [{ method: "POST" }, { body: "{}" }, { path: `${path}?all=true` }, { ifMatch: '"1"' }, { idempotencyKey }]) {
+      assert.equal(validateDesktopApiRequest({ path, method: "GET", ...change }), false);
+    }
+  }
+});
+
+it("budgets two review PDF originals only for the exact GET changes endpoint", () => {
+ const path = `/api/v1/organizations/${organizationId}/knowledge/reviews/${sourcePrivateVersionId}/changes`;
+ assert.equal(desktopApiResponseLimit({path, method:"GET"}), 24 * 1024 * 1024);
+ assert.equal(desktopApiTimeout({path, method:"GET"}), 45_000);
+ assert.equal(desktopApiResponseLimit({path, method:"POST"}), 1024 * 1024);
+ assert.equal(desktopApiResponseLimit({path: `/api/v1/organizations/${organizationId}/knowledge/documents/${sourcePrivateVersionId}/versions`, method:"GET"}), 1024 * 1024);
+ assert.equal(validateDesktopApiRequest({path, method:"GET", timeoutMs: 60_000}), false);
+});

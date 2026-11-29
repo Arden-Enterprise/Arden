@@ -23,6 +23,9 @@ import { registerReaderQuestionRoutes } from "./reader-ai/question-routes.js";
 import { registerPrivateNoteQuestion } from "./private-notes/question.js";
 import { privateFeedbackTickets, registerPrivateFeedbackRoute } from "./private-notes/feedback.js";
 import { registerWritingRoutes } from "./writing/routes.js";
+import { compareLines } from "./maintenance/diff.js";
+import { visibleVersionText } from "./maintenance/version-text.js";
+import { extractPdfComparisonText, type ComparableText } from "./knowledge/pdf-text.js";
 import { registerReviewerAiRoutes } from "./knowledge/review-ai-routes.js";
 import type { ReaderAiClient } from "./reader-ai/summary.js";
 import { canRead, readerModes, type ReaderSelection, type TargetReadersInput } from "./target-readers/policy.js";
@@ -1649,7 +1652,7 @@ export function buildApp(dependencies: AppDependencies) {
           "Describe the problem in 1 to 1000 characters.", request.id));
         const actor = await dependencies.repository.getTargetReaderActor(context.userId, organizationId);
         const publication = actor ? await dependencies.repository.getPublishedKnowledge(context.userId, organizationId, publishedVersionId) : null;
-        if (!actor || !publication || publication.expired
+        if (!actor || !publication || publication.expired || publication.earlier
           || !canRead(actor, { organizationId, readers: publication.targetReaders })) {
           return reply.code(404).send(resourceNotAvailable(request.id));
         }
@@ -2011,6 +2014,56 @@ export function buildApp(dependencies: AppDependencies) {
       }
     });
 
+  app.get<{ Params: { organizationId: string; submissionId: string } }>(
+    "/api/v1/organizations/:organizationId/knowledge/reviews/:submissionId/changes", {
+      schema: { params: { type: "object", required: ["organizationId", "submissionId"], properties: {
+        organizationId: { type: "string", pattern: uuidPattern }, submissionId: { type: "string", pattern: uuidPattern },
+      } } },
+    }, async (request, reply) => {
+      reply.header("Cache-Control", "no-store");
+      const context = await requestActor(request, reply);
+      if (!context) return;
+      try {
+        const { organizationId, submissionId } = request.params;
+        const detail = await dependencies.repository.getAssignedReview(context.userId, organizationId, submissionId);
+        if (!detail) return reply.code(404).send(resourceNotAvailable(request.id));
+        if (detail.submission.requestType !== "CONTENT" || !detail.basePublishedVersionRecorded) return { status: "NOT_RECORDED" };
+        if (!detail.basePublishedVersionId) return { status: "FIRST_PUBLICATION" };
+        const base = await dependencies.repository.getReviewBaseVersion(context.userId, organizationId, submissionId);
+        if (!base || base.publishedVersionId !== detail.basePublishedVersionId) return reply.code(404).send(resourceNotAvailable(request.id));
+        const [before, after] = await Promise.all([
+          readKnowledgeContent(dependencies.storage, base.sourceUri, base.contentHash, base.mimeType),
+          readKnowledgeContent(dependencies.storage, detail.sourceUri, detail.submission.contentHash, detail.mimeType),
+        ]);
+        const comparable = async (content: { body: string; pdfBase64?: string }, mime: string): Promise<ComparableText> => {
+          if (mime === "application/pdf") return extractPdfComparisonText(Buffer.from(content.pdfBase64 ?? "", "base64"));
+          const text = visibleVersionText(content.body, mime);
+          return text !== null ? { text } : { reason: content.body.length > 200_000 ? "TOO_LARGE" : "NO_TEXT" };
+        };
+        const [left, right] = await Promise.all([comparable(before, base.mimeType), comparable(after, detail.mimeType)]);
+        const rows = "text" in left && "text" in right ? compareLines(left.text, right.text) : null;
+        // Storage and PDF parsing can outlive a grant or pending review. Recheck both exact sources before release.
+        const latest = await dependencies.repository.getAssignedReview(context.userId, organizationId, submissionId);
+        const latestBase = await dependencies.repository.getReviewBaseVersion(context.userId, organizationId, submissionId);
+        if (!latest || !latestBase || latest.submission.snapshotVersionId !== detail.submission.snapshotVersionId
+          || latest.submission.contentHash !== detail.submission.contentHash || latest.basePublishedVersionId !== base.publishedVersionId
+          || latestBase.publishedVersionId !== base.publishedVersionId || latestBase.contentHash !== base.contentHash) {
+          return reply.code(404).send(resourceNotAvailable(request.id));
+        }
+        const baseMetadata = { publishedVersionId: base.publishedVersionId, label: base.label, publishedAt: base.publishedAt.toISOString() };
+        const originals = { base: { ...baseMetadata, mimeType: base.mimeType, ...before },
+          proposed: { snapshotVersionId: detail.submission.snapshotVersionId, mimeType: detail.mimeType, ...after } };
+        if (rows === null) return { status: "UNAVAILABLE", reason:
+          ("reason" in left && left.reason === "TOO_LARGE") || ("reason" in right && right.reason === "TOO_LARGE")
+            || ("text" in left && "text" in right) ? "TOO_LARGE" : "NO_TEXT", ...originals };
+        return { status: "AVAILABLE", rows,
+          ...(base.mimeType === "application/pdf" || detail.mimeType === "application/pdf" ? originals : { base: baseMetadata }) };
+      } catch (error) {
+        request.log.error({ errorType: safeErrorType(error), requestId: request.id }, "Review changes failed");
+        return reply.code(500).send(safeError("INTERNAL_ERROR", "The request could not be completed.", request.id));
+      }
+    });
+
   app.post<{ Params: { organizationId: string; submissionId: string }; Body: {
     action: "APPROVE" | "REJECT";
     expectedSnapshotVersionId: string; expectedContentHash: string; comment?: string | null;
@@ -2119,12 +2172,33 @@ export function buildApp(dependencies: AppDependencies) {
   });
 
 
+  app.get<{ Params: { organizationId: string; documentId: string } }>(
+    "/api/v1/organizations/:organizationId/knowledge/documents/:documentId/versions", {
+      schema: { params: { type: "object", required: ["organizationId", "documentId"], properties: {
+        organizationId: { type: "string", pattern: uuidPattern }, documentId: { type: "string", pattern: uuidPattern },
+      } } },
+    }, async (request, reply) => {
+      reply.header("Cache-Control", "no-store");
+      const context = await requestActor(request, reply);
+      if (!context) return;
+      try {
+        const { organizationId, documentId } = request.params;
+        const items = await dependencies.repository.listReadableDocumentVersions(context.userId, organizationId, documentId);
+        if (!items) return reply.code(404).send(resourceNotAvailable(request.id));
+        return { items: items.map(item => ({ ...item, publishedAt: item.publishedAt.toISOString() })) };
+      } catch (error) {
+        request.log.error({ errorType: safeErrorType(error), requestId: request.id }, "Publication versions failed");
+        return reply.code(500).send(safeError("INTERNAL_ERROR", "The request could not be completed.", request.id));
+      }
+    });
+
   app.get<{ Params: { organizationId: string; publishedVersionId: string } }>(
     "/api/v1/organizations/:organizationId/knowledge/published/:publishedVersionId", {
       schema: { params: { type: "object", required: ["organizationId", "publishedVersionId"], properties: {
         organizationId: { type: "string", pattern: uuidPattern }, publishedVersionId: { type: "string", pattern: uuidPattern },
       } } },
     }, async (request, reply) => {
+      reply.header("Cache-Control", "no-store");
       const context = await requestActor(request, reply);
       if (!context) return;
       try {
@@ -2134,7 +2208,13 @@ export function buildApp(dependencies: AppDependencies) {
           const actor = await dependencies.repository.getTargetReaderActor(context.userId, organizationId);
           if (!actor) return null;
           const found = await dependencies.repository.getPublishedKnowledge(context.userId, organizationId, publishedVersionId);
-          return found && canRead(actor, { organizationId, readers: found.targetReaders }) ? found : null;
+          if (!found || !canRead(actor, { organizationId, readers: found.targetReaders })) return null;
+          if (found.earlier) {
+            if (!found.currentPublishedVersionId) return null;
+            const current = await dependencies.repository.getPublishedKnowledge(context.userId, organizationId, found.currentPublishedVersionId);
+            if (!current || current.earlier || !canRead(actor, { organizationId, readers: current.targetReaders })) return null;
+          }
+          return found;
         };
         // Decision 0032 A3: an old link to an expired publication explains instead of showing the content.
         const expiredPublication = (publication: PublishedKnowledge) => {
@@ -2152,16 +2232,19 @@ export function buildApp(dependencies: AppDependencies) {
         if (publication.expired) return expiredPublication(publication);
         const mimeType = publication.sourceUri.endsWith(".pdf") ? "application/pdf" : "text/plain";
         const content = await readKnowledgeContent(dependencies.storage, publication.sourceUri, publication.contentHash, mimeType);
-        const canEditRelationships = await graphRelationshipService?.canManageLinks(
+        const canEditRelationships = !publication.earlier && (await graphRelationshipService?.canManageLinks(
           context.userId, organizationId, publication.draftId,
-        ) ?? false;
+        ) ?? false);
         const stillAuthorized = await readablePublication();
-        if (!stillAuthorized || stillAuthorized.contentHash !== publication.contentHash) {
+        if (!stillAuthorized || stillAuthorized.contentHash !== publication.contentHash
+          || stillAuthorized.earlier !== publication.earlier
+          || stillAuthorized.currentPublishedVersionId !== publication.currentPublishedVersionId) {
           return reply.code(404).send(resourceNotAvailable(request.id));
         }
         if (stillAuthorized.expired) return expiredPublication(stillAuthorized);
         reply.header("Cache-Control", "no-store");
         return { id: publication.id, draftId: publication.draftId, title: publication.title,
+          earlier: publication.earlier ?? false, currentPublishedVersionId: publication.currentPublishedVersionId ?? publication.id,
           management: publication.management,
           canEditRelationships,
           classification: publication.classification,

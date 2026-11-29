@@ -47,6 +47,12 @@ Migration 0022 adds disjoint Department/Organization reviewer grants and freezes
 - Prefer small explicit interfaces and composition. Do not add a framework, state store, code generator, monorepo orchestrator, or service before demonstrating a need.
 - Review software/model licenses for redistribution, notices, commercial/non-core restrictions, and customer deployment. A package being downloadable is not permission for every intended use.
 
+### Core PDF comparison extraction approved 29 November 2026
+
+For [ADR 0040 rule 6](../decisions/0040-published-version-history-and-update-review-diff.md), the requesting maintainer chose deterministic PDF text extraction in Core rather than an Arden-AI endpoint. Core reuses the existing Apache-2.0 `pdfjs-dist` version pinned in the workspace (`5.4.624`), as an explicit API runtime dependency. This is preparation for a reviewer-only line comparison, not indexing, model inference or a second RAG implementation. Extract only authorized stored originals, keep evaluation disabled, bound input/extracted text and parser lifetime, and release parser resources. Extraction runs in a disposable Node child process with a 10-second deadline, 5 MB PDF input, 200,000 extracted characters and 500 pages. Admission is process-wide: at most two children run and four wait in a bounded queue. The 128 MB V8 old-space setting is not a hard total-process/native-memory limit. Unsupported, scanned, encrypted, malformed or oversized documents must have an explicit unavailable comparison with access to the originals, never an empty diff implying no changes. No OCR, remote document fetch or model-provider call is introduced. The existing UI PDF renderer and current-publication-only AI eligibility remain separate.
+
+Desktop grants the exact review Changes GET a main-owned 45-second deadline and 24 MiB response budget for two original PDFs plus serialized diff rows. History retains the ordinary response budget; no general IPC increase is introduced.
+
 ## 3. React, Vite, routing, and client state
 
 - Shared interface icon assets use `@flaticon/flaticon-uicons` 3.3.1, pinned in

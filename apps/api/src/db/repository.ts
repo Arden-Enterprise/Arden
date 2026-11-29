@@ -284,7 +284,11 @@ export type DecidedReview = {
   publicationState: SharedKnowledgeSubmission["publicationState"];
   authorName: string | null;
 };
+export type PublishedVersionSummary = { publishedVersionId: string; label: string | null; publishedAt: Date; current: boolean };
+export type ReviewBaseVersion = { publishedVersionId: string; label: string | null; publishedAt: Date; sourceUri: string; mimeType: string; contentHash: string };
 export type ReviewDetail = {
+  basePublishedVersionId?: string | null;
+  basePublishedVersionRecorded?: boolean;
   submission: SharedKnowledgeSubmission;
   sourceUri: string;
   mimeType: string;
@@ -300,6 +304,8 @@ export type DecideReviewResult =
   | { kind: "not-found" }
   | { kind: "conflict" };
 export type PublishedKnowledge = {
+  earlier?: boolean;
+  currentPublishedVersionId?: string;
   management?: KnowledgeMetadata | null;
   id: string;
   draftId: string;
@@ -439,6 +445,8 @@ function mapSharedDraft(row: SharedDraftRow, organizationId: string): SharedKnow
   };
 }
 type SharedSubmissionRow = ReaderSelectionColumns & ApprovedReaderColumns & {
+  base_published_version_id: string | null;
+  base_published_version_recorded: boolean;
   management: KnowledgeMetadata | null;
   submission_id: string;
   shared_draft_id: string;
@@ -474,7 +482,7 @@ type SharedSubmissionRow = ReaderSelectionColumns & ApprovedReaderColumns & {
 // The review scope, captured on submission, also routes later change requests.
 const submissionSelect = `
   SELECT s.id AS submission_id, s.document_id AS shared_draft_id, s.working_version_id AS shared_draft_version_id,
-         s.metadata AS management,
+         s.metadata AS management, s.base_published_version_id, s.base_published_version_recorded,
          s.snapshot_version_no,
          s.title, s.classification, s.owner_department_id AS responsible_department_id, s.target_scope AS target_scope_type,
          s.target_department_id, s.content_hash, s.file_uri AS content_uri,
@@ -591,6 +599,8 @@ function reviewAuthorizationFromRow(row: SharedSubmissionRow, organizationId: st
   };
 }
 type PublishedKnowledgeRow = ReaderSelectionColumns & {
+  earlier?: boolean;
+  current_published_version_id?: string;
   management: KnowledgeMetadata | null;
   published_version_id: string;
   shared_draft_id: string;
@@ -620,8 +630,10 @@ type AuthorizedAiSourceRow = ReaderSelectionColumns & {
   target_scope_type: "ORGANIZATION" | "DEPARTMENT";
   responsible_department_id: string | null;
 };
-const publishedKnowledgeSelect = `
-  SELECT pv.id AS published_version_id, pv.document_id AS shared_draft_id, pv.title, pv.classification,
+function publicationSelect(history = false): string { return `
+  SELECT ${history ? "(pv.id <> cp.published_version_id)" : "false"} AS earlier,
+         cp.published_version_id AS current_published_version_id,
+         pv.id AS published_version_id, pv.document_id AS shared_draft_id, pv.title, pv.classification,
          pv.metadata AS management,
          pv.owner_department_id AS responsible_department_id, pv.content_hash, pv.file_uri AS content_uri,
          owner_department.name AS responsible_department_name,
@@ -632,15 +644,17 @@ const publishedKnowledgeSelect = `
            < (now() AT TIME ZONE 'UTC')::date, false) AS expired,
          ${readerSelectionColumns("pv.reader_policy_id")}
     FROM current_publication cp
-    JOIN published_version pv ON pv.id = cp.published_version_id
+    JOIN published_version pv ON ${history ? "pv.document_id = cp.document_id" : "pv.id = cp.published_version_id"}
     LEFT JOIN department owner_department ON owner_department.id = pv.owner_department_id
-      AND owner_department.organization_id = cp.organization_id`;
+      AND owner_department.organization_id = cp.organization_id`; }
+const publishedKnowledgeSelect = publicationSelect();
 function mapPublishedKnowledge(row: PublishedKnowledgeRow): PublishedKnowledge {
   const management = currentManagement(row.management);
   return {
     // A reviewed renewal (0068) replaces the frozen Valid until; the snapshot itself is never rewritten.
     management: management ? { ...management, expirationDate: row.expiration_date } : null,
     id: row.published_version_id,
+    earlier: row.earlier ?? false, currentPublishedVersionId: row.current_published_version_id ?? row.published_version_id,
     draftId: row.shared_draft_id,
     title: row.title,
     classification: row.classification,
@@ -788,6 +802,8 @@ export interface ArdenDataRepository {
   requestPublicationRenewal(userId: string, organizationId: string, documentId: string,
     input: PublicationRenewalInput, requestId: string): Promise<RequestPublicationRenewalResult>;
   enqueuePublicationExpiryReminders(): Promise<number>;
+  listReadableDocumentVersions(userId: string, organizationId: string, documentId: string): Promise<PublishedVersionSummary[] | null>;
+  getReviewBaseVersion(userId: string, organizationId: string, submissionId: string): Promise<ReviewBaseVersion | null>;
   getPublishedKnowledge(userId: string, organizationId: string, publishedVersionId: string): Promise<PublishedKnowledge | null>;
   listAuthorizedAiSources(userId: string, organizationId: string, generationIds?: string[], chunkIds?: string[],
     scopeDocumentIds?: readonly string[]): Promise<AuthorizedAiSource[] | null>;
@@ -2447,6 +2463,7 @@ export class ArdenRepository implements ArdenDataRepository {
       const authorized = actor.isOrganizationAdmin ? authorize(null) : grants.some(authorize);
       if (!authorized) return null;
       return {
+        basePublishedVersionId: row.base_published_version_id, basePublishedVersionRecorded: row.base_published_version_recorded,
         submission: mapSharedSubmission(row), sourceUri: row.content_uri, mimeType: row.mime_type,
         submittedByMembershipId: row.submitted_by_membership_id,
         // Resolved only after the exact review authorization above.
@@ -2691,11 +2708,32 @@ export class ArdenRepository implements ArdenDataRepository {
     }
   }
 
+  async listReadableDocumentVersions(userId: string, organizationId: string, documentId: string): Promise<PublishedVersionSummary[] | null> {
+    return this.withActorContext(userId, organizationId, async (client) => {
+      const result = await client.query<{ id: string; label: string | null; published_at: Date; is_current: boolean }>(
+        "SELECT * FROM readable_document_versions($1)", [documentId]);
+      return result.rows.some(row => row.is_current) ? result.rows.map(row => ({ publishedVersionId: row.id,
+        label: row.label, publishedAt: row.published_at, current: row.is_current })) : null;
+    });
+  }
+
+  async getReviewBaseVersion(userId: string, organizationId: string, submissionId: string): Promise<ReviewBaseVersion | null> {
+    return this.withActorContext(userId, organizationId, async (client) => {
+      const result = await client.query<{ published_version_id: string; label: string | null; published_at: Date;
+        file_uri: string; mime_type: string; content_hash: string }>("SELECT * FROM review_submission_base_version($1)", [submissionId]);
+      const row = result.rows[0];
+      return row ? { publishedVersionId: row.published_version_id, label: row.label, publishedAt: row.published_at,
+        sourceUri: row.file_uri, mimeType: row.mime_type, contentHash: row.content_hash } : null;
+    });
+  }
+
   async getPublishedKnowledge(userId: string, organizationId: string,
     publishedVersionId: string): Promise<PublishedKnowledge | null> {
     return this.withActorContext(userId, organizationId, async (client) => {
-      const result = await client.query<PublishedKnowledgeRow>(`${publishedKnowledgeSelect}
-        WHERE cp.organization_id = $1 AND pv.id = $2`, [organizationId, publishedVersionId]);
+      // Both frozen reader policies are checked by the database history helper. The list/search projection stays current-only.
+      const result = await client.query<PublishedKnowledgeRow>(`${publicationSelect(true)}
+        WHERE cp.organization_id = $1 AND pv.id = $2
+          AND pv.id IN (SELECT id FROM readable_document_versions(pv.document_id))`, [organizationId, publishedVersionId]);
       if (result.rows[0]) return mapPublishedKnowledge(result.rows[0]);
       return null;
     });
