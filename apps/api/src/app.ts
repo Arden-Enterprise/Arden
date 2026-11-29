@@ -2160,8 +2160,9 @@ export function buildApp(dependencies: AppDependencies) {
       // T1.3: the API applies TargetReaderPolicy itself; publication RLS is defence in depth.
       const scope = request.query.scope ?? "ALL_READABLE";
       const readable = items.filter((item) => canRead(actor, { organizationId, readers: item.targetReaders })
-        && matchesPublicationScope(item.targetReaders?.mode, scope));
-      return { items: readable.map(({ sourceUri: _sourceUri, targetReaders, ...item }) => ({ ...item,
+        && matchesPublicationScope(item.targetReaders?.mode, scope)
+        && (scope !== "SHARED" || !item.authoredByActor));
+      return { items: readable.map(({ sourceUri: _sourceUri, authoredByActor: _authoredByActor, targetReaders, ...item }) => ({ ...item,
         targetReaders: representReaderMode(targetReaders),
         publishedAt: item.publishedAt.toISOString(), validFrom: item.validFrom.toISOString(),
         validUntil: item.validUntil?.toISOString() ?? null })) };
@@ -2244,6 +2245,7 @@ export function buildApp(dependencies: AppDependencies) {
         if (stillAuthorized.expired) return expiredPublication(stillAuthorized);
         reply.header("Cache-Control", "no-store");
         return { id: publication.id, draftId: publication.draftId, title: publication.title,
+          isAuthor: stillAuthorized.authoredByActor ?? false,
           earlier: publication.earlier ?? false, currentPublishedVersionId: publication.currentPublishedVersionId ?? publication.id,
           management: publication.management,
           canEditRelationships,

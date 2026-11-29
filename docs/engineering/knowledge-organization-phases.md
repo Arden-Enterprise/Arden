@@ -89,7 +89,7 @@ This phase maps existing objects; it does not certify all live rows or change SQ
 | --- | --- |
 | omitted / `ALL_READABLE` | Existing permitted publications, including the legacy audience-backed path. Unchanged response shape. |
 | `ORGANIZATION` | Only an explicit approved `targetReaders.mode = ORGANIZATION`. A department-owned organization-wide document belongs here. |
-| `SHARED` | Only approved Department/Selected members publications the actor can actually read. Not every publication owned by the actor's department. |
+| `SHARED` | Only approved Department/Selected members publications the actor can actually read and did not author. Authorship is the draft author's membership, not the responsible department or display name. |
 
 Unknown, empty and duplicate scope values are invalid. No `PRIVATE` scope exists
 on this published-only endpoint. Scope is a narrowing view, never a grant.
@@ -113,6 +113,36 @@ Ask Arden and Reader AI are unchanged. Their authorized-source/selected-version
 paths are not narrowed to Organization because a Home reading view is narrowed.
 No model call, embedding, reindex, schema migration or data mutation is necessary
 for Phase 1.
+
+### Authored publications refinement — 29 November 2026
+
+The requesting maintainer explicitly replaced the earlier Shared definition on
+29 November 2026: exclude a reader's own authored publications from `SHARED` in
+Core. This is the decision source and approval; original-owner/team consultation
+was not separately recorded. Implementation baseline: staging `56dbf5b`, inspected
+main `2b796c9`; branch `fix/shared-excludes-authored`. Linear is unavailable in this
+session, so this section is the local task record pending tracker access.
+
+Core derives an internal actor-relative authorship flag from
+`company_document.author_id` (the author membership). The scoped list strips that
+flag and all author membership identities. `ORGANIZATION` still includes the
+author's organization-wide publications. Omitted scope / `ALL_READABLE`, Graph,
+Search, Ask Arden and Target Readers are unchanged. My Contributions continues to
+list the author's drafts and publications. A colleague in the same responsible
+department still sees readable Department/Selected publications in Shared.
+
+For notification/citation entry, the authorized publication detail includes only
+an actor-relative `isAuthor` boolean. An authored document returns to My
+Contributions; another author's document returns to Organization, Shared or Other
+according to its existing reader mode. Ordinary entry from an Organization list
+retains that list as its Back destination. Home counts use the server's filtered
+list without a second authorship filter or display-name comparison in the UI.
+
+Acceptance: KM2-P1-AUTH-1 (Department/Selected author excluded, colleague retained),
+-2 (own Organization/default readable lists unchanged), -3 (identity-safe detail,
+notification/citation return and server-list count), -4 (same display names do not
+affect classification). No schema or ERD change is needed; verification and rollout
+boundaries are recorded in the implementation inventory.
 
 ### Metadata trace and limitation
 

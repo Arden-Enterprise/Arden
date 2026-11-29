@@ -160,13 +160,19 @@ frozen metadata is preserved.
 
 Local P4A Home composition supersedes the old Discover/All-documents tab grouping:
 Organization holds the common Overview, All documents and Unassigned; Shared with
-me holds permitted Department/Selected documents. Other documents is a conditional
+me holds permitted Department/Selected documents authored by someone else. Core
+classifies authorship from the draft author's membership, never from a display
+name or the OWNER department; an author's own organization-wide publication still
+appears in Organization. This refinement was explicitly requested by the maintainer
+on 29 November 2026. Other documents is a conditional
 compatibility view for unclassified legacy sharing. My Contributions stays in the
 tab group; Private notes is a separate owner-only workspace entry. Each source has
 its own search/filter/loading/error state. Counts appear only after successful
 reads, never as fabricated zeroes during failure. Reader Back restores the source,
 filters and document focus. Tabs support arrow/Home/End navigation. Preserve Island
-tokens/covers and wrapping actions at narrow widths, not a second theme.
+tokens/covers and wrapping actions at narrow widths, not a second theme. A document
+opened from a notification or citation returns to My Contributions when Core's
+detail marks the reader as its author. Counts reflect the scoped API lists.
 [P4A evidence](docs/evidence/2026-11-19-knowledge-organization/README.md#km2-p4a--home-composition)
 is local synthetic-fixture evidence, not a deployed/signed-in/native acceptance.
 

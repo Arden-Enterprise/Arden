@@ -1,6 +1,6 @@
 # F21: In-app notifications
 
-- Spec revision/date: 4 / 2026-11-22
+- Spec revision/date: 5 / 2026-11-29
 - Decision state: accepted for implementation by the requesting user
 - Originator: current user supplied the plan; identity is unavailable in the public record
 - Decision owner: unknown; the user's explicit implementation authorization is recorded, but organizational authority is not inferred
@@ -12,6 +12,17 @@
 - Supersedes / superseded by: none; see [decision 0025](../decisions/0025-in-app-notifications.md)
 
 ## Goal, scope and decisions
+
+Navigation refinement explicitly requested by the maintainer on 29 November 2026:
+opening an authorized publication from a notification (or exact citation) selects
+My Contributions when its detail reports `isAuthor: true`. Otherwise the existing
+reader-mode destination applies. The boolean is computed by Core from the draft
+author's membership; no author membership ID is exposed and display names or OWNER
+departments do not determine authorship. Shared with me excludes the reader's own
+authored Department/Selected publications at the API, while Organization still
+includes their organization-wide publications. This changes tab placement only;
+notification entitlement, publication readership and exact-version authorization
+remain unchanged. See the [owning Home contract](../engineering/knowledge-organization-phases.md#authored-publications-refinement--29-november-2026).
 
 Give each active organization member a durable inbox, with Realtime used only to make the inbox refresh quickly. PostgreSQL/Core remains the source of truth for notification content, read state and current authorization. This follows [decision 0001](../decisions/0001-supabase-and-hybrid-development.md) and the current review/publication rules in [decisions 0011–0015](../decisions/0011-permission-aware-publication-and-semantic-documents.md).
 

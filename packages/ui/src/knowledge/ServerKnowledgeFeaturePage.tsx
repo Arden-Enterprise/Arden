@@ -935,7 +935,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         .then((loaded) => {
           if (!present) return;
           if (loaded.id !== citationTarget.versionId) throw new Error("citation-version-mismatch");
-          setLibraryTab(loaded.targetReaders?.mode === "ORGANIZATION" ? "organization"
+          setLibraryTab(loaded.isAuthor === true ? "drafts" : loaded.targetReaders?.mode === "ORGANIZATION" ? "organization"
             : loaded.targetReaders == null ? "other" : "shared");
           setOrganizationView("all");
           setOpenedCitation("documentId" in citationTarget ? citationTarget : null);

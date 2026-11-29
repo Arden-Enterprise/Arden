@@ -304,6 +304,8 @@ export type DecideReviewResult =
   | { kind: "not-found" }
   | { kind: "conflict" };
 export type PublishedKnowledge = {
+  /** Internal actor-relative authorship for Home classification; never serialize in lists. */
+  authoredByActor?: boolean;
   earlier?: boolean;
   currentPublishedVersionId?: string;
   management?: KnowledgeMetadata | null;
@@ -599,6 +601,7 @@ function reviewAuthorizationFromRow(row: SharedSubmissionRow, organizationId: st
   };
 }
 type PublishedKnowledgeRow = ReaderSelectionColumns & {
+  authored_by_actor: boolean;
   earlier?: boolean;
   current_published_version_id?: string;
   management: KnowledgeMetadata | null;
@@ -632,6 +635,8 @@ type AuthorizedAiSourceRow = ReaderSelectionColumns & {
 };
 function publicationSelect(history = false): string { return `
   SELECT ${history ? "(pv.id <> cp.published_version_id)" : "false"} AS earlier,
+         EXISTS (SELECT 1 FROM company_document authored WHERE authored.id = pv.document_id
+           AND actor_owns_private_membership(authored.author_id)) AS authored_by_actor,
          cp.published_version_id AS current_published_version_id,
          pv.id AS published_version_id, pv.document_id AS shared_draft_id, pv.title, pv.classification,
          pv.metadata AS management,
@@ -652,6 +657,7 @@ function mapPublishedKnowledge(row: PublishedKnowledgeRow): PublishedKnowledge {
   const management = currentManagement(row.management);
   return {
     // A reviewed renewal (0068) replaces the frozen Valid until; the snapshot itself is never rewritten.
+    authoredByActor: row.authored_by_actor,
     management: management ? { ...management, expirationDate: row.expiration_date } : null,
     id: row.published_version_id,
     earlier: row.earlier ?? false, currentPublishedVersionId: row.current_published_version_id ?? row.published_version_id,

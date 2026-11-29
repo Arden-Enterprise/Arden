@@ -210,6 +210,8 @@ export type KnowledgeReviewDetail = KnowledgeSubmission & {
   submittedByMembershipId: string;
 };
 export type PublishedKnowledge = {
+  /** Detail-only actor-relative authorship, computed by Core; no author identity is exposed. */
+  isAuthor?: boolean;
   earlier?: boolean;
   currentPublishedVersionId?: string;
   id: string;
