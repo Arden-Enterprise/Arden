@@ -21,7 +21,7 @@ vi.mock("../src/knowledge/ArdenRichTextEditor", () => ({
 const grant: api.ReviewerGrant = {
   id: "grant", reviewerMembershipId: "reviewer", scope: "DEPARTMENT", departmentId: "department",
   classifications: ["INTERNAL", "CONFIDENTIAL", "RESTRICTED"], level: "STANDARD",
-  teamTag: null, projectTag: null, validFrom: "2026-11-01T00:00:00.000Z", validUntil: null, status: "ACTIVE",
+  validFrom: "2026-11-01T00:00:00.000Z", validUntil: null, status: "ACTIVE",
 };
 let restoreDialogs: () => void;
 let previousScroll: PropertyDescriptor | undefined;
@@ -76,8 +76,8 @@ describe("contribution version history", () => {
   it("lists versions by the author's label and opens one read-only", async () => {
     vi.mocked(api.listKnowledgeDrafts).mockResolvedValue([{
       id: "draft", organizationId: "org", title: "Runbook", classification: "INTERNAL",
-      responsibleDepartmentId: "department", targetScopeType: "DEPARTMENT", teamTag: null, projectTag: null,
-      audienceIds: [], versionId: "v3", mimeType: "text/plain", contentHash: "hash", currentVersion: 3,
+      responsibleDepartmentId: "department", targetScopeType: "DEPARTMENT",
+      versionId: "v3", mimeType: "text/plain", contentHash: "hash", currentVersion: 3,
       hasPendingSubmission: false, createdAt: "2026-11-01T00:00:00.000Z", updatedAt: "2026-11-02T00:00:00.000Z",
     }]);
     const submission = (id: string, snapshotVersionId: string, version: string, status: api.KnowledgeSubmission["status"],

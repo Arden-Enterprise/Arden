@@ -38,7 +38,7 @@ describe("decision 0032 validity for responsible people", () => {
 
   it("keeps the My Contributions status for drafts and shows validity for a current publication", () => {
     const draft = { hasPendingSubmission: false, responsibleDepartmentId: "hr", targetScopeType: "ORGANIZATION" as const,
-      audienceIds: ["a"], versionId: "v1" };
+      versionId: "v1" };
     const latest = { status: "APPROVED", publicationState: "ACTIVE", snapshotVersionId: "v1", requestType: "CONTENT" } as api.KnowledgeSubmission;
     expect(contributionStatus(draft, latest, undefined).label).toBe("Published");
     expect(contributionStatus(draft, latest, state({ expirationDate: "2027-06-01" })).label).toBe("Published");
@@ -47,7 +47,6 @@ describe("decision 0032 validity for responsible people", () => {
   });
 
   it("filters Administration → Documents by Expiring soon and Expired and offers Renew where allowed", async () => {
-    vi.spyOn(api, "listPublicationReports").mockResolvedValue([]);
     vi.spyOn(api, "listGovernancePublications").mockResolvedValue([
       { documentId: "soon", publishedVersionId: "v1", title: "Soon", responsibleDepartmentId: "hr", readerMode: "ORGANIZATION",
         readerDepartmentId: null, versionLabel: "1.0", snapshotVersionNo: 1, publishedAt: "2026-10-01T00:00:00Z", openReports: 0, readable: true },

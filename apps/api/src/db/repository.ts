@@ -99,9 +99,6 @@ export type SharedKnowledgeDraft = {
   sourcePrivateVersionId: string | null;
   responsibleDepartmentId: string | null;
   targetScopeType: "ORGANIZATION" | "DEPARTMENT" | null;
-  teamTag: string | null;
-  projectTag: string | null;
-  audienceRoleIds: string[];
   /** Target Readers saved on the draft (T1.4); null until the author chooses them. */
   targetReaders: ReaderSelection | null;
   versionId: string;
@@ -126,9 +123,6 @@ export type SharedDraftPatch = {
   classification?: KnowledgeClassification;
   responsibleDepartmentId?: string | null;
   targetScopeType?: "ORGANIZATION" | "DEPARTMENT" | null;
-  teamTag?: string | null;
-  projectTag?: string | null;
-  audienceRoleIds?: string[];
   /** Absent keeps the saved readers; present must pass TargetReaderPolicy.validateSelection. */
   targetReaders?: TargetReadersInput;
 };
@@ -152,7 +146,6 @@ export type SharedKnowledgeSubmission = {
   responsibleDepartmentId: string;
   targetScopeType: "ORGANIZATION" | "DEPARTMENT";
   targetDepartmentId: string | null;
-  audienceRoleIds: string[];
   /** The draft's Target Readers frozen at submit (proposed_selection_id). */
   proposedTargetReaders: ReaderSelection | null;
   /** The readers the reviewer approved (approved_selection_id); null until approved, and for legacy submissions. */
@@ -254,8 +247,6 @@ export type ReviewerGrantInput = {
   departmentId: string | null;
   classifications: KnowledgeClassification[];
   level?: "STANDARD" | "SPECIALIST" | "SENIOR";
-  teamTag: string | null;
-  projectTag: string | null;
   validUntil: Date | null;
 };
 export type KnowledgeDraftVersion = {
@@ -298,8 +289,6 @@ export type ReviewDetail = {
   sourceUri: string;
   mimeType: string;
   submittedByMembershipId: string;
-  teamTag: string | null;
-  projectTag: string | null;
   /** Absent when the request has no proposed reader changes or predates Target Readers. */
   proposedReaders: ProposedReadersDetail | null;
 };
@@ -320,7 +309,6 @@ export type PublishedKnowledge = {
   responsibleDepartmentName: string | null;
   contentHash: string;
   sourceUri: string;
-  audienceRoleIds: string[];
   /** Approved Target Readers. A missing selection grants no reader access. */
   targetReaders: ReaderSelection | null;
   publishedAt: Date;
@@ -438,9 +426,6 @@ function mapSharedDraft(row: SharedDraftRow, organizationId: string): SharedKnow
     sourcePrivateVersionId: row.source_private_version_id,
     responsibleDepartmentId: row.responsible_department_id,
     targetScopeType: row.target_scope_type,
-    teamTag: null,
-    projectTag: null,
-    audienceRoleIds: [],
     targetReaders: mapReaderSelection(row),
     versionId: row.shared_draft_version_id,
     sourceUri: row.content_uri,
@@ -550,7 +535,6 @@ function mapSharedSubmission(row: SharedSubmissionRow): SharedKnowledgeSubmissio
     responsibleDepartmentId: row.responsible_department_id,
     targetScopeType: row.target_scope_type,
     targetDepartmentId: row.target_department_id,
-    audienceRoleIds: [],
     proposedTargetReaders: mapReaderSelection(row),
     approvedTargetReaders: toReaderSelection(row.approved_selection_id, row.approved_mode,
       row.approved_department_id, row.approved_member_ids),
@@ -588,8 +572,6 @@ function mapReviewerGrant(row: ReviewerGrantRow): ReviewerGrantRecord {
     departmentId: row.department_id,
     classifications: row.classifications,
     level: row.level,
-    teamTag: null,
-    projectTag: null,
     status: row.status,
     validFrom: row.valid_from,
     validUntil: row.valid_until,
@@ -604,8 +586,6 @@ function reviewAuthorizationFromRow(row: SharedSubmissionRow, organizationId: st
     classification: row.classification,
     policyVersion: row.policy_version,
     reviewRule: row.review_rule,
-    teamTag: null,
-    projectTag: null,
     // Anything but an explicit false fails closed to the stricter organization-wide requirement.
     readerBreadth: row.organization_wide === false ? "LIMITED" as const : "ORGANIZATION_WIDE" as const,
   };
@@ -668,7 +648,6 @@ function mapPublishedKnowledge(row: PublishedKnowledgeRow): PublishedKnowledge {
     responsibleDepartmentName: row.responsible_department_name,
     contentHash: row.content_hash,
     sourceUri: row.content_uri,
-    audienceRoleIds: [],
     targetReaders: mapReaderSelection(row),
     publishedAt: row.published_at,
     validFrom: row.valid_from,
@@ -1857,7 +1836,6 @@ export class ArdenRepository implements ArdenDataRepository {
         targetScopeType: patch.targetScopeType === undefined ? current.targetScopeType : patch.targetScopeType,
       };
       const effectiveReaders = patch.targetReaders ?? current.targetReaders;
-      if (patch.audienceRoleIds?.length || patch.teamTag != null || patch.projectTag != null) return { kind: "invalid-metadata" };
       if (effectiveReaders) {
         // Limited proposals keep the author's department reviewer. The
         // Target Readers selection is the source of access for this draft.
@@ -2298,7 +2276,6 @@ export class ArdenRepository implements ArdenDataRepository {
 
   async createReviewerGrant(userId: string, organizationId: string, input: ReviewerGrantInput,
     requestId: string): Promise<ReviewerGrantRecord | null> {
-    if (input.teamTag !== null || input.projectTag !== null) return null;
     return this.withOrganizationAdmin(userId, organizationId, async (client, adminMembershipId) => {
       const target = await client.query(`SELECT 1 FROM membership om
         JOIN account ua ON ua.id = om.account_id AND ua.status = 'ACTIVE'
@@ -2466,7 +2443,6 @@ export class ArdenRepository implements ArdenDataRepository {
       return {
         submission: mapSharedSubmission(row), sourceUri: row.content_uri, mimeType: row.mime_type,
         submittedByMembershipId: row.submitted_by_membership_id,
-        teamTag: null, projectTag: null,
         // Resolved only after the exact review authorization above.
         proposedReaders: await this.proposedReadersDetail(client, submissionId, mapReaderSelection(row)),
       };
@@ -3161,8 +3137,6 @@ export class ArdenRepository implements ArdenDataRepository {
       status: row.status,
       classifications: row.classifications,
       level: row.level,
-      teamTag: null,
-      projectTag: null,
       validFrom: row.valid_from,
       validUntil: row.valid_until,
     }));

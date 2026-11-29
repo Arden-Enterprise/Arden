@@ -15,7 +15,7 @@ function setup(ownerName: string | null | undefined, ownerId = "hr") {
   const publication: api.PublishedKnowledge = {
     id: "publication", draftId: "draft", title: "Employee lifecycle guide", classification: "INTERNAL",
     responsibleDepartmentId: ownerId, responsibleDepartmentName: ownerName,
-    audienceIds: ["organization-readers"], contentHash: "hash", body: "Published document content",
+    contentHash: "hash", body: "Published document content",
     mimeType: "text/plain", publishedAt: "2026-01-01T00:00:00Z", validFrom: "2026-01-01T00:00:00Z", validUntil: null,
   };
   vi.spyOn(api, "listKnowledgeDrafts").mockResolvedValue([]);

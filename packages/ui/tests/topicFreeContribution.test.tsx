@@ -17,7 +17,7 @@ afterEach(() => { cleanup(); restoreDialogs(); vi.restoreAllMocks(); });
 function draft(overrides: Partial<api.KnowledgeDraftRecord> = {}): api.KnowledgeDraftRecord {
   return { id: "draft", organizationId: "org", title: "Synthetic working guide", classification: "INTERNAL",
     status: "ACTIVE", hasPendingSubmission: false, body: "Useful synthetic guidance.", responsibleDepartmentId: "hr",
-    targetScopeType: "ORGANIZATION", teamTag: null, projectTag: null, audienceIds: [],
+    targetScopeType: "ORGANIZATION",
     management: { ...emptyKnowledgeMetadata(), type: "Guide", version: "1.0" },
     targetReaders: { mode: "ORGANIZATION", departmentId: null, memberIds: [] },
     currentVersion: { id: "revision", version: 1, mimeType: "text/plain", contentHash: "a".repeat(64) },
@@ -26,7 +26,6 @@ function draft(overrides: Partial<api.KnowledgeDraftRecord> = {}): api.Knowledge
 
 async function open(value: api.KnowledgeDraftRecord, catalogUnavailable = false) {
   vi.spyOn(api, "listPublishedKnowledge").mockResolvedValue([]);
-  vi.spyOn(api, "listPublicationReports").mockResolvedValue([]);
   vi.spyOn(api, "loadKnowledgeOptions").mockResolvedValue({ departments: [{ id: "hr", name: "HR" }], audiences: [], primaryDepartmentId: "hr" });
   const catalog = vi.spyOn(api, "loadKnowledgeCatalog");
   if (catalogUnavailable) catalog.mockRejectedValue(new Error("Synthetic catalog outage"));

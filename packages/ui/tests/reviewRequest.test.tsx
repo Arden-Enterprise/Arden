@@ -18,17 +18,16 @@ describe("publication request review presentation", () => {
   ])("shows the real $type effect and never submits until confirmed", async ({ type, title, effect, success }) => {
     const detail: api.KnowledgeReviewDetail = { id: "submission", draftId: "draft", snapshotVersionId: "snapshot",
       title: "Synthetic policy", classification: "INTERNAL", responsibleDepartmentId: "hr", targetScopeType: "ORGANIZATION",
-      targetDepartmentId: null, audienceIds: [], contentHash: "a".repeat(64), status: "PENDING_REVIEW", publicationState: "NONE",
+      targetDepartmentId: null, contentHash: "a".repeat(64), status: "PENDING_REVIEW", publicationState: "NONE",
       submittedAt: "2026-11-14T09:00:00Z", publishedVersionId: null, decisionComment: null, requestType: type,
       requestReason: "<b>Updated business requirement</b>", body: "Synthetic source", mimeType: "text/plain",
-      submittedByMembershipId: "author", teamTag: null, projectTag: null };
+      submittedByMembershipId: "author" };
     const board: api.AssignedKnowledgeReview = { submissionId: detail.id, snapshotId: detail.snapshotVersionId,
       title: detail.title, departmentId: "hr", classification: "INTERNAL", submittedAt: detail.submittedAt,
       approvalBlocked: false, requestType: type };
     vi.spyOn(api, "listKnowledgeDrafts").mockResolvedValue([]);
     vi.spyOn(api, "listKnowledgeSubmissions").mockResolvedValue([]);
     vi.spyOn(api, "listPublishedKnowledge").mockResolvedValue([]);
-    vi.spyOn(api, "listPublicationReports").mockResolvedValue([]);
     vi.spyOn(api, "listKnowledgeReviewBoard").mockResolvedValue({ items: [board], decided: [] });
     vi.spyOn(api, "loadKnowledgeOptions").mockResolvedValue({ departments: [{ id: "hr", name: "HR" }], audiences: [] });
     vi.spyOn(api, "loadKnowledgeCatalog").mockResolvedValue({ canManage: false, collections: [] });

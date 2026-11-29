@@ -153,13 +153,9 @@ describe.skipIf(!pool)("KM catalog and immutable metadata with real runtime RLS"
     const metadata = { type: "Guide" as const, version: "1.0", expirationDate: null, changeNote: "" };
     await expect(repo.updateKnowledgeDraft(owner, org, draftId, 1, { management: { ...metadata, expirationDate: "2026-02-29" } }, null, "invalid-date"))
       .resolves.toEqual({ kind: "invalid-metadata" });
-    const saved = await repo.updateKnowledgeDraft(owner, org, draftId, 1, { management: metadata, targetReaders: { mode: "ORGANIZATION" } }, null, "save");
-    expect(saved.kind).toBe("updated");
-    expect(saved).toMatchObject({ draft: { management: metadata } });
-    const legacyDowngrade = await repo.updateKnowledgeDraft(owner, org, draftId, 2, {
-      targetScopeType: "DEPARTMENT", audienceRoleIds: [], teamTag: "misroute-review",
-    }, null, "legacy-downgrade");
-    expect(legacyDowngrade).toEqual({ kind: "invalid-metadata" });
+    const saved = await repo.updateKnowledgeDraft(owner, org, draftId, 1,
+      { management: metadata, targetScopeType: "DEPARTMENT", targetReaders: { mode: "ORGANIZATION" } }, null, "save");
+    expect(saved).toMatchObject({ kind: "updated", draft: { management: metadata, targetScopeType: "ORGANIZATION" } });
     expect(await repo.getKnowledgeDraft(owner, org, draftId)).toMatchObject({ targetScopeType: "ORGANIZATION" });
     const submitted = await repo.submitKnowledgeDraft(owner, org, draftId, 2, randomUUID(), "submit");
     if (submitted.kind !== "submitted") throw new Error("Submission fixture failed");

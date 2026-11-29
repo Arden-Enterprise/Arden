@@ -17,13 +17,13 @@ function harness(enabled = true, mimeType = "text/plain") {
     submission: {
       id: submissionId, draftId: randomUUID(), snapshotVersionId: snapshot.snapshotVersionId, title: "Guide",
       contentHash: snapshot.snapshotContentHash, classification: "INTERNAL", targetScopeType: "ORGANIZATION",
-      targetDepartmentId: null, responsibleDepartmentId: randomUUID(), audienceRoleIds: [],
+      targetDepartmentId: null, responsibleDepartmentId: randomUUID(),
       proposedTargetReaders: null, approvedTargetReaders: null, status: "PENDING_REVIEW",
       publicationState: "NONE", submittedAt: new Date(), publishedVersionId: null, decisionComment: null,
       requestType: "CONTENT", requestReason: null, publicationFailure: null, withdrawal: null,
     },
     submittedByMembershipId: randomUUID(), mimeType, sourceUri: "frozen-source",
-    teamTag: null, projectTag: null, proposedReaders: null,
+    proposedReaders: null,
   };
   const assigned = vi.fn(async (actor: string, org: string, submission: string) =>
     actor === userId && org === organizationId && submission === submissionId ? detail : null);

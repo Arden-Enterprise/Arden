@@ -9,7 +9,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 const base: api.PublishedKnowledge = { id: "v1", draftId: "d1", title: "Employee Lifecycle Responsibilities Reference for every department",
   classification: "INTERNAL", targetReaders: { mode: "ORGANIZATION", departmentId: null }, responsibleDepartmentId: "hr",
-  responsibleDepartmentName: "HR", audienceIds: [], contentHash: "hash", body: "", mimeType: "text/plain",
+  responsibleDepartmentName: "HR", contentHash: "hash", body: "", mimeType: "text/plain",
   publishedAt: "2026-11-12T00:00:00Z", validFrom: "2026-11-12T00:00:00Z", validUntil: null,
   management: { type: "Reference", version: "1.0", expirationDate: null, changeNote: "" } };
 const item = (id: string, management: Partial<NonNullable<api.PublishedKnowledge["management"]>>): api.PublishedKnowledge =>

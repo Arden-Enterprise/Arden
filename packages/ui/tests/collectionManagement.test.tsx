@@ -12,7 +12,7 @@ const folder: api.KnowledgeCollection = { id: "folder", name: "Working guides", 
   cover: "handbook", allowedTypes: ["Guide"], documentIds: [] };
 const catalog: api.KnowledgeCatalog = { canManage: true, collections: [folder] };
 const source: api.PublishedKnowledge = { id: "exact-version", draftId: "logical-document", title: "Access request guide", classification: "INTERNAL",
-  targetReaders: { mode: "ORGANIZATION", departmentId: null }, responsibleDepartmentId: "hr", audienceIds: [], contentHash: "hash",
+  targetReaders: { mode: "ORGANIZATION", departmentId: null }, responsibleDepartmentId: "hr", contentHash: "hash",
   publishedAt: "2026-11-19T00:00:00Z", validFrom: "2026-11-19T00:00:00Z", validUntil: null,
   management: { type: "Guide", version: "1.0", expirationDate: null, changeNote: "" } };
 let restore: () => void;

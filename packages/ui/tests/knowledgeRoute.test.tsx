@@ -13,7 +13,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const published: api.PublishedKnowledge = { id: "v1", draftId: "doc", title: "Synthetic policy", classification: "INTERNAL",
   targetReaders: { mode: "ORGANIZATION", departmentId: null }, responsibleDepartmentId: "hr", responsibleDepartmentName: "HR",
-  audienceIds: [], contentHash: "hash", body: "Exact document content", mimeType: "text/plain", publishedAt: "2026-11-19T00:00:00Z",
+  contentHash: "hash", body: "Exact document content", mimeType: "text/plain", publishedAt: "2026-11-19T00:00:00Z",
   validFrom: "2026-11-19T00:00:00Z", validUntil: null, management: null };
 
 function mockWorkspace() {
@@ -21,7 +21,6 @@ function mockWorkspace() {
   vi.spyOn(api, "listKnowledgeSubmissions").mockResolvedValue([]);
   vi.spyOn(api, "listPublishedKnowledge").mockImplementation(async (_platform, _org, scope) => scope === "SHARED" ? [] : [published]);
   vi.spyOn(api, "loadPublishedKnowledge").mockResolvedValue(published);
-  vi.spyOn(api, "listPublicationReports").mockResolvedValue([]);
   vi.spyOn(api, "listClosedPublicationReports").mockResolvedValue({ items: [], nextCursor: null });
   vi.spyOn(api, "listKnowledgeReviewBoard").mockResolvedValue({ items: [], decided: [] });
   vi.spyOn(api, "listPublicationRenewals").mockResolvedValue([]);

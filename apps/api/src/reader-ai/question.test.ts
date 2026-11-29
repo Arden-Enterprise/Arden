@@ -23,7 +23,7 @@ function harness() {
     manifest: structuredClone(fixture.manifest) };
   const metadata: PublishedKnowledge = { id: record.publishedVersionId, draftId: record.documentId, title: "Reader fixture",
     contentHash: record.source.snapshotContentHash, sourceUri: record.source.sourceUri, classification: "INTERNAL",
-    responsibleDepartmentId: id(10), responsibleDepartmentName: "Engineering", audienceRoleIds: [], publishedAt: new Date(0), validFrom: new Date(0), validUntil: null,
+    responsibleDepartmentId: id(10), responsibleDepartmentName: "Engineering", publishedAt: new Date(0), validFrom: new Date(0), validUntil: null,
     targetReaders: { mode: "ORGANIZATION", departmentId: null, memberIds: [] } };
   const repo = { getTargetReaderActor: vi.fn(async () => ({ membershipId: id(11), organizationId: record.source.organizationId,
     status: "ACTIVE" as const, departmentIds: [] })), getPublishedKnowledge: vi.fn(async () => metadata as PublishedKnowledge | null),

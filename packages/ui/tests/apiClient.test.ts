@@ -332,10 +332,10 @@ describe("governed knowledge transport", () => {
     await decideKnowledgeReview("web", organizationId, {
       id: sourceVersionId, draftId: createdDraft.id, snapshotVersionId: createdDraft.currentVersion.id,
       title: "Runbook", classification: "INTERNAL", responsibleDepartmentId: sourceVersionId,
-      targetScopeType: "DEPARTMENT", targetDepartmentId: sourceVersionId, audienceIds: [],
+      targetScopeType: "DEPARTMENT", targetDepartmentId: sourceVersionId,
       contentHash: createdDraft.currentVersion.contentHash, status: "PENDING_REVIEW",
       submittedAt: "2026-10-12T00:00:00.000Z", publishedVersionId: null, body: "Steps", mimeType: "text/plain",
-      submittedByMembershipId: actorId, teamTag: null, projectTag: null,
+      submittedByMembershipId: actorId,
     }, "APPROVE", null, idempotencyKey);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe(`https://arden.example.test/api/v1/organizations/${organizationId}/knowledge/reviews/${sourceVersionId}/decisions`);
@@ -352,10 +352,10 @@ describe("governed knowledge transport", () => {
     await decideKnowledgeReview("web", organizationId, {
       id: sourceVersionId, draftId: createdDraft.id, snapshotVersionId: createdDraft.currentVersion.id,
       title: "Runbook", classification: "INTERNAL", responsibleDepartmentId: sourceVersionId,
-      targetScopeType: "DEPARTMENT", targetDepartmentId: sourceVersionId, audienceIds: [],
+      targetScopeType: "DEPARTMENT", targetDepartmentId: sourceVersionId,
       contentHash: createdDraft.currentVersion.contentHash, status: "PENDING_REVIEW", publicationState: "NONE",
       submittedAt: "2026-10-12T00:00:00.000Z", publishedVersionId: null, decisionComment: null, body: "Steps", mimeType: "text/plain",
-      submittedByMembershipId: actorId, teamTag: null, projectTag: null,
+      submittedByMembershipId: actorId,
     }, "APPROVE", null, idempotencyKey, readers);
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(JSON.parse(init.body as string).approvedReaders).toEqual(readers);

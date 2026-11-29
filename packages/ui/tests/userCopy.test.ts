@@ -27,7 +27,7 @@ function mockKnowledge(publicationState: api.KnowledgeSubmission["publicationSta
   const draft: api.KnowledgeDraftRecord = {
     id: "draft", organizationId: "org", title: "Team guide", body: "Document content",
     classification: "INTERNAL", responsibleDepartmentId: "dept", targetScopeType: "DEPARTMENT",
-    teamTag: null, projectTag: null, audienceIds: ["readers"], hasPendingSubmission: false,
+    hasPendingSubmission: false,
     createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-01T00:00:00Z",
     currentVersion: { id: "version", version: 1, mimeType: "text/plain", contentHash: "private-hash" },
   };
@@ -43,7 +43,7 @@ function mockKnowledge(publicationState: api.KnowledgeSubmission["publicationSta
   vi.spyOn(api, "listKnowledgeSubmissions").mockResolvedValue([{
     id: "submission", draftId: "draft", snapshotVersionId: "version", title: draft.title,
     classification: "INTERNAL", responsibleDepartmentId: "dept", targetScopeType: "DEPARTMENT",
-    targetDepartmentId: "dept", audienceIds: ["readers"], contentHash: "private-hash",
+    targetDepartmentId: "dept", contentHash: "private-hash",
     status: "APPROVED", publicationState, submittedAt: "2026-10-01T00:00:00Z",
     publishedVersionId: publicationState === "ACTIVE" ? "publication" : null, decisionComment: null,
   }]);
@@ -90,11 +90,11 @@ describe("concise user-facing copy", () => {
     vi.spyOn(api, "loadKnowledgeReview").mockResolvedValue({
       id: "submission", draftId: "draft", snapshotVersionId: "version", title: "Group guide",
       classification: "INTERNAL", responsibleDepartmentId: "dept", targetScopeType: scope,
-      targetDepartmentId: scope === "DEPARTMENT" ? "dept" : null, audienceIds: [],
+      targetDepartmentId: scope === "DEPARTMENT" ? "dept" : null,
       proposedTargetReaders: { mode: scope, departmentId: scope === "DEPARTMENT" ? "dept" : null, memberIds: [] },
       contentHash: "private-hash", status: "PENDING_REVIEW", publicationState: "NONE",
       submittedAt: "2026-10-01T00:00:00Z", publishedVersionId: null, decisionComment: null,
-      body: "Document content", mimeType: "text/plain", submittedByMembershipId: "author", teamTag: null, projectTag: null,
+      body: "Document content", mimeType: "text/plain", submittedByMembershipId: "author",
     });
     render(createElement(ServerKnowledgeFeaturePage, {
       platform: "web", organizationId: "org", organizationName: "Example", view: "review-queue",

@@ -1318,7 +1318,7 @@ export function buildApp(dependencies: AppDependencies) {
       }
     });
 
-  app.patch<{ Params: { organizationId: string; draftId: string }; Body: Omit<SharedDraftPatch, "audienceRoleIds"> & { audienceIds?: string[]; pdfBase64?: string } }>(
+  app.patch<{ Params: { organizationId: string; draftId: string }; Body: SharedDraftPatch & { pdfBase64?: string } }>(
     "/api/v1/organizations/:organizationId/knowledge/drafts/:draftId", {
       bodyLimit: maxPdfBase64Length + maxBodyBytes,
       schema: {
@@ -1333,9 +1333,6 @@ export function buildApp(dependencies: AppDependencies) {
           classification: classificationSchema,
           responsibleDepartmentId: { anyOf: [{ type: "string", pattern: uuidPattern }, { type: "null" }] },
           targetScopeType: { enum: ["ORGANIZATION", "DEPARTMENT", null] },
-          teamTag: { type: "null" },
-          projectTag: { type: "null" },
-          audienceIds: { type: "array", maxItems: 100, uniqueItems: true, items: { type: "string", pattern: uuidPattern } },
           // Shape only; counts, duplicates and membership/department state are TargetReaderPolicy field errors.
           targetReaders: targetReadersSchema,
           management: managementSchema,
@@ -1347,11 +1344,9 @@ export function buildApp(dependencies: AppDependencies) {
       const expectedVersion = parseEtag(request.headers["if-match"]);
       if (expectedVersion === "missing") return reply.code(428).send(safeError("PRECONDITION_REQUIRED", "Reload the draft before saving.", request.id));
       if (expectedVersion === null) return reply.code(400).send(safeError("INVALID_REQUEST", "The version precondition is invalid.", request.id));
-      const { audienceIds, pdfBase64, ...patch } = request.body;
+      const { pdfBase64, ...patch } = request.body;
       if ((patch.title !== undefined && (!patch.title.trim() || !isValidText(patch.title, 800, maxTitleCodePoints)))
-        || (patch.body !== undefined && !isValidText(patch.body, maxBodyBytes, maxBodyBytes))
-        || (patch.teamTag !== undefined && patch.teamTag !== null && !patch.teamTag.trim())
-        || (patch.projectTag !== undefined && patch.projectTag !== null && !patch.projectTag.trim())) {
+        || (patch.body !== undefined && !isValidText(patch.body, maxBodyBytes, maxBodyBytes))) {
         return reply.code(400).send(safeError("INVALID_REQUEST", "The draft is invalid.", request.id));
       }
       const { organizationId, draftId } = request.params;
@@ -1381,9 +1376,7 @@ export function buildApp(dependencies: AppDependencies) {
         if (typeof semanticBody === "string") stored = await dependencies.storage.write(semanticBody);
         updateAttempted = true;
         const result = await dependencies.repository.updateKnowledgeDraft(context.userId, organizationId, draftId,
-          expectedVersion, { ...patch, audienceRoleIds: audienceIds, title: patch.title?.trim(),
-            teamTag: patch.teamTag === null ? null : patch.teamTag?.trim(),
-            projectTag: patch.projectTag === null ? null : patch.projectTag?.trim() },
+          expectedVersion, { ...patch, title: patch.title?.trim() },
           stored, request.id);
         if (result.kind !== "updated") {
           if (stored) await dependencies.storage.remove(stored.sourceUri);
@@ -1871,7 +1864,7 @@ export function buildApp(dependencies: AppDependencies) {
   app.post<{ Params: { organizationId: string }; Body: {
     reviewerMembershipId: string; scope?: ReviewerGrantInput["scope"]; departmentId?: string | null;
     classifications?: ReviewerGrantInput["classifications"]; level?: ReviewerGrantInput["level"];
-    teamTag?: string | null; projectTag?: string | null; validUntil: string | null;
+    validUntil?: string | null;
   } }>(
     "/api/v1/organizations/:organizationId/knowledge/reviewer-grants", {
       schema: {
@@ -1884,8 +1877,6 @@ export function buildApp(dependencies: AppDependencies) {
             classifications: { type: "array", minItems: 1, maxItems: 3, uniqueItems: true,
               items: classificationSchema },
             level: { type: "string", enum: ["STANDARD", "SPECIALIST", "SENIOR"] },
-            teamTag: { type: "null" },
-            projectTag: { type: "null" },
             validUntil: { anyOf: [{ type: "string", maxLength: 40 }, { type: "null" }] },
           } },
       },
@@ -1898,18 +1889,16 @@ export function buildApp(dependencies: AppDependencies) {
       const expiry = validUntil ? new Date(validUntil) : null;
       if ((expiry && (!Number.isFinite(expiry.getTime()) || expiry <= new Date()))
         || (scope === "DEPARTMENT" && departmentId === null)
-        || (scope === "ORGANIZATION" && departmentId !== null)
-        || (rest.teamTag !== undefined && rest.teamTag !== null && !rest.teamTag.trim())
-        || (rest.projectTag !== undefined && rest.projectTag !== null && !rest.projectTag.trim())) {
+        || (scope === "ORGANIZATION" && departmentId !== null)) {
         return reply.code(400).send(safeError("INVALID_REQUEST", "The reviewer grant is invalid.", request.id));
       }
       try {
         const grant = await dependencies.repository.createReviewerGrant(context.userId, request.params.organizationId, {
           reviewerMembershipId: rest.reviewerMembershipId, scope, departmentId,
-          level: rest.level, teamTag: rest.teamTag?.trim() ?? null,
+          level: rest.level,
           // Decision 0013: a grant no longer narrows by classification; legacy pending submissions still match a level.
           classifications: rest.classifications ?? [...allKnowledgeClassifications],
-          projectTag: rest.projectTag?.trim() ?? null, validUntil: expiry,
+          validUntil: expiry,
         }, request.id);
         if (!grant) return reply.code(404).send(resourceNotAvailable(request.id));
         reply.header("Cache-Control", "no-store");
@@ -1918,7 +1907,7 @@ export function buildApp(dependencies: AppDependencies) {
       } catch (error) {
         if (error instanceof ReviewerGrantConflictError) {
           return reply.code(409).send(safeError("REVIEWER_GRANT_EXISTS",
-            "Review permission already assigned for this scope and tags.", request.id));
+            "Review permission already assigned for this scope.", request.id));
         }
         request.log.error({ errorType: safeErrorType(error), requestId: request.id }, "Reviewer grant creation failed");
         return reply.code(500).send(safeError("INTERNAL_ERROR", "The request could not be completed.", request.id));
@@ -1988,7 +1977,7 @@ export function buildApp(dependencies: AppDependencies) {
           reviewAiAvailable: detail.submission.requestType === "CONTENT" && Boolean(dependencies.askArden?.reviewSubmission)
             && reviewerAiOrganizations.has(organizationId),
           submittedByMembershipId: detail.submittedByMembershipId,
-          teamTag: detail.teamTag, projectTag: detail.projectTag, proposedReaders: detail.proposedReaders };
+          proposedReaders: detail.proposedReaders };
       } catch (error) {
         request.log.error({ errorType: safeErrorType(error), requestId: request.id }, "Review detail failed");
         return reply.code(500).send(safeError("INTERNAL_ERROR", "The request could not be completed.", request.id));
@@ -2092,8 +2081,8 @@ export function buildApp(dependencies: AppDependencies) {
       const scope = request.query.scope ?? "ALL_READABLE";
       const readable = items.filter((item) => canRead(actor, { organizationId, readers: item.targetReaders })
         && matchesPublicationScope(item.targetReaders?.mode, scope));
-      return { items: readable.map(({ sourceUri: _sourceUri, audienceRoleIds, targetReaders, ...item }) => ({ ...item,
-        audienceIds: audienceRoleIds ?? [], targetReaders: representReaderMode(targetReaders),
+      return { items: readable.map(({ sourceUri: _sourceUri, targetReaders, ...item }) => ({ ...item,
+        targetReaders: representReaderMode(targetReaders),
         publishedAt: item.publishedAt.toISOString(), validFrom: item.validFrom.toISOString(),
         validUntil: item.validUntil?.toISOString() ?? null })) };
     } catch (error) {
@@ -2152,7 +2141,6 @@ export function buildApp(dependencies: AppDependencies) {
           responsibleDepartmentId: publication.responsibleDepartmentId,
           responsibleDepartmentName: publication.responsibleDepartmentName,
           ...content, mimeType, contentHash: publication.contentHash,
-          audienceIds: publication.audienceRoleIds,
           targetReaders: representReaderMode(publication.targetReaders),
           publishedAt: publication.publishedAt.toISOString(), validFrom: publication.validFrom.toISOString(),
           validUntil: publication.validUntil?.toISOString() ?? null };
@@ -2665,9 +2653,6 @@ function representSharedDraft(draft: SharedKnowledgeDraft, body: string) {
     body,
     responsibleDepartmentId: draft.responsibleDepartmentId,
     targetScopeType: draft.targetScopeType,
-    teamTag: draft.teamTag,
-    projectTag: draft.projectTag,
-    audienceIds: draft.audienceRoleIds,
     targetReaders: representTargetReaders(draft.targetReaders),
     currentVersion: {
       id: draft.versionId,
@@ -2690,14 +2675,11 @@ function representSharedDraftSummary(draft: SharedKnowledgeDraft) {
     status: "ACTIVE" as const,
     responsibleDepartmentId: draft.responsibleDepartmentId,
     targetScopeType: draft.targetScopeType,
-    teamTag: draft.teamTag,
-    projectTag: draft.projectTag,
     hasPendingSubmission: draft.hasPendingSubmission,
     versionId: draft.versionId,
     mimeType: draft.mimeType,
     contentHash: draft.contentHash,
     currentVersion: draft.currentVersion,
-    audienceIds: draft.audienceRoleIds ?? [],
     targetReaders: representTargetReaders(draft.targetReaders),
     createdAt: draft.createdAt.toISOString(),
     updatedAt: draft.updatedAt.toISOString(),
@@ -2715,7 +2697,6 @@ function representSubmission(submission: SharedKnowledgeSubmission) {
     responsibleDepartmentId: submission.responsibleDepartmentId,
     targetScopeType: submission.targetScopeType,
     targetDepartmentId: submission.targetDepartmentId,
-    audienceIds: submission.audienceRoleIds,
     proposedTargetReaders: representTargetReaders(submission.proposedTargetReaders),
     approvedTargetReaders: representTargetReaders(submission.approvedTargetReaders),
     contentHash: submission.contentHash,
