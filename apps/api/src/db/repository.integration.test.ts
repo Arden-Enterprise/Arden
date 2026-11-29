@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ArdenRepository, ReviewerGrantConflictError } from "./repository.js";
@@ -345,11 +345,13 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
       created.draft.id, created.draft.versionId)).resolves.toBeNull();
     const revisedDraft = await repository.updateKnowledgeDraft(ids.owner, ids.organization,
       created.draft.id, 1, { title: "Revised review notes" }, null, "integration-version-history-update");
-    expect(revisedDraft.kind).toBe("updated");
+    // Decision 0040: a save overwrites the open version instead of adding history.
+    expect(revisedDraft).toMatchObject({ kind: "updated", draft: { currentVersion: 2, versionId: created.draft.versionId },
+      replacedSourceUris: [] });
     const versions = await repository.listKnowledgeDraftVersions(ids.owner, ids.organization, created.draft.id);
-    expect(versions?.map((version) => version.version)).toEqual([2, 1]);
+    expect(versions?.map((version) => version.version)).toEqual([2]);
     expect(await repository.getKnowledgeDraftVersion(ids.owner, ids.organization,
-      created.draft.id, created.draft.versionId)).toMatchObject({ version: 1, contentHash: created.draft.contentHash });
+      created.draft.id, created.draft.versionId)).toMatchObject({ version: 2, contentHash: created.draft.contentHash });
     expect(await repository.createKnowledgeDraft(ids.owner, ids.organization, {
       ...input, copiedContent: { ...input.copiedContent, sourceUri: `arden-private-object://${randomUUID()}` },
     })).toMatchObject({ kind: "replayed", draft: { id: created.draft.id } });
@@ -665,6 +667,79 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
       .resolves.toMatchObject({ rows: [{ review_rule: "LEGACY" }] });
   });
 
+  it("overwrites the open draft version and seals it on submit (decision 0040)", async () => {
+    if (!repository || !pool) throw new Error("Test database is unavailable");
+    const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+    const created = await repository.createNewKnowledgeDraft(ids.owner, ids.organization, {
+      actorMembershipId: ids.ownerMembership, title: "Live version", classification: "INTERNAL", idempotencyKey: randomUUID(),
+      content: { sourceUri: `arden-private-object://${randomUUID()}`, mimeType: "text/plain", contentHash: hash("one") },
+      requestId: "live-create",
+    });
+    if (created.kind !== "created") throw new Error(`Create failed: ${created.kind}`);
+    const openId = created.draft.versionId;
+
+    // Repeated saves keep one open row; a replaced, unused object is reported for erasure.
+    const secondUri = `arden-private-object://${randomUUID()}`;
+    const saved = await repository.updateKnowledgeDraft(ids.owner, ids.organization, created.draft.id, 1, {
+      management: { type: "Guide", version: "1.0", expirationDate: null, changeNote: "" },
+      targetReaders: { mode: "ORGANIZATION" },
+    }, { sourceUri: secondUri, mimeType: "text/plain", contentHash: hash("two") }, "live-save");
+    expect(saved).toMatchObject({ kind: "updated", draft: { currentVersion: 2, versionId: openId, sourceUri: secondUri },
+      replacedSourceUris: [created.draft.sourceUri] });
+    expect(await repository.updateKnowledgeDraft(ids.owner, ids.organization, created.draft.id, 1, { title: "Stale" },
+      null, "live-stale")).toEqual({ kind: "conflict", currentVersion: 2 });
+    expect((await repository.listKnowledgeDraftVersions(ids.owner, ids.organization, created.draft.id))
+      ?.map(version => version.id)).toEqual([openId]);
+
+    // Submit seals exactly that row; the database refuses any later change or delete.
+    const submitted = await repository.submitKnowledgeDraft(ids.owner, ids.organization, created.draft.id, 2,
+      randomUUID(), "live-submit");
+    if (submitted.kind !== "submitted") throw new Error(`Submit failed: ${submitted.kind}`);
+    expect(submitted.submission.snapshotVersionId).toBe(openId);
+    await expect(pool.query("SELECT sealed_at IS NOT NULL AS sealed FROM arden.working_version WHERE id = $1",
+      [openId])).resolves.toMatchObject({ rows: [{ sealed: true }] });
+    await expect(pool.query("UPDATE arden.working_version SET content_hash = $2 WHERE id = $1",
+      [openId, hash("tamper")])).rejects.toThrow(/sealed working version is immutable/);
+    await expect(pool.query("DELETE FROM arden.working_version WHERE id = $1", [openId]))
+      .rejects.toThrow(/DELETE is not allowed/);
+
+    // After the request ends, the next save opens a new version and keeps the sealed object.
+    const withdrawn = await repository.withdrawKnowledgeSubmission(ids.owner, ids.organization, submitted.submission.id, "live-withdraw");
+    expect(withdrawn.kind).toBe("withdrawn");
+    const reopened = await repository.updateKnowledgeDraft(ids.owner, ids.organization, created.draft.id, 2,
+      { title: "Live version, revised" }, null, "live-reopen");
+    if (reopened.kind !== "updated") throw new Error(`Reopen failed: ${reopened.kind}`);
+    expect(reopened.draft.versionId).not.toBe(openId);
+    expect(reopened).toMatchObject({ draft: { currentVersion: 3, sourceUri: secondUri }, replacedSourceUris: [] });
+    const replaced = await repository.updateKnowledgeDraft(ids.owner, ids.organization, created.draft.id, 3, {},
+      { sourceUri: `arden-private-object://${randomUUID()}`, mimeType: "text/plain", contentHash: hash("three") }, "live-replace");
+    // The sealed snapshot still uses the previous object, so nothing is erased.
+    expect(replaced).toMatchObject({ kind: "updated", draft: { currentVersion: 4, versionId: reopened.draft.versionId },
+      replacedSourceUris: [] });
+    expect((await repository.listKnowledgeDraftVersions(ids.owner, ids.organization, created.draft.id))
+      ?.map(version => version.version)).toEqual([4, 2]);
+
+    const overlapping = await Promise.all([
+      repository.updateKnowledgeDraft(ids.owner, ids.organization, created.draft.id, 4, { title: "Concurrent A" }, null, "live-overlap-a"),
+      repository.updateKnowledgeDraft(ids.owner, ids.organization, created.draft.id, 4, { title: "Concurrent B" }, null, "live-overlap-b"),
+    ]);
+    expect(overlapping.map(result => result.kind).sort()).toEqual(["conflict", "updated"]);
+    expect((await repository.getKnowledgeDraft(ids.owner, ids.organization, created.draft.id))?.currentVersion).toBe(5);
+
+    // Another member can neither read nor overwrite the open version.
+    const intruder = await pool.connect();
+    try {
+      await intruder.query("BEGIN");
+      await intruder.query("SET LOCAL ROLE arden_runtime");
+      await intruder.query("SELECT set_config('arden.actor_id', $1, true), set_config('arden.organization_id', $2, true)",
+        [ids.manager, ids.organization]);
+      const changed = await intruder.query("UPDATE arden.working_version SET content_hash = $2 WHERE id = $1",
+        [reopened.draft.versionId, hash("intruder")]);
+      expect(changed.rowCount).toBe(0);
+      await intruder.query("ROLLBACK");
+    } finally { intruder.release(); }
+  });
+
   it("durably enqueues and atomically activates a different member's approved snapshot", async () => {
     if (!repository || !pool) throw new Error("Test database is unavailable");
 
@@ -835,9 +910,11 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
     expect(stillPublished?.[0]).toMatchObject({ title: "Cross-actor publication regression" });
 
     let draftVersion = revised.draft.currentVersion;
-    const candidate = async (title: string) => {
+    const candidate = async (title: string, version: string) => {
       const update = await repository.updateKnowledgeDraft(ids.owner, ids.organization,
-        created.draft.id, draftVersion, { title }, null, "ordering-update");
+        created.draft.id, draftVersion, { title,
+          management: { type: "Guide", version, expirationDate: null, changeNote: "Publication ordering test" },
+        }, null, "ordering-update");
       if (update.kind !== "updated") throw new Error("Expected candidate edit");
       draftVersion = update.draft.currentVersion;
       const submission = await repository.submitKnowledgeDraft(ids.owner, ids.organization,
@@ -851,8 +928,14 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
       if (!claimed || claimed.submissionId !== submission.submission.id) throw new Error("Expected exact candidate job");
       return claimed;
     };
-    const older = await candidate("Older approved candidate");
-    const newer = await candidate("Newest active publication");
+    const older = await candidate("Older approved candidate", "2.1");
+    const duplicateLabel = await repository.updateKnowledgeDraft(ids.owner, ids.organization,
+      created.draft.id, draftVersion, { title: "Duplicate label while preparing" }, null, "ordering-duplicate-save");
+    if (duplicateLabel.kind !== "updated") throw new Error("Expected another draft revision");
+    draftVersion = duplicateLabel.draft.currentVersion;
+    expect(await repository.submitKnowledgeDraft(ids.owner, ids.organization,
+      created.draft.id, draftVersion, randomUUID(), "ordering-submit-duplicate")).toEqual({ kind: "not-ready" });
+    const newer = await candidate("Newest active publication", "2.2");
     const completedManifest = (job: typeof older): IndexGenerationManifest => ({ ...manifest,
       jobId: job.jobId, generationId: job.generationId, snapshotVersionId: job.snapshotVersionId,
       snapshotContentHash: job.snapshotContentHash });

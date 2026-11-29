@@ -179,9 +179,9 @@
 .arden-app-shell .knowledge-pdf-choose.is-drag-active { border-color: var(--arden-violet-hover); background: var(--arden-accent-subtle); }
 .arden-app-shell .knowledge-selected-pdf { border-radius: 10px; }
 
-.draft-workspace { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; }
+.draft-workspace { display: flex; flex-direction: column; gap: 12px; }
 .arden-app-shell .draft-document {
-  display: flex; flex: 999 1 520px; flex-direction: column; gap: 0; min-width: 0; padding-bottom: 18px;
+  display: flex; flex-direction: column; gap: 0; min-width: 0; padding-bottom: 18px;
   border-color: #1c1c22; border-radius: 10px; background: #141418; box-shadow: none;
 }
 .arden-app-shell :is(.draft-document, .arden-document-field, .note-rich-body) .arden-rich-text-shell { overflow: visible; border: 0; border-radius: 0; background: transparent; }
@@ -235,19 +235,44 @@
 .draft-document > .knowledge-notice { margin: 0 18px; }
 .draft-document-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--arden-border); }
 .draft-document-body { display: grid; gap: 16px; min-width: 0; padding: 20px 28px 0; }
-.arden-app-shell .draft-title-field input, .arden-app-shell .knowledge-live-form .draft-title-field input {
-  width: 100%; min-height: 0; padding: 0 0 4px; border: 0; border-radius: 0; color: var(--arden-text-primary); background: transparent;
-  font: 600 30px/1.25 var(--arden-font-heading); letter-spacing: -.02em;
-}
-.arden-app-shell .knowledge-live-form .draft-title-field input:focus-visible { outline: 0; box-shadow: 0 2px 0 var(--arden-accent-border); }
-.draft-metadata { position: sticky; top: 0; flex: 1 1 320px; max-width: 380px; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
-.arden-app-shell .draft-metadata { border-color: #1c1c22; background: #141418; box-shadow: none; }
-.draft-metadata h2 { margin: 0; font-size: 17px !important; }
+/* Document details: one full-width form above the document, in titled sections with two columns. */
+.draft-details { display: flex; flex-direction: column; gap: 0; min-width: 0; padding: 0 !important; }
+.arden-app-shell .draft-details { border-color: #1c1c22; background: #141418; box-shadow: none; }
+.draft-details-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 14px 18px; }
+.draft-details-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-right: auto; }
+.draft-details-heading h2 { margin: 0; font-size: 17px !important; }
+.draft-details-hint { display: flex; flex-basis: 100%; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: 4px 12px; margin: 0; }
+.draft-save-state { color: var(--arden-text-secondary); }
+.draft-save-state.is-error, .draft-save-state.is-conflict { color: var(--arden-danger, #f0857d); }
 .draft-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.draft-actions > .island-meta { flex-basis: 100%; }
+.draft-details > [role="alert"] { margin: 8px 18px; }
+.km-form-section { border-top: 1px solid var(--arden-border); }
+.km-form-section > h3 { margin: 0; padding: 8px 18px; color: var(--arden-text-secondary); background: #18181d; font-size: 12px !important; font-weight: 600; letter-spacing: .02em; }
+.km-form-section > :not(h3) { padding: 14px 18px 16px; }
+.km-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 24px; align-items: start; }
+.km-form-wide { grid-column: 1 / -1; }
+.km-readonly-fields { margin: 0; }
+.km-readonly-fields > div { display: grid; gap: 6px; min-width: 0; }
+.km-readonly-fields dt { color: var(--arden-text-secondary); font-size: 12px; font-weight: 600; }
+.km-readonly-fields dd { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-height: 34px; margin: 0; padding: 7px 10px; box-sizing: border-box;
+  border: 1px solid var(--arden-border); border-radius: 8px; color: var(--arden-text-primary); background: #18181d; font-size: 13px; }
+.km-readonly-fields dd small { color: var(--arden-text-muted); font-size: 12px; }
+.km-readonly-fields dd.is-missing { align-items: center; border-color: var(--arden-warning-border); color: var(--arden-warning); background: var(--arden-warning-subtle); }
+.km-version-stepper { display: inline-flex; align-items: center; gap: 6px; }
+.km-version-stepper button { width: 34px; min-height: 34px; padding: 0; font-size: 16px; line-height: 1; }
+.km-version-stepper output { min-width: 64px; padding: 7px 10px; box-sizing: border-box; border: 1px solid var(--arden-border); border-radius: 8px;
+  color: var(--arden-text-primary); background: #18181d; font-size: 13px; font-variant-numeric: tabular-nums; text-align: center; }
+.km-readers-note { display: grid; gap: 8px; align-content: start; }
+.arden-app-shell .km-form-section .km-readers { padding: 0; border: 0; border-radius: 0; }
+.arden-app-shell .km-form-section .km-readers > legend { margin-bottom: 6px; padding: 0; color: var(--arden-text-secondary); font-size: 12px; font-weight: 600; }
+.km-fixed-department { margin: 0; color: var(--arden-text-secondary); font-size: 13px; }
+.km-fixed-department strong { color: var(--arden-text-primary); font-weight: 600; }
+/* The draft's PDF sits below the form, so it can use most of the window height. */
+.arden-app-shell .draft-document .knowledge-pdf-document object { height: calc(100vh - 120px); min-height: 640px; max-height: none; }
 
 @container workspace (max-width: 760px) {
-  .draft-metadata { position: static; max-width: none; }
+  .km-form-grid { grid-template-columns: minmax(0, 1fr); }
+  .draft-details-hint { justify-content: flex-start; }
   .knowledge-create-fields { grid-template-columns: 1fr; }
   .draft-document-body { padding: 16px; }
 }
@@ -505,11 +530,6 @@
 /* Draft sharing: one picker for readers; the scope follows from them. */
 @keyframes reader-picker-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
 /* Decision 0014: the author owns the draft; their primary department reviews it. */
-.draft-owner { display: flex; align-items: flex-start; gap: 8px; margin: 0 !important; color: var(--arden-text-secondary) !important; font-size: 13px; line-height: 1.45; }
-.draft-owner svg { flex: none; margin-top: 2px; color: var(--arden-text-muted); }
-.draft-owner strong { color: var(--arden-text-primary); font-weight: 600; }
-.draft-owner.is-missing { padding: 8px 10px; border: 1px solid var(--arden-warning-border); border-radius: 10px; color: var(--arden-warning) !important; background: var(--arden-warning-subtle); }
-.draft-owner.is-missing svg { color: var(--arden-warning); }
 
 /* REV-02 "Reviews · Linear list": the Reviews landing page. One island holding grouped rows
    (Needs review / Approved / Rejected); only the group list scrolls. */

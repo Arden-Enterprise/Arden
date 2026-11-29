@@ -59,7 +59,10 @@ describe("concise user-facing copy", () => {
       active: true, createdDraftId: "draft", contextOpen: false, onToggleContext: vi.fn(),
     }));
     await screen.findByRole("heading", { name: "Document details" });
-    expect(screen.getByText("Reviewer: Engineering reviewer")).toBeTruthy();
+    expect(screen.getByText("Reviewer", { selector: "dt" }).nextElementSibling?.textContent).toBe("Engineering reviewer");
+    // The author's own department owns the draft; there is no department to choose.
+    expect(screen.getByText("Department", { selector: "dt" }).nextElementSibling?.textContent).toBe("Engineering");
+    expect(screen.queryByRole("combobox", { name: /department/i })).toBeNull();
     await waitFor(() => expect(screen.getAllByText(label)).toHaveLength(1));
     expect(screen.queryByText("private-hash")).toBeNull();
     expect(screen.queryByText(/atomic activation|governance metadata|active reviewer grant/i)).toBeNull();
@@ -148,22 +151,25 @@ describe("concise user-facing copy", () => {
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 
-  it("lets an author keep editing or discard unsaved document changes without a write", async () => {
+  it("saves on Back and offers to keep editing or discard only when the save fails", async () => {
     mockKnowledge();
-    const save = vi.spyOn(api, "saveKnowledgeDraft");
+    // Decision 0040: there is no Save button. Back saves first; a failed save asks before discarding.
+    const save = vi.spyOn(api, "saveKnowledgeDraft").mockRejectedValue(new api.ApiError(503, "UNAVAILABLE", "Try again later."));
     render(createElement(ServerKnowledgeFeaturePage, {
       platform: "web", organizationId: "org", organizationName: "Example", view: "knowledge",
       active: true, createdDraftId: "draft", contextOpen: false, onToggleContext: vi.fn(),
     }));
     await screen.findByRole("heading", { name: "Document details" });
+    expect(screen.queryByRole("button", { name: "Save changes", exact: true })).toBeNull();
     fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Unsaved title" } });
-    fireEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
-    fireEvent.click(screen.getByRole("button", { name: "Keep working" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back", exact: true }));
+    fireEvent.click(await screen.findByRole("button", { name: "Keep working" }));
     expect((screen.getByRole("textbox", { name: "Title" }) as HTMLInputElement).value).toBe("Unsaved title");
-    fireEvent.click(screen.getByRole("button", { name: "← My Contributions" }));
-    fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+    expect(screen.getByText(/^Not saved/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Back", exact: true }));
+    fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
     expect(screen.queryByRole("heading", { name: "Document details" })).toBeNull();
-    expect(save).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalled();
   });
 
   it("discards a new document form and starts the next form empty", async () => {

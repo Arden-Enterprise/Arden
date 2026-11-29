@@ -28,6 +28,9 @@ export type KnowledgeFeaturePageProps = ContextControlProps & {
   /** Signed-in member who is waiting for a department: Home explains the limited reading scope. */
   awaitingAssignment?: boolean;
   isAdmin?: boolean;
+  /** Signed-in member, shown as the author of the drafts they edit. */
+  authorName?: string;
+  authorEmail?: string;
   canUsePrivateWorkspace?: boolean;
   onOpenPrivateNotes?: () => void;
 };
@@ -42,7 +45,7 @@ export function KnowledgeFeaturePage(props: KnowledgeFeaturePageProps) {
       requestedContributionId={props.requestedContributionId} onContributionTargetHandled={props.onContributionTargetHandled}
       onReviewTargetHandled={props.onReviewTargetHandled} routeRequest={props.routeRequest} onRouteChange={props.onRouteChange} onRouteSettled={props.onRouteSettled}
       awaitingAssignment={props.awaitingAssignment}
-      isAdmin={props.isAdmin}
+      isAdmin={props.isAdmin} authorName={props.authorName} authorEmail={props.authorEmail}
       canUsePrivateWorkspace={props.canUsePrivateWorkspace} onOpenPrivateNotes={props.onOpenPrivateNotes}
       onOpenReviews={props.onNavigate ? () => props.onNavigate!("review-queue") : undefined}
       contextOpen={props.contextOpen} onToggleContext={props.onToggleContext} />;

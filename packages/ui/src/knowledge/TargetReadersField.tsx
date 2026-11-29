@@ -20,10 +20,12 @@ export function targetReadersComplete(readers: TargetReaders | null | undefined)
  * hides search results that the selection could not accept.
  */
 export function TargetReadersField({ readers, departments, busy, platform, organizationId, onReaders,
-  legend = "Target Readers *", modes = ["ORGANIZATION", "DEPARTMENT", "SELECTED_MEMBERS"], memberFilter }: {
+  legend = "Target Readers *", modes = ["ORGANIZATION", "DEPARTMENT", "SELECTED_MEMBERS"], memberFilter, fixedDepartment }: {
   readers: TargetReaders | null; departments: Array<{ id: string; name: string }>; busy: boolean;
   platform: Platform; organizationId: string; onReaders: (value: TargetReaders) => void;
   legend?: string; modes?: ReadonlyArray<TargetReaders["mode"]>; memberFilter?: (member: KnowledgeReaderMatch) => boolean;
+  /** When set, Department readers are always this department and it cannot be changed. */
+  fixedDepartment?: { id: string; name: string } | null;
 }) {
   const [query, setQuery] = useState("");
   const [matches, setMatches] = useState<KnowledgeReaderMatch[]>([]);
@@ -52,10 +54,13 @@ export function TargetReadersField({ readers, departments, busy, platform, organ
   return <fieldset className="km-readers" disabled={busy}><legend>{legend}</legend>
     <select aria-label={legend.replace(/\s*\*$/, "")} value={readers?.mode ?? ""} onChange={event => {
       const mode = event.target.value as TargetReaders["mode"];
-      onReaders({ mode, departmentId: null, memberIds: [] }); setQuery(""); setMatches([]);
+      onReaders({ mode, departmentId: mode === "DEPARTMENT" && fixedDepartment ? fixedDepartment.id : null, memberIds: [] });
+      setQuery(""); setMatches([]);
     }}><option value="" disabled>Choose readers</option>
       {modes.map(mode => <option key={mode} value={mode}>{modeLabels[mode]}</option>)}</select>
-    {readers?.mode === "DEPARTMENT" && <select aria-label="Reader department" value={readers.departmentId ?? ""} onChange={event => onReaders({ ...readers, departmentId: event.target.value || null })}>
+    {readers?.mode === "DEPARTMENT" && fixedDepartment !== undefined && <p className="km-fixed-department">
+      {fixedDepartment ? <>Readers: everyone in <strong>{fixedDepartment.name}</strong></> : "Ask an admin to assign your department."}</p>}
+    {readers?.mode === "DEPARTMENT" && fixedDepartment === undefined && <select aria-label="Reader department" value={readers.departmentId ?? ""} onChange={event => onReaders({ ...readers, departmentId: event.target.value || null })}>
       <option value="">Choose department</option>{departments.map(department => <option key={department.id} value={department.id}>{department.name}</option>)}</select>}
     {readers?.mode === "SELECTED_MEMBERS" && <>
       <div className="km-selected-readers">{readers.memberIds.map(id => <button key={id} type="button" title={known[id]?.email}

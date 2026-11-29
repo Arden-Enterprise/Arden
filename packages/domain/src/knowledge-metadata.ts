@@ -22,9 +22,38 @@ export function validKnowledgeMetadata(value: KnowledgeMetadata): boolean {
     && value.changeNote.length <= 1000
     && (value.expirationDate === null || isCalendarDate(value.expirationDate));
 }
-export function metadataSubmissionErrors(value: KnowledgeMetadata, isUpdate: boolean): string[] {
+/** Versions move in steps of 0.1 and are kept as tenths, so 1.9 + 0.1 is exactly 2.0. */
+const firstVersionTenths = 10;
+export const maximumVersionTenths = 9999;
+export function parseVersionTenths(label: string | null | undefined): number | null {
+  const match = /^\s*v?(\d{1,3})(?:\.(\d))?\s*$/i.exec(label ?? "");
+  return match ? Number(match[1]) * 10 + Number(match[2] ?? 0) : null;
+}
+export function formatVersionTenths(tenths: number): string {
+  return `${Math.floor(tenths / 10)}.${tenths % 10}`;
+}
+/** The lowest version a submission may use: 1.0 for a new document, otherwise 0.1 above the highest published label. */
+export function minimumVersion(publishedLabels: ReadonlyArray<string | null | undefined>): string {
+  const published = publishedLabels.map(parseVersionTenths).filter((value): value is number => value !== null);
+  return formatVersionTenths(published.length ? Math.min(Math.max(...published) + 1, maximumVersionTenths) : firstVersionTenths);
+}
+/** A submitted version is exactly `N.N` and never lower than or equal to a published version of the same document. */
+export function submittableVersion(version: string, publishedLabels: ReadonlyArray<string | null | undefined>): boolean {
+  if (!/^\d{1,3}\.\d$/.test(version)) return false;
+  const candidate = parseVersionTenths(version) ?? 0;
+  return candidate >= (parseVersionTenths(minimumVersion(publishedLabels)) ?? firstVersionTenths)
+    && publishedLabels.every(label => candidate > (parseVersionTenths(label) ?? -1));
+}
+/** Valid until must be a later day than `today` (YYYY-MM-DD), like a renewal (decision 0032, migration 0068). */
+export function expirationDateError(value: KnowledgeMetadata, today: string): string | null {
+  return value.expirationDate && isCalendarDate(value.expirationDate) && value.expirationDate <= today
+    ? "Choose a Valid until date after today." : null;
+}
+export function metadataSubmissionErrors(value: KnowledgeMetadata, isUpdate: boolean, today?: string): string[] {
   const errors: string[] = [];
   if (!validKnowledgeMetadata(value)) errors.push("Check document details.");
+  const expiration = today ? expirationDateError(value, today) : null;
+  if (expiration) errors.push(expiration);
   if (!value.type) errors.push("Choose a type.");
   if (!value.version.trim()) errors.push("Enter a version.");
   if (isUpdate && !value.changeNote.trim()) errors.push("Add a change note.");

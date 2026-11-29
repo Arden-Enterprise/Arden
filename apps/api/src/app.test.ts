@@ -3211,7 +3211,7 @@ class MemoryRepository implements ArdenDataRepository {
     this.sharedVersions.push({ id: this.sharedDraft.versionId, version: this.sharedDraft.currentVersion,
       sourceUri: this.sharedDraft.sourceUri, mimeType: this.sharedDraft.mimeType,
       contentHash: this.sharedDraft.contentHash, createdAt: this.sharedDraft.updatedAt });
-    return { kind: "updated", draft: this.sharedDraft };
+    return { kind: "updated", draft: this.sharedDraft, replacedSourceUris: [] };
   }
 
   async submitKnowledgeDraft(userId: string, requestedOrganization: string, requestedDraft: string,

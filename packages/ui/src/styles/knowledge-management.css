@@ -67,11 +67,10 @@
 .km-catalog :focus-visible { outline: 2px solid var(--arden-violet); outline-offset: 3px; }
 .km-readers legend { margin-bottom: 9px; color: var(--arden-text-secondary); font-size: 12px; font-weight: 600; }
 .km-readers { display: grid; gap: 9px; margin: 0; padding: 0; border: 0; }
-.km-metadata-fields { display: grid; gap: 16px; }
+.km-metadata-fields { display: grid; gap: 0; }
 .km-replace-pdf { position: relative; margin-left: auto; max-width: 200px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; font-size: 11px; }
 .km-replace-pdf input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
 .km-replace-pdf:focus-within { outline: 2px solid var(--arden-violet); outline-offset: 2px; }
-.km-title-required { display: block; margin-bottom: 9px; color: var(--arden-text-muted); font-size: 12px; }
 .km-metadata-fields input, .km-metadata-fields select, .km-catalog-form textarea { width: 100%; min-width: 0; box-sizing: border-box; }
 .km-metadata-fields textarea, .km-catalog-form textarea { padding: 8px 10px; resize: vertical; border: 1px solid var(--arden-border-strong); border-radius: 8px; color: var(--arden-text-primary); background: var(--arden-bg-sidebar); font: inherit; }
 .km-readers select, .km-readers > input { min-height: 34px; padding: 6px 10px; border: 1px solid var(--arden-border-strong); border-radius: 8px; background: var(--arden-bg-sidebar); color: var(--arden-text-primary); font-size: 12px; }

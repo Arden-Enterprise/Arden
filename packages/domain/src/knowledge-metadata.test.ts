@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { validityStatus, emptyKnowledgeMetadata, isCalendarDate, metadataSubmissionErrors, validKnowledgeMetadata } from "./knowledge-metadata.js";
+import { validityStatus, emptyKnowledgeMetadata, expirationDateError, minimumVersion, submittableVersion, isCalendarDate, metadataSubmissionErrors, validKnowledgeMetadata } from "./knowledge-metadata.js";
 import { plainTextToSemanticDocument, semanticDocumentHasText } from "./semantic-document.js";
 
 describe("business document metadata", () => {
@@ -7,6 +7,31 @@ describe("business document metadata", () => {
     expect(validKnowledgeMetadata(emptyKnowledgeMetadata())).toBe(true);
     expect(metadataSubmissionErrors(emptyKnowledgeMetadata(), false)).toEqual(["Choose a type.", "Enter a version."]);
     expect(metadataSubmissionErrors(emptyKnowledgeMetadata(), false)).not.toContain("Choose an effective date.");
+  });
+  it("moves versions forward only, in N.N steps from 1.0", () => {
+    expect(minimumVersion([])).toBe("1.0");
+    expect(minimumVersion(["1.0", "1.4"])).toBe("1.5");
+    expect(minimumVersion(["1.9"])).toBe("2.0");
+    expect(submittableVersion("1.0", [])).toBe(true);
+    expect(submittableVersion("0.9", [])).toBe(false);
+    expect(submittableVersion("1.1", ["1.0"])).toBe(true);
+    expect(submittableVersion("1.0", ["1.0"])).toBe(false);
+    expect(submittableVersion("0.9", ["1.0"])).toBe(false);
+    expect(submittableVersion("2", ["1.0"])).toBe(false);
+    expect(submittableVersion("1.10", [])).toBe(false);
+    expect(submittableVersion("999.9", ["999.8"])).toBe(true);
+    expect(submittableVersion("999.9", ["999.9"])).toBe(false);
+  });
+  it("requires Valid until to be a later day than today at submission", () => {
+    const value = { ...emptyKnowledgeMetadata(), type: "Guide" as const, version: "1.0" };
+    expect(expirationDateError({ ...value, expirationDate: "2026-11-27" }, "2026-11-28")).toBe("Choose a Valid until date after today.");
+    expect(expirationDateError({ ...value, expirationDate: "2026-11-28" }, "2026-11-28")).toBe("Choose a Valid until date after today.");
+    expect(expirationDateError({ ...value, expirationDate: "2026-11-29" }, "2026-11-28")).toBeNull();
+    expect(metadataSubmissionErrors({ ...value, expirationDate: "2026-11-01" }, false, "2026-11-28"))
+      .toEqual(["Choose a Valid until date after today."]);
+    expect(metadataSubmissionErrors({ ...value, expirationDate: null }, false, "2026-11-28")).toEqual([]);
+    // Without a reference day (legacy callers) only the format is checked.
+    expect(metadataSubmissionErrors({ ...value, expirationDate: "2026-11-01" }, false)).toEqual([]);
   });
   it("validates the current Topic-free fields without mutating legacy input", () => {
     const value = { ...emptyKnowledgeMetadata(), type: "Guide" as const, version: "1.0" };
