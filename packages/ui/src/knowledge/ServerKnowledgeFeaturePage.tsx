@@ -909,7 +909,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   }
   // Versions step by 0.1 from 1.0, or from 0.1 above the highest published label of this document.
   const publishedOfDraft = draft ? submissions.filter(item => item.draftId === draft.id
-    && ["ACTIVE", "SUPERSEDED", "WITHDRAWN"].includes(item.publicationState)) : [];
+    && ["PREPARING", "ACTIVE", "SUPERSEDED", "WITHDRAWN"].includes(item.publicationState)) : [];
   const versionFloor = minimumVersion(publishedOfDraft.map(item => item.management?.version));
   const publishedVersion = publishedOfDraft.find(item => item.publicationState === "ACTIVE")?.management?.version ?? null;
   // Decision 0014: a server that reports the member's primary department derives the responsible department itself.
@@ -1003,7 +1003,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     // A new title, field or chosen PDF is a new change, so it is saved even after a failed attempt.
     if (autosave.state === "error" && failedValues.current?.values === editor && failedValues.current.pdf === replacementPdf) return;
     // Typing waits for a pause; choosing a replacement PDF is a single deliberate action and saves at once.
-    const timer = window.setTimeout(() => { void persistDraft(); }, replacementPdf ? 0 : 1200);
+    const timer = window.setTimeout(() => { void persistDraft(detailsOutOfSync); }, replacementPdf ? 0 : 1200);
     return () => window.clearTimeout(timer);
     // persistDraft reads the latest values through refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1110,24 +1110,32 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const closeReview = () => { setReview(null); setComment(""); setCommentSubmitted(false); decisionRequest.current = null; };
   const showLocation = (location: KnowledgeLocation, focusDocumentId?: string, navigationId?: string) => {
     const settle = () => onRouteSettled?.();
-    const homeDirty = (screen === "create" && creationDirty) || (screen === "editor" && dirty);
+    const homeDirty = screen === "create" && creationDirty;
     const reviewDirty = Boolean(review && comment.trim());
     // Unsaved work keeps its screen behind the discard dialog; the shell restores the address meanwhile.
-    const show = (changed: boolean, action: () => void | Promise<void>) => {
+    const show = (changed: boolean, action: () => void | Promise<void>, leavingEditor = false) => {
       if (busy) { settle(); return; }
+      if (leavingEditor && screen === "editor" && (dirty || savingDraft.current)) {
+        void run(async () => {
+          const saved = await persistDraft();
+          if (saved) await action();
+          else setDiscardAction(() => () => { void action(); });
+        }).finally(settle);
+        return;
+      }
       if (changed) { setDiscardAction(() => () => { void action(); }); settle(); return; }
       void Promise.resolve(action()).finally(settle);
     };
     switch (location.kind) {
-      case "home": return show(homeDirty, closeHomeScreen);
-      case "document": return show(homeDirty, () => openPublished(location.id));
-      case "draft": return show(homeDirty, () => openDraft(location.id));
-      case "shared": return show(homeDirty, () => { closeHomeScreen(); setLibraryTab("shared"); setSharedItemId(location.id); setScreen("shared"); });
-      case "create": return show(homeDirty, () => { if (screen !== "create") openCreate("text"); });
+      case "home": return show(homeDirty, closeHomeScreen, true);
+      case "document": return show(homeDirty, () => openPublished(location.id), true);
+      case "draft": return show(homeDirty, () => openDraft(location.id), true);
+      case "shared": return show(homeDirty, () => { closeHomeScreen(); setLibraryTab("shared"); setSharedItemId(location.id); setScreen("shared"); }, true);
+      case "create": return show(homeDirty, () => { if (screen !== "create") openCreate("text"); }, true);
       case "report": return show(homeDirty, async () => {
         closeHomeScreen(); setLibraryTab("reports");
         await openMaintenanceCase(location.caseId, "reports");
-      });
+      }, true);
       case "reviews": return show(reviewDirty, () => { closeReview(); setReviewSection("publication"); leaveMaintenanceCase(); });
       case "review": return show(reviewDirty, () => run(async () => {
         const loaded = await loadKnowledgeReview(platform, organizationId, location.id);

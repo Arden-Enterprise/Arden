@@ -1812,8 +1812,12 @@ export class ArdenRepository implements ArdenDataRepository {
   async updateKnowledgeDraft(userId: string, organizationId: string, draftId: string, expectedVersion: number,
     patch: SharedDraftPatch, content: StoredContentFields | null, requestId: string): Promise<UpdateSharedDraftResult> {
     return this.withActorContext(userId, organizationId, async (client) => {
+      // Lock the document before joining its current version so a waiting writer sees the new revision.
+      const locked = await client.query(`SELECT id FROM company_document
+        WHERE organization_id = $1 AND id = $2 AND status = 'ACTIVE' FOR UPDATE`, [organizationId, draftId]);
+      if (!locked.rowCount) return { kind: "not-found" };
       const selected = await client.query<SharedDraftRow>(`${sharedDraftSelect}
-        WHERE d.organization_id = $1 AND d.id = $2 AND d.status = 'ACTIVE' FOR UPDATE OF d`,
+        WHERE d.organization_id = $1 AND d.id = $2 AND d.status = 'ACTIVE'`,
       [organizationId, draftId]);
       const row = selected.rows[0];
       if (!row) return { kind: "not-found" };
@@ -1909,9 +1913,11 @@ export class ArdenRepository implements ArdenDataRepository {
         && replay.rows[0].snapshot_version_no === expectedVersion
         ? { kind: "replayed", submission: mapSharedSubmission(replay.rows[0]) }
         : { kind: "conflict" };
+      const locked = await client.query(`SELECT id FROM company_document
+        WHERE organization_id = $1 AND id = $2 AND status = 'ACTIVE' FOR UPDATE`, [organizationId, draftId]);
+      if (!locked.rowCount) return { kind: "not-found" };
       const selected = await client.query<SharedDraftRow>(`${sharedDraftSelect}
-        WHERE d.organization_id = $1 AND d.id = $2 AND d.status = 'ACTIVE' FOR UPDATE OF d`,
-      [organizationId, draftId]);
+        WHERE d.organization_id = $1 AND d.id = $2 AND d.status = 'ACTIVE'`, [organizationId, draftId]);
       const row = selected.rows[0];
       if (!row || !(await this.activeActorMembership(client, userId, organizationId, row.author_membership_id))) {
         return { kind: "not-found" };
@@ -1921,9 +1927,9 @@ export class ArdenRepository implements ArdenDataRepository {
       if (!row.management || metadataSubmissionErrors(row.management, row.has_published_version,
         new Date().toISOString().slice(0, 10)).length
         || !row.readers_selection_id) return { kind: "not-ready" };
-      // A version is N.N and moves forward only: never equal to or below a version this document already published.
+      // An approved version preparing for activation also reserves its label.
       const publishedVersions = await client.query<{ version: string | null }>(`SELECT metadata->>'version' AS version
-        FROM review_submission WHERE document_id = $1 AND publication_state IN ('ACTIVE', 'SUPERSEDED', 'WITHDRAWN')`, [draftId]);
+        FROM review_submission WHERE document_id = $1 AND publication_state IN ('PREPARING', 'ACTIVE', 'SUPERSEDED', 'WITHDRAWN')`, [draftId]);
       if (!submittableVersion(row.management.version, publishedVersions.rows.map(item => item.version))) return { kind: "not-ready" };
       if (!row.responsible_department_id) return { kind: "not-ready" };
       const proposedReaders = mapReaderSelection(row);

@@ -40,7 +40,9 @@ export function minimumVersion(publishedLabels: ReadonlyArray<string | null | un
 /** A submitted version is exactly `N.N` and never lower than or equal to a published version of the same document. */
 export function submittableVersion(version: string, publishedLabels: ReadonlyArray<string | null | undefined>): boolean {
   if (!/^\d{1,3}\.\d$/.test(version)) return false;
-  return (parseVersionTenths(version) ?? 0) >= (parseVersionTenths(minimumVersion(publishedLabels)) ?? firstVersionTenths);
+  const candidate = parseVersionTenths(version) ?? 0;
+  return candidate >= (parseVersionTenths(minimumVersion(publishedLabels)) ?? firstVersionTenths)
+    && publishedLabels.every(label => candidate > (parseVersionTenths(label) ?? -1));
 }
 /** Valid until must be a later day than `today` (YYYY-MM-DD), like a renewal (decision 0032, migration 0068). */
 export function expirationDateError(value: KnowledgeMetadata, today: string): string | null {

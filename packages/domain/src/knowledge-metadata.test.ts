@@ -19,6 +19,8 @@ describe("business document metadata", () => {
     expect(submittableVersion("0.9", ["1.0"])).toBe(false);
     expect(submittableVersion("2", ["1.0"])).toBe(false);
     expect(submittableVersion("1.10", [])).toBe(false);
+    expect(submittableVersion("999.9", ["999.8"])).toBe(true);
+    expect(submittableVersion("999.9", ["999.9"])).toBe(false);
   });
   it("requires Valid until to be a later day than today at submission", () => {
     const value = { ...emptyKnowledgeMetadata(), type: "Guide" as const, version: "1.0" };

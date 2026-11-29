@@ -1248,13 +1248,17 @@ export function buildApp(dependencies: AppDependencies) {
     const context = await requestActor(request, reply);
     if (!context) return;
     try {
-      const draft = await dependencies.repository.getKnowledgeDraft(context.userId, request.params.organizationId, request.params.draftId);
+      const load = () => dependencies.repository.getKnowledgeDraft(context.userId, request.params.organizationId, request.params.draftId);
+      const draft = await load();
       if (!draft) return reply.code(404).send(resourceNotAvailable(request.id));
-      const content = await readKnowledgeContent(dependencies.storage, draft.sourceUri, draft.contentHash, draft.mimeType);
-      const stillAuthorized = await dependencies.repository.getKnowledgeDraft(context.userId, request.params.organizationId, request.params.draftId);
-      if (!stillAuthorized || stillAuthorized.versionId !== draft.versionId || stillAuthorized.contentHash !== draft.contentHash) {
-        return reply.code(404).send(resourceNotAvailable(request.id));
+      const content = await readKnowledgeContent(dependencies.storage, draft.sourceUri, draft.contentHash, draft.mimeType)
+        .catch(ignoreMissingContent);
+      const stillAuthorized = await load();
+      if (!stillAuthorized) return reply.code(404).send(resourceNotAvailable(request.id));
+      if (stillAuthorized.currentVersion !== draft.currentVersion) {
+        return reply.code(412).send(safeError("VERSION_CONFLICT", "This draft changed. Open it again.", request.id));
       }
+      if (!content) throw new Error("Shared draft content missing at its current revision");
       reply.header("Cache-Control", "no-store");
       reply.header("ETag", etag(draft.currentVersion));
       return { ...representSharedDraft(draft, content.body), ...(content.pdfBase64 ? { pdfBase64: content.pdfBase64 } : {}) };
@@ -1301,13 +1305,14 @@ export function buildApp(dependencies: AppDependencies) {
           organizationId, draftId, versionId);
         if (!version) return reply.code(404).send(resourceNotAvailable(request.id));
         const content = await readKnowledgeContent(dependencies.storage, version.sourceUri,
-          version.contentHash, version.mimeType);
+          version.contentHash, version.mimeType).catch(ignoreMissingContent);
         const stillAuthorized = await dependencies.repository.getKnowledgeDraftVersion(context.userId,
           organizationId, draftId, versionId);
         if (!stillAuthorized || stillAuthorized.contentHash !== version.contentHash
           || stillAuthorized.sourceUri !== version.sourceUri) {
           return reply.code(404).send(resourceNotAvailable(request.id));
         }
+        if (!content) throw new Error("Shared draft version content missing");
         reply.header("Cache-Control", "no-store");
         return { id: version.id, version: version.version, mimeType: version.mimeType,
           createdAt: version.createdAt.toISOString(), body: content.body,
@@ -1364,16 +1369,31 @@ export function buildApp(dependencies: AppDependencies) {
         if (pdfBase64 !== undefined && (existing.mimeType !== "application/pdf" || patch.body !== undefined)) {
           return reply.code(400).send(safeError("INVALID_REQUEST", "Replace a PDF with another PDF.", request.id));
         }
+        let replacement: Buffer | null = null;
         if (pdfBase64 !== undefined) {
           const bytes = decodePdfBase64(pdfBase64);
           if (!bytes) return reply.code(400).send(safeError("INVALID_PDF", "Choose a valid PDF file up to 5 MB.", request.id));
-          stored = await dependencies.storage.writePdf(bytes);
+          replacement = bytes;
         }
         const semanticBody = patch.body === undefined ? undefined : normalizeSharedDraftBody(patch.body);
         if (semanticBody === null) {
           return reply.code(400).send(safeError("INVALID_DOCUMENT", "The Semantic Document is invalid.", request.id));
         }
-        if (typeof semanticBody === "string") stored = await dependencies.storage.write(semanticBody);
+        // Capture the response bytes before committing: another save may immediately replace the open version.
+        const content = replacement ? { body: "", pdfBase64: replacement.toString("base64") }
+          : typeof semanticBody === "string" ? { body: semanticBody, pdfBase64: undefined }
+          : await readKnowledgeContent(dependencies.storage, existing.sourceUri, existing.contentHash, existing.mimeType)
+            .catch(ignoreMissingContent);
+        if (!content) {
+          const fresh = await dependencies.repository.getKnowledgeDraft(context.userId, organizationId, draftId);
+          if (!fresh) return reply.code(404).send(resourceNotAvailable(request.id));
+          if (fresh.currentVersion !== expectedVersion) {
+            return reply.code(412).send(safeError("VERSION_CONFLICT", "This draft changed. Reload it before saving again.", request.id));
+          }
+          throw new Error("Shared draft content missing at its current revision");
+        }
+        if (replacement) stored = await dependencies.storage.writePdf(replacement);
+        else if (typeof semanticBody === "string") stored = await dependencies.storage.write(semanticBody);
         updateAttempted = true;
         const result = await dependencies.repository.updateKnowledgeDraft(context.userId, organizationId, draftId,
           expectedVersion, { ...patch, title: patch.title?.trim() },
@@ -1389,8 +1409,6 @@ export function buildApp(dependencies: AppDependencies) {
           return reply.code(404).send(resourceNotAvailable(request.id));
         }
         await eraseReplaced(result.replacedSourceUris, request);
-        const content: { body: string; pdfBase64?: string } = typeof semanticBody === "string" ? { body: semanticBody }
-          : await readKnowledgeContent(dependencies.storage, result.draft.sourceUri, result.draft.contentHash, result.draft.mimeType);
         reply.header("Cache-Control", "no-store");
         reply.header("ETag", etag(result.draft.currentVersion));
         return { ...representSharedDraft(result.draft, content.body), ...(content.pdfBase64 ? { pdfBase64: content.pdfBase64 } : {}) };
@@ -1427,7 +1445,16 @@ export function buildApp(dependencies: AppDependencies) {
         const currentDraft = await dependencies.repository.getKnowledgeDraft(context.userId,
           request.params.organizationId, request.params.draftId);
         if (currentDraft && currentDraft.currentVersion === expectedVersion) {
-          const content = await readKnowledgeContent(dependencies.storage, currentDraft.sourceUri, currentDraft.contentHash, currentDraft.mimeType);
+          const content = await readKnowledgeContent(dependencies.storage, currentDraft.sourceUri, currentDraft.contentHash, currentDraft.mimeType)
+            .catch(ignoreMissingContent);
+          if (!content) {
+            const fresh = await dependencies.repository.getKnowledgeDraft(context.userId, request.params.organizationId, request.params.draftId);
+            if (!fresh) return reply.code(404).send(resourceNotAvailable(request.id));
+            if (fresh.currentVersion !== expectedVersion) {
+              return reply.code(409).send(safeError("SUBMISSION_CONFLICT", "Reload this draft and its review status.", request.id));
+            }
+            throw new Error("Shared draft content missing before submission");
+          }
           if (currentDraft.mimeType === "text/plain") {
             const parsed = parseSemanticDocument(content.body);
             if (parsed.ok ? !semanticDocumentHasText(parsed.document) : !content.body.trim()) {
@@ -2631,6 +2658,11 @@ function decodePdfBase64(encoded: string): Buffer | null {
 
 function isValidText(value: string, maxBytes: number, maxCodePoints: number): boolean {
   return !value.includes("\u0000") && Buffer.byteLength(value, "utf8") <= maxBytes && Array.from(value).length <= maxCodePoints;
+}
+
+function ignoreMissingContent(error: unknown): null {
+  if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+  throw error;
 }
 
 async function readKnowledgeContent(storage: PrivateContentStorage, sourceUri: string, contentHash: string, mimeType: string): Promise<{ body: string; pdfBase64?: string }> {

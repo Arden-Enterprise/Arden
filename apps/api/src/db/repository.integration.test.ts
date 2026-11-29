@@ -719,6 +719,13 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
     expect((await repository.listKnowledgeDraftVersions(ids.owner, ids.organization, created.draft.id))
       ?.map(version => version.version)).toEqual([4, 2]);
 
+    const overlapping = await Promise.all([
+      repository.updateKnowledgeDraft(ids.owner, ids.organization, created.draft.id, 4, { title: "Concurrent A" }, null, "live-overlap-a"),
+      repository.updateKnowledgeDraft(ids.owner, ids.organization, created.draft.id, 4, { title: "Concurrent B" }, null, "live-overlap-b"),
+    ]);
+    expect(overlapping.map(result => result.kind).sort()).toEqual(["conflict", "updated"]);
+    expect((await repository.getKnowledgeDraft(ids.owner, ids.organization, created.draft.id))?.currentVersion).toBe(5);
+
     // Another member can neither read nor overwrite the open version.
     const intruder = await pool.connect();
     try {
