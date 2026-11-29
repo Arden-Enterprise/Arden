@@ -910,9 +910,11 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
     expect(stillPublished?.[0]).toMatchObject({ title: "Cross-actor publication regression" });
 
     let draftVersion = revised.draft.currentVersion;
-    const candidate = async (title: string) => {
+    const candidate = async (title: string, version: string) => {
       const update = await repository.updateKnowledgeDraft(ids.owner, ids.organization,
-        created.draft.id, draftVersion, { title }, null, "ordering-update");
+        created.draft.id, draftVersion, { title,
+          management: { type: "Guide", version, expirationDate: null, changeNote: "Publication ordering test" },
+        }, null, "ordering-update");
       if (update.kind !== "updated") throw new Error("Expected candidate edit");
       draftVersion = update.draft.currentVersion;
       const submission = await repository.submitKnowledgeDraft(ids.owner, ids.organization,
@@ -926,8 +928,14 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
       if (!claimed || claimed.submissionId !== submission.submission.id) throw new Error("Expected exact candidate job");
       return claimed;
     };
-    const older = await candidate("Older approved candidate");
-    const newer = await candidate("Newest active publication");
+    const older = await candidate("Older approved candidate", "2.1");
+    const duplicateLabel = await repository.updateKnowledgeDraft(ids.owner, ids.organization,
+      created.draft.id, draftVersion, { title: "Duplicate label while preparing" }, null, "ordering-duplicate-save");
+    if (duplicateLabel.kind !== "updated") throw new Error("Expected another draft revision");
+    draftVersion = duplicateLabel.draft.currentVersion;
+    expect(await repository.submitKnowledgeDraft(ids.owner, ids.organization,
+      created.draft.id, draftVersion, randomUUID(), "ordering-submit-duplicate")).toEqual({ kind: "not-ready" });
+    const newer = await candidate("Newest active publication", "2.2");
     const completedManifest = (job: typeof older): IndexGenerationManifest => ({ ...manifest,
       jobId: job.jobId, generationId: job.generationId, snapshotVersionId: job.snapshotVersionId,
       snapshotContentHash: job.snapshotContentHash });
