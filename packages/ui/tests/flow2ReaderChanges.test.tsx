@@ -33,10 +33,9 @@ describe("T2.2 reviewer approves fewer readers", () => {
   function reviewDetail(readers: api.TargetReaders | null, requestType?: api.KnowledgeSubmission["requestType"]): api.KnowledgeReviewDetail {
     return { id: "submission", draftId: "draft", snapshotVersionId: "snapshot", title: "Synthetic guide",
       classification: "INTERNAL", responsibleDepartmentId: "hr", targetScopeType: "ORGANIZATION", targetDepartmentId: null,
-      audienceIds: [], contentHash: "a".repeat(64), status: "PENDING_REVIEW", publicationState: "NONE",
+      contentHash: "a".repeat(64), status: "PENDING_REVIEW", publicationState: "NONE",
       submittedAt: "2026-11-14T09:00:00Z", publishedVersionId: null, decisionComment: null, requestType,
       proposedTargetReaders: readers, body: "Synthetic body", mimeType: "text/plain", submittedByMembershipId: "author",
-      teamTag: null, projectTag: null,
       proposedReaders: readers ? { mode: readers.mode, department: readers.departmentId ? { id: readers.departmentId, name: "HR" } : null,
         members: readers.memberIds.map((membershipId, index) => ({ membershipId, displayName: ["An", "Binh", "Chi"][index] ?? null })) } : null };
   }
@@ -190,13 +189,13 @@ describe("T2.2 reviewer approves fewer readers", () => {
 
 describe("T6.4 author requests a reader change or withdrawal", () => {
   const draft: api.KnowledgeDraftSummary = { id: "draft", organizationId: "org", title: "Leave policy", classification: "INTERNAL",
-    responsibleDepartmentId: "hr", targetScopeType: "ORGANIZATION", teamTag: null, projectTag: null, audienceIds: [],
+    responsibleDepartmentId: "hr", targetScopeType: "ORGANIZATION",
     versionId: "version", mimeType: "text/plain", contentHash: "hash", currentVersion: 1, hasPendingSubmission: false,
     targetReaders: { mode: "ORGANIZATION", departmentId: null, memberIds: [] },
     createdAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-01T00:00:00Z" };
   const published: api.KnowledgeSubmission = { id: "published", draftId: "draft", snapshotVersionId: "version", title: draft.title,
     classification: "INTERNAL", responsibleDepartmentId: "hr", targetScopeType: "ORGANIZATION", targetDepartmentId: null,
-    audienceIds: [], contentHash: "hash", status: "APPROVED", publicationState: "ACTIVE", submittedAt: "2026-11-01T00:00:00Z",
+    contentHash: "hash", status: "APPROVED", publicationState: "ACTIVE", submittedAt: "2026-11-01T00:00:00Z",
     publishedVersionId: "publication", decisionComment: null, requestType: "CONTENT" };
 
   async function openContribution(submissions: api.KnowledgeSubmission[], summary = draft) {

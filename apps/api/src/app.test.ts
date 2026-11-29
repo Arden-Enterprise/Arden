@@ -1727,7 +1727,8 @@ describe("API auth and private draft routes", () => {
     const listed = await app.inject({ method: "GET", url: `/api/v1/organizations/${organizationId}/knowledge/drafts`, headers });
     expect(listed.statusCode).toBe(200);
     expect(listed.json().items).toHaveLength(1);
-    expect(listed.json().items[0]).toMatchObject({ title: "Runbook", status: "ACTIVE", audienceIds: [] });
+    expect(listed.json().items[0]).toMatchObject({ title: "Runbook", status: "ACTIVE" });
+    expect(listed.json().items[0]).not.toHaveProperty("audienceIds");
     expect(listed.json().items[0].audienceRoleIds).toBeUndefined();
     expect(JSON.stringify(listed.json())).not.toContain("arden-private-object");
     const reopened = await app.inject({ method: "GET", url: `/api/v1/organizations/${organizationId}/knowledge/drafts/${sharedDraftId}`, headers });
@@ -1826,10 +1827,17 @@ describe("API auth and private draft routes", () => {
     expect((await app.inject({ method: "PATCH", url: `${root}/drafts/${sharedDraftId}`,
       headers: { cookie: owner, origin: "http://localhost:5180", "if-match": '"1"' },
       payload: { body: "Do not overwrite PDF" } })).statusCode).toBe(400);
-    const invalidTag = await app.inject({ method: "PATCH", url: `${root}/drafts/${sharedDraftId}`,
-      headers: { cookie: owner, origin: "http://localhost:5180", "if-match": '"1"' },
-      payload: { teamTag: "   ", projectTag: null } });
-    expect(invalidTag.statusCode).toBe(400);
+    const retiredFields = [{ audienceIds: [] }, { teamTag: null }, { projectTag: null }];
+    for (const legacy of retiredFields) {
+      const refused = await app.inject({ method: "PATCH", url: `${root}/drafts/${sharedDraftId}`,
+        headers: { cookie: owner, origin: "http://localhost:5180", "if-match": '"1"' },
+        payload: { ...legacy, title: "Must not be saved", targetReaders: { mode: "ORGANIZATION" } } });
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json().error.code).toBe("INVALID_REQUEST");
+    }
+    const unchanged = await app.inject({ method: "GET", url: `${root}/drafts/${sharedDraftId}`, headers: { cookie: owner } });
+    expect(unchanged.headers.etag).toBe('"1"');
+    expect(unchanged.json()).toMatchObject({ title: "Original PDF", targetReaders: null });
     // Decision0027: an older client that still sends a Topic is refused rather than silently dropped.
     const withTopic = await app.inject({ method: "PATCH", url: `${root}/drafts/${sharedDraftId}`,
       headers: { cookie: owner, origin: "http://localhost:5180", "if-match": '"1"' },
@@ -1839,19 +1847,27 @@ describe("API auth and private draft routes", () => {
       headers: { cookie: owner, origin: "http://localhost:5180", "if-match": '"1"' },
       payload: { title: "Original PDF", classification: "INTERNAL",
         responsibleDepartmentId: "ffffffff-ffff-4fff-8fff-ffffffffffff",
-        targetScopeType: "DEPARTMENT", teamTag: null, projectTag: null,
-        audienceIds: ["11111111-aaaa-4aaa-8aaa-111111111111"] } });
+        targetReaders: { mode: "DEPARTMENT", departmentId: salesDepartmentId } } });
     expect(updated.statusCode).toBe(200);
-    expect(updated.json()).toMatchObject({ pdfBase64, teamTag: null, projectTag: null,
+    expect(updated.json()).toMatchObject({ pdfBase64,
       currentVersion: { mimeType: "application/pdf", version: 2 } });
     const submitted = await app.inject({ method: "POST", url: `${root}/drafts/${sharedDraftId}/submit`,
       headers: { cookie: owner, origin: "http://localhost:5180", "if-match": '"2"',
         "idempotency-key": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee" } });
     expect(submitted.statusCode).toBe(201);
-    expect((await app.inject({ method: "POST", url: `${root}/reviewer-grants`,
-      headers: { cookie: owner, origin: "http://localhost:5180" },
-      payload: { reviewerMembershipId: otherId, departmentId: "ffffffff-ffff-4fff-8fff-ffffffffffff",
-        classifications: ["INTERNAL"], level: "STANDARD" } })).statusCode).toBe(201);
+    const grantInput = { reviewerMembershipId: otherId, departmentId: "ffffffff-ffff-4fff-8fff-ffffffffffff",
+      classifications: ["INTERNAL"], level: "STANDARD" };
+    for (const legacy of retiredFields) {
+      const refused = await app.inject({ method: "POST", url: `${root}/reviewer-grants`,
+        headers: { cookie: owner, origin: "http://localhost:5180" }, payload: { ...grantInput, ...legacy } });
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json().error.code).toBe("INVALID_REQUEST");
+    }
+    const grant = await app.inject({ method: "POST", url: `${root}/reviewer-grants`,
+      headers: { cookie: owner, origin: "http://localhost:5180" }, payload: grantInput });
+    expect(grant.statusCode).toBe(201);
+    expect(grant.json()).not.toHaveProperty("teamTag");
+    expect(grant.json()).not.toHaveProperty("projectTag");
     const detail = await app.inject({ method: "GET", url: `${root}/reviews/${submitted.json().id}`,
       headers: { cookie: reviewer } });
     expect(detail.json()).toMatchObject({ body: "", pdfBase64, mimeType: "application/pdf" });
@@ -1917,8 +1933,8 @@ describe("API auth and private draft routes", () => {
       payload: { title: "Updated", body: "v2" } });
     expect(updated.statusCode).toBe(200);
     expect(updated.headers.etag).toBe('"2"');
-    expect(updated.json()).toMatchObject({ title: "Updated", teamTag: null, projectTag: null,
-      currentVersion: { version: 2 } });
+    expect(updated.json()).toMatchObject({ title: "Updated", currentVersion: { version: 2 } });
+    for (const field of ["teamTag", "projectTag", "audienceIds"]) expect(updated.json()).not.toHaveProperty(field);
     expect(semanticDocumentText(updated.json().body)).toBe("v2");
     expect((await app.inject({ method: "PATCH", url, headers: { ...headers, "if-match": '"1"' },
       payload: { title: "Stale" } })).statusCode).toBe(412);
@@ -2047,7 +2063,7 @@ describe("API auth and private draft routes", () => {
       const targetReaders = { mode: "SELECTED_MEMBERS", departmentId: null, memberIds: activeMemberIds.slice(0, 2) };
       expect((await save(headers, 1, { targetReaders })).statusCode).toBe(200);
       const later = await save(headers, 2, { title: "Readers v2", responsibleDepartmentId: salesDepartmentId,
-        targetScopeType: "DEPARTMENT", audienceIds: ["11111111-aaaa-4aaa-8aaa-111111111111"] });
+        targetScopeType: "DEPARTMENT" });
       expect(later.statusCode).toBe(200);
       expect(later.json().targetReaders).toEqual(targetReaders);
       const submit = await app.inject({ method: "POST", url: `${root}/drafts/${sharedDraftId}/submit`,
@@ -2061,12 +2077,12 @@ describe("API auth and private draft routes", () => {
     repository.sharedSubmission = { id: "abababab-abab-4aba-8aba-abababababab", draftId: sharedDraftId,
       snapshotVersionId: sharedVersionId, title: "Runbook", classification: "INTERNAL",
       responsibleDepartmentId: salesDepartmentId, targetScopeType: "ORGANIZATION", targetDepartmentId: null,
-      audienceRoleIds: [], proposedTargetReaders: null, approvedTargetReaders: null, contentHash: "a".repeat(64),
+      proposedTargetReaders: null, approvedTargetReaders: null, contentHash: "a".repeat(64),
       status: "PENDING_REVIEW", publicationState: "NONE", submittedAt: new Date("2026-11-10T09:00:00.000Z"),
       requestType: "CONTENT", requestReason: null,
       publishedVersionId: null, decisionComment: null, publicationFailure: null, withdrawal: null };
     repository.reviewerGrant = { id: "bcbcbcbc-bcbc-4bcb-8bcb-bcbcbcbcbcbc", reviewerMembershipId: otherId, scope: "DEPARTMENT",
-      departmentId: salesDepartmentId, classifications: ["INTERNAL"], level: "STANDARD", teamTag: null, projectTag: null,
+      departmentId: salesDepartmentId, classifications: ["INTERNAL"], level: "STANDARD",
       status: "ACTIVE", validFrom: new Date("2026-11-01T00:00:00.000Z"), validUntil: null };
     repository.decidedReviews = [{ submissionId: "cdcdcdcd-cdcd-4cdc-8cdc-cdcdcdcdcdcd", title: "Old policy",
       departmentId: salesDepartmentId, classification: "INTERNAL", versionNo: 4, decision: "REJECTED",
@@ -2100,14 +2116,17 @@ describe("API auth and private draft routes", () => {
         payload: { title: "Readers runbook", body: "Body", classification: "INTERNAL" } })).statusCode).toBe(201);
       const saved = await app.inject({ method: "PATCH", url: `${root}/drafts/${sharedDraftId}`,
         headers: { ...owner, "if-match": '"1"' }, payload: { responsibleDepartmentId: salesDepartmentId,
-          targetScopeType: "ORGANIZATION", audienceIds: ["11111111-aaaa-4aaa-8aaa-111111111111"],
-          ...(proposed ? { targetReaders: proposed } : {}) } });
+          targetReaders: proposed ?? { mode: "ORGANIZATION" } } });
       expect(saved.statusCode).toBe(200);
       const submit = await app.inject({ method: "POST", url: `${root}/drafts/${sharedDraftId}/submit`,
         headers: { ...owner, "idempotency-key": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", "if-match": '"2"' } });
       expect(submit.statusCode).toBe(201);
       expect((await app.inject({ method: "POST", url: `${root}/reviewer-grants`, headers: owner,
         payload: { reviewerMembershipId: otherId, departmentId: salesDepartmentId } })).statusCode).toBe(201);
+      // A historical submission without frozen Target Readers predates the current submit contract.
+      if (!proposed && repository.sharedSubmission) {
+        repository.sharedSubmission = { ...repository.sharedSubmission, proposedTargetReaders: null };
+      }
       const submissionId: string = submit.json().id;
       const decide = (payload: Record<string, unknown>, key = reviewKey, headers = reviewer) => app.inject({
         method: "POST", url: `${root}/reviews/${submissionId}/decisions`, headers: { ...headers, "idempotency-key": key },
@@ -2218,7 +2237,7 @@ describe("API auth and private draft routes", () => {
       repository.publication = { id: versionId, draftId: sharedDraftId, title: "Restricted runbook",
         classification: "INTERNAL", responsibleDepartmentId: engineeringDepartmentId,
         responsibleDepartmentName: "Engineering",
-        contentHash: stored.contentHash, sourceUri: stored.sourceUri, audienceRoleIds: [], targetReaders,
+        contentHash: stored.contentHash, sourceUri: stored.sourceUri, targetReaders,
         publishedAt: new Date("2026-11-01T00:00:00.000Z"), validFrom: new Date("2026-11-01T00:00:00.000Z"),
         validUntil: null };
       repository.authorizedAiSources = [{
@@ -2381,6 +2400,7 @@ describe("API auth and private draft routes", () => {
       expect(JSON.stringify(list.json())).not.toContain(otherId);
       const detail = await app.inject({ method: "GET", url: `${root}/knowledge/published/${versionId}`, headers });
       expect(detail.statusCode).toBe(200);
+    for (const field of ["teamTag", "projectTag", "audienceIds"]) expect(detail.json()).not.toHaveProperty(field);
       expect(detail.json().body).toBe("Restricted runbook");
       expect(detail.json().responsibleDepartmentName).toBe("Engineering");
       expect(detail.json().targetReaders).toEqual(readers ? { mode: readers.mode, departmentId: readers.departmentId } : null);
@@ -2416,7 +2436,7 @@ describe("API auth and private draft routes", () => {
     const updated = await app.inject({ method: "PATCH", url: `${root}/drafts/${sharedDraftId}`,
       headers: { ...ownerHeaders, "if-match": '"1"' },
       payload: { responsibleDepartmentId: "ffffffff-ffff-4fff-8fff-ffffffffffff",
-        targetScopeType: "DEPARTMENT", audienceIds: ["11111111-aaaa-4aaa-8aaa-111111111111"] } });
+        targetReaders: { mode: "DEPARTMENT", departmentId: salesDepartmentId } } });
     expect(updated.statusCode).toBe(200);
     const submit = await app.inject({ method: "POST", url: `${root}/drafts/${sharedDraftId}/submit`,
       headers: { ...ownerHeaders, "idempotency-key": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", "if-match": '"2"' } });
@@ -2460,7 +2480,7 @@ describe("API auth and private draft routes", () => {
     const metadata = await app.inject({ method: "PATCH", url: `${root}/drafts/${sharedDraftId}`,
       headers: { cookie: owner, origin: "http://localhost:5180", "if-match": '"1"' },
       payload: { responsibleDepartmentId: "ffffffff-ffff-4fff-8fff-ffffffffffff",
-        targetScopeType: "DEPARTMENT", audienceIds: ["11111111-aaaa-4aaa-8aaa-111111111111"] } });
+        targetReaders: { mode: "DEPARTMENT", departmentId: salesDepartmentId } } });
     expect(metadata.statusCode).toBe(200);
     const first = await app.inject({ method: "POST", url: `${root}/drafts/${sharedDraftId}/submit`,
       headers: { cookie: owner, origin: "http://localhost:5180", "if-match": '"2"',
@@ -2503,7 +2523,7 @@ describe("API auth and private draft routes", () => {
     expect((await app.inject({ method: "PATCH", url: `${root}/drafts/${sharedDraftId}`,
       headers: { cookie: owner, origin: "http://localhost:5180", "if-match": '"1"' },
       payload: { responsibleDepartmentId: "ffffffff-ffff-4fff-8fff-ffffffffffff",
-        targetScopeType: "DEPARTMENT", audienceIds: ["11111111-aaaa-4aaa-8aaa-111111111111"] } })).statusCode).toBe(200);
+        targetReaders: { mode: "DEPARTMENT", departmentId: salesDepartmentId } } })).statusCode).toBe(200);
     const submitted = await app.inject({ method: "POST", url: `${root}/drafts/${sharedDraftId}/submit`,
       headers: { cookie: owner, origin: "http://localhost:5180", "if-match": '"2"',
         "idempotency-key": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee" } });
@@ -2564,7 +2584,7 @@ describe("API auth and private draft routes", () => {
       const stored = await storage.write("Readable");
       repository.publication = { id: versionId, draftId: sharedDraftId, title: "Readable", classification: "INTERNAL",
         responsibleDepartmentId: salesDepartmentId, responsibleDepartmentName: "Sales", contentHash: stored.contentHash,
-        sourceUri: stored.sourceUri, audienceRoleIds: [], targetReaders: { mode: "ORGANIZATION", departmentId: null, memberIds: [] },
+        sourceUri: stored.sourceUri, targetReaders: { mode: "ORGANIZATION", departmentId: null, memberIds: [] },
         publishedAt: new Date("2026-11-01T00:00:00.000Z"), validFrom: new Date("2026-11-01T00:00:00.000Z"), validUntil: null };
       const catalog = await app.inject({ method: "GET", url: `${root}/governance/publications`, headers: owner });
       expect(catalog.json().items[0].readable).toBe(true);
@@ -2605,7 +2625,7 @@ describe("API auth and private draft routes", () => {
       const stored = await storage.write("Reported");
       repository.publication = { id: versionId, draftId: sharedDraftId, title: "Reported", classification: "INTERNAL",
         responsibleDepartmentId: salesDepartmentId, responsibleDepartmentName: "Sales", contentHash: stored.contentHash,
-        sourceUri: stored.sourceUri, audienceRoleIds: [], targetReaders: { mode: "DEPARTMENT", departmentId: engineeringDepartmentId, memberIds: [] },
+        sourceUri: stored.sourceUri, targetReaders: { mode: "DEPARTMENT", departmentId: engineeringDepartmentId, memberIds: [] },
         publishedAt: new Date("2026-11-01T00:00:00.000Z"), validFrom: new Date("2026-11-01T00:00:00.000Z"), validUntil: null };
       const report = (message: string) => app.inject({ method: "POST", url: `${root}/published/${versionId}/reports`,
         headers: owner, payload: { message } });
@@ -2635,7 +2655,7 @@ describe("API auth and private draft routes", () => {
     const failed: SharedKnowledgeSubmission = { id: "abababab-abab-4aba-8aba-abababababab", draftId: sharedDraftId,
       snapshotVersionId: sharedVersionId, title: "Runbook", classification: "INTERNAL",
       responsibleDepartmentId: salesDepartmentId, targetScopeType: "ORGANIZATION", targetDepartmentId: null,
-      audienceRoleIds: [], proposedTargetReaders: null, approvedTargetReaders: null, contentHash: "a".repeat(64),
+      proposedTargetReaders: null, approvedTargetReaders: null, contentHash: "a".repeat(64),
       status: "APPROVED", publicationState: "FAILED", submittedAt: new Date("2026-11-10T09:00:00.000Z"),
       publishedVersionId: null, decisionComment: null, requestType: "CONTENT", requestReason: null,
       publicationFailure: "TEMPORARY", withdrawal: null };
@@ -2677,7 +2697,7 @@ describe("API auth and private draft routes", () => {
     repository.sharedSubmission = { id: "abababab-abab-4aba-8aba-abababababab", draftId: sharedDraftId,
       snapshotVersionId: sharedVersionId, title: "Runbook", classification: "INTERNAL",
       responsibleDepartmentId: salesDepartmentId, targetScopeType: "ORGANIZATION", targetDepartmentId: null,
-      audienceRoleIds: [], proposedTargetReaders: null, approvedTargetReaders: null, contentHash: "a".repeat(64),
+      proposedTargetReaders: null, approvedTargetReaders: null, contentHash: "a".repeat(64),
       status: "APPROVED", publicationState: "ACTIVE", submittedAt: new Date("2026-11-10T09:00:00.000Z"),
       publishedVersionId: "efefefef-efef-4efe-8efe-efefefefefef", decisionComment: null,
       requestType: "CONTENT", requestReason: null, publicationFailure: null, withdrawal: null };
@@ -2720,7 +2740,7 @@ describe("API auth and private draft routes", () => {
     const publicationId = "e2e2e2e2-e2e2-4e2e-8e2e-e2e2e2e2e2e2";
     repository.publication = { id: publicationId, draftId: sharedDraftId, title: "Travel policy", classification: "INTERNAL",
       responsibleDepartmentId: salesDepartmentId, responsibleDepartmentName: "Sales", contentHash: stored.contentHash,
-      sourceUri: stored.sourceUri, audienceRoleIds: [], targetReaders: { mode: "ORGANIZATION", departmentId: null, memberIds: [] },
+      sourceUri: stored.sourceUri, targetReaders: { mode: "ORGANIZATION", departmentId: null, memberIds: [] },
       management: { type: "Policy & Standard", version: "1.0", expirationDate: "2026-11-01", changeNote: "" },
       publishedAt: new Date("2026-10-01T00:00:00.000Z"), validFrom: new Date("2026-10-01T00:00:00.000Z"), validUntil: null,
       expired: true, authorName: "Avery Author" };
@@ -2758,7 +2778,7 @@ describe("API auth and private draft routes", () => {
     repository.sharedSubmission = { id: "abababab-abab-4aba-8aba-abababababab", draftId: sharedDraftId,
       snapshotVersionId: sharedVersionId, title: "Runbook", classification: "INTERNAL",
       responsibleDepartmentId: salesDepartmentId, targetScopeType: "ORGANIZATION", targetDepartmentId: null,
-      audienceRoleIds: [], proposedTargetReaders: null, approvedTargetReaders: null, contentHash: "a".repeat(64),
+      proposedTargetReaders: null, approvedTargetReaders: null, contentHash: "a".repeat(64),
       status: "APPROVED", publicationState: "ACTIVE", submittedAt: new Date("2026-11-10T09:00:00.000Z"),
       publishedVersionId: "efefefef-efef-4efe-8efe-efefefefefef", decisionComment: null,
       requestType: "CONTENT", requestReason: null, publicationFailure: null, withdrawal: null };
@@ -2963,6 +2983,7 @@ class MemoryRepository implements ArdenDataRepository {
     organizationId,
     departments: [
       { departmentId: engineeringDepartmentId, organizationId, status: "ACTIVE" },
+      { departmentId: salesDepartmentId, organizationId, status: "ACTIVE" },
       { departmentId: archivedDepartmentId, organizationId, status: "ARCHIVED" },
     ],
     members: [
@@ -3105,7 +3126,7 @@ class MemoryRepository implements ArdenDataRepository {
     this.sharedDraft = {
       id: sharedDraftId, organizationId, title: input.expectedSource.title,
       classification: input.classification, sourcePrivateVersionId: input.sourceVersionId,
-      responsibleDepartmentId: null, targetScopeType: null, teamTag: null, projectTag: null, audienceRoleIds: [],
+      responsibleDepartmentId: null, targetScopeType: null,
       targetReaders: null, versionId: sharedVersionId, sourceUri: input.copiedContent.sourceUri,
       mimeType: input.copiedContent.mimeType, contentHash: input.copiedContent.contentHash,
       currentVersion: 1, hasPendingSubmission: false, createdAt: new Date("2026-10-10T09:00:00.000Z"), updatedAt: new Date("2026-10-10T09:00:00.000Z"),
@@ -3132,7 +3153,7 @@ class MemoryRepository implements ArdenDataRepository {
     this.sharedDraft = {
       id: sharedDraftId, organizationId, title: input.title, classification: input.classification,
       sourcePrivateVersionId: null, responsibleDepartmentId: null, targetScopeType: null,
-      teamTag: null, projectTag: null, audienceRoleIds: [], targetReaders: null, versionId: sharedVersionId,
+      targetReaders: null, versionId: sharedVersionId,
       sourceUri: input.content.sourceUri, mimeType: input.content.mimeType, contentHash: input.content.contentHash,
       currentVersion: 1, hasPendingSubmission: false, createdAt: new Date("2026-10-10T09:00:00.000Z"), updatedAt: new Date("2026-10-10T09:00:00.000Z"),
     };
@@ -3178,10 +3199,8 @@ class MemoryRepository implements ArdenDataRepository {
     this.sharedDraft = {
       ...draft, title: patch.title ?? draft.title, classification: patch.classification ?? draft.classification,
       responsibleDepartmentId: patch.responsibleDepartmentId === undefined ? draft.responsibleDepartmentId : patch.responsibleDepartmentId,
-      targetScopeType: patch.targetScopeType === undefined ? draft.targetScopeType : patch.targetScopeType,
-      teamTag: patch.teamTag === undefined ? draft.teamTag : patch.teamTag,
-      projectTag: patch.projectTag === undefined ? draft.projectTag : patch.projectTag,
-      audienceRoleIds: patch.audienceRoleIds ?? draft.audienceRoleIds,
+      targetScopeType: targetReaders ? (targetReaders.mode === "ORGANIZATION" ? "ORGANIZATION" : "DEPARTMENT")
+        : patch.targetScopeType === undefined ? draft.targetScopeType : patch.targetScopeType,
       targetReaders,
       sourceUri: content?.sourceUri ?? draft.sourceUri,
       contentHash: content?.contentHash ?? draft.contentHash,
@@ -3200,14 +3219,14 @@ class MemoryRepository implements ArdenDataRepository {
     const draft = await this.getKnowledgeDraft(userId, requestedOrganization, requestedDraft);
     if (!draft) return { kind: "not-found" };
     if (draft.currentVersion !== expectedVersion) return { kind: "conflict" };
-    if (!draft.responsibleDepartmentId || !draft.targetScopeType || draft.audienceRoleIds.length === 0) return { kind: "not-ready" };
+    if (!draft.responsibleDepartmentId || !draft.targetScopeType || draft.targetReaders === null) return { kind: "not-ready" };
     if (this.sharedSubmission?.snapshotVersionId === draft.versionId) return { kind: "replayed", submission: this.sharedSubmission };
     this.sharedSubmission = {
       id: "abababab-abab-4aba-8aba-abababababab", draftId: draft.id,
       snapshotVersionId: draft.versionId, title: draft.title, classification: draft.classification,
       responsibleDepartmentId: draft.responsibleDepartmentId, targetScopeType: draft.targetScopeType,
       targetDepartmentId: draft.targetScopeType === "DEPARTMENT" ? draft.responsibleDepartmentId : null,
-      audienceRoleIds: draft.audienceRoleIds, proposedTargetReaders: draft.targetReaders, approvedTargetReaders: null,
+      proposedTargetReaders: draft.targetReaders, approvedTargetReaders: null,
       contentHash: draft.contentHash,
       status: "PENDING_REVIEW", submittedAt: new Date("2026-10-10T10:00:00.000Z"), publishedVersionId: null,
       publicationState: "NONE",
@@ -3363,7 +3382,6 @@ class MemoryRepository implements ArdenDataRepository {
     if (userId !== ownerId || requestedOrganization !== organizationId || input.reviewerMembershipId !== otherId) return null;
     if (this.reviewerGrant?.status === "ACTIVE" && this.reviewerGrant.scope === input.scope
       && this.reviewerGrant.departmentId === input.departmentId
-      && this.reviewerGrant.teamTag === input.teamTag && this.reviewerGrant.projectTag === input.projectTag
       && this.reviewerGrant.level === (input.level ?? "STANDARD")
       && this.reviewerGrant.classifications.length === input.classifications.length
       && input.classifications.every((classification) => this.reviewerGrant!.classifications.includes(classification))) {
@@ -3409,7 +3427,6 @@ class MemoryRepository implements ArdenDataRepository {
     if (!queue?.some((item) => item.submissionId === submissionId) || !this.sharedSubmission || !this.sharedDraft) return null;
     return { submission: this.sharedSubmission, sourceUri: this.sharedDraft.sourceUri,
       mimeType: this.sharedDraft.mimeType, submittedByMembershipId: ownerId,
-      teamTag: this.sharedDraft.teamTag, projectTag: this.sharedDraft.projectTag,
       proposedReaders: this.sharedSubmission.proposedTargetReaders ? {
         mode: this.sharedSubmission.proposedTargetReaders.mode,
         department: this.sharedSubmission.proposedTargetReaders.departmentId

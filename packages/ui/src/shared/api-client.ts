@@ -108,9 +108,6 @@ export type KnowledgeDraftRecord = {
   pdfBase64?: string;
   responsibleDepartmentId: string | null;
   targetScopeType: "ORGANIZATION" | "DEPARTMENT" | null;
-  teamTag: string | null;
-  projectTag: string | null;
-  audienceIds: string[];
   currentVersion: { id: string; version: number; mimeType: "text/plain" | "application/pdf"; contentHash: string };
   createdAt: string;
   updatedAt: string;
@@ -132,9 +129,6 @@ export type KnowledgeDraftSummary = {
   classification: KnowledgeClassification;
   responsibleDepartmentId: string | null;
   targetScopeType: "ORGANIZATION" | "DEPARTMENT" | null;
-  teamTag: string | null;
-  projectTag: string | null;
-  audienceIds: string[];
   versionId: string;
   mimeType: "text/plain" | "application/pdf";
   contentHash: string;
@@ -155,7 +149,6 @@ export type KnowledgeSubmission = {
   responsibleDepartmentId: string;
   targetScopeType: "ORGANIZATION" | "DEPARTMENT";
   targetDepartmentId: string | null;
-  audienceIds: string[];
   contentHash: string;
   status: "PENDING_REVIEW" | "APPROVED" | "REJECTED" | "WITHDRAWN";
   publicationState: "NONE" | "PREPARING" | "ACTIVE" | "FAILED" | "SUPERSEDED" | "WITHDRAWN";
@@ -214,8 +207,6 @@ export type KnowledgeReviewDetail = KnowledgeSubmission & {
   mimeType: "text/plain" | "application/pdf";
   pdfBase64?: string;
   submittedByMembershipId: string;
-  teamTag: string | null;
-  projectTag: string | null;
 };
 export type PublishedKnowledge = {
   id: string;
@@ -228,7 +219,6 @@ export type PublishedKnowledge = {
   management?: (KnowledgeMetadata & { releaseKind?: "NEW" | "UPDATED" }) | null;
   versionLabel?: string;
   summary?: string;
-  audienceIds: string[];
   /** Approved readers without member identities; null for publications from before Target Readers. */
   targetReaders?: { mode: TargetReaders["mode"]; departmentId: string | null } | null;
   contentHash: string;
@@ -250,8 +240,6 @@ export type ReviewerGrant = {
   departmentId: string | null;
   classifications: KnowledgeClassification[];
   level: "STANDARD" | "SPECIALIST" | "SENIOR";
-  teamTag: string | null;
-  projectTag: string | null;
   validFrom: string;
   validUntil: string | null;
   status: "ACTIVE" | "INACTIVE";
@@ -383,10 +371,7 @@ export function loadKnowledgeOptions(platform: Platform, organizationId: string)
 }
 
 export async function listKnowledgeDrafts(platform: Platform, organizationId: string): Promise<KnowledgeDraftSummary[]> {
-  const result = await request<{ items: (Omit<KnowledgeDraftSummary, "audienceIds"> & { audienceIds?: string[] | null })[] }>(
-    platform, `${knowledgePath(organizationId)}/drafts`);
-  // The server sends `audienceIds` (an empty array when unset); keep screens safe from a missing value.
-  return result.items.map(({ audienceIds, ...item }) => ({ ...item, audienceIds: audienceIds ?? [] }));
+  return (await request<{ items: KnowledgeDraftSummary[] }>(platform, `${knowledgePath(organizationId)}/drafts`)).items;
 }
 
 export function loadKnowledgeDraft(platform: Platform, organizationId: string, draftId: string): Promise<KnowledgeDraftRecord> {
@@ -443,7 +428,7 @@ export async function replaceKnowledgePdf(platform: Platform, organizationId: st
 }
 
 export function saveKnowledgeDraft(platform: Platform, organizationId: string, draftId: string, version: number,
-  patch: Partial<Pick<KnowledgeDraftRecord, "title" | "body" | "classification" | "responsibleDepartmentId" | "targetScopeType" | "teamTag" | "projectTag" | "audienceIds">> & {
+  patch: Partial<Pick<KnowledgeDraftRecord, "title" | "body" | "classification" | "responsibleDepartmentId" | "targetScopeType">> & {
     management?: KnowledgeMetadata; targetReaders?: TargetReaders }): Promise<KnowledgeDraftRecord> {
   return request(platform, `${knowledgePath(organizationId)}/drafts/${draftId}`, {
     method: "PATCH", headers: { "If-Match": `"${version}"` }, body: JSON.stringify(patch),

@@ -21,7 +21,7 @@ function harness() {
   const publication: PublishedKnowledge = { id: record.publishedVersionId, draftId: record.documentId,
     title: "Source fixture", classification: "INTERNAL", responsibleDepartmentId: id(10),
     responsibleDepartmentName: "Engineering", contentHash: record.source.snapshotContentHash,
-    sourceUri: record.source.sourceUri, audienceRoleIds: [], targetReaders: { mode: "ORGANIZATION", departmentId: null, memberIds: [] },
+    sourceUri: record.source.sourceUri, targetReaders: { mode: "ORGANIZATION", departmentId: null, memberIds: [] },
     publishedAt: new Date(), validFrom: new Date(), validUntil: null };
   let actor: ReaderActor | null = { membershipId: id(11), organizationId: organization, status: "ACTIVE", departmentIds: [] };
   const repository = { getTargetReaderActor: vi.fn(async () => actor),

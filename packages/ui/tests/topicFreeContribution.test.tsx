@@ -17,7 +17,7 @@ afterEach(() => { cleanup(); restoreDialogs(); vi.restoreAllMocks(); });
 function draft(overrides: Partial<api.KnowledgeDraftRecord> = {}): api.KnowledgeDraftRecord {
   return { id: "draft", organizationId: "org", title: "Synthetic working guide", classification: "INTERNAL",
     status: "ACTIVE", hasPendingSubmission: false, body: "Useful synthetic guidance.", responsibleDepartmentId: "hr",
-    targetScopeType: "ORGANIZATION", teamTag: null, projectTag: null, audienceIds: [],
+    targetScopeType: "ORGANIZATION",
     management: { ...emptyKnowledgeMetadata(), type: "Guide", version: "1.0" },
     targetReaders: { mode: "ORGANIZATION", departmentId: null, memberIds: [] },
     currentVersion: { id: "revision", version: 1, mimeType: "text/plain", contentHash: "a".repeat(64) },

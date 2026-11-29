@@ -38,7 +38,7 @@ describe("decision 0032 validity for responsible people", () => {
 
   it("keeps the My Contributions status for drafts and shows validity for a current publication", () => {
     const draft = { hasPendingSubmission: false, responsibleDepartmentId: "hr", targetScopeType: "ORGANIZATION" as const,
-      audienceIds: ["a"], versionId: "v1" };
+      versionId: "v1" };
     const latest = { status: "APPROVED", publicationState: "ACTIVE", snapshotVersionId: "v1", requestType: "CONTENT" } as api.KnowledgeSubmission;
     expect(contributionStatus(draft, latest, undefined).label).toBe("Published");
     expect(contributionStatus(draft, latest, state({ expirationDate: "2027-06-01" })).label).toBe("Published");
