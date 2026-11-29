@@ -556,7 +556,7 @@
     {
       "id": "0093",
       "filename": "0093_working_version_live_draft.sql",
-      "sha256": "8e49001137045d2f6e0ccfbe8e547bb6518edcae65587e3f97d0a79cece93571",
+      "sha256": "65110d6edf4e48dd246a5617dc2ec4ab495b8e7ed6c1b03101c8e88d938bda46",
       "rollout": "operator"
     }
   ]

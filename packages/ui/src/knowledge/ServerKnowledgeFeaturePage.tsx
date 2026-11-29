@@ -716,8 +716,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const savedValues = useRef<{ key: string; json: string } | null>(null);
   /** The values and file whose save failed: autosave waits for a new change (or Retry) instead of repeating it. */
   const failedValues = useRef<{ values: unknown; pdf: File | null } | null>(null);
-  const persistDraft = (): Promise<KnowledgeDraftRecord | null> => {
-    if (savingDraft.current) return savingDraft.current.then(() => persistDraft());
+  const persistDraft = (force = false): Promise<KnowledgeDraftRecord | null> => {
+    if (savingDraft.current) return savingDraft.current.then(saved => saved ? persistDraft() : null);
     const current = latestDraft.current;
     const values = latestEditor.current;
     const pdf = latestPdf.current;
@@ -728,6 +728,9 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       return Promise.resolve(null);
     }
     const sent = withVersion(values);
+    const sentJson = JSON.stringify(sent);
+    if (!force && !pdf && savedValues.current?.key === `${current.id}:${current.currentVersion.version}`
+      && savedValues.current.json === sentJson) return Promise.resolve(current);
     // With a derived owner the client sends no department; the server applies the author's primary department.
     const outgoing = options?.primaryDepartmentId !== undefined ? { ...sent, responsibleDepartmentId: null } : sent;
     const { body, targetReaders, ...metadata } = outgoing;
@@ -739,9 +742,13 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       : saveKnowledgeDraft(platform, organizationId, current.id, current.currentVersion.version, patch))
       .then((saved) => {
         submitRequestKey.current = null;
-        savedValues.current = { key: `${saved.id}:${saved.currentVersion.version}`, json: JSON.stringify(sent) };
+        savedValues.current = { key: `${saved.id}:${saved.currentVersion.version}`, json: sentJson };
+        latestDraft.current = saved;
         setDraft(saved);
-        if (latestPdf.current === pdf) setReplacementPdf(null);
+        if (latestPdf.current === pdf) {
+          latestPdf.current = null;
+          setReplacementPdf(null);
+        }
         setAutosave({ state: "saved" });
         void refreshContributions();
         return saved;
@@ -761,7 +768,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     let current = draft;
     if (!current || !editor) return;
     if (dirty || detailsOutOfSync || savingDraft.current) {
-      const saved = await persistDraft();
+      const saved = await persistDraft(detailsOutOfSync);
       if (!saved) return;
       current = saved;
     }
@@ -943,7 +950,11 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const cancelEditing = () => {
     if (busy) return;
     if (!dirty && !savingDraft.current) { leaveEditor(); return; }
-    void persistDraft().then((saved) => { if (saved) leaveEditor(); else guardDiscard(true, leaveEditor); });
+    void run(async () => {
+      const saved = await persistDraft();
+      if (saved) leaveEditor();
+      else setDiscardAction(() => leaveEditor);
+    });
   };
   const latest = draft ? latestByDraft.get(draft.id) : undefined;
   const currentDraftStatus = draft ? draftStatus({ hasPendingSubmission: draft.hasPendingSubmission,

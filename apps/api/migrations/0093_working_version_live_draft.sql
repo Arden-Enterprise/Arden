@@ -6,6 +6,16 @@ SET search_path TO arden, public;
 -- sealed version opens a new one. Nothing is deleted here and no DELETE grant is
 -- added.
 
+-- The history backfill must see all tenants under FORCE ROW LEVEL SECURITY.
+-- Run through the privileged operator path; the hosted migration owner cannot do this backfill.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = current_user AND (rolsuper OR rolbypassrls)) THEN
+        RAISE EXCEPTION '0093 requires a privileged operator for the working_version backfill' USING ERRCODE = '42501';
+    END IF;
+END;
+$$;
+
 ALTER TABLE working_version ADD COLUMN sealed_at timestamptz;
 
 -- The current immutability trigger would reject the backfill below.
