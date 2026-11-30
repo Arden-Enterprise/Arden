@@ -22,6 +22,7 @@ import { planReviewDecision, type ReviewAction, type ReviewDecisionPlan } from "
 import { canRead, maxSelectedReaders, validateSelection, type ReaderActor, type ReaderMode, type ReaderSelection,
   type SelectionFacts, type TargetReadersField, type TargetReadersInput } from "../target-readers/policy.js";
 import { sameReaders, type ApprovedReadersField } from "../target-readers/narrowing.js";
+import { iamPermissionRoleCodes, type IamPermission } from "../iam/permissions.js";
 
 export type MembershipStatus = "INVITED" | "ACTIVE" | "SUSPENDED" | "LEFT";
 export type MembershipSummary = {
@@ -263,6 +264,16 @@ export type ReviewerGrantRecord = Omit<ReviewerGrantInput, "level"> & {
   status: "ACTIVE" | "INACTIVE";
   validFrom: Date;
 };
+/** SQL predicate: the membership holds the active IAM permission role `roleCodeSql` on its organization scope. */
+function iamPermissionHeld(membershipSql: string, organizationSql: string, roleCodeSql: string): string {
+  return `EXISTS (SELECT 1 FROM role_assignment pa
+      JOIN role pr ON pr.id = pa.role_id AND pr.code = ${roleCodeSql} AND pr.is_system AND pr.organization_id IS NULL
+        AND pr.status = 'ACTIVE'
+      JOIN access_scope ps ON ps.id = pa.access_scope_id AND ps.organization_id = ${organizationSql}
+        AND ps.scope = 'ORGANIZATION' AND ps.status = 'ACTIVE'
+     WHERE pa.membership_id = ${membershipSql} AND pa.status = 'ACTIVE' AND pa.valid_from <= now()
+       AND (pa.valid_until IS NULL OR pa.valid_until > now()))`;
+}
 export class ReviewerGrantConflictError extends Error {
   constructor() { super("Reviewer permission already assigned for this scope."); }
 }
@@ -880,13 +891,13 @@ export class ArdenRepository implements ArdenDataRepository {
     this.readerSources = new PgReaderSourceStore((user, org, work) => this.withActorContext(user, org, work));
     this.conversations = new PgConversationStore((user, org, work) => this.withActorContext(user, org, work));
     this.knowledgeCatalog = new PgKnowledgeCatalogStore((user, org, work) => this.withActorContext(user, org, work),
-      (user, org, work) => this.withOrganizationAdmin(user, org, work));
+      (user, org, work) => this.withOrganizationAdmin(user, org, "DOCUMENT_GOVERNANCE", work));
     this.maintenance = new PgMaintenanceStore((user, org, work) => this.withActorContext(user, org, work), content);
     this.privateOrganization = new PgPrivateOrganizationStore((user, org, work) => this.withActorContext(user, org, work),
       (work) => this.withPrivateTrashRetention(work));
     this.privateTrashRetention = this.privateOrganization;
     this.directShares = new PgDirectShareStore((user, org, work) => this.withActorContext(user, org, work),
-      (user, org, work) => this.withOrganizationAdmin(user, org, work));
+      (user, org, work) => this.withOrganizationAdmin(user, org, "SHARING", work));
     this.graph = new PgGraphStore((user, org, work) => this.withActorContext(user, org, work));
     this.graphRelationships = new PgDocumentRelationshipStore((user, org, work) => this.withActorContext(user, org, work));
     this.uiSurfaceHydrator = new PgSurfaceHydrator((user, org, work) => this.withActorContext(user, org, work));
@@ -1095,6 +1106,11 @@ export class ArdenRepository implements ArdenDataRepository {
             (SELECT id AS role_id FROM role WHERE organization_id IS NULL AND code = 'ORG_ADMIN' AND is_system), $2)`,
         [membershipId, organizationScope.rows[0]?.access_scope_id]);
       }
+      // Decision 0041: until Root exists (slice D), the creator is an IAM admin holding every permission.
+      await client.query(`
+        INSERT INTO role_assignment (membership_id, role_id, access_scope_id)
+        SELECT $1, id, $2 FROM role WHERE organization_id IS NULL AND is_system AND code = ANY($3::text[])`,
+      [membershipId, organizationScope.rows[0]?.access_scope_id, Object.values(iamPermissionRoleCodes)]);
 
       await client.query(`
         INSERT INTO audit_event (organization_id, actor_id, event_type, outcome, details)
@@ -1112,7 +1128,7 @@ export class ArdenRepository implements ArdenDataRepository {
   }
 
   async createInvitation(userId: string, organizationId: string, departmentId: string | null | undefined, email: string, tokenHash: string, expiresAt: Date, requestId: string): Promise<CreatedInvitation | null> {
-    return this.withOrganizationAdmin(userId, organizationId, async (client, inviterMembershipId) => {
+    return this.withOrganizationAdmin(userId, organizationId, "MEMBERS", async (client, inviterMembershipId) => {
       await client.query(`UPDATE invitation SET status = 'EXPIRED'
         WHERE organization_id = $1 AND email = $2 AND status = 'PENDING' AND expires_at <= now()`, [organizationId, email]);
       let organizationName: string | undefined;
@@ -1148,7 +1164,7 @@ export class ArdenRepository implements ArdenDataRepository {
   }
 
   async rotateInvitation(userId: string, organizationId: string, invitationId: string, tokenHash: string, requestId: string): Promise<CreatedInvitation | null> {
-    return this.withOrganizationAdmin(userId, organizationId, async (client, inviterMembershipId) => {
+    return this.withOrganizationAdmin(userId, organizationId, "MEMBERS", async (client, inviterMembershipId) => {
       const invitation = await client.query<{ email: string; organization_name: string; expires_at: Date }>(`
         UPDATE invitation i SET token_hash = $3
           FROM organization o
@@ -1166,7 +1182,7 @@ export class ArdenRepository implements ArdenDataRepository {
   }
 
   async revokeInvitation(userId: string, organizationId: string, invitationId: string, requestId: string): Promise<boolean> {
-    return (await this.withOrganizationAdmin(userId, organizationId, async (client, inviterMembershipId) => {
+    return (await this.withOrganizationAdmin(userId, organizationId, "MEMBERS", async (client, inviterMembershipId) => {
       const result = await client.query(`UPDATE invitation SET status = 'REVOKED', revoked_at = now()
         WHERE id = $1 AND organization_id = $2 AND status = 'PENDING'`, [invitationId, organizationId]);
       if (result.rowCount !== 1) return false;
@@ -1179,7 +1195,7 @@ export class ArdenRepository implements ArdenDataRepository {
   }
 
   async getOrganizationAdministration(userId: string, organizationId: string): Promise<OrganizationAdminData | null> {
-    return this.withOrganizationAdmin(userId, organizationId, async (client) => {
+    return this.withOrganizationAdmin(userId, organizationId, null, async (client) => {
       const departments = await client.query<{ id: string; name: string; code: string; is_base: boolean; default_role_id: string; default_role_name: string }>(`
         SELECT d.id AS id, d.name, d.code, false AS is_base,
                r.id AS default_role_id, r.name AS default_role_name
@@ -1269,7 +1285,7 @@ export class ArdenRepository implements ArdenDataRepository {
   }
 
   async createDepartment(userId: string, organizationId: string, name: string, requestId: string): Promise<boolean> {
-    return (await this.withOrganizationAdmin(userId, organizationId, async (client, actorMembershipId) => {
+    return (await this.withOrganizationAdmin(userId, organizationId, "DEPARTMENTS", async (client, actorMembershipId) => {
       const suffix = randomUUID().replaceAll("-", "").slice(0, 12).toUpperCase();
       const role = await client.query<{ role_id: string }>(`
         INSERT INTO role (organization_id, code, name, description, is_system)
@@ -1298,7 +1314,7 @@ export class ArdenRepository implements ArdenDataRepository {
   }
 
   async deleteDepartment(userId: string, organizationId: string, departmentId: string, requestId: string): Promise<DeleteDepartmentResult> {
-    return (await this.withOrganizationAdmin(userId, organizationId, async (client, actorMembershipId) => {
+    return (await this.withOrganizationAdmin(userId, organizationId, "DEPARTMENTS", async (client, actorMembershipId) => {
       const dept = await client.query<{ department_id: string; default_role_id: string; name: string; code: string }>(`
         SELECT id AS department_id, default_role_id, name, code
           FROM department
@@ -1357,7 +1373,7 @@ export class ArdenRepository implements ArdenDataRepository {
   }
 
   async changePrimaryDepartment(userId: string, organizationId: string, membershipId: string, departmentId: string, requestId: string): Promise<boolean> {
-    return (await this.withOrganizationAdmin(userId, organizationId, async (client, actorMembershipId) => {
+    return (await this.withOrganizationAdmin(userId, organizationId, "MEMBERS", async (client, actorMembershipId) => {
       const member = await client.query<{ current_department_id: string | null }>(`
         SELECT max(department_id::text) FILTER (WHERE is_primary AND status = 'ACTIVE')::uuid AS current_department_id
           FROM department_membership WHERE membership_id = $1`, [membershipId]);
@@ -1498,7 +1514,13 @@ export class ArdenRepository implements ArdenDataRepository {
     }
   }
 
-  private async withOrganizationAdmin<T>(userId: string, organizationId: string, work: (client: PoolClient, membershipId: string) => Promise<T>): Promise<T | null> {
+  /**
+   * Runs `work` for an active IAM admin (ORG_ADMIN marker) of the organization. When `permission` is given, the admin
+   * must also hold that permission's role (decision 0041, migration 0096); `null` admits any IAM admin, for example the
+   * read-only administration overview. Returns null without running `work` otherwise.
+   */
+  private async withOrganizationAdmin<T>(userId: string, organizationId: string, permission: IamPermission | null,
+    work: (client: PoolClient, membershipId: string) => Promise<T>): Promise<T | null> {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
@@ -1514,7 +1536,9 @@ export class ArdenRepository implements ArdenDataRepository {
           AND s.scope = 'ORGANIZATION' AND s.status = 'ACTIVE'
         JOIN account ua ON ua.id = om.account_id AND ua.status = 'ACTIVE'
         JOIN organization o ON o.id = om.organization_id AND o.status = 'ACTIVE'
-        WHERE om.account_id = $1 AND om.organization_id = $2 AND om.status = 'ACTIVE'`, [userId, organizationId]);
+        WHERE om.account_id = $1 AND om.organization_id = $2 AND om.status = 'ACTIVE'
+          AND ($3::text IS NULL OR ${iamPermissionHeld("om.id", "om.organization_id", "$3::text")})`,
+      [userId, organizationId, permission === null ? null : iamPermissionRoleCodes[permission]]);
       const membershipId = admin.rows[0]?.membership_id;
       if (!membershipId) {
         await client.query("ROLLBACK");
@@ -2061,6 +2085,7 @@ export class ArdenRepository implements ArdenDataRepository {
   /** Decision 0023 catalog. Null when the actor is not a current Organization Admin (0037 re-checks it). */
   async listGovernancePublications(userId: string, organizationId: string): Promise<GovernancePublication[] | null> {
     return this.withActorContext(userId, organizationId, async (client) => {
+      if (!await this.holdsIamPermission(client, userId, organizationId, "DOCUMENT_GOVERNANCE")) return null;
       try {
         await client.query("SAVEPOINT governance_catalog");
         const result = await client.query<{ document_id: string; published_version_id: string; title: string;
@@ -2084,6 +2109,7 @@ export class ArdenRepository implements ArdenDataRepository {
     const trimmed = reason.trim();
     if (!trimmed || [...trimmed].length > 1000) return { kind: "invalid-reason" };
     return this.withActorContext(userId, organizationId, async (client) => {
+      if (!await this.holdsIamPermission(client, userId, organizationId, "DOCUMENT_GOVERNANCE")) return { kind: "not-admin" };
       try {
         await client.query("SAVEPOINT governance_open");
         const result = await client.query<{ inspection_id: string | null }>(
@@ -2102,6 +2128,7 @@ export class ArdenRepository implements ArdenDataRepository {
   async useGovernanceInspection(userId: string, organizationId: string, inspectionId: string):
     Promise<GovernanceInspectionView | null> {
     return this.withActorContext(userId, organizationId, async (client) => {
+      if (!await this.holdsIamPermission(client, userId, organizationId, "DOCUMENT_GOVERNANCE")) return null;
       const result = await client.query<GovernanceViewRow & { reader_names: string[]; reason: string; expires_at: Date }>(
         "SELECT * FROM use_governance_inspection($1)", [inspectionId]);
       const row = result.rows[0];
@@ -2122,6 +2149,7 @@ export class ArdenRepository implements ArdenDataRepository {
     const trimmed = reason.trim();
     if (!trimmed || [...trimmed].length > 1000) return { kind: "invalid-reason" };
     return this.withActorContext(userId, organizationId, async (client) => {
+      if (!await this.holdsIamPermission(client, userId, organizationId, "DOCUMENT_GOVERNANCE")) return { kind: "not-found" };
       const result = await client.query<{ outcome: string }>(
         "SELECT withdraw_publication_directly($1, $2) AS outcome", [documentId, trimmed]);
       const outcome = result.rows[0]?.outcome;
@@ -2297,7 +2325,7 @@ export class ArdenRepository implements ArdenDataRepository {
   }
 
   async listReviewerGrants(userId: string, organizationId: string): Promise<ReviewerGrantRecord[] | null> {
-    return this.withOrganizationAdmin(userId, organizationId, async (client) => {
+    return this.withOrganizationAdmin(userId, organizationId, "REVIEWER_GRANTS", async (client) => {
       const result = await client.query<ReviewerGrantRow>(`SELECT id AS reviewer_grant_id, reviewer_id AS reviewer_membership_id,
         scope, department_id, classifications, level, status, valid_from, valid_until
         FROM reviewer_grant WHERE organization_id = $1
@@ -2308,7 +2336,7 @@ export class ArdenRepository implements ArdenDataRepository {
 
   async createReviewerGrant(userId: string, organizationId: string, input: ReviewerGrantInput,
     requestId: string): Promise<ReviewerGrantRecord | null> {
-    return this.withOrganizationAdmin(userId, organizationId, async (client, adminMembershipId) => {
+    return this.withOrganizationAdmin(userId, organizationId, "REVIEWER_GRANTS", async (client, adminMembershipId) => {
       if (input.reviewerMembershipId === adminMembershipId) throw new ReviewerGrantSelfError();
       const target = await client.query(`SELECT 1 FROM membership om
         JOIN account ua ON ua.id = om.account_id AND ua.status = 'ACTIVE'
@@ -2362,7 +2390,7 @@ export class ArdenRepository implements ArdenDataRepository {
 
   async deactivateReviewerGrant(userId: string, organizationId: string, grantId: string,
     requestId: string): Promise<boolean> {
-    const result = await this.withOrganizationAdmin(userId, organizationId, async (client, adminMembershipId) => {
+    const result = await this.withOrganizationAdmin(userId, organizationId, "REVIEWER_GRANTS", async (client, adminMembershipId) => {
       const updated = await client.query<{ reviewer_membership_id: string }>(`UPDATE reviewer_grant SET status = 'INACTIVE'
         WHERE id = $1 AND organization_id = $2 AND status = 'ACTIVE'
         RETURNING reviewer_id AS reviewer_membership_id`, [grantId, organizationId]);
@@ -3161,6 +3189,16 @@ export class ArdenRepository implements ArdenDataRepository {
         AND ($3::uuid IS NULL OR om.id = $3::uuid)`,
     [userId, organizationId, expectedMembershipId ?? null]);
     return result.rows[0]?.membership_id ?? null;
+  }
+
+  /** Decision 0041: whether the active member holds an IAM permission role in this organization. */
+  private async holdsIamPermission(client: PoolClient, userId: string, organizationId: string,
+    permission: IamPermission): Promise<boolean> {
+    const membershipId = await this.activeActorMembership(client, userId, organizationId);
+    if (!membershipId) return false;
+    const held = await client.query(`SELECT ${iamPermissionHeld("$1::uuid", "$2::uuid", "$3::text")} AS held`,
+      [membershipId, organizationId, iamPermissionRoleCodes[permission]]);
+    return held.rows[0]?.held === true;
   }
 
   private async activeActorReviewContext(client: PoolClient, userId: string, organizationId: string) {

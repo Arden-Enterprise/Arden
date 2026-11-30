@@ -97,8 +97,11 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
       [ids.ownerMembership, ids.department, ids.managerMembership]);
       await client.query(`INSERT INTO access_scope (id, organization_id, scope) VALUES ($1, $2, 'ORGANIZATION')`, [ids.organizationScope, ids.organization]);
       await client.query(`INSERT INTO role_assignment (membership_id, role_id, access_scope_id) VALUES ($1, $2, $3), ($4, $5, $3)`, [ids.ownerMembership, ids.ownerRole, ids.organizationScope, ids.managerMembership, ids.managerRole]);
+      // Decision 0041: an IAM admin is ORG_ADMIN plus one role per permission (migration 0096); this one holds all five.
       await client.query(`INSERT INTO role_assignment (membership_id, role_id, access_scope_id)
-        SELECT $1, id, $2 FROM role WHERE code = 'ORG_ADMIN' AND is_system`, [ids.ownerMembership, ids.organizationScope]);
+        SELECT $1, id, $2 FROM role WHERE is_system AND organization_id IS NULL AND code IN ('ORG_ADMIN', 'IAM_MEMBERS', 'IAM_DEPARTMENTS', 'IAM_REVIEWER_GRANTS',
+          'IAM_DOCUMENT_GOVERNANCE', 'IAM_SHARING')`,
+      [ids.ownerMembership, ids.organizationScope]);
       await client.query(`INSERT INTO role_permission (role_id, permission_id)
         SELECT $1, id FROM permission
          WHERE code IN ('PRIVATE_WORKSPACE_READ', 'PRIVATE_WORKSPACE_WRITE', 'PUBLISHED_CONTENT_VIEW')`, [ids.ownerRole]);
@@ -381,6 +384,34 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
     }
     const audit = await pool.query<{ count: string }>("SELECT count(*)::text AS count FROM arden.audit_event WHERE organization_id = $1 AND event_type = 'SHARED_DRAFT_CREATED'", [ids.organization]);
     expect(audit.rows[0]?.count).toBe("1");
+  });
+
+  it("limits each IAM admin area to its permission while keeping the overview (decision 0041 C1)", async () => {
+    if (!repository || !pool) throw new Error("Test database is unavailable");
+    const toggle = (code: string, status: "ACTIVE" | "REVOKED") => pool.query(`UPDATE arden.role_assignment SET status = $3
+      WHERE membership_id = $1 AND role_id = (SELECT id FROM arden.role WHERE organization_id IS NULL AND code = $2)`,
+    [ids.ownerMembership, code, status]);
+    const areas: Array<[string, () => Promise<unknown>, unknown]> = [
+      ["IAM_REVIEWER_GRANTS", () => repository.listReviewerGrants(ids.owner, ids.organization), null],
+      ["IAM_DEPARTMENTS", () => repository.createDepartment(ids.owner, ids.organization, `Denied ${randomUUID()}`, "iam-dept"), false],
+      ["IAM_MEMBERS", () => repository.changePrimaryDepartment(ids.owner, ids.organization, ids.managerMembership,
+        ids.secondDepartment, "iam-members"), false],
+      ["IAM_DOCUMENT_GOVERNANCE", () => repository.listGovernancePublications(ids.owner, ids.organization), null],
+      ["IAM_SHARING", () => repository.directShares.updateSettings(ids.owner, ids.organization,
+        { enabled: true, recipientLimit: 10 }, "iam-sharing"), null],
+    ];
+    for (const [code, call, denied] of areas) {
+      await toggle(code, "REVOKED");
+      try {
+        await expect(call(), code).resolves.toEqual(denied);
+        // The overview stays available to any IAM admin, whatever permissions it holds.
+        await expect(repository.getOrganizationAdministration(ids.owner, ids.organization)).resolves.not.toBeNull();
+      } finally {
+        await toggle(code, "ACTIVE");
+      }
+    }
+    await expect(repository.listReviewerGrants(ids.owner, ids.organization)).resolves.not.toBeNull();
+    await expect(repository.listGovernancePublications(ids.owner, ids.organization)).resolves.not.toBeNull();
   });
 
   it("shows invited members to their Org Admin and permits a reviewer grant without exposing profiles to other actors", async () => {

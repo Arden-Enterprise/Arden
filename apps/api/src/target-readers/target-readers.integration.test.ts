@@ -116,8 +116,11 @@ describe.skipIf(!databaseUrl)("Target Readers with real PostgreSQL (migration 00
       [ids.authorM, ids.reviewerM, ids.engineerM, ids.outsiderM, ids.sales, ids.engineering]);
       await client.query(`INSERT INTO access_scope (id, organization_id, scope) VALUES ($1, $2, 'ORGANIZATION')`,
         [ids.scopeA, ids.orgA]);
+      // Decision 0041: an IAM admin is ORG_ADMIN plus one role per permission (migration 0096); this one holds all five.
       await client.query(`INSERT INTO role_assignment (membership_id, role_id, access_scope_id)
-        SELECT $1, id, $2 FROM role WHERE code = 'ORG_ADMIN' AND is_system`, [ids.authorM, ids.scopeA]);
+        SELECT $1, id, $2 FROM role WHERE is_system AND organization_id IS NULL AND code IN ('ORG_ADMIN', 'IAM_MEMBERS', 'IAM_DEPARTMENTS', 'IAM_REVIEWER_GRANTS',
+          'IAM_DOCUMENT_GOVERNANCE', 'IAM_SHARING')`,
+      [ids.authorM, ids.scopeA]);
     });
     fixtureReady = true;
   });

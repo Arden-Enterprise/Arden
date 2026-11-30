@@ -570,6 +570,12 @@
       "filename": "0095_block_admin_self_review.sql",
       "sha256": "798979a463e8d1d98376fe7c3456bb241ed62c5a5b2e6b360a3d0e97998a3e8b",
       "rollout": "operator"
+    },
+    {
+      "id": "0096",
+      "filename": "0096_iam_admin_permissions.sql",
+      "sha256": "6cbaa0edb9286cdbea43d473642f9cfc43531ff8288670264b9e343984778a78",
+      "rollout": "operator"
     }
   ]
 }
