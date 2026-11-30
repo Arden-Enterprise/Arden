@@ -15,6 +15,8 @@ Provenance: the public records identify project lead/task-owner decisions; exact
 
 Paths: use New submission for a new shared draft, or save a private item and explicitly contribute a separate copy. New submission shows the content and metadata together. The author can choose a PDF or write text and fill the form in either order.
 
+On desktop, the PDF form gives document details the wider column and keeps file selection next to it while both fit in the workspace. The content controls and the selected file stay in the same panel.
+
 The requesting maintainer approved the single form, **Read access** and **Expiration Date** on 30 November 2026 and then approved **Release Document** as the author entry point.
 
 **Release Document** expands in the workspace navigation to show **My Documents** at `/release-document` and **New submission** at `/new`. The phone navigation opens the same list above its button. My Documents shows the author's drafts, submission statuses and document actions. The saved draft keeps its `/drafts/:id` address. Home stays the default workspace entry. Author notification and graph destinations open My Documents with the matching document selected.
@@ -45,6 +47,8 @@ Paths: author/edit → persist a version → select exact snapshot → derive pr
 
 ## F09 Submission and review
 
+In desktop Reviews → Publications, reports and review groups share the page scroll. The review filter and display controls stay visible while the rows scroll. The submission detail has its own decision workspace.
+
 The draft editor shows submission requirements beside the input that needs attention
 and moves focus to the first invalid input. An incomplete draft stays editable.
 Failed saves keep the text and selected PDF available for Retry. If another
@@ -67,6 +71,10 @@ Paths: final approved immutable snapshot → consistent publication preparation/
 **Master List** is the register for current publications with Organization readership. It uses the existing scoped API. Members can search titles and listed metadata, and filter by type, owning department, handbook, or Unassigned. The list opens the existing reader and keeps its search and filters on return within the same session. A Master List link rechecks the publication on open. Older versions remain accessible through the reader's existing authorized version history.
 
 Home's Organization overview displays the five document types and up to ten active **Handbooks** with readable Organization publications. A handbook card shows an icon, its name and an optional description. Selecting either shortcut opens Master List with the corresponding filter. Shared with me and Other documents retain their own lists and search on Home. The **Newly published** button beside Notifications opens a table of up to eight current Organization publications, newest first. Selecting one opens the existing reader after rechecking its scope. Handbook management uses the existing catalog capability and API, with `handbook` and `handbook_placement` behind the catalog.
+
+On desktop, the Handbook grid widens its cards to fill the row when fewer columns are needed. It fits up to three columns depending on the available workspace width.
+
+On desktop, Newly published keeps a five-column table. The dialog title, close button and column headers stay visible when a short window requires the table rows to scroll.
 
 | Acceptance ID | Complete path to verify | Evidence / remaining |
 | --- | --- | --- |

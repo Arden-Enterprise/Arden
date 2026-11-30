@@ -660,8 +660,8 @@ consulted; the earlier RA-04/RA-05 UI notes remain the history of the replaced l
   them). Choosing Summary is the on-request generation;
   switching tabs keeps each task's retained state exactly as the separate panels did.
 - Document information steps aside while the island is open without changing the
-  saved collapse preference; Show document information still works. Below 980px of
-  reader width the island stacks above the document.
+  saved collapse preference; Show document information reopens it without taking a third column. At 900px or less of
+  reader width the island floats on the right and leaves the PDF in place.
 - **Close Arden AI** (and Escape) discards both tasks, ignores late replies and returns
   focus to Arden AI. This replaces the per-panel Close; reopening shows the task
   choice again. Context, version and access changes behave as before.
