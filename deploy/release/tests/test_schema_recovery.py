@@ -34,7 +34,7 @@ class SchemaRecoveryInventoryTests(unittest.TestCase):
         self.assertIn("0087_consolidate_maintenance_notifications.sql", migration_names)
         self.assertIn("0088_consolidate_maintenance_reports.sql", migration_names)
         self.assertIn("0089_retire_legacy_collection_links.sql", migration_names)
-        self.assertEqual(self.paths[-1].name, "0096_iam_admin_permissions.sql")
+        self.assertEqual(self.paths[-1].name, "0097_delete_unfinished_drafts.sql")
         module.validate_migration_inventory(self.paths)
 
     def test_previous_inventory_missing_catalog_is_rejected(self):

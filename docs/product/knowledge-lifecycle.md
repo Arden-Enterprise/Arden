@@ -31,6 +31,18 @@ The requesting maintainer approved the single form, **Read access** and **Expira
 | F07-AC6 | From New submission, an author can choose a PDF before or after filling metadata, save and resume a draft, or submit the same form. A retry after a failed write preserves the inputs and creates at most one draft and one review request for that attempt. | Verify PDF and text, validation, exact revision, retry and the author and reviewer views. |
 | F07-AC7 | A member can navigate from Home to Release Document, switch between New submission and My Documents, reopen a saved draft, and return to My Documents. Existing form and draft addresses still resolve. The discard prompt protects an unsaved form when leaving the section. | Verify shared renderer navigation, browser Back and Forward, reload, and draft reopening. |
 
+### F07-AC8 — Delete an unfinished contribution draft
+
+Accepted 30 November 2026 at the requesting maintainer's direction: unfinished saved drafts need a delete action. Originator and accountable decision owner: requesting maintainer; record author: coding agent. Source baseline: staging `f380ac46d1b4871c8b97a8983aad51c2e072ca89`, with main contracts inspected at `2b796c9a600abd13549c9d7540e880467bb9e0a2`. This adds draft disposal without changing publication withdrawal or immutable review history.
+
+- The active author can choose **Delete draft** in My Documents, confirm the named draft, or cancel without changing it. Failed requests keep the confirmation and show an actionable error.
+- Only a draft with no pending or approved submission is eligible. A pending request must first be withdrawn. Any approved submission, including preparation, failure, supersession or withdrawal, keeps the document on its governed lifecycle.
+- Core checks current organization, active ownership, eligibility and `If-Match` under the same document lock as save/submit. Unknown, other-owner and cross-organization IDs are unavailable. A stale version is refused; repeated deletion by its owner succeeds without another audit event.
+- Deletion sets the existing `company_document.status` to `ARCHIVED`, removes the draft from author lists and blocks draft detail/version/save/submit paths. It is not a permanent storage purge: retained content, immutable review snapshots and audit records remain. A contributed private original is unaffected. No restore action is added in this slice.
+- Creation retries with a deleted draft's original key do not recreate or reopen it. Web and desktop share the action, confirmation and failure behavior.
+
+Delivery/evidence: local implementation on `feat/delete-contribution-drafts`; not published or deployed. Real runtime/RLS, concurrent save/submit and authenticated localhost browser paths passed. Shared web/desktop UI tests and native IPC tests passed; a native Electron interaction session remains unverified. See the [implementation checkpoint](../engineering/implementation-status.md#unfinished-draft-deletion--local-implementation-30-november-2026) for commands, limitations and handoff.
+
 ## F08 Content versions and import
 
 Paths: author/edit → persist a version → select exact snapshot → derive processing text/source references; accepted file import follows its separately specified input limits and failure behavior. ARD-29/ARD-32/ARD-54 cover related work.

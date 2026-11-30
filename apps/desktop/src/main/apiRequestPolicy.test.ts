@@ -8,6 +8,14 @@ const idempotencyKey = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const sharedDraftPath = `/api/v1/organizations/${organizationId}/knowledge/drafts`;
 
 describe("desktop API request allowlist", () => {
+  it("allows only a bodyless version-checked draft deletion", () => {
+    const request = { path: `${sharedDraftPath}/${sourcePrivateVersionId}/delete`, method: "POST", ifMatch: '"1"' };
+    assert.equal(validateDesktopApiRequest(request), true);
+    for (const change of [{ method: "GET" }, { ifMatch: undefined }, { body: "{}" }, { idempotencyKey },
+      { path: `${request.path}?all=true` }, { timeoutMs: 60_000 }]) {
+      assert.equal(validateDesktopApiRequest({ ...request, ...change }), false);
+    }
+  });
   it("permits reviewer AI only with a snapshot identity and a main-owned timeout", () => {
     const path = `/api/v1/organizations/${organizationId}/knowledge/reviews/${sourcePrivateVersionId}/ai-review`;
     const input = { snapshotVersionId: sourcePrivateVersionId, snapshotContentHash: "a".repeat(64) };

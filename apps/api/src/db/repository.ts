@@ -91,6 +91,7 @@ export type PrivateContributionSource = {
   contentSizeBytes?: number | null;
 };
 export type SharedKnowledgeDraft = {
+  canDelete?: boolean;
   management?: (KnowledgeMetadata & { schemaVersion?: number }) | null;
   hasPublishedVersion?: boolean;
   id: string;
@@ -137,6 +138,11 @@ export type UpdateSharedDraftResult =
    * overwritten and nothing else uses them); the caller erases them after commit.
    */
   | { kind: "updated"; draft: SharedKnowledgeDraft; replacedSourceUris: string[] };
+export type DeleteKnowledgeDraftResult =
+  | { kind: "deleted" }
+  | { kind: "not-found" }
+  | { kind: "conflict" }
+  | { kind: "not-deletable" };
 export type SharedKnowledgeSubmission = {
   management?: KnowledgeMetadata | null;
   id: string;
@@ -388,6 +394,7 @@ function readersAuditSummary(readers: ReaderSelection) {
   return { mode: readers.mode, departmentId: readers.departmentId, memberCount: readers.memberIds.length };
 }
 type SharedDraftRow = ReaderSelectionColumns & {
+  can_delete: boolean;
   management: KnowledgeMetadata | null;
   has_published_version: boolean;
   shared_draft_id: string;
@@ -412,6 +419,8 @@ type SharedDraftRow = ReaderSelectionColumns & {
 };
 const sharedDraftSelect = `
   SELECT d.id AS shared_draft_id, d.title, d.classification, d.source_private_version_id,
+         NOT EXISTS (SELECT 1 FROM review_submission s WHERE s.document_id = d.id
+           AND s.status IN ('PENDING_REVIEW', 'APPROVED')) AS can_delete,
          d.metadata AS management,
          EXISTS (SELECT 1 FROM review_submission prior WHERE prior.document_id = d.id
            AND prior.publication_state IN ('ACTIVE', 'SUPERSEDED')) AS has_published_version,
@@ -431,6 +440,7 @@ const sharedDraftSelect = `
 
 function mapSharedDraft(row: SharedDraftRow, organizationId: string): SharedKnowledgeDraft {
   return {
+    canDelete: row.can_delete,
     management: currentManagement(row.management), hasPublishedVersion: row.has_published_version,
     id: row.shared_draft_id,
     organizationId,
@@ -764,6 +774,8 @@ export interface ArdenDataRepository {
   }): Promise<CreateSharedDraftResult>;
   listKnowledgeDrafts(userId: string, organizationId: string): Promise<SharedKnowledgeDraft[] | null>;
   getKnowledgeDraft(userId: string, organizationId: string, draftId: string): Promise<SharedKnowledgeDraft | null>;
+  deleteKnowledgeDraft(userId: string, organizationId: string, draftId: string,
+    expectedVersion: number, requestId: string): Promise<DeleteKnowledgeDraftResult>;
   listKnowledgeDraftVersions(userId: string, organizationId: string, draftId: string): Promise<KnowledgeDraftVersion[] | null>;
   getKnowledgeDraftVersion(userId: string, organizationId: string, draftId: string, versionId: string): Promise<KnowledgeDraftVersion | null>;
   updateKnowledgeDraft(userId: string, organizationId: string, draftId: string, expectedVersion: number,
@@ -1706,6 +1718,7 @@ export class ArdenRepository implements ArdenDataRepository {
         || input.copiedContent.sourceUri === source.sourceUri) return { kind: "unavailable" };
 
       const existing = await this.findSharedDraftByCreateRequest(client, source.ownerMembershipId, organizationId, input.idempotencyKey);
+      if (existing?.archived) return { kind: "unavailable" };
       if (existing) return existing.createRequestHash === createRequestHash
         ? { kind: "replayed", draft: existing.draft } : { kind: "idempotency-conflict" };
 
@@ -1722,6 +1735,7 @@ export class ArdenRepository implements ArdenDataRepository {
       if (!draftId) {
         const raced = await this.findSharedDraftByCreateRequest(client, source.ownerMembershipId, organizationId, input.idempotencyKey);
         if (!raced) throw new Error("Shared draft idempotency row disappeared");
+        if (raced.archived) return { kind: "unavailable" };
         return raced.createRequestHash === createRequestHash
           ? { kind: "replayed", draft: raced.draft } : { kind: "idempotency-conflict" };
       }
@@ -1760,6 +1774,7 @@ export class ArdenRepository implements ArdenDataRepository {
         .update(JSON.stringify([input.title, input.classification, input.content.contentHash]))
         .digest("hex");
       const existing = await this.findSharedDraftByCreateRequest(client, input.actorMembershipId, organizationId, input.idempotencyKey);
+      if (existing?.archived) return { kind: "unavailable" };
       if (existing) return existing.createRequestHash === createRequestHash
         ? { kind: "replayed", draft: existing.draft } : { kind: "idempotency-conflict" };
       // Decision 0014: the author's primary department owns the draft from creation, so no extra save is needed.
@@ -1775,6 +1790,7 @@ export class ArdenRepository implements ArdenDataRepository {
       if (!draftId) {
         const raced = await this.findSharedDraftByCreateRequest(client, input.actorMembershipId, organizationId, input.idempotencyKey);
         if (!raced) throw new Error("Shared draft idempotency row disappeared");
+        if (raced.archived) return { kind: "unavailable" };
         return raced.createRequestHash === createRequestHash
           ? { kind: "replayed", draft: raced.draft } : { kind: "idempotency-conflict" };
       }
@@ -1799,7 +1815,7 @@ export class ArdenRepository implements ArdenDataRepository {
         WHERE om.account_id = $1 AND om.organization_id = $2 AND om.status = 'ACTIVE'`, [userId, organizationId]);
       if (membership.rowCount === 0) return null;
       const result = await client.query<SharedDraftRow>(`${sharedDraftSelect}
-        WHERE d.organization_id = $1 ORDER BY d.updated_at DESC, d.id DESC LIMIT 100`, [organizationId]);
+        WHERE d.organization_id = $1 AND d.status = 'ACTIVE' ORDER BY d.updated_at DESC, d.id DESC LIMIT 100`, [organizationId]);
       return result.rows.map((row) => mapSharedDraft(row, organizationId));
     });
   }
@@ -1807,7 +1823,7 @@ export class ArdenRepository implements ArdenDataRepository {
   async getKnowledgeDraft(userId: string, organizationId: string, draftId: string): Promise<SharedKnowledgeDraft | null> {
     return this.withActorContext(userId, organizationId, async (client) => {
       const result = await client.query<SharedDraftRow>(`${sharedDraftSelect}
-        WHERE d.organization_id = $1 AND d.id = $2`, [organizationId, draftId]);
+        WHERE d.organization_id = $1 AND d.id = $2 AND d.status = 'ACTIVE'`, [organizationId, draftId]);
       return result.rows[0] ? mapSharedDraft(result.rows[0], organizationId) : null;
     });
   }
@@ -1815,7 +1831,7 @@ export class ArdenRepository implements ArdenDataRepository {
   async listKnowledgeDraftVersions(userId: string, organizationId: string, draftId: string): Promise<KnowledgeDraftVersion[] | null> {
     return this.withActorContext(userId, organizationId, async (client) => {
       const draft = await client.query(`SELECT 1 FROM company_document
-        WHERE organization_id = $1 AND id = $2`, [organizationId, draftId]);
+        WHERE organization_id = $1 AND id = $2 AND status = 'ACTIVE'`, [organizationId, draftId]);
       if (draft.rowCount === 0) return null;
       const result = await client.query<{ shared_draft_version_id: string; version_no: number;
         content_uri: string; mime_type: string; content_hash: string; created_at: Date }>(`
@@ -1823,7 +1839,7 @@ export class ArdenRepository implements ArdenDataRepository {
                v.content_hash, v.created_at
           FROM working_version v
           JOIN company_document d ON d.id = v.document_id
-         WHERE d.organization_id = $1 AND d.id = $2
+         WHERE d.organization_id = $1 AND d.id = $2 AND d.status = 'ACTIVE'
          ORDER BY v.version_no DESC`, [organizationId, draftId]);
       return result.rows.map((row) => ({ id: row.shared_draft_version_id, version: row.version_no,
         sourceUri: row.content_uri, mimeType: row.mime_type, contentHash: row.content_hash,
@@ -1840,12 +1856,37 @@ export class ArdenRepository implements ArdenDataRepository {
                v.content_hash, v.created_at
           FROM working_version v
           JOIN company_document d ON d.id = v.document_id
-         WHERE d.organization_id = $1 AND d.id = $2
+         WHERE d.organization_id = $1 AND d.id = $2 AND d.status = 'ACTIVE'
            AND v.id = $3`, [organizationId, draftId, versionId]);
       const row = result.rows[0];
       return row ? { id: row.shared_draft_version_id, version: row.version_no,
         sourceUri: row.content_uri, mimeType: row.mime_type, contentHash: row.content_hash,
         createdAt: row.created_at } : null;
+    });
+  }
+
+  async deleteKnowledgeDraft(userId: string, organizationId: string, draftId: string,
+    expectedVersion: number, requestId: string): Promise<DeleteKnowledgeDraftResult> {
+    return this.withActorContext(userId, organizationId, async (client) => {
+      const locked = await client.query(`SELECT id FROM company_document
+        WHERE organization_id = $1 AND id = $2 FOR UPDATE`, [organizationId, draftId]);
+      // UPDATE RLS excludes tombstones from row locks. An ordinary owner read
+      // can reconcile a retry, including a delete that committed while waiting.
+      const selected = await client.query<SharedDraftRow>(`${sharedDraftSelect}
+        WHERE d.organization_id = $1 AND d.id = $2`, [organizationId, draftId]);
+      const row = selected.rows[0];
+      if (!row || !await this.activeActorMembership(client, userId, organizationId, row.author_membership_id)) {
+        return { kind: "not-found" };
+      }
+      // An uncertain successful request can be retried without another audit event.
+      if (row.status === "ARCHIVED") return { kind: "deleted" };
+      if (!locked.rowCount) return { kind: "not-found" };
+      if (row.current_version_no !== expectedVersion) return { kind: "conflict" };
+      if (!row.can_delete) return { kind: "not-deletable" };
+      await client.query(`UPDATE company_document SET status = 'ARCHIVED' WHERE id = $1`, [draftId]);
+      await this.appendAudit(client, organizationId, row.author_membership_id,
+        "SHARED_DRAFT_DELETED", draftId, row.current_version_no, requestId);
+      return { kind: "deleted" };
     });
   }
 
@@ -3154,13 +3195,14 @@ export class ArdenRepository implements ArdenDataRepository {
     } : null;
   }
 
-  private async findSharedDraftByCreateRequest(client: PoolClient, membershipId: string, organizationId: string, requestKey: string): Promise<{ draft: SharedKnowledgeDraft; createRequestHash: string } | null> {
+  private async findSharedDraftByCreateRequest(client: PoolClient, membershipId: string, organizationId: string, requestKey: string): Promise<{ draft: SharedKnowledgeDraft; createRequestHash: string; archived: boolean } | null> {
     const result = await client.query<SharedDraftRow>(`${sharedDraftSelect}
        WHERE d.organization_id = $1 AND d.author_id = $2 AND d.create_request_id = $3`,
     [organizationId, membershipId, requestKey]);
     const row = result.rows[0];
     return row ? {
       createRequestHash: row.create_request_hash,
+      archived: row.status === "ARCHIVED",
       draft: mapSharedDraft(row, organizationId),
     } : null;
   }

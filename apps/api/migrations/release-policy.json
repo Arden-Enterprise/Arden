@@ -576,6 +576,12 @@
       "filename": "0096_iam_admin_permissions.sql",
       "sha256": "6cbaa0edb9286cdbea43d473642f9cfc43531ff8288670264b9e343984778a78",
       "rollout": "operator"
+    },
+    {
+      "id": "0097",
+      "filename": "0097_delete_unfinished_drafts.sql",
+      "sha256": "fd3c5778823f2fd4815bd6b72108688bd1afad2df9bda1a278cee4f18fcee266",
+      "rollout": "operator"
     }
   ]
 }

@@ -5,6 +5,7 @@ import { ArdenRepository, ReviewerGrantConflictError, ReviewerGrantSelfError } f
 import { registerKnowledgeCatalogVerification } from "../knowledge/catalog.integration.verification.js";
 import { registerGovernedAnsweringVerification } from "../answers/governed.integration.verification.js";
 import { registerPublicationHistoryVerification } from "./publication-history.integration.verification.js";
+import { registerDraftDeletionVerification } from "./draft-deletion.integration.verification.js";
 import { PgIndexGenerationStore } from "../indexing/store.js";
 import type { IndexGenerationManifest } from "../indexing/contracts.js";
 import { canRead, type TargetReadersInput } from "../target-readers/policy.js";
@@ -43,6 +44,7 @@ const notificationLogin = `arden_test_notifier_${ids.owner.replaceAll("-", "")}`
 const notificationPassword = randomUUID();
 
 describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => {
+  registerDraftDeletionVerification(pool, repository, ids);
   beforeAll(async () => {
     if (!pool) throw new Error("ARDEN_TEST_DATABASE_URL was not provided");
     const identity = await pool.query<{ database_name: string; is_superuser: boolean }>(`
@@ -382,7 +384,7 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
       await client.query("ROLLBACK");
       client.release();
     }
-    const audit = await pool.query<{ count: string }>("SELECT count(*)::text AS count FROM arden.audit_event WHERE organization_id = $1 AND event_type = 'SHARED_DRAFT_CREATED'", [ids.organization]);
+    const audit = await pool.query<{ count: string }>("SELECT count(*)::text AS count FROM arden.audit_event WHERE organization_id = $1 AND event_type = 'SHARED_DRAFT_CREATED' AND details->>'draftId' = $2", [ids.organization, created.draft.id]);
     expect(audit.rows[0]?.count).toBe("1");
   });
 
@@ -868,6 +870,9 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
       kind: "decided",
       submission: { status: "APPROVED", publicationState: "PREPARING", publishedVersionId: null },
     });
+    expect(await repository.deleteKnowledgeDraft(ids.owner, ids.organization, created.draft.id,
+      configured.draft.currentVersion, "delete-approved")).toEqual({ kind: "not-deletable" });
+    expect((await repository.getKnowledgeDraft(ids.owner, ids.organization, created.draft.id))?.canDelete).toBe(false);
 
     const beforeActivation = await repository.listPublishedKnowledge(ids.owner, ids.organization);
     expect(beforeActivation).toEqual([]);

@@ -74,6 +74,12 @@ There are three ways to create a draft. Each requires a UUID `Idempotency-Key` h
   - `organizationReviewerAvailable` — only whether an active organization reviewer exists, never who.
 - The working draft stays editable while a submission is pending. The frozen submission does not change.
 
+### Deleting an unfinished draft (F07-AC8, migration 0097)
+
+`POST /drafts/:id/delete` is a bodyless author command requiring the current quoted numeric `If-Match`. Missing precondition returns 428, malformed precondition 400, stale revision 412, unavailable/other-owner/revoked actor or organization 404, and pending/approved submission 409 `DRAFT_NOT_DELETABLE`. Successful deletion and an authorized retry return `{ deleted: true }` with `Cache-Control: no-store`. Draft summaries expose `canDelete`; clients hide the action when it is absent or false, and Core rechecks eligibility under the document lock.
+
+The active owner confirms **Delete draft** in Release Document → My Documents. Cancel preserves the draft; write failures permit retry, while unavailable/stale/ineligible responses require refreshing the selection. Pending review must first be withdrawn. Any approved snapshot keeps the document on its publication lifecycle. Disposal sets `company_document.status = ARCHIVED` and records one `SHARED_DRAFT_DELETED` audit event. Draft lists, detail, versions, save and new submission no longer expose it; creation-key replay cannot revive it. Private originals, protected objects and immutable review history are retained. No purge or restore API is introduced. Database triggers serialize content submissions with disposal and prohibit invalid status transitions. Native IPC admits only the exact POST command with a version precondition and no body, idempotency key, query or custom timeout.
+
 ### Target Readers rollout (historical notes)
 
 These notes record the transitional API and database used before the schema cutover. Current authoring, review, and publication use Target Readers as described in the [product contract](../product/knowledge-lifecycle.md).

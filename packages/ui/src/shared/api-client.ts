@@ -121,6 +121,7 @@ export type KnowledgeDraftVersionSummary = {
 };
 export type KnowledgeDraftVersionRecord = KnowledgeDraftVersionSummary & { body: string; pdfBase64?: string };
 export type KnowledgeDraftSummary = {
+  canDelete?: boolean;
   management?: KnowledgeMetadata | null;
   hasPublishedVersion?: boolean;
   targetReaders?: TargetReaders | null;
@@ -437,6 +438,13 @@ export function saveKnowledgeDraft(platform: Platform, organizationId: string, d
     management?: KnowledgeMetadata; targetReaders?: TargetReaders }): Promise<KnowledgeDraftRecord> {
   return request(platform, `${knowledgePath(organizationId)}/drafts/${draftId}`, {
     method: "PATCH", headers: { "If-Match": `"${version}"` }, body: JSON.stringify(patch),
+  });
+}
+
+export function deleteKnowledgeDraft(platform: Platform, organizationId: string,
+  draftId: string, version: number): Promise<{ deleted: true }> {
+  return request(platform, `${knowledgePath(organizationId)}/drafts/${draftId}/delete`, {
+    method: "POST", headers: { "If-Match": `"${version}"` },
   });
 }
 

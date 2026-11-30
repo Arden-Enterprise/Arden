@@ -1,5 +1,5 @@
 %% Flow 2 — Knowledge Lifecycle, Target Readers, Handbooks & Indexing (14 Flow 2 tables + Flow 1 anchors).
-%% Derived visual reference from SQL migrations 0001-0094 (staging 443fa31 + 0094 recorded review base and readable history, 2026-11-29).
+%% Derived visual reference from SQL migrations 0001-0097 (draft disposal retains history, local branch, 2026-11-30).
 %% Specs and SQL migrations are the source of truth; this ERD is a derived view.
 %% Render monochrome PNG/SVG with ../mermaid-erd-style.json.
 erDiagram
@@ -52,7 +52,7 @@ erDiagram
         uuid source_published_version_id FK "nullable"
         text title
         text classification
-        text status
+        text status "ACTIVE; ARCHIVED disposes unfinished drafts (F07-AC8), history retained"
         integer current_version_no
     }
     working_version {

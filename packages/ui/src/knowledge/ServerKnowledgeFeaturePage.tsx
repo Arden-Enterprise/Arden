@@ -5,6 +5,7 @@ import { WorkspaceTopbar, type ContextControlProps } from "../shared/WorkspaceTo
 import { SearchField } from "../shared/SearchField";
 import { KnowledgeHeading, KnowledgeNotice } from "./KnowledgePrimitives";
 import { Icon } from "../shared/Icon";
+import { DeleteDraftDialog } from "./DeleteDraftDialog";
 import { IslandCell, IslandRow, IslandTable } from "../shared/IslandTable";
 import {
   ApiError, decideKnowledgeReview, loadKnowledgeDraft,
@@ -227,6 +228,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const reassignKey = useRef<CommandKey | null>(null);
   const messageRequest = useRef<{ caseId: string; text: string; revision: number; key: string } | null>(null);
   const [selectedContributionId, setSelectedContributionId] = useState<string | null>(null);
+  const [deleteDraftId, setDeleteDraftId] = useState<string | null>(null);
   const [viewedVersion, setViewedVersion] = useState<(KnowledgeDraftVersionRecord & { label: string }) | null>(null);
   const viewedVersionRequest = useRef(0);
   const [queries, setQueries] = useState({ shared: "", other: "", "my-documents": "", "master-list": "" });
@@ -1792,6 +1794,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
                 </div>
               </div>}
             <div className="island-side-footer contribution-actions"><button type="button" className="primary-button" disabled={busy} onClick={() => openDraft(selectedContribution.id)}>Open draft</button>
+              {selectedContribution.canDelete && <button type="button" className="secondary-button contribution-withdraw-confirm"
+                disabled={busy} onClick={() => setDeleteDraftId(selectedContribution.id)}>Delete draft</button>}
               {selectedContributionLatest?.status === "PENDING_REVIEW" && withdrawConfirmId !== selectedContributionLatest.id
                 && <button type="button" className="secondary-button" disabled={busy} onClick={() => setWithdrawConfirmId(selectedContributionLatest.id)}>Withdraw request</button>}
               {canRequestPublicationChange && renewals.get(selectedContribution.id)?.canRenew
@@ -1852,6 +1856,11 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       </>}
     </div>
     <ActionToast message={message} onDismiss={() => setMessage("")} />
+    {screen === "my-documents" && deleteDraftId === selectedContribution?.id && <DeleteDraftDialog
+      key={`${organizationId}:${selectedContribution.id}`} draft={selectedContribution} platform={platform} organizationId={organizationId}
+      onClose={() => setDeleteDraftId(null)}
+      onRefresh={() => { setDeleteDraftId(null); void refreshContributions(); }}
+      onDeleted={() => { setDeleteDraftId(null); setSelectedContributionId(null); setMessage("Draft deleted"); void refreshContributions(); }} />}
     {reportOpen && document && <ReportIssueDialog title={document.title} versionLabel={document.management?.version || document.versionLabel || "Published version"}
       busy={busy} onClose={() => setReportOpen(false)} onViewReports={() => { setReportOpen(false); setScreen("library"); setLibraryTab("reports"); }}
       onSubmit={async (description, requestKey, anchor) => {

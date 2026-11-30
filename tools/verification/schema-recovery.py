@@ -1,4 +1,4 @@
-"""Rehearse the publication reset, 0022-0096 forward upgrade and scoped restore on a disposable CI DB.
+"""Rehearse the publication reset, 0022-0097 forward upgrade and scoped restore on a disposable CI DB.
 
 This is verification, not a release/migration command. It accepts only the
 GitHub job's PostgreSQL service and creates its own unpredictable test database.
@@ -16,7 +16,7 @@ import uuid
 
 def validate_migration_inventory(migrations):
     """Keep this destructive disposable rehearsal bounded to reviewed history."""
-    if [p.name[:4] for p in migrations] != [f"{n:04}" for n in range(1, 97)]:
+    if [p.name[:4] for p in migrations] != [f"{n:04}" for n in range(1, 98)]:
         raise ValueError("Revisit this bounded rehearsal before changing migration inventory")
 
 
@@ -133,7 +133,7 @@ def main():
         assert sql("SELECT value FROM public.outside_restore_boundary;").strip() == b"preserve-external-service"
         assert sql("SELECT to_regclass('arden.knowledge_index_generation') IS NULL;").strip() == b"t"
         assert sql("SELECT count(*) FROM pg_trigger WHERE tgname='trg_audit_event_append_only';").strip() == b"1"
-        print("PASS: atomic reset/forward failures, populated 0021->0096 upgrade, "
+        print("PASS: atomic reset/forward failures, populated 0021->0097 upgrade, "
               "exact table/ledger restore, external boundary preserved")
     finally:
         docker("exec", container, "dropdb", "-U", "postgres", database)
