@@ -21,6 +21,7 @@ import {
   type PublishedVersionId,
 } from "@arden/domain";
 import { computeCanRenewByDocument } from "../knowledge/renewal-eligibility.js";
+import { iamPermissionHeldSql, iamPermissionRoleCodes } from "../iam/permissions.js";
 import { canRead, type ReaderActor, type ReaderMode, type ReaderSelection } from "../target-readers/policy.js";
 
 const AUTHOR_NAME_BATCH_SIZE = 1_000;
@@ -380,14 +381,16 @@ export class PgGraphStore implements GraphStore {
                   AND ra.status = 'ACTIVE'
                   AND ra.valid_from <= now()
                   AND (ra.valid_until IS NULL OR ra.valid_until > now())
-             ) AS is_org_admin,
+             )
+             -- Decision 0041 C1: monitor mode, relationship editing and renew-on-behalf are Document governance.
+             AND ${iamPermissionHeldSql("om.id", "om.organization_id", "$3::text")} AS is_org_admin,
              to_char((now() AT TIME ZONE 'UTC')::date, 'YYYY-MM-DD') AS utc_today
         FROM membership om
         JOIN account ua ON ua.id = om.account_id AND ua.status = 'ACTIVE'
         JOIN organization o ON o.id = om.organization_id AND o.status = 'ACTIVE'
        WHERE om.account_id = $1
          AND om.organization_id = $2
-         AND om.status = 'ACTIVE'`, [userId, organizationId]);
+         AND om.status = 'ACTIVE'`, [userId, organizationId, iamPermissionRoleCodes.DOCUMENT_GOVERNANCE]);
     return actorResult.rows[0] ?? null;
   }
 

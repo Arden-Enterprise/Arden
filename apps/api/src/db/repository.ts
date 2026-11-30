@@ -22,7 +22,7 @@ import { planReviewDecision, type ReviewAction, type ReviewDecisionPlan } from "
 import { canRead, maxSelectedReaders, validateSelection, type ReaderActor, type ReaderMode, type ReaderSelection,
   type SelectionFacts, type TargetReadersField, type TargetReadersInput } from "../target-readers/policy.js";
 import { sameReaders, type ApprovedReadersField } from "../target-readers/narrowing.js";
-import { iamPermissionRoleCodes, type IamPermission } from "../iam/permissions.js";
+import { iamPermissionHeldSql, iamPermissionRoleCodes, type IamPermission } from "../iam/permissions.js";
 
 export type MembershipStatus = "INVITED" | "ACTIVE" | "SUSPENDED" | "LEFT";
 export type MembershipSummary = {
@@ -264,16 +264,6 @@ export type ReviewerGrantRecord = Omit<ReviewerGrantInput, "level"> & {
   status: "ACTIVE" | "INACTIVE";
   validFrom: Date;
 };
-/** SQL predicate: the membership holds the active IAM permission role `roleCodeSql` on its organization scope. */
-function iamPermissionHeld(membershipSql: string, organizationSql: string, roleCodeSql: string): string {
-  return `EXISTS (SELECT 1 FROM role_assignment pa
-      JOIN role pr ON pr.id = pa.role_id AND pr.code = ${roleCodeSql} AND pr.is_system AND pr.organization_id IS NULL
-        AND pr.status = 'ACTIVE'
-      JOIN access_scope ps ON ps.id = pa.access_scope_id AND ps.organization_id = ${organizationSql}
-        AND ps.scope = 'ORGANIZATION' AND ps.status = 'ACTIVE'
-     WHERE pa.membership_id = ${membershipSql} AND pa.status = 'ACTIVE' AND pa.valid_from <= now()
-       AND (pa.valid_until IS NULL OR pa.valid_until > now()))`;
-}
 export class ReviewerGrantConflictError extends Error {
   constructor() { super("Reviewer permission already assigned for this scope."); }
 }
@@ -1537,7 +1527,7 @@ export class ArdenRepository implements ArdenDataRepository {
         JOIN account ua ON ua.id = om.account_id AND ua.status = 'ACTIVE'
         JOIN organization o ON o.id = om.organization_id AND o.status = 'ACTIVE'
         WHERE om.account_id = $1 AND om.organization_id = $2 AND om.status = 'ACTIVE'
-          AND ($3::text IS NULL OR ${iamPermissionHeld("om.id", "om.organization_id", "$3::text")})`,
+          AND ($3::text IS NULL OR ${iamPermissionHeldSql("om.id", "om.organization_id", "$3::text")})`,
       [userId, organizationId, permission === null ? null : iamPermissionRoleCodes[permission]]);
       const membershipId = admin.rows[0]?.membership_id;
       if (!membershipId) {
@@ -2713,6 +2703,12 @@ export class ArdenRepository implements ArdenDataRepository {
         throw error;
       }
       const outcome = row?.outcome;
+      if ((outcome === "REQUESTED" || outcome === "REPLAYED") && row?.submission_id
+        && !await this.renewalAuthorizedWithoutAdmin(client, userId, organizationId, row.submission_id)) {
+        // Decision 0041 C1: the routine also admits ORG_ADMIN; without Document governance, that path is closed.
+        await client.query("ROLLBACK TO SAVEPOINT publication_renewal");
+        return { kind: "not-found" };
+      }
       if ((outcome === "REQUESTED" || outcome === "REPLAYED") && row?.submission_id) {
         const result = await client.query<SharedSubmissionRow>(`${submissionSelect} WHERE s.id = $1`,
           [row.submission_id]);
@@ -3191,12 +3187,25 @@ export class ArdenRepository implements ArdenDataRepository {
     return result.rows[0]?.membership_id ?? null;
   }
 
+  /**
+   * Decision 0041 C1: a renewal request stands without admin authority when the actor is the author (not on behalf) or
+   * holds review scope for it; otherwise the actor needs Document governance. Uses the database's own review-scope check.
+   */
+  private async renewalAuthorizedWithoutAdmin(client: PoolClient, userId: string, organizationId: string,
+    submissionId: string): Promise<boolean> {
+    if (await this.holdsIamPermission(client, userId, organizationId, "DOCUMENT_GOVERNANCE")) return true;
+    const facts = await client.query<{ authorized: boolean }>(`SELECT (NOT s.on_behalf_of_author
+        OR actor_has_review_scope(s.organization_id, s.owner_department_id, s.classification, s.target_scope, s.review_rule))
+        AS authorized FROM review_submission s WHERE s.id = $1`, [submissionId]);
+    return facts.rows[0]?.authorized === true;
+  }
+
   /** Decision 0041: whether the active member holds an IAM permission role in this organization. */
   private async holdsIamPermission(client: PoolClient, userId: string, organizationId: string,
     permission: IamPermission): Promise<boolean> {
     const membershipId = await this.activeActorMembership(client, userId, organizationId);
     if (!membershipId) return false;
-    const held = await client.query(`SELECT ${iamPermissionHeld("$1::uuid", "$2::uuid", "$3::text")} AS held`,
+    const held = await client.query(`SELECT ${iamPermissionHeldSql("$1::uuid", "$2::uuid", "$3::text")} AS held`,
       [membershipId, organizationId, iamPermissionRoleCodes[permission]]);
     return held.rows[0]?.held === true;
   }

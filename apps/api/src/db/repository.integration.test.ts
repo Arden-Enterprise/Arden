@@ -404,6 +404,10 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
       await toggle(code, "REVOKED");
       try {
         await expect(call(), code).resolves.toEqual(denied);
+        if (code === "IAM_DOCUMENT_GOVERNANCE") {
+          // The Library offers no collection editor that would then fail to save.
+          await expect(repository.knowledgeCatalog.list(ids.owner, ids.organization)).resolves.toMatchObject({ canManage: false });
+        }
         // The overview stays available to any IAM admin, whatever permissions it holds.
         await expect(repository.getOrganizationAdministration(ids.owner, ids.organization)).resolves.not.toBeNull();
       } finally {
@@ -412,6 +416,7 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
     }
     await expect(repository.listReviewerGrants(ids.owner, ids.organization)).resolves.not.toBeNull();
     await expect(repository.listGovernancePublications(ids.owner, ids.organization)).resolves.not.toBeNull();
+    await expect(repository.knowledgeCatalog.list(ids.owner, ids.organization)).resolves.toMatchObject({ canManage: true });
   });
 
   it("shows invited members to their Org Admin and permits a reviewer grant without exposing profiles to other actors", async () => {
