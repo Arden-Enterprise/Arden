@@ -1268,7 +1268,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         setNewlyPublishedOpen(false);
         void openPublished(id, "newly-published");
       }} />}
-    <div className={`knowledge-feature-page knowledge-live-page${view === "review-queue" ? " is-review" : ""}`}>
+    <div className={`knowledge-feature-page knowledge-live-page${view === "review-queue" ? " is-review" : ""}${publicationReviews && !review ? " is-publication-review-list" : ""}`}>
       {error && <p role="alert" className="knowledge-live-error">{error}</p>}
       {view === "review-queue" && reviewSection === "maintenance" ? <>
         <div className="island-seg maintenance-section-switch" role="group" aria-label="Review sections">

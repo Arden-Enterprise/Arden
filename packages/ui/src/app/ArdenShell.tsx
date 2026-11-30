@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { CONTEXT_BASKET_MAX_DOCUMENTS, type GraphDocumentNode } from "@arden/domain";
 import { AppSidebar, type KnowledgeSection } from "./AppSidebar";
-import { ASK_PANEL_MAX, askPanelMaxFor, clampAskPanelWidth, defaultAskPanelWidth, readAskPanelWidth, writeAskPanelWidth } from "./askPanelWidth";
+import { ASK_PANEL_MAX, ASK_PANEL_PAGE_MIN, ASK_PANEL_REGISTER_MIN, askPanelMaxFor, clampAskPanelWidth, defaultAskPanelWidth, readAskPanelWidth, writeAskPanelWidth } from "./askPanelWidth";
 import { MobileTabIsland } from "./MobileTabIsland";
 import { AgentPanel } from "./AgentPanel";
 import { useArdenChat, type ChatSource } from "../ask-arden/useArdenChat";
@@ -549,6 +549,8 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
     return () => window.removeEventListener("beforeunload", warnOnLeave);
   }, [invitationBatchSending]);
 
+  const askPanelPageMin = activeView === "knowledge" && knowledgeRoute.home.kind === "master-list"
+    ? ASK_PANEL_REGISTER_MIN : ASK_PANEL_PAGE_MIN;
   useEffect(() => {
     const shell = shellRef.current;
     const sidebar = shell?.querySelector<HTMLElement>(".app-sidebar");
@@ -557,13 +559,13 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
       const sidebarWidth = getComputedStyle(sidebar).position === "fixed" ? 0 : sidebar.getBoundingClientRect().width;
       // Dock Ask Arden beside the page (the page narrows, as in Notion) while the page keeps a readable width; float it otherwise.
       const pageWidth = shell.getBoundingClientRect().width - sidebarWidth;
-      setContextOverlay(window.innerWidth < 900 || pageWidth - 360 < 520);
-      setAskPanelMax(askPanelMaxFor(pageWidth));
+      setContextOverlay(window.innerWidth < 900 || pageWidth - 360 < askPanelPageMin);
+      setAskPanelMax(askPanelMaxFor(pageWidth, askPanelPageMin));
     };
     const observer = new ResizeObserver(measure);
     observer.observe(shell); observer.observe(sidebar); measure();
     return () => observer.disconnect();
-  }, [entryView]);
+  }, [entryView, askPanelPageMin]);
 
   // Runs after the close renders: a docked panel hides the top-bar opener, which must be visible again before it takes focus.
   useLayoutEffect(() => {

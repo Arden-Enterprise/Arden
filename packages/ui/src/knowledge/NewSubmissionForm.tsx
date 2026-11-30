@@ -170,7 +170,7 @@ export function NewSubmissionForm({ platform, organizationId, authorName, author
       <button type="button" className="island-link-button" onClick={() => onOpenSaved(saved.current!.record.id)}>Open saved draft</button>}</p>}
     {optionsError && <p className="new-submission-state" role="alert">Couldn’t load document options.{" "}
       <button type="button" className="island-link-button" onClick={onRetryOptions}>Retry options</button></p>}
-    <div className="draft-workspace">
+    <div className="draft-workspace new-submission-workspace" data-content-mode={mode}>
       <section className="island island-panel draft-details" aria-label="Document details">
         <DraftAuthorFields name={authorName} email={authorEmail} department={department?.name} loading={!options && !optionsError} />
         <KnowledgeMetadataFields value={metadata} readers={selection} departments={options?.departments ?? []} busy={locked} isUpdate={false}
@@ -194,6 +194,7 @@ export function NewSubmissionForm({ platform, organizationId, authorName, author
           onDragOver={event => { event.preventDefault(); if (!locked) setDragging(true); }}
           onDragLeave={() => setDragging(false)}
           onDrop={event => { event.preventDefault(); setDragging(false); selectFile(event.dataTransfer.files[0] ?? null); }}>
+          {!file && <span className="new-submission-upload-icon"><Icon name="pdf" size={24} /></span>}
           <span>PDF · Max 5 MB</span>
           <input ref={fileInput} className="knowledge-hidden-file-input" tabIndex={-1} type="file" accept=".pdf,application/pdf" disabled={locked}
             aria-label="Choose PDF file" onChange={event => { selectFile(event.target.files?.[0] ?? null); event.target.value = ""; }} />
