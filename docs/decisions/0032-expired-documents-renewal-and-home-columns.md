@@ -1,6 +1,7 @@
 # 0032: Expired documents, reviewed renewal and the Home document columns
 
 Status: accepted
+Superseded in part by: [0041](0041-root-and-iam-administration.md) — renewal decisions by admins: IAM admins need a matching grant, Root decides others' renewals without one, and no admin decides their own.
 Date: 2026-11-24
 Decision owner/approval: project maintainer (repository user), approved in the project conversation on 2026-11-24 after the alternatives (automatic withdrawal at expiry, Admin direct renewal, keeping expired documents listed with an Expired status, and the existing Home column set) were discussed. Team consultation: not recorded.
 Brainstorm originator / record author: project maintainer; record written by Claude (coding agent) from the agreed rules.

@@ -1,6 +1,7 @@
 # 0014: The author's primary department owns and reviews a shared draft
 
 Status: accepted
+Superseded in part by: [0041](0041-root-and-iam-administration.md) — Root, who has no department, chooses the responsible department from all departments when creating a draft. Everyone else is unchanged.
 Date: 2026-10-26
 Decision owner/approval: originally requested by the repository user on 2026-10-26 ("người up lên là người chịu trách nhiệm"); explicitly confirmed by the requesting maintainer on 2026-10-29 after comparison with main `be27d2c`. No separate team consultation is claimed.
 Implementation: partial — API rule, options field and UI implemented; real-PostgreSQL integration evidence not yet obtained
