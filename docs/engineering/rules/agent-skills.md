@@ -81,5 +81,5 @@ Before starting work on a task:
 | --- | --- | --- |
 | `@BeforeLights` | `Downloaded` | 2026-11-29 |
 | `@Rinnn465` | `Not yet` | — |
-| `@LGK2005` | `Not yet` | — |
+| `@LGK2005` | `Downloaded` | 2026-11-30 |
 | `@1hatemondays` | `Not yet` | — |
