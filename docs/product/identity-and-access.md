@@ -263,3 +263,38 @@ Refinement 2026-11-27 ([decision 0010](../decisions/0010-audiences-and-system-ad
 | F06-AC8 | First-Time System Admin Setup provisions the initial System Admin manager in the isolated `arden_system` schema, reached only through a dedicated `ARDEN_SYSTEM_AUTH_DATABASE_URL` login that is a member of `arden_system_auth` (separate from Supabase Auth and `arden.user_account`, with a server-side session behind a separate HttpOnly cookie). It is protected by a one-time setup token (operator-supplied with at least 32 characters in production; a generated token is printed only in development), shared attempt throttling, and a permanent DB lock once any isolated administrator exists. It works on fresh installs and on upgraded installs with existing organizations or legacy administrators. | Approved 2026-11-26, refined 2026-11-27. Migrations 0072 and 0074, API auth/setup routes, shared web/desktop setup & sign-in UI and desktop allowlist are implemented. Synthetic route/UI tests and the disposable-PostgreSQL integration test ran on 2026-11-27. Shared-target rehearsal and live browser/desktop acceptance remain separate. |
 
 Implementation revision: Arden `feat/system-console-least-privilege` based on inspected staging `d47ddc5` and fetched main `9fa3d34`; paired Arden-AI main `e56a89bb429b8580d0e4c8c6171ff191bbce004d`. Migrations 0071–0074 are forward-only. On 2026-11-27 they were applied with 0001–0070 to a disposable PostgreSQL 17 database, and the System Admin role/RLS integration test passed there; no shared target was changed. Existing admin inventory and migration handoff have not been executed against a deployment. Usage currently records successful provider events; failed calls and internal SDK retries can be absent, so displayed call counts and costs are not invoice-grade and are partial. Cost remains “chưa đủ dữ liệu” until the matching versioned price book is populated. Private Knowledge coordination and Linear issue update could not be completed because those connected workspaces are unavailable in this session.
+
+## F02/F05/F06 Root and IAM administration (decision 0041)
+
+- Spec revision/date: 1 / 2026-11-30. Decision state: **accepted** ([ADR 0041](../decisions/0041-root-and-iam-administration.md)); it supersedes parts of F02 (organization creation, Org Admin authority), F05-AC2 (Organization Admin final authority and self-approval) and F06 (read-only, no-membership System Admin). The rows above describe the current implementation until the slices below land.
+- Originator and decision owner: requesting project maintainer (design session 2026-11-28 to 2026-11-30, closed brief of 2026-11-30, confirmed interpretations of 2026-11-30). Market research: teammate Kiệt. Record author: coding agent. Team consultation: brief shared with the team as a Markdown copy; responses not recorded.
+- Baseline: `origin/staging` `e4104f4`, `origin/main` `2b796c9`. Affected repository: Arden only (Core, UI, migrations); Arden-AI receives Root's reading scope as an explicit policy and needs no new credentials. Linear: not recorded (connector unavailable in the recording session).
+- Delivery: not started. Slices A–F in [ADR 0041](../decisions/0041-root-and-iam-administration.md#delivery-plan); slice A is this record.
+
+Goal: one accountable owner for the installation, least privilege for every other administrator, and no admin who publishes their own work or reads content without the author knowing.
+
+Paths:
+
+- Root: sign in → organization picker with Create organization → choose one → that organization's administration page; Library, contribution, review and Ask Arden in the chosen organization.
+- Root: Administration → IAM admins → create or disable an IAM admin → toggle Members, Departments, Reviewer grants, Document governance and Sharing configuration.
+- IAM admin: the organization's workspace as a member, plus the administration tabs for the permissions Root enabled.
+- Author: notice when Root or an IAM admin opens their document's detail, or when it is withdrawn directly.
+- Operator: upgrade → First-Time Setup creates Root; lost Root → recovery CLI.
+
+| ID | Observable requirement, including failure/denial cases | Slice | Evidence actually obtained | Remaining/owner |
+| --- | --- | --- | --- | --- |
+| F05-AC5 | B1: Root and IAM admins cannot decide their own submissions of any request type (`CONTENT`, `READER_CHANGE`, `WITHDRAWAL`, `RENEWAL`), with or without a matching grant; Core and PostgreSQL refuse it and the queue does not offer it. Ordinary reviewers keep 0033 self-approval. | B | None | Slice B |
+| F05-AC6 | B2: an IAM admin cannot grant, reactivate or widen a reviewer grant for themselves; Root or another IAM admin with the Reviewer grants permission can. | B | None | Slice B |
+| F02-AC6 | IAM permissions are toggled per IAM admin by Root only and take effect on the next request; an IAM admin without a permission gets the ordinary member result (hidden tab, 404 or 403 as today) for that area. | C | None | Slice C |
+| F02-AC7 | Migration turns every active Org Admin into an IAM admin with all five permissions and deletes no admin data; organizations without an IAM admin remain valid. | C | None | Slice C |
+| F02-AC8 | Only Root creates organizations; the creator does not become an admin; ordinary members and IAM admins get no Create organization action and the API refuses them. | D | None | Slice D |
+| F06-AC9 | One Root per installation acts in every organization with full rights; every Root action is audited at the Root route group; member and IAM sessions never reach Root routes, and a Root session never reaches member routes. | D | None | Slice D, on the separate Root API ([ADR 0041](../decisions/0041-root-and-iam-administration.md#root-api-surface)) |
+| F06-AC10 | Root's Library lists every current publication of the selected organization, all or filtered by department, plus earlier versions view only; Ask Arden answers from every current publication of that organization. Private notes, private items and unsubmitted drafts of other people stay hidden. | D | None | Slice D |
+| F06-AC11 | Root needs no department; creating a draft offers every active department of the organization as the responsible department. | D | None | Slice D |
+| F06-AC12 | Root decides other people's submissions in every department without a grant, under B1. | D | None | Slice D |
+| F05-AC7 | B3: an IAM admin with the Members permission may change their own department; each change is audited and Root receives a notice. Without that permission the change is refused. | E | None | Slice E |
+| F05-AC8 | B4: viewing the governance catalog is audited only. Opening another person's document detail (Root in the Library, an IAM admin through inspection with a reason) and direct withdrawal (with a reason) are audited and notify the author. Root's Ask Arden citations are audited only. | E | None | Slice E |
+| F05-AC9 | Renewal on the author's behalf is requested by an IAM admin with Document governance, or by Root when the organization has no such IAM admin; matching reviewers keep their 0032 right. | E | None | Slice E |
+| F06-AC13 | First-Time Setup creates Root on new and upgraded installations once; the recovery CLI resets Root with audit; no IAM admin can become Root. | F | None | Slice F |
+
+Out of scope: several Roots, Root delegation without the CLI, notifying authors when Ask Arden cites their document for Root, a separate Arden Cloud operator role.
