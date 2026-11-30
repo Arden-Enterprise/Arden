@@ -116,7 +116,7 @@ These notes record the transitional API and database used before the schema cuto
   - a target scope is set;
   - a valid, enforceable Target Readers selection is set.
 - A draft that is not ready returns 409 `DRAFT_NOT_READY`. Another open submission, or an already-submitted version, returns 409 `SUBMISSION_CONFLICT`.
-- `GET /submissions` lists the actor's own submissions. My Contributions uses it for status and history.
+- `GET /submissions` lists the actor's own submissions. Release Document → My Documents uses it for status and history.
 - **Withdraw (T5.1, FR-DOC-06, migration 0029):** `POST /submissions/:id/withdraw` lets the author withdraw their own `PENDING_REVIEW` submission. It becomes `WITHDRAWN`, leaves every review queue and frees the document for a new submission; the draft is kept. Another member's or an unknown submission → 404 `RESOURCE_NOT_AVAILABLE`; a decided one → 409 `SUBMISSION_NOT_PENDING`; repeating a completed withdrawal returns it again (200). A trigger makes `WITHDRAWN` reachable only from `PENDING_REVIEW` and final; an RLS policy lets only the submitting author make that change.
 
 ### Reader-change and withdrawal requests (T6.1/T6.2, migrations 0034–0035)
@@ -279,14 +279,15 @@ The [Mainflow 3 error taxonomy](mainflow-3-phase-0-contract.md#error-taxonomy) i
 
 | Screen | Purpose |
 |---|---|
-| **Library → New shared draft** | Choose the content source (PDF or Arden editor) and the title. |
-| **Private Notes → Contribute a copy** | Copy one saved note version into a shared draft. It opens in the status island. |
-| **Draft editor → Before you submit** | Owner line, "Who can read it" picker, derived scope and reviewer, Advanced tags, readiness, Save version, Submit. |
-| **Library → My Contributions** | The author's drafts with status, reviewer note and history; "Withdraw request" with an in-place confirmation while a submission awaits review; "Change readers" / "Withdraw document" request dialogs for a document with a current publication (T6.4); "Not published" with the failure kind and "Try again" for a temporary failure (T6.3 retry). |
+| **Release Document → New submission** | Choose a PDF or write in Arden, fill in the document details, then save a draft or submit for review. |
+| **Private Notes → Contribute a copy** | Copy one saved note version into a shared draft and open its editor. |
+| **Draft editor** | Edit the content and document details, including Read access. Edits autosave. On submit, review receives the exact saved revision. |
+| **Release Document → My Documents** | Open the author's drafts and see status, reviewer notes, and history. Pending submissions can be withdrawn. Current publications have reader-change and withdrawal request actions. Temporary publication failures offer Retry. |
 | **Reviews** | Reported problems for documents in the reviewer's scope (view, withdraw with a reason, dismiss; hidden when there are none), then the queue, frozen document and decision island with Approve for (proposed or fewer readers, T2.2) and a pinned Approve/Reject footer. Confirmation happens in place. |
-| **Library → document reader** | "Report a problem" with a required description (decision 0023). |
+| **Document reader** | "Report a problem" with a required description (decision 0023). |
 | **Administration → Documents** | Organization Admin catalog (metadata only), reported problems, Inspect with a reason, Withdraw with a reason (decision 0023). |
-| **Library** | Current publications the member may read, and the document reader. |
+| **Home** | Browse document types and Handbooks, open Newly published, or find publications under Shared with me and Other documents. |
+| **Master List** | Search and filter current Organization publications, then open them in the reader. |
 | **Administration → Reviewer access** | Create a "One department" or "Whole organization" grant, list grants, revoke. |
 
 Web and desktop share these screens. The desktop main process allowlists these routes and keeps session tokens outside the renderer.

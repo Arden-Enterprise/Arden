@@ -11,7 +11,7 @@ describe("workspace navigation with Ask Arden", () => {
     const markup = JSON.stringify(sidebar);
     expect(markup).toContain("Ask Arden");
     expect(workNavigation).toContainEqual(expect.objectContaining({ label: "Ask Arden", view: "ask-arden" }));
-    for (const label of ["Home", "Ask Arden", "Private", "Reviews"]) {
+    for (const label of ["Home", "Master List", "Release Document", "Ask Arden", "Private", "Reviews"]) {
       expect(markup).toContain(label);
     }
     // Home replaced the sample My Work dashboard and the Library label (15 Nov 2026).
@@ -43,8 +43,8 @@ describe("Reviews visibility", () => {
 describe("server-backed navigation availability", () => {
   it("keeps only connected destinations enabled for signed-in sessions", () => {
     const enabled = [...workNavigation, ...knowledgeNavigation, adminNavigation]
-      .filter((item) => !navigationDisabled(item, true)).map((item) => item.view);
-    expect(enabled).toEqual(["knowledge", "graph", "ask-arden", "personal-workspace", "review-queue", "organization-access"]);
+      .filter((item) => !navigationDisabled(item, true)).map((item) => item.label);
+    expect(enabled).toEqual(["Home", "Master List", "Release Document", "Graph", "Ask Arden", "Private", "Reviews", "Administration"]);
   });
 
   it("shows no unavailable Integrations destination", () => {

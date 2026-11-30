@@ -192,7 +192,8 @@ describe("start review from a document", () => {
   beforeEach(() => { restoreDialogs = installTestDialogs(); });
   afterEach(() => { cleanup(); restoreDialogs(); });
   const openDocument = async () => {
-    render(createElement(ServerKnowledgeFeaturePage, { ...props, view: "knowledge" }));
+    render(createElement(ServerKnowledgeFeaturePage, { ...props, view: "knowledge",
+      routeRequest: { location: { kind: "master-list" }, navigationId: "start-from-master-list" } }));
     fireEvent.click(await screen.findByRole("button", { name: "Read Synthetic policy" }));
   };
 

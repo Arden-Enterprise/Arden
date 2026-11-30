@@ -121,8 +121,8 @@ describe("ArdenShell invitation batch navigation", () => {
     render(createElement(ArdenShell, { platform: "web" }));
     // A restored session with one organization opens it directly.
     await screen.findByRole("button", { name: /Workspace: Test Org/i });
-    fireEvent.click(screen.getAllByRole("button", { name: "Home", exact: true })[0]);
-    fireEvent.click(await screen.findByRole("button", { name: "Create from PDF" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Release Document", exact: true })[0]);
+    fireEvent.click(await screen.findByRole("button", { name: "New submission" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Unsaved shared draft" } });
     const workspaceButton = screen.getByRole("button", { name: /Workspace: Test Org.*Switch or create workspace/i });
     fireEvent.click(workspaceButton);

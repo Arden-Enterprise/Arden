@@ -3,6 +3,7 @@ import { Icon, type IconName } from "../shared/Icon";
 import type { Platform, WorkspaceView } from "../shared/types";
 import type { PrivateNotesController } from "../personal-workspace/usePrivateNotes";
 import { PrivateNotesNavSection } from "../personal-workspace/PrivateNotesTree";
+import { ReleaseDocumentNavigation, type ReleaseDocumentSection } from "./ReleaseDocumentNavigation";
 
 type AppSidebarProps = {
   activeView: WorkspaceView;
@@ -22,7 +23,8 @@ type AppSidebarProps = {
   onToggleCollapsed?: () => void;
   onSwitchWorkspace?: () => void;
   onCloseNavigation?: () => void;
-  onNavigate: (view: WorkspaceView) => void;
+  knowledgeSection?: KnowledgeSection;
+  onNavigate: (view: WorkspaceView, section?: KnowledgeSection) => void;
   onSignOut: () => void;
   onOpenSettings?: () => void;
   /** Private tree inside the main navigation (ADR 0029); omitted when the private workspace is unavailable. */
@@ -34,16 +36,22 @@ type AppSidebarProps = {
   onOpenArchive?: () => void;
 };
 
+export type KnowledgeSection = "home" | "master-list" | ReleaseDocumentSection;
+
 export type NavigationItem = {
   label: string;
   shortLabel: string;
   icon: IconName;
   view?: WorkspaceView;
+  knowledgeSection?: KnowledgeSection;
 };
 
 /** Home is the published-knowledge start page (requested 15 Nov 2026); it replaced the sample My Work dashboard. */
+export const releaseNavigation: NavigationItem = { label: "Release Document", shortLabel: "Release", icon: "document", view: "knowledge" };
 export const workNavigation: NavigationItem[] = [
-  { label: "Home", shortLabel: "Home", icon: "home", view: "knowledge" },
+  { label: "Home", shortLabel: "Home", icon: "home", view: "knowledge", knowledgeSection: "home" },
+  { label: "Master List", shortLabel: "Master", icon: "layers", view: "knowledge", knowledgeSection: "master-list" },
+  releaseNavigation,
   { label: "Graph", shortLabel: "Graph", icon: "graph", view: "graph" },
   { label: "Ask Arden", shortLabel: "Ask", icon: "chat", view: "ask-arden" },
   { label: "Private", shortLabel: "Private", icon: "lock", view: "personal-workspace" },
@@ -54,6 +62,14 @@ export const knowledgeNavigation: NavigationItem[] = [
 ];
 
 export const adminNavigation: NavigationItem = { label: "Administration", shortLabel: "Admin", icon: "organization", view: "organization-access" };
+
+export function isNavigationItemActive(item: NavigationItem, view: WorkspaceView, knowledgeSection: KnowledgeSection): boolean {
+  return item.view === view && (!item.knowledgeSection || item.knowledgeSection === knowledgeSection);
+}
+
+export function activeReleaseSection(view: WorkspaceView, section: KnowledgeSection): ReleaseDocumentSection | undefined {
+  return view === "knowledge" && (section === "create" || section === "my-documents") ? section : undefined;
+}
 
 /** Server-backed sessions expose Ask Arden through the authenticated Core API and restrict destinations with connected server workflows. */
 export function navigationDisabled(item: NavigationItem, _authenticated: boolean, isUnassigned?: boolean): boolean {
@@ -162,6 +178,7 @@ export function AppSidebar({
   onToggleCollapsed,
   onSwitchWorkspace,
   onCloseNavigation,
+  knowledgeSection = "home",
   onNavigate,
   onSignOut,
   onOpenSettings,
@@ -173,7 +190,7 @@ export function AppSidebar({
   const organizationName = organizationLabel ?? "Organization";
   const sessionLabel = environmentLabel ?? "Signed in";
   const navButton = (item: NavigationItem) => {
-    const active = item.view === activeView;
+    const active = isNavigationItemActive(item, activeView, knowledgeSection);
     const reviewCount = item.view === "review-queue" ? assignedReviewCount : undefined;
     const disabled = navigationDisabled(item, authenticated, isUnassigned);
     const unassignedNotice = isUnassigned && (item.view === "personal-workspace" || item.view === "review-queue")
@@ -183,7 +200,7 @@ export function AppSidebar({
         key={item.label}
         type="button"
         className={`sidebar-nav-item${active ? " is-active" : ""}`}
-        onClick={() => { if (item.view) onNavigate(item.view); }}
+        onClick={() => { if (item.view) onNavigate(item.view, item.knowledgeSection); }}
         disabled={disabled}
         aria-label={reviewCount !== undefined ? `${item.label}, ${reviewCount} assigned` : item.label}
         aria-current={active ? "page" : undefined}
@@ -221,10 +238,16 @@ export function AppSidebar({
 
       <nav className="sidebar-navigation" aria-label="Workspace">
         <span className="meta-label navigation-label">WORK</span>
-        {workNavigation.map((item) => item.view === "personal-workspace" && privateNotes && !navigationDisabled(item, authenticated, isUnassigned)
-          ? <PrivateNotesNavSection key={item.label} controller={privateNotes.controller} navItem={navButton(item)}
-            pageVisible={privateNotes.pageVisible} collapsed={collapsed} onOpen={privateNotes.onOpen} />
-          : navButton(item))}
+        {workNavigation.map(item => {
+          if (item === releaseNavigation) return <ReleaseDocumentNavigation key={item.label} label={item.label} variant="sidebar"
+            current={activeReleaseSection(activeView, knowledgeSection)}
+            onSelect={section => onNavigate("knowledge", section)} />;
+          if (item.view === "personal-workspace" && privateNotes && !navigationDisabled(item, authenticated, isUnassigned)) {
+            return <PrivateNotesNavSection key={item.label} controller={privateNotes.controller} navItem={navButton(item)}
+              pageVisible={privateNotes.pageVisible} collapsed={collapsed} onOpen={privateNotes.onOpen} />;
+          }
+          return navButton(item);
+        })}
         {showReviews && <>
           <span className="meta-label navigation-label">REVIEW</span>
           {knowledgeNavigation.map(navButton)}

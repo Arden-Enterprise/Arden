@@ -1,9 +1,12 @@
-/** Where Home (the Knowledge view) is: a full-page screen with its own address. */
+/** A full-page screen in the Knowledge view. */
 export type KnowledgeHomeLocation =
   | { kind: "home" }
+  | { kind: "master-list" }
+  | { kind: "master-document"; id: string }
   | { kind: "document"; id: string }
   | { kind: "draft"; id: string }
   | { kind: "create" }
+  | { kind: "my-documents" }
   | { kind: "report"; caseId: string }
   /** Decision 0034: a private item shared directly with this member (read only, not reviewed). */
   | { kind: "shared"; id: string };
@@ -21,7 +24,12 @@ export type KnowledgeLocation = KnowledgeHomeLocation | KnowledgeReviewLocation;
 export type KnowledgeRoute = { home: KnowledgeHomeLocation; reviews: KnowledgeReviewLocation };
 
 /** A request from the shell (browser Back/Forward or an opened address) to show a location, handled once. */
-export type KnowledgeRouteRequest = { location: KnowledgeLocation; navigationId: string; focusDocumentId?: string };
+export type KnowledgeRouteRequest = {
+  location: KnowledgeLocation;
+  navigationId: string;
+  focusDocumentId?: string;
+  history?: "push";
+};
 
 export const emptyKnowledgeRoute: KnowledgeRoute = { home: { kind: "home" }, reviews: { kind: "reviews" } };
 

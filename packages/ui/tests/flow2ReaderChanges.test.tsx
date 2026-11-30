@@ -24,9 +24,10 @@ function commonApi() {
   vi.spyOn(api, "loadKnowledgeCatalog").mockResolvedValue({ canManage: false, collections: [] });
 }
 
-function render_(view: "knowledge" | "review-queue") {
+function render_(view: "knowledge" | "review-queue", openMyDocuments = false) {
   render(createElement(ServerKnowledgeFeaturePage, { platform: "web", organizationId: "org", organizationName: "Test",
-    active: true, view, createdDraftId: null, contextOpen: false, onToggleContext: vi.fn() }));
+    active: true, view, createdDraftId: null, contextOpen: false, onToggleContext: vi.fn(),
+    routeRequest: openMyDocuments ? { location: { kind: "my-documents" }, navigationId: "my-documents" } : null }));
 }
 
 describe("T2.2 reviewer approves fewer readers", () => {
@@ -204,8 +205,7 @@ describe("T6.4 author requests a reader change or withdrawal", () => {
     const list = vi.spyOn(api, "listKnowledgeSubmissions").mockResolvedValue(submissions);
     vi.spyOn(api, "listKnowledgeReviewBoard").mockResolvedValue({ items: [], decided: [] });
     vi.spyOn(api, "listKnowledgeDraftVersions").mockResolvedValue([]);
-    render_("knowledge");
-    fireEvent.click(await screen.findByRole("tab", { name: /My Contributions/ }));
+    render_("knowledge", true);
     fireEvent.click(await screen.findByRole("button", { name: "Open details for Leave policy" }));
     return list;
   }

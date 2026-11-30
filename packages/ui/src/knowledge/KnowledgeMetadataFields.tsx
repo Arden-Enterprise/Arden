@@ -5,6 +5,7 @@ import { todayIso } from "./KnowledgeLibraryBrowse";
 import type { TargetReaders } from "../shared/api-client";
 import type { Platform } from "../shared/types";
 import { TargetReadersField } from "./TargetReadersField";
+import { Icon } from "../shared/Icon";
 
 export function editableKnowledgeMetadata(value: KnowledgeMetadata): KnowledgeMetadata {
   // The response may carry server-owned snapshot labels; never send them as inputs.
@@ -30,6 +31,32 @@ export function effectiveVersion(version: string, minimum: string): string {
   return formatVersionTenths(current !== null && current >= floor ? current : floor);
 }
 
+export function DraftAuthorFields({ name, email, department, loading = false }: {
+  name: string; email: string; department?: string; loading?: boolean;
+}) {
+  return <section className="km-form-section" aria-label="Author">
+    <h3>Author</h3>
+    <dl className="km-form-grid km-readonly-fields">
+      <div><dt>Author</dt><dd>{name || "—"}{email && <small>{email}</small>}</dd></div>
+      <div><dt>Department</dt><dd className={!department && !loading ? "is-missing" : undefined}>
+        {loading ? "Loading…" : department ?? <><Icon name="warning" size={14} />Ask an admin to assign your department.</>}
+      </dd></div>
+    </dl>
+  </section>;
+}
+
+export function DraftReviewer({ readers, department, organizationReviewerAvailable }: {
+  readers: TargetReaders | null; department?: string; organizationReviewerAvailable?: boolean;
+}) {
+  const organization = readers?.mode === "ORGANIZATION";
+  return <>
+    <dl className="km-readonly-fields"><div><dt>Reviewer</dt><dd>{!readers ? "—" : organization
+      ? "Organization reviewer" : department ? `${department} reviewer` : "Department reviewer"}</dd></div></dl>
+    {organization && organizationReviewerAvailable === false && <p className="island-note is-warning" role="note">
+      <Icon name="warning" size={14} /><span>No organization reviewer assigned.</span></p>}
+  </>;
+}
+
 export function KnowledgeMetadataFields({ value, readers, departments, busy, isUpdate, platform, organizationId, onChange, onReaders,
   documentFields, readersNote, versionFloor = formatVersionTenths(firstVersionTenths), publishedVersion = null, readerDepartment, errors }: {
   value: KnowledgeMetadata; readers: TargetReaders | null;
@@ -37,7 +64,7 @@ export function KnowledgeMetadataFields({ value, readers, departments, busy, isU
   onChange: (value: KnowledgeMetadata) => void; onReaders: (value: TargetReaders) => void;
   /** Fields shown first in the Document section, such as the title. */
   documentFields?: ReactNode;
-  /** Shown under Target Readers, such as who reviews the submission. */
+  /** Shown beside Read access, such as who reviews the submission. */
   readersNote?: ReactNode;
   /** Lowest version the author may choose. */
   versionFloor?: string;
@@ -84,8 +111,8 @@ export function KnowledgeMetadataFields({ value, readers, departments, busy, isU
           {errors?.version && <small id={errorId("version")} className="field-error" role="alert">{errors.version}</small>}
           {publishedVersion && <small>Current published version: {publishedVersion}</small>}
         </div>
-        <label className="island-field">Valid until<input disabled={busy} type="date" min={tomorrow} value={value.expirationDate ?? ""}
-          aria-label="Valid until" aria-invalid={Boolean(expirationError) || undefined} aria-describedby={expirationError ? errorId("date") : undefined} onChange={event => onChange({ ...value, expirationDate: event.target.value || null })} />
+        <label className="island-field">Expiration Date<input disabled={busy} type="date" min={tomorrow} value={value.expirationDate ?? ""}
+          aria-label="Expiration Date" aria-invalid={Boolean(expirationError) || undefined} aria-describedby={expirationError ? errorId("date") : undefined} onChange={event => onChange({ ...value, expirationDate: event.target.value || null })} />
           {expirationError && <small id={errorId("date")} className="field-error" role="alert">{expirationError}</small>}</label>
         {isUpdate && <label className="island-field km-form-wide">Change Note *<textarea disabled={busy} rows={3} maxLength={1000}
           aria-label="Change Note *" aria-invalid={Boolean(errors?.changeNote) || undefined}
@@ -97,7 +124,7 @@ export function KnowledgeMetadataFields({ value, readers, departments, busy, isU
     <section className="km-form-section" aria-label="Readers and review">
       <h3>Readers and review</h3>
       <div className="km-form-grid">
-        <TargetReadersField readers={readers} departments={departments} busy={busy} platform={platform}
+        <TargetReadersField legend="Read access *" readers={readers} departments={departments} busy={busy} platform={platform}
           organizationId={organizationId} onReaders={onReaders} fixedDepartment={readerDepartment} validationError={errors?.readers} />
         {readersNote && <div className="km-readers-note">{readersNote}</div>}
       </div>

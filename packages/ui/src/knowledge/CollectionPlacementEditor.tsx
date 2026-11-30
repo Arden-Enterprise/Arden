@@ -43,7 +43,7 @@ export function CollectionPlacementEditor({ platform, organizationId, publicatio
       if (!live.current) return;
       setBlocked(true);
       setError(cause instanceof ApiError && cause.status === 412 ? "Document moved or changed. Reload before moving it."
-        : cause instanceof ApiError && cause.status === 404 ? "Document or collection is no longer available. Reload to check."
+        : cause instanceof ApiError && cause.status === 404 ? "Document or handbook is no longer available. Reload to check."
         : "Couldn’t confirm the move. Reload to check.");
       setBusy(false); setMutating(false); onBusy(false); return;
     }
@@ -55,11 +55,11 @@ export function CollectionPlacementEditor({ platform, organizationId, publicatio
     <h3 id="km-placement-title" ref={heading} tabIndex={-1}>Move document</h3><p className="km-placement-document">{publication.title}</p>
     {error && <p className="knowledge-live-error" role="alert">{error}</p>}
     {!current && busy && <p role="status">Loading location…</p>}
-    {current && <label className="island-field">Collection<select value={destination} disabled={busy || blocked} onChange={event => setDestination(event.target.value)}>
+    {current && <label className="island-field">Handbook<select value={destination} disabled={busy || blocked} onChange={event => setDestination(event.target.value)}>
       <option value="">Unassigned</option>
-      {current.collectionId && !compatible.some(item => item.id === current.collectionId) && <option disabled value={current.collectionId}>Unavailable collection</option>}
+      {current.collectionId && !compatible.some(item => item.id === current.collectionId) && <option disabled value={current.collectionId}>Unavailable handbook</option>}
       {compatible.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
-    {current && !compatible.length && <p className="island-note">No collections allow this document type.</p>}
+    {current && !compatible.length && <p className="island-note">No handbooks allow this document type.</p>}
     <div className="knowledge-live-actions">
       {!blocked && current && <button type="button" className="primary-button" disabled={busy || !valid || destination === (current.collectionId ?? "")} onClick={() => void save()}>{busy ? "Moving…" : "Move"}</button>}
       {blocked && <button type="button" className="secondary-button" disabled={busy} onClick={() => void load()}>Reload location</button>}

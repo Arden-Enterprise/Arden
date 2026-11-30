@@ -121,7 +121,7 @@ export function formatGovernanceFieldLabel(field: GovernanceFieldKey): string {
     case "publishedAt":
       return "Published";
     case "validUntil":
-      return "Valid until";
+      return "Expiration Date";
     case "validityStatus":
       return "Status";
     case "readerScope":
