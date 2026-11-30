@@ -571,11 +571,11 @@ describe("desktop API request allowlist", () => {
     assert.equal(validateDesktopApiRequest({ path: `/api/v1/organizations/${organizationId}/departments`, method: "POST", body: "{}" }), true);
     assert.equal(validateDesktopApiRequest({ path: `/api/v1/organizations/${organizationId}/departments/${sourcePrivateVersionId}/delete`, method: "POST", body: "{}" }), true);
     assert.equal(validateDesktopApiRequest({ path: `/api/v1/organizations/${organizationId}/departments/${sourcePrivateVersionId}/delete`, method: "GET" }), false);
-    assert.equal(validateDesktopApiRequest({ path: "/api/v1/system/administrators", method: "GET" }), true);
-    assert.equal(validateDesktopApiRequest({ path: "/api/v1/system/administrators", method: "POST", body: JSON.stringify({ email: "monitor@example.test", fullName: "Monitor", password: "StrongPassword!1" }) }), true);
-    assert.equal(validateDesktopApiRequest({ path: `/api/v1/system/administrators/${sourcePrivateVersionId}/revoke`, method: "POST", body: "{}" }), true);
-    assert.equal(validateDesktopApiRequest({ path: `/api/v1/system/administrators/${sourcePrivateVersionId}/revoke`, method: "GET" }), false);
-    assert.equal(validateDesktopApiRequest({ path: `/api/v1/system/administrators/${sourcePrivateVersionId}`, method: "PATCH", body: JSON.stringify({ canManageSystemAdmins: true }) }), true);
+    // Decision 0041: one Root, so the System Admin grant lifecycle is gone.
+    assert.equal(validateDesktopApiRequest({ path: "/api/v1/system/administrators", method: "GET" }), false);
+    assert.equal(validateDesktopApiRequest({ path: "/api/v1/system/administrators", method: "POST", body: JSON.stringify({ email: "monitor@example.test", fullName: "Monitor", password: "StrongPassword!1" }) }), false);
+    assert.equal(validateDesktopApiRequest({ path: `/api/v1/system/administrators/${sourcePrivateVersionId}/revoke`, method: "POST", body: "{}" }), false);
+    assert.equal(validateDesktopApiRequest({ path: `/api/v1/system/administrators/${sourcePrivateVersionId}`, method: "PATCH", body: JSON.stringify({ canManageSystemAdmins: true }) }), false);
     assert.equal(validateDesktopApiRequest({ path: "/api/v1/system/reports/ai-usage?from=2026-01-01&to=2026-01-31", method: "GET" }), true);
     assert.equal(validateDesktopApiRequest({ path: "/api/v1/system/health?secret=1", method: "GET" }), false);
     assert.equal(validateDesktopApiRequest({ path: "/api/v1/system/setup/status", method: "GET" }), true);

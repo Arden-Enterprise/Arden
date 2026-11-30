@@ -10,7 +10,6 @@ import { newSessionExpiry, readSessionExpiry, sealSession } from "./auth/session
 import type { PrivateContentStorage } from "./private-notes/content-storage.js";
 import type { InvitationMailer } from "./email/smtp-mailer.js";
 import { allKnowledgeClassifications, defaultKnowledgeClassification, type KnowledgeClassification } from "./knowledge/policy.js";
-import { registerSystemAdministrationRoutes } from "./system-administration/routes.js";
 import { registerSystemConsoleRoutes } from "./system-console/routes.js";
 import { createSystemActorResolver, registerSystemAuthRoutes } from "./system-auth/routes.js";
 import { PasswordWorkLimiter } from "./system-auth/password.js";
@@ -181,7 +180,6 @@ export function buildApp(dependencies: AppDependencies) {
   const reviewerAiOrganizations = dependencies.reviewerAiOrganizations ?? new Set<string>();
   registerReviewerAiRoutes(app, dependencies.repository, dependencies.storage, dependencies.askArden ?? null,
     requestActor, uuidPattern, reviewerAiOrganizations);
-  registerSystemAdministrationRoutes(app, systemServices?.administration, systemActor, uuidPattern, passwordWork);
   registerSystemConsoleRoutes(app, systemServices?.console, systemActor, uuidPattern,
     dependencies.systemHealthProbe ?? (async () => ({
       auth: { status: "not_configured", latencyMs: null }, ardenAi: { status: "not_configured", latencyMs: null } })));

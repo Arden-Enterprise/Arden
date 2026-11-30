@@ -162,7 +162,12 @@ export class PgSystemAuthStore implements SystemAuthStore {
       }
       await setSystemActor(client, inserted.admin_id);
       await recordSystemAdministrationEvent(client, inserted.admin_id, "SYSTEM_ADMIN_FIRST_SETUP", inserted.admin_id,
-        input.requestId, { capabilities: ["INSTANCE_ADMIN", "MANAGE_SYSTEM_ADMINS"] });
+        input.requestId, { role: "ROOT" });
+      // Decision 0041: on an upgraded installation Root joins every existing organization now, so notices meant for
+      // Root (for example an IAM admin changing their own department) reach it before Root first opens one.
+      await client.query("SELECT arden_system.provision_root_membership($1, NULL)", [inserted.admin_id]);
+      await client.query(`SELECT arden_system.provision_root_membership($1, o.organization_id)
+          FROM arden_system.list_root_organizations($1) o WHERE o.status = 'ACTIVE'`, [inserted.admin_id]);
       const session = await insertSession(client, inserted.admin_id, input.sessionExpiresAt);
       return { account: mapSystemAdminAccount(inserted), session };
     });

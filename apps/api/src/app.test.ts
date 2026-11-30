@@ -852,16 +852,20 @@ describe("API auth and private draft routes", () => {
     const owner = await desktopSession(app, "owner@example.test");
     const ordinaryMember = await desktopSession(app, "member@example.test");
     for (const cookie of [owner, ordinaryMember]) {
-      for (const url of ["/api/v1/system/administrators", "/api/v1/system/analytics/private-feedback",
+      for (const url of ["/api/v1/system/analytics/private-feedback",
         "/api/v1/system/overview", "/api/v1/system/auth/me"]) {
         const response = await app.inject({ method: "GET", url, headers: { cookie } });
         expect([401, 404, 503]).toContain(response.statusCode);
         expect(response.headers["cache-control"]).toBe("no-store");
       }
-      const grant = await app.inject({ method: "POST", url: "/api/v1/system/administrators",
-        headers: { cookie, origin: "http://localhost:5180" },
-        payload: { email: "new-admin@example.test", fullName: "New Admin", password: "StrongPassword!1" } });
-      expect([404, 503]).toContain(grant.statusCode);
+      // Decision 0041: one Root, so the System Admin grant lifecycle no longer exists for anyone.
+      for (const method of ["GET", "POST"] as const) {
+        const grant = await app.inject({ method, url: "/api/v1/system/administrators",
+          headers: { cookie, origin: "http://localhost:5180" },
+          ...(method === "POST" ? { payload: { email: "new-admin@example.test", fullName: "New Admin",
+            password: "StrongPassword!1" } } : {}) });
+        expect(grant.statusCode).toBe(404);
+      }
       const me = (await app.inject({ method: "GET", url: "/api/v1/me", headers: { cookie } })).json();
       expect(me).not.toHaveProperty("systemAdmin");
       expect(me).not.toHaveProperty("canAccessSystemConsole");

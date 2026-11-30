@@ -606,6 +606,12 @@
       "filename": "0101_admin_access_notices.sql",
       "sha256": "34f17a97f615983779380a7c54c611f4cf2ecd13df69f4dca20263d0a39d2330",
       "rollout": "operator"
+    },
+    {
+      "id": "0102",
+      "filename": "0102_single_root_and_recovery.sql",
+      "sha256": "ebe4217c36818086a6f977f42032856059687a679a04178f431165e1290b5bf4",
+      "rollout": "operator"
     }
   ]
 }

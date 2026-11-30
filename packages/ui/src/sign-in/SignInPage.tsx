@@ -320,7 +320,7 @@ export function SignInPage({
                       className="auth-text-link"
                       onClick={onOpenSystemConsole}
                     >
-                      {needsSystemSetup ? "Initialize System Admin" : "System Console"}
+                      {needsSystemSetup ? "Create Root" : "System Console"}
                     </button>
                   )}
                 </div>

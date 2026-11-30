@@ -197,14 +197,14 @@ describe("System Console", () => {
     api.getSystemConsoleReport.mockResolvedValue({ organizations: { total: 0 } });
 
     render(createElement(ArdenShell, { platform: "web" }));
-    expect(await screen.findByRole("heading", { name: /create the first system admin/i })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: /create root/i })).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText("One-time setup token"), { target: { value: "valid-setup-token-123456" } });
     fireEvent.change(screen.getByLabelText("Full name"), { target: { value: "System Operator" } });
-    fireEvent.change(screen.getByLabelText("System Admin email"), { target: { value: "sysadmin@arden.local" } });
+    fireEvent.change(screen.getByLabelText("Root email"), { target: { value: "sysadmin@arden.local" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "StrongPassword!1" } });
     fireEvent.change(screen.getByLabelText("Confirm password"), { target: { value: "StrongPassword!1" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create System Admin" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create Root" }));
 
     expect(await screen.findByRole("heading", { name: "Overview" })).toBeTruthy();
     expect(api.completeSystemSetup).toHaveBeenCalledWith("web", {
@@ -222,8 +222,8 @@ describe("System Console", () => {
 
     render(createElement(ArdenShell, { platform: "web" }));
     expect(await screen.findByRole("heading", { name: /sign in to your account/i })).toBeTruthy();
-    fireEvent.click(await screen.findByRole("button", { name: /initialize system admin/i }));
-    expect(await screen.findByRole("heading", { name: /create the first system admin/i })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: /^create root$/i }));
+    expect(await screen.findByRole("heading", { name: /create root/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /back to member sign in/i })).toBeTruthy();
   });
 
@@ -245,7 +245,7 @@ describe("System Console", () => {
     api.restoreSystemSession.mockResolvedValue(null);
 
     render(createElement(ArdenShell, { platform: "web" }));
-    expect(await screen.findByRole("heading", { name: /system admin sign in/i })).toBeTruthy();
-    expect(screen.getByText(/initial system admin setup has already been completed/i)).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: /root sign in/i })).toBeTruthy();
+    expect(screen.getByText(/root has already been created/i)).toBeTruthy();
   });
 });
