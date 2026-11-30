@@ -23,7 +23,7 @@ All routes below are under `/api/v1/organizations/:organizationId/knowledge` and
 | **Author** | Owns their working drafts and their submission history. Cannot read another author's draft. |
 | **Department reviewer** | Holds an active `DEPARTMENT` reviewer grant for one department. Decides department- and group-only snapshots owned by that department, including their own (decision 0033; audited `selfApproved: true`, not shown in the UI). |
 | **Organization reviewer** | Holds an active `ORGANIZATION` reviewer grant. Decides snapshots readable by the whole organization, from any department, including their own (decision 0033). |
-| **Organization Admin** | Creates and deactivates grants. May inspect and decide every pending submission, including their own; a self-approval is audited with `selfApproved: true` (0011). Admin status grants no published-content readership by itself. |
+| **Organization Admin** | Creates and deactivates grants. May inspect and decide every pending submission, including their own; a self-approval is audited with `selfApproved: true` (0011). Admin status grants no published-content readership by itself. *Accepted change, not implemented:* under [decision 0041](../decisions/0041-root-and-iam-administration.md) Root decides other people's submissions in every department without a grant, IAM admins decide only with a matching grant, and no admin decides their own (F05-AC5). |
 | **Reader** | Any member whose current audience membership admits them to the active publication. |
 
 ## 2. Lifecycle
