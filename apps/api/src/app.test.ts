@@ -759,6 +759,79 @@ describe("API auth and private draft routes", () => {
     }
   });
 
+  it("exposes organization administration and department mutations only to the Org Admin", async () => {
+    const adminSession = await desktopSession(app, "owner@example.test");
+    const adminData = await app.inject({ method: "GET", url: `/api/v1/organizations/${organizationId}/administration`, headers: { cookie: adminSession } });
+    expect(adminData.statusCode).toBe(200);
+    expect(adminData.json().departments[0].name).toBe("Product");
+    expect(adminData.json().members[0]).toMatchObject({ isOrganizationAdmin: true });
+
+    const createdDepartment = await app.inject({ method: "POST", url: `/api/v1/organizations/${organizationId}/departments`, headers: { cookie: adminSession, origin: "http://localhost:5180" }, payload: { name: "Operations" } });
+    expect(createdDepartment.statusCode).toBe(201);
+
+    const changedDepartment = await app.inject({
+      method: "POST",
+      url: `/api/v1/organizations/${organizationId}/members/77777777-7777-4777-8777-777777777777/department`,
+      headers: { cookie: adminSession, origin: "http://localhost:5180" },
+      payload: { departmentId: "ffffffff-ffff-4fff-8fff-ffffffffffff" },
+    });
+    expect(changedDepartment.statusCode).toBe(200);
+    expect(changedDepartment.json()).toEqual({
+      membershipId: "77777777-7777-4777-8777-777777777777",
+      departmentId: "ffffffff-ffff-4fff-8fff-ffffffffffff",
+    });
+
+    const deleteFirstDept = await app.inject({
+      method: "POST",
+      url: `/api/v1/organizations/${organizationId}/departments/ffffffff-ffff-4fff-8fff-ffffffffffff/delete`,
+      headers: { cookie: adminSession, origin: "http://localhost:5180" },
+    });
+    expect(deleteFirstDept.statusCode).toBe(200);
+
+    const customDelete = await app.inject({
+      method: "POST",
+      url: `/api/v1/organizations/${organizationId}/departments/44444444-4444-4444-8444-444444444444/delete`,
+      headers: { cookie: adminSession, origin: "http://localhost:5180" },
+    });
+    expect(customDelete.statusCode).toBe(200);
+    expect(customDelete.json()).toEqual({ departmentId: "44444444-4444-4444-8444-444444444444", status: "archived", unassignedCount: 0, reassignedCount: 0 });
+
+    const memberSession = await desktopSession(app, "member@example.test");
+    const denied = await app.inject({ method: "GET", url: `/api/v1/organizations/${organizationId}/administration`, headers: { cookie: memberSession } });
+    expect(denied.statusCode).toBe(404);
+    const deniedDepartmentChange = await app.inject({
+      method: "POST",
+      url: `/api/v1/organizations/${organizationId}/members/77777777-7777-4777-8777-777777777777/department`,
+      headers: { cookie: memberSession, origin: "http://localhost:5180" },
+      payload: { departmentId: "ffffffff-ffff-4fff-8fff-ffffffffffff" },
+    });
+    expect(deniedDepartmentChange.statusCode).toBe(404);
+    const deniedDelete = await app.inject({
+      method: "POST",
+      url: `/api/v1/organizations/${organizationId}/departments/44444444-4444-4444-8444-444444444444/delete`,
+      headers: { cookie: memberSession, origin: "http://localhost:5180" },
+    });
+    expect(deniedDelete.statusCode).toBe(404);
+    expect((await app.inject({ method: "POST", url: `/api/v1/organizations/${organizationId}/roles`, headers: { cookie: adminSession, origin: "http://localhost:5180" }, payload: { name: "Legacy role" } })).statusCode).toBe(404);
+  });
+
+  it("no longer serves reader group management to anyone (decision 0039)", async () => {
+    const adminSession = await desktopSession(app, "owner@example.test");
+    const groupId = "99999999-9999-4999-8999-999999999990";
+    const base = `/api/v1/organizations/${organizationId}/audience-groups`;
+    const headers = { cookie: adminSession, origin: "http://localhost:5180" };
+    const responses = await Promise.all([
+      app.inject({ method: "GET", url: base, headers }),
+      app.inject({ method: "GET", url: `${base}/${groupId}`, headers }),
+      app.inject({ method: "POST", url: base, headers, payload: { name: "Operations readers", description: "" } }),
+      app.inject({ method: "PATCH", url: `${base}/${groupId}`, headers, payload: { name: "Renamed", description: "" } }),
+      app.inject({ method: "POST", url: `${base}/${groupId}/members`, headers, payload: { membershipId: "77777777-7777-4777-8777-777777777777" } }),
+      app.inject({ method: "POST", url: `${base}/${groupId}/members/77777777-7777-4777-8777-777777777777/remove`, headers, payload: {} }),
+      app.inject({ method: "POST", url: `${base}/${groupId}/deactivate`, headers, payload: {} }),
+    ]);
+    expect(responses.map((response) => response.statusCode)).toEqual([404, 404, 404, 404, 404, 404, 404]);
+  });
+
   it("refuses organization creation to members: only Root creates organizations (decision 0041)", async () => {
     const noSession = await app.inject({ method: "POST", url: "/api/v1/organizations", headers: { origin: "http://localhost:5180" },
       payload: { name: "Org", departmentName: "Team" } });

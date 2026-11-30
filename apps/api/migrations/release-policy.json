@@ -594,6 +594,12 @@
       "filename": "0099_root_user_access.sql",
       "sha256": "a0cb9ad907333951db863a5086ff9404eabc017e35bdf94ddbc02c36be888c9d",
       "rollout": "operator"
+    },
+    {
+      "id": "0100",
+      "filename": "0100_root_review_and_iam_validity_fixes.sql",
+      "sha256": "efe3d9a133181acb291f75b724fa7b9a96040f80774127a45c7775234f2bf20c",
+      "rollout": "operator"
     }
   ]
 }

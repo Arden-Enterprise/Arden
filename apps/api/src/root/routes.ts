@@ -45,11 +45,16 @@ const uuid = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-f
 const forwardedRequestHeaders = ["content-type", "if-match", "idempotency-key", "origin", "accept"];
 const droppedResponseHeaders = new Set(["set-cookie", "connection", "transfer-encoding", "content-length", "keep-alive"]);
 
+/** An organization route whose body limit is above the app default; Root forwards it with the same limit. */
+export type RootUploadRoute = { method: "POST" | "PATCH" | "PUT"; path: string; bodyLimit: number };
+
 export function registerRootRoutes(app: FastifyInstance, options: {
   store: RootAccessStore | undefined;
   systemActor: SystemActorResolver;
   gateway: RootGateway;
   createOrganization: RootOrganizationCreator;
+  /** Organization upload routes (path relative to `/api/v1/organizations/:organizationId/`). */
+  uploadRoutes?: readonly RootUploadRoute[];
 }) {
   const { store, systemActor, gateway, createOrganization } = options;
 
@@ -76,10 +81,24 @@ export function registerRootRoutes(app: FastifyInstance, options: {
     return reply.code(500).send(safeError("INTERNAL_ERROR", "The request could not be completed.", request.id));
   }
 
+  /**
+   * 0041 audits every Root action. The attempt is recorded before anything changes, so a failed audit stops the
+   * request; the outcome is recorded afterwards and, if that write fails, is logged without turning a completed
+   * change into an apparent failure that invites a blind retry.
+   */
+  async function recordOutcome(request: FastifyRequest, record: () => Promise<void>) {
+    try { await record(); }
+    catch (error) {
+      request.log.error({ requestId: request.id, errorType: error instanceof Error ? error.name : typeof error },
+        "Root action outcome could not be audited");
+    }
+  }
+
   app.get("/api/v1/root/organizations", async (request, reply) => {
     const root = await rootActor(request, reply);
     if (!root) return;
     try {
+      await root.store.recordInstallationAction(root.adminId, "ROOT_ORGANIZATIONS_LISTED", request.id);
       const organizations = await root.store.listOrganizations(root.adminId);
       return reply.send({ items: organizations.map((item) => ({ ...item, createdAt: item.createdAt.toISOString() })) });
     } catch (error) { return failure(error, request, reply); }
@@ -98,15 +117,18 @@ export function registerRootRoutes(app: FastifyInstance, options: {
     if (!name || departmentName === "") {
       return reply.code(400).send(safeError("INVALID_ORGANIZATION", "Enter a name for the organization.", request.id));
     }
+    let organizationId: string;
     try {
+      await root.store.recordInstallationAction(root.adminId, "ROOT_ORGANIZATION_CREATE_STARTED", request.id);
       await root.store.provision(root.adminId, null);
-      const created = await createOrganization(root.adminId, rootAccountEmail(root.adminId), null,
-        { name, ...(departmentName ? { departmentName } : {}) }, request.id, { rootCreator: true });
-      await root.store.provision(root.adminId, created.organizationId);
-      await root.store.recordAction(root.adminId, created.organizationId, "POST", "/api/v1/root/organizations", 201,
-        request.id);
-      return reply.code(201).send({ organization: { id: created.organizationId, name } });
+      organizationId = (await createOrganization(root.adminId, rootAccountEmail(root.adminId), null,
+        { name, ...(departmentName ? { departmentName } : {}) }, request.id, { rootCreator: true })).organizationId;
     } catch (error) { return failure(error, request, reply); }
+    await recordOutcome(request, async () => {
+      await root.store.provision(root.adminId, organizationId);
+      await root.store.recordAction(root.adminId, organizationId, "POST", "/api/v1/root/organizations", 201, request.id);
+    });
+    return reply.code(201).send({ organization: { id: organizationId, name } });
   });
 
   const organizationParams = { type: "object", required: ["organizationId"],
@@ -118,8 +140,8 @@ export function registerRootRoutes(app: FastifyInstance, options: {
     const root = await rootActor(request, reply);
     if (!root) return;
     try {
+      await root.store.recordAction(root.adminId, request.params.organizationId, "GET", "/iam-admins", 0, request.id);
       const items = await root.store.listIamAdmins(root.adminId, request.params.organizationId);
-      await root.store.recordAction(root.adminId, request.params.organizationId, "GET", "iam-admins", 200, request.id);
       return reply.send({ items });
     } catch (error) { return failure(error, request, reply); }
   });
@@ -137,6 +159,7 @@ export function registerRootRoutes(app: FastifyInstance, options: {
       const root = await rootActor(request, reply);
       if (!root) return;
       try {
+        // The routine writes its own IAM_ADMIN_PERMISSIONS_SET audit in the same transaction as the change.
         const updated = await root.store.setIamAdminPermissions(root.adminId, request.params.organizationId,
           request.params.membershipId, request.body.permissions, request.id);
         if (!updated) return reply.code(404).send(safeError("RESOURCE_NOT_AVAILABLE", "This resource is not available.",
@@ -146,38 +169,58 @@ export function registerRootRoutes(app: FastifyInstance, options: {
     });
 
   // Everything else under an organization is the member route of the same path, run as Root's linked account.
+  async function forward(request: FastifyRequest, reply: FastifyReply, organizationId: string, rest: string) {
+    const root = await rootActor(request, reply);
+    if (!root) return;
+    const route = `/${rest}`;
+    try {
+      await root.store.provision(root.adminId, organizationId);
+      // Status 0 records the attempt before the forwarded request can change anything.
+      await root.store.recordAction(root.adminId, organizationId, request.method, route, 0, request.id);
+    } catch (error) { return failure(error, request, reply); }
+    const query = request.raw.url?.includes("?") ? request.raw.url.slice(request.raw.url.indexOf("?")) : "";
+    const headers: Record<string, string> = { [gateway.header]: gateway.secret, [gateway.actorHeader]: root.adminId };
+    for (const name of forwardedRequestHeaders) {
+      const value = request.headers[name];
+      if (typeof value === "string") headers[name] = value;
+    }
+    const body = request.body;
+    const payload = body === undefined || body === null ? undefined
+      : typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body);
+    const forwarded = await app.inject({ method: request.method as "GET" | "POST" | "PATCH" | "PUT",
+      url: `/api/v1/organizations/${organizationId}${route}${query}`, headers,
+      ...(payload === undefined ? {} : { payload }) });
+    await recordOutcome(request, () => root.store.recordAction(root.adminId, organizationId, request.method, route,
+      forwarded.statusCode, request.id));
+    for (const [name, value] of Object.entries(forwarded.headers)) {
+      if (value !== undefined && !droppedResponseHeaders.has(name.toLowerCase())) reply.header(name, value);
+    }
+    return reply.code(forwarded.statusCode).send(forwarded.rawPayload);
+  }
+
+  // Upload destinations accept larger bodies than the app default; their Root forwards keep the same limit, while
+  // every other Root request stays bounded by the default.
+  for (const upload of options.uploadRoutes ?? []) {
+    app.route<{ Params: { organizationId: string } }>({
+      method: upload.method,
+      url: `/api/v1/root/organizations/:organizationId/${upload.path}`,
+      bodyLimit: upload.bodyLimit,
+      handler: (request, reply) => {
+        const { organizationId } = request.params;
+        if (!new RegExp(uuid).test(organizationId)) {
+          return reply.code(404).send(safeError("RESOURCE_NOT_AVAILABLE", "This resource is not available.", request.id));
+        }
+        const path = (request.raw.url ?? "").split("?", 1)[0] ?? "";
+        return forward(request, reply, organizationId, path.slice(`/api/v1/root/organizations/${organizationId}/`.length));
+      },
+    });
+  }
+
   app.route<{ Params: { organizationId: string; "*": string } }>({
     method: ["GET", "POST", "PATCH", "PUT"],
     url: "/api/v1/root/organizations/:organizationId/*",
     schema: { params: { type: "object", required: ["organizationId"], properties: {
       organizationId: { type: "string", pattern: uuid }, "*": { type: "string" } } } },
-    handler: async (request, reply) => {
-      const root = await rootActor(request, reply);
-      if (!root) return;
-      const { organizationId } = request.params;
-      try {
-        await root.store.provision(root.adminId, organizationId);
-      } catch (error) { return failure(error, request, reply); }
-      const query = request.raw.url?.includes("?") ? request.raw.url.slice(request.raw.url.indexOf("?")) : "";
-      const route = `/api/v1/organizations/${organizationId}/${request.params["*"]}`;
-      const headers: Record<string, string> = { [gateway.header]: gateway.secret, [gateway.actorHeader]: root.adminId };
-      for (const name of forwardedRequestHeaders) {
-        const value = request.headers[name];
-        if (typeof value === "string") headers[name] = value;
-      }
-      const body = request.body;
-      const payload = body === undefined || body === null ? undefined
-        : typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body);
-      const forwarded = await app.inject({ method: request.method as "GET" | "POST" | "PATCH" | "PUT",
-        url: `${route}${query}`, headers, ...(payload === undefined ? {} : { payload }) });
-      try {
-        await root.store.recordAction(root.adminId, organizationId, request.method, `/${request.params["*"]}`,
-          forwarded.statusCode, request.id);
-      } catch (error) { return failure(error, request, reply); }
-      for (const [name, value] of Object.entries(forwarded.headers)) {
-        if (value !== undefined && !droppedResponseHeaders.has(name.toLowerCase())) reply.header(name, value);
-      }
-      return reply.code(forwarded.statusCode).send(forwarded.rawPayload);
-    },
+    handler: (request, reply) => forward(request, reply, request.params.organizationId, request.params["*"]),
   });
 }

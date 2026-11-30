@@ -5,6 +5,7 @@ import { ArdenRepository } from "../db/repository.js";
 import { PgIndexGenerationStore } from "../indexing/store.js";
 import { SystemAuthDatabase } from "../system-auth/database.js";
 import { PgRootAccessStore, rootAccountEmail } from "./store.js";
+import { canRead } from "../target-readers/policy.js";
 
 /**
  * Decision 0041 slice D with real PostgreSQL roles: Root provisioning only through `arden_system_auth`, a
@@ -184,6 +185,13 @@ describe.skipIf(!databaseUrl)("Root user with real PostgreSQL roles (decision 00
     // Root is not a selected reader yet reads the publication; an ordinary member who is not selected does not.
     await expect(repository!.getPublishedKnowledge(rootId, organizationId, publishedId)).resolves.not.toBeNull();
     await expect(repository!.getPublishedKnowledge(outsider.account, organizationId, publishedId)).resolves.toBeNull();
+    // The HTTP reader checks use the same server-verified Root flag (TargetReaderPolicy.canRead).
+    const rootReader = await repository!.getTargetReaderActor(rootId, organizationId);
+    expect(rootReader?.isRoot).toBe(true);
+    expect((await repository!.getTargetReaderActor(outsider.account, organizationId))?.isRoot).toBeUndefined();
+    const listed = await repository!.listPublishedKnowledge(rootId, organizationId);
+    const item = listed?.find((entry) => entry.id === publishedId);
+    expect(item && canRead(rootReader, { organizationId, readers: item.targetReaders })).toBe(true);
   });
 
   it("lets Root contribute by choosing the responsible department, and refuses Root's own submission", async () => {
@@ -209,6 +217,44 @@ describe.skipIf(!databaseUrl)("Root user with real PostgreSQL roles (decision 00
     await repository!.withdrawKnowledgeSubmission(rootId, organizationId, submitted.submission.id, "root-withdraw");
   });
 
+  it("renews IAM roles whose validity ended instead of reporting them as held (decision 0041)", async () => {
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, ["MEMBERS"], "root-valid-1");
+    // An ACTIVE row whose window ended grants nothing.
+    await admin!.query(`UPDATE arden.role_assignment SET valid_from = now() - interval '2 days',
+        valid_until = now() - interval '1 day'
+      WHERE membership_id = $1 AND status = 'ACTIVE'`, [iamAdmin.membership]);
+    expect(await store!.listIamAdmins(rootId, organizationId)).toEqual([]);
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, ["MEMBERS"], "root-valid-2");
+    expect(await store!.listIamAdmins(rootId, organizationId)).toEqual([expect.objectContaining({
+      membershipId: iamAdmin.membership, permissions: ["MEMBERS"] })]);
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, [], "root-valid-3");
+  });
+
+  it("checks review authority for a decision without a snapshot (decision 0041)", async () => {
+    const submission = await submitAsAuthor("Legacy-shaped submission");
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, ["MEMBERS"], "root-legacy");
+    const client = await admin!.connect();
+    try {
+      await client.query("BEGIN");
+      // A pending submission without a working version, as older rows have. Rolled back with the transaction.
+      await client.query("ALTER TABLE arden.review_submission DROP CONSTRAINT ck_shared_submission_one_version");
+      await client.query("SET LOCAL session_replication_role = replica");
+      await client.query("UPDATE arden.review_submission SET working_version_id = NULL WHERE id = $1", [submission.id]);
+      await client.query("SET LOCAL session_replication_role = origin");
+      await client.query(`SELECT set_config('arden.actor_id', $1, true), set_config('arden.organization_id', $2, true),
+        set_config('arden.org_admin', 'true', true)`, [iamAdmin.account, organizationId]);
+      await expect(client.query(`INSERT INTO arden.review_decision (review_submission_id, reviewer_id, decision,
+          is_snapshot_review, decision_request_id, comment) VALUES ($1, $2, 'REJECTED', false, gen_random_uuid(), 'No')`,
+      [submission.id, iamAdmin.membership])).rejects.toMatchObject({ code: "23514",
+        message: "Review authority does not cover this submission" });
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, [], "root-legacy-end");
+    await repository!.withdrawKnowledgeSubmission(author.account, organizationId, submission.id, "legacy-withdraw");
+  });
+
   it("manages IAM admins with audit and hides Root from the IAM list", async () => {
     await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, ["MEMBERS", "SHARING"], "root-iam-2");
     expect(await store!.listIamAdmins(rootId, organizationId)).toEqual([expect.objectContaining({
@@ -222,11 +268,14 @@ describe.skipIf(!databaseUrl)("Root user with real PostgreSQL roles (decision 00
     await expect(store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, [], "root-remove")).resolves.toBe(true);
     expect(await store!.listIamAdmins(rootId, organizationId)).toEqual([]);
     await store!.recordAction(rootId, organizationId, "GET", "/knowledge/published", 200, "root-audit");
-    const audit = await admin!.query<{ event_type: string; count: string }>(`SELECT event_type, count(*)::text AS count
-      FROM arden.audit_event WHERE organization_id = $1 AND actor_id = $2
-       AND event_type IN ('IAM_ADMIN_PERMISSIONS_SET', 'ROOT_ACTION') GROUP BY event_type ORDER BY event_type`,
-    [organizationId, rootMembership]);
-    // Three accepted changes; the refused attempt on Root itself writes nothing.
-    expect(audit.rows).toEqual([{ event_type: "IAM_ADMIN_PERMISSIONS_SET", count: "3" }, { event_type: "ROOT_ACTION", count: "1" }]);
+    // Counted by this test's own request ids, so the result does not depend on other tests.
+    const audit = await admin!.query<{ request_id: string; event_type: string }>(`SELECT details->>'requestId' AS request_id,
+        event_type FROM arden.audit_event WHERE organization_id = $1 AND actor_id = $2
+       AND details->>'requestId' = ANY($3::text[]) ORDER BY request_id`,
+    [organizationId, rootMembership, ["root-audit", "root-iam-2", "root-remove", "root-self"]]);
+    // Two accepted changes and one Root action; the refused attempt on Root itself writes nothing.
+    expect(audit.rows).toEqual([{ request_id: "root-audit", event_type: "ROOT_ACTION" },
+      { request_id: "root-iam-2", event_type: "IAM_ADMIN_PERMISSIONS_SET" },
+      { request_id: "root-remove", event_type: "IAM_ADMIN_PERMISSIONS_SET" }]);
   });
 });

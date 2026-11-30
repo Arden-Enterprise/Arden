@@ -2873,8 +2873,10 @@ export class ArdenRepository implements ArdenDataRepository {
 
   async getTargetReaderActor(userId: string, organizationId: string): Promise<ReaderActor | null> {
     return this.withActorContext(userId, organizationId, async (client) => {
-      const result = await client.query<{ membership_id: string; status: ReaderActor["status"]; department_ids: string[] }>(`
+      const result = await client.query<{ membership_id: string; status: ReaderActor["status"]; department_ids: string[];
+        is_root: boolean }>(`
         SELECT om.id AS membership_id, om.status,
+               ${iamPermissionHeldSql("om.id", "om.organization_id", "'ROOT'")} AS is_root,
                ARRAY(SELECT dm.department_id::text FROM department_membership dm
                        JOIN department d ON d.id = dm.department_id
                                         AND d.organization_id = om.organization_id AND d.status = 'ACTIVE'
@@ -2886,7 +2888,7 @@ export class ArdenRepository implements ArdenDataRepository {
          WHERE om.account_id = $1 AND om.organization_id = $2`, [userId, organizationId]);
       const row = result.rows[0];
       return row ? { membershipId: row.membership_id, organizationId, status: row.status,
-        departmentIds: row.department_ids } : null;
+        departmentIds: row.department_ids, ...(row.is_root ? { isRoot: true } : {}) } : null;
     });
   }
 

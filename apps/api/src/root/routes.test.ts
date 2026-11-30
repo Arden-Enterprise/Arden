@@ -13,6 +13,8 @@ class FakeRootStore implements RootAccessStore {
   actions: Array<{ organizationId: string; method: string; route: string; status: number }> = [];
   permissionWrites: Array<{ membershipId: string; permissions: readonly string[] }> = [];
   missing = new Set<string>();
+  installation: string[] = [];
+  failActionsWithStatus = new Set<number>();
   async provision(_admin: string, organization: string | null) {
     if (organization && this.missing.has(organization)) throw new RootAccessError("ORGANIZATION_UNAVAILABLE");
     this.provisioned.push(organization);
@@ -27,8 +29,10 @@ class FakeRootStore implements RootAccessStore {
     return membershipId === memberId;
   }
   async recordAction(_admin: string, organization: string, method: string, route: string, status: number) {
+    if (this.failActionsWithStatus.has(status)) throw new Error("audit unavailable");
     this.actions.push({ organizationId: organization, method, route, status });
   }
+  async recordInstallationAction(_admin: string, eventType: string) { this.installation.push(eventType); }
 }
 
 describe("Root route group (decision 0041)", () => {
@@ -39,7 +43,7 @@ describe("Root route group (decision 0041)", () => {
   const created: unknown[] = [];
 
   beforeEach(async () => {
-    app = Fastify();
+    app = Fastify({ bodyLimit: 128 * 1024 });
     store = new FakeRootStore();
     gateway = createRootGateway();
     signedIn = true;
@@ -52,8 +56,10 @@ describe("Root route group (decision 0041)", () => {
     registerRootRoutes(app, { store, systemActor, gateway, createOrganization: async (...args) => {
       created.push(args);
       return { organizationId };
-    } });
+    }, uploadRoutes: [{ method: "POST", path: "upload", bodyLimit: 512 * 1024 }] });
     // A stand-in member route: it trusts only the in-process gateway, like requestActor in app.ts.
+    app.route({ method: "POST", url: "/api/v1/organizations/:organizationId/upload", bodyLimit: 512 * 1024,
+      handler: async (request, reply) => reply.code(201).send({ size: JSON.stringify(request.body).length }) });
     app.route({ method: ["GET", "POST"], url: "/api/v1/organizations/:organizationId/echo", handler: async (request, reply) => {
       const actor = gateway.matches(request.headers[gateway.header]) ? request.headers[gateway.actorHeader] : null;
       if (!actor) return reply.code(401).send({ error: { code: "UNAUTHENTICATED" } });
@@ -83,6 +89,8 @@ describe("Root route group (decision 0041)", () => {
       expect.any(String), { rootCreator: true }]]);
     expect(store.provisioned).toEqual([null, organizationId]);
     expect(store.actions).toEqual([expect.objectContaining({ organizationId, method: "POST", status: 201 })]);
+    // Installation-wide actions are audited in the isolated administration log.
+    expect(store.installation).toEqual(["ROOT_ORGANIZATIONS_LISTED", "ROOT_ORGANIZATION_CREATE_STARTED"]);
   });
 
   it("forwards organization requests as Root's account and audits each one", async () => {
@@ -93,7 +101,29 @@ describe("Root route group (decision 0041)", () => {
     expect(response.headers.etag).toBe("\"v1\"");
     expect(response.headers["set-cookie"]).toBeUndefined();
     expect(store.provisioned).toEqual([organizationId]);
-    expect(store.actions).toEqual([{ organizationId, method: "POST", route: "/echo", status: 201 }]);
+    expect(store.actions).toEqual([{ organizationId, method: "POST", route: "/echo", status: 0 },
+      { organizationId, method: "POST", route: "/echo", status: 201 }]);
+  });
+
+  it("stops before forwarding when the attempt cannot be audited, and keeps a completed result otherwise", async () => {
+    store.failActionsWithStatus.add(0);
+    const refused = await app.inject({ method: "POST", url: `/api/v1/root/organizations/${organizationId}/echo`,
+      payload: { hello: "root" } });
+    expect(refused.statusCode).toBe(500);
+    expect(store.actions).toEqual([]);
+    store.failActionsWithStatus = new Set([201]);
+    const completed = await app.inject({ method: "POST", url: `/api/v1/root/organizations/${organizationId}/echo`,
+      payload: { hello: "root" } });
+    expect(completed.statusCode).toBe(201);
+    expect(store.actions).toEqual([{ organizationId, method: "POST", route: "/echo", status: 0 }]);
+  });
+
+  it("forwards large uploads only on upload routes, keeping the default limit elsewhere", async () => {
+    const large = { data: "x".repeat(200 * 1024) };
+    expect((await app.inject({ method: "POST", url: `/api/v1/root/organizations/${organizationId}/upload`,
+      payload: large })).statusCode).toBe(201);
+    expect((await app.inject({ method: "POST", url: `/api/v1/root/organizations/${organizationId}/echo`,
+      payload: large })).statusCode).toBe(413);
   });
 
   it("answers 404 for an unknown organization without forwarding", async () => {

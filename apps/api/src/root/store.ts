@@ -1,4 +1,5 @@
 import type { SystemAuthDatabase } from "../system-auth/database.js";
+import { recordSystemAdministrationEvent } from "../system-auth/store.js";
 import { iamPermissionRoleCodes, iamPermissions, type IamPermission } from "../iam/permissions.js";
 
 /**
@@ -25,7 +26,11 @@ export interface RootAccessStore {
   /** Empty `permissions` removes IAM admin status. False when the member is not an active non-Root member. */
   setIamAdminPermissions(adminId: string, organizationId: string, membershipId: string,
     permissions: readonly IamPermission[], requestId: string): Promise<boolean>;
+  /** Status 0 records an attempt before the request runs; a later call records its outcome. */
   recordAction(adminId: string, organizationId: string, method: string, route: string, status: number,
+    requestId: string): Promise<void>;
+  /** Installation-level Root actions that belong to no organization, in the isolated administration log. */
+  recordInstallationAction(adminId: string, eventType: "ROOT_ORGANIZATIONS_LISTED" | "ROOT_ORGANIZATION_CREATE_STARTED",
     requestId: string): Promise<void>;
 }
 
@@ -95,5 +100,10 @@ export class PgRootAccessStore implements RootAccessStore {
           [adminId, organizationId, method, route, status, requestId]);
       });
     } catch (error) { translate(error); }
+  }
+
+  async recordInstallationAction(adminId: string, eventType: "ROOT_ORGANIZATIONS_LISTED" | "ROOT_ORGANIZATION_CREATE_STARTED",
+    requestId: string) {
+    await this.run<void>(adminId, (client) => recordSystemAdministrationEvent(client, adminId, eventType, null, requestId));
   }
 }
