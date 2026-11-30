@@ -7,7 +7,7 @@ const grant = {
   membershipId: "reviewer", organizationId: "org", scope: "DEPARTMENT" as const,
   departmentId: "engineering", status: "ACTIVE" as const,
   classifications: ["INTERNAL" as const], level: "STANDARD" as const,
-  teamTag: null, projectTag: null, validFrom: new Date("2026-10-01T00:00:00Z"), validUntil: null,
+  validFrom: new Date("2026-10-01T00:00:00Z"), validUntil: null,
 };
 const facts: ReviewDecisionFacts = {
   actor: { membershipId: "reviewer", organizationId: "org", status: "ACTIVE" },
@@ -15,9 +15,9 @@ const facts: ReviewDecisionFacts = {
     submissionId: "submission", snapshotVersionId: "version-2", contentHash: hash,
     organizationId: "org", submittedByMembershipId: "author", departmentId: "engineering",
     status: "PENDING_REVIEW", classification: "INTERNAL", policyVersion: 1,
-    teamTag: null, projectTag: null, audienceBreadth: "LIMITED", reviewRule: "GRANT_SCOPE",
+    readerBreadth: "LIMITED", reviewRule: "GRANT_SCOPE",
   },
-  reviewerGrants: [grant], effectivePolicyVersion: 1, audienceEnforceable: true,
+  reviewerGrants: [grant], effectivePolicyVersion: 1, readersEnforceable: true,
   policy: { kind: "SINGLE_REVIEWER" }, now,
 };
 const request: ReviewDecisionRequest = {
@@ -88,29 +88,43 @@ describe("planReviewDecision", () => {
   });
 
   it("blocks approval for unenforceable audience or unsupported multi-step policy", () => {
-    expect(planReviewDecision({ ...facts, audienceEnforceable: false }, request))
+    expect(planReviewDecision({ ...facts, readersEnforceable: false }, request))
       .toEqual({ kind: "DENIED", reason: "AUDIENCE_NOT_ENFORCEABLE" });
     expect(planReviewDecision({ ...facts, policy: { kind: "UNSUPPORTED" } }, request))
       .toEqual({ kind: "DENIED", reason: "UNSUPPORTED_POLICY" });
   });
 
   it("allows rejection with a reason but never emits publication intent", () => {
-    const blocked = { ...facts, audienceEnforceable: false };
+    const blocked = { ...facts, readersEnforceable: false };
     expect(planReviewDecision(blocked, { ...request, action: "REJECT", comment: "Not suitable" }))
       .toEqual({ kind: "RECORD_ONLY", decision: "REJECTED", comment: "Not suitable" });
     expect(planReviewDecision(blocked, { ...request, action: "REJECT", comment: "  " }))
       .toEqual({ kind: "DENIED", reason: "COMMENT_REQUIRED" });
   });
 
-  it("allows Organization Admin self-approval without a reviewer grant", () => {
+  it("lets Organization Admin approve another person's submission without a reviewer grant", () => {
     const adminFacts: ReviewDecisionFacts = {
       ...facts,
-      actor: { membershipId: "author", organizationId: "org", status: "ACTIVE", isOrganizationAdmin: true },
+      actor: { membershipId: "admin", organizationId: "org", status: "ACTIVE", isOrganizationAdmin: true },
       reviewerGrants: [],
     };
     expect(planReviewDecision(adminFacts, request)).toMatchObject({
       kind: "APPROVE_FOR_PREPARATION", decision: "APPROVED",
     });
+  });
+
+  it("refuses an admin deciding their own submission, with or without a grant (decision 0041 B1)", () => {
+    const ownFacts: ReviewDecisionFacts = {
+      ...facts,
+      actor: { membershipId: "author", organizationId: "org", status: "ACTIVE", isOrganizationAdmin: true },
+    };
+    expect(planReviewDecision({ ...ownFacts, reviewerGrants: [] }, request))
+      .toEqual({ kind: "DENIED", reason: "NOT_AUTHORIZED" });
+    expect(planReviewDecision({ ...ownFacts, reviewerGrants: facts.reviewerGrants
+      .map((grant) => ({ ...grant, membershipId: "author" })) }, request))
+      .toEqual({ kind: "DENIED", reason: "NOT_AUTHORIZED" });
+    expect(planReviewDecision({ ...ownFacts, reviewerGrants: [] }, { ...request, action: "REJECT", comment: "No" }))
+      .toEqual({ kind: "DENIED", reason: "NOT_AUTHORIZED" });
   });
 
   describe("approved Target Readers (T2.1)", () => {

@@ -53,18 +53,17 @@ function Reassign({ reviewers, busy, onReassign }: Pick<CaseRailProps, "reviewer
     <h3 id={headingId}>Reassign</h3>
     <div className="maintenance-field">
       <label className="island-field" htmlFor={pickerId}>
-        <span>Eligible reviewer</span>
-        <select id={pickerId} value={membershipId} aria-describedby={pickerHelpId} onChange={(event) => setMembershipId(event.target.value)}>
+        <span>Reviewer</span>
+        <select id={pickerId} value={membershipId} aria-describedby={reviewers.length ? undefined : pickerHelpId} onChange={(event) => setMembershipId(event.target.value)}>
           <option value="">Choose a reviewer</option>
           {reviewers.map((reviewer) => <option key={reviewer.membershipId} value={reviewer.membershipId}>{reviewer.displayName}</option>)}
         </select>
       </label>
-      <small id={pickerHelpId}>{reviewers.length ? "The author of the document is not listed." : "No eligible reviewer is available."}</small>
+      {!reviewers.length && <small id={pickerHelpId}>No eligible reviewer.</small>}
     </div>
-    <NoteField label="Reason for reassignment" placeholder="Why this case needs a new reviewer" value={reason} onChange={setReason} maxLength={500} />
+    <NoteField label="Reason for reassignment" placeholder="Why this case needs a new reviewer" value={reason} onChange={setReason} maxLength={500} required />
     <button type="button" className="secondary-button" disabled={busy || !ready}
       onClick={() => onReassign(membershipId.trim(), reason.trim())}>Reassign</button>
-    {!ready && <small>Add a reviewer and a reason before reassigning.</small>}
   </section>;
 }
 

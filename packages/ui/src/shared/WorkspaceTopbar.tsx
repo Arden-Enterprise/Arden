@@ -22,7 +22,7 @@ function initials(label: string): string {
  * Workspace top bar. Its centre is the status island: it shows where the member is,
  * expands into the page's search (Ctrl K), morphs to announce completed actions and to confirm destructive ones.
  */
-export function WorkspaceTopbar({ breadcrumb, crumbs: crumbSteps, previewLabel, contextOpen, onToggleContext, search, searchActive = false, panel, chrome = "full" }: ContextControlProps & {
+export function WorkspaceTopbar({ breadcrumb, crumbs: crumbSteps, previewLabel, contextOpen, onToggleContext, search, searchActive = false, panel, beforeNotifications, chrome = "full" }: ContextControlProps & {
   breadcrumb: string;
   /** Explicit trail shown instead of the breadcrumb's steps after its first (the island mark); steps may be links. */
   crumbs?: TopbarCrumb[];
@@ -33,6 +33,7 @@ export function WorkspaceTopbar({ breadcrumb, crumbs: crumbSteps, previewLabel, 
   searchActive?: boolean;
   /** A short task (such as contributing a copy) the island expands to hold; it manages its own focus and Escape. */
   panel?: ReactNode;
+  beforeNotifications?: ReactNode;
   /**
    * "reader" lets a document fill the page: no server label or Context toggle, and the status island
    * appears only while it has something to say (a toast, confirmation or panel). Phones keep the menu button.
@@ -133,6 +134,7 @@ export function WorkspaceTopbar({ breadcrumb, crumbs: crumbSteps, previewLabel, 
       </div>
       {!reader && <div className="topbar-actions">
         {previewLabel && <span className="preview-state">{previewLabel}</span>}
+        {beforeNotifications}
         <NotificationBell />
         <button type="button" className="context-toggle" onClick={onToggleContext} aria-expanded={contextOpen} aria-controls="arden-agent-panel" aria-label="Ask Arden" title="Ask Arden">
           <img className="context-toggle-mark" src={ardenMark} alt="" />

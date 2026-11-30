@@ -15,7 +15,8 @@ export type ReaderDocumentStatus = "EFFECTIVE" | "EXPIRING" | "EXPIRED";
 export type ReaderDocumentVersion = {
   id: string;
   label: string;
-  status: ReaderDocumentStatus | "PUBLISHED";
+  status: ReaderDocumentStatus | "PUBLISHED" | "EARLIER";
+  publishedAt?: string;
   /** Whole days until the expiration date, for EXPIRING. */
   expiresInDays?: number;
 };
@@ -29,6 +30,8 @@ export type ReaderDocumentMetadata = {
   /** Who may read this version, in plain words (Whole organization, a department, selected members). */
   readers?: string;
   summary: string;
+  earlier?: boolean;
+  currentPublishedVersionId?: string;
   activeVersionId: string;
   versions: ReaderDocumentVersion[];
   sensitiveLabel?: "CONFIDENTIAL" | "RESTRICTED";
@@ -46,6 +49,7 @@ function writeInformationCollapsed(collapsed: boolean): void {
 }
 
 function statusLabel(version: ReaderDocumentVersion): string {
+  if (version.status === "EARLIER") return "Earlier version";
   if (version.status === "EXPIRED") return "Expired";
   if (version.status === "EXPIRING") {
     const days = version.expiresInDays ?? 0;
@@ -65,7 +69,7 @@ function dateLabel(value: string): string {
  * Reading layout: document information on the left, the viewer on the right. The title appears once,
  * in the viewer bar (the page h1); status and classification live in the information panel.
  */
-export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, informationActions, focusTarget, onBack, onVersionChange, summaryOptions }: {
+export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, informationActions, focusTarget, backLabel = "Home", onBack, onVersionChange, summaryOptions, versionError, versionBusy, onRetryVersions }: {
   metadata: ReaderDocumentMetadata;
   content: ReactNode;
   /** Actions for the viewer bar, such as Download PDF. */
@@ -73,10 +77,16 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
   /** Actions shown inside the Document Information island (e.g. View in Graph, Manage links). */
   informationActions?: ReactNode;
   focusTarget?: KnowledgeCitationReference | null;
+  backLabel?: string;
   onBack: () => void;
   onVersionChange?: (versionId: string) => void;
   summaryOptions?: ReaderSummaryOptions;
+  versionError?: boolean;
+  versionBusy?: boolean;
+  onRetryVersions?: () => void;
 }) {
+  const earlier = metadata.earlier === true;
+  if (earlier) { summaryOptions = undefined; surfaceActions = undefined; informationActions = undefined; focusTarget = null; }
   const [aiOpen, setAiOpen] = useState(false);
   const [panel, setPanel] = useState<ReaderAiTask | null>(null);
   const [questionMounted, setQuestionMounted] = useState(false);
@@ -163,8 +173,13 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
     if (event.key === "Escape" && aiOpen) { event.stopPropagation(); closeAi(); }
   }}>
     <button type="button" className="knowledge-reader-back" onClick={onBack}>
-      <Icon name="arrow" size={12} />Home
+      <Icon name="arrow" size={12} />{backLabel}
     </button>
+    {versionError && <div className="island-note" role="status">Couldn’t load versions. <button type="button" className="island-link-button" onClick={onRetryVersions}>Try again</button></div>}
+    {earlier && <div className="island-note is-warning knowledge-reader-expired" role="note">
+      <span>Earlier version · <button type="button" className="island-link-button" disabled={versionBusy}
+        onClick={() => metadata.currentPublishedVersionId && onVersionChange?.(metadata.currentPublishedVersionId)}>View current version</button></span>
+    </div>}
     {activeVersion.status === "EXPIRED" && <div className="island-note is-warning knowledge-reader-expired" role="note">
       <Icon name="warning" size={16} />
       <span><strong>This version has expired.</strong> {hasEffectiveVersion ? "Choose the current version." : ""}</span>
@@ -192,18 +207,11 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
         </div>
         <dl>
           {metadata.type && <div><dt>Type</dt><dd>{metadata.type}</dd></div>}
-          <div><dt>Version</dt><dd>{canChooseVersion ? <label><span className="sr-only">Document version</span><select
-            value={activeVersion.id}
-            onChange={(event) => onVersionChange?.(event.target.value)}
-          >{metadata.versions.map((version) => <option key={version.id} value={version.id}>
-            {version.label || "Not recorded"}{version.status === "EXPIRED" ? " (Expired)" : ""}
-          </option>)}</select></label>
-            : activeVersion.label ? <span className="knowledge-reader-version">{activeVersion.label}</span>
-              : <span className="knowledge-reader-unset">Not recorded</span>}</dd></div>
+          <div><dt>Version</dt><dd>{activeVersion.label || "Not recorded"}</dd></div>
           <div><dt>Status</dt><dd><span className={`island-chip knowledge-reader-status is-${activeVersion.status === "PUBLISHED" ? "effective" : activeVersion.status.toLowerCase()}`}>
             {statusLabel(activeVersion)}</span></dd></div>
           {metadata.sensitiveLabel && <div><dt>Classification</dt><dd><span className="island-chip tone-warning">{metadata.sensitiveLabel}</span></dd></div>}
-          {metadata.expirationDate && <div><dt>Valid until</dt>{activeVersion.status === "EXPIRING"
+          {metadata.expirationDate && <div><dt>Expiration Date</dt>{activeVersion.status === "EXPIRING"
             // Decision 0032: amber with the days left at 30 days or less.
             ? <dd className="knowledge-reader-expiring">{dateLabel(metadata.expirationDate)}<small>{activeVersion.expiresInDays === 0
               ? "Expires today" : `Expires in ${activeVersion.expiresInDays} ${activeVersion.expiresInDays === 1 ? "day" : "days"}`}</small></dd>
@@ -225,7 +233,10 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
             aria-label="Show document information" title="Show document information" onClick={() => toggleInformation(false)}><Icon name="sidebar" size={14} /></button>}
           <Icon name="pdf" size={14} />
           <h1 title={metadata.title}>{metadata.title}</h1>
-          {activeVersion.label && <small>v{activeVersion.label}</small>}
+          {canChooseVersion ? <label className="knowledge-reader-title-version"><span className="sr-only">Document version</span><select
+            value={activeVersion.id} disabled={versionBusy} onChange={event => onVersionChange?.(event.target.value)}>
+            {metadata.versions.map(version => <option key={version.id} value={version.id}>{version.label || "Not recorded"}{version.publishedAt ? ` · ${dateLabel(version.publishedAt)}` : ""}</option>)}
+          </select></label> : activeVersion.label && <small>v{activeVersion.label}</small>}
           {(surfaceActions || summaryOptions) && <div className="knowledge-reader-surface-actions">
             {summaryOptions && <button ref={aiButton} type="button" className="reader-ai-trigger"
               aria-expanded={aiOpen} aria-controls={aiOpen ? aiId : undefined} aria-keyshortcuts="Control+J"

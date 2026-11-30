@@ -77,7 +77,7 @@ export function formatReaderScope(scope: GraphReaderScope): string {
     case "SELECTED_MEMBERS":
       return "Selected members";
     case "LEGACY_AUDIENCE":
-      return "Custom audience";
+      return "Other readers";
     default: {
       const exhaustive: never = scope;
       return exhaustive;
@@ -121,7 +121,7 @@ export function formatGovernanceFieldLabel(field: GovernanceFieldKey): string {
     case "publishedAt":
       return "Published";
     case "validUntil":
-      return "Valid until";
+      return "Expiration Date";
     case "validityStatus":
       return "Status";
     case "readerScope":

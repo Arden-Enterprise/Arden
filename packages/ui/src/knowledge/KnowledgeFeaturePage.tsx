@@ -19,17 +19,16 @@ export type KnowledgeFeaturePageProps = ContextControlProps & {
   citationTarget?: KnowledgeReaderTarget | null;
   requestedReviewId?: string | null;
   onReviewTargetHandled?: () => void;
-  requestedContributionId?: string | null;
-  onContributionTargetHandled?: () => void;
   routeRequest?: KnowledgeRouteRequest | null;
   onRouteChange?: (route: KnowledgeRoute, options: { replace: boolean }) => void;
-  onRouteSettled?: () => void;
+  onRouteSettled?: (history?: "push") => void;
   onNavigate?: (view: KnowledgeFeatureView) => void;
   /** Signed-in member who is waiting for a department: Home explains the limited reading scope. */
   awaitingAssignment?: boolean;
   isAdmin?: boolean;
-  canUsePrivateWorkspace?: boolean;
-  onOpenPrivateNotes?: () => void;
+  /** Signed-in member, shown as the author of the drafts they edit. */
+  authorName?: string;
+  authorEmail?: string;
 };
 
 export function KnowledgeFeaturePage(props: KnowledgeFeaturePageProps) {
@@ -39,11 +38,9 @@ export function KnowledgeFeaturePage(props: KnowledgeFeaturePageProps) {
       createdDraftId={props.createdDraft?.id ?? null} onAssignedReviewCount={props.onAssignedReviewCount}
       onDirtyChange={props.onDirtyChange}
       citationTarget={props.citationTarget} requestedReviewId={props.requestedReviewId}
-      requestedContributionId={props.requestedContributionId} onContributionTargetHandled={props.onContributionTargetHandled}
       onReviewTargetHandled={props.onReviewTargetHandled} routeRequest={props.routeRequest} onRouteChange={props.onRouteChange} onRouteSettled={props.onRouteSettled}
       awaitingAssignment={props.awaitingAssignment}
-      isAdmin={props.isAdmin}
-      canUsePrivateWorkspace={props.canUsePrivateWorkspace} onOpenPrivateNotes={props.onOpenPrivateNotes}
+      isAdmin={props.isAdmin} authorName={props.authorName} authorEmail={props.authorEmail}
       onOpenReviews={props.onNavigate ? () => props.onNavigate!("review-queue") : undefined}
       contextOpen={props.contextOpen} onToggleContext={props.onToggleContext} />;
   }

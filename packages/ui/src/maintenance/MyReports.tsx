@@ -15,13 +15,12 @@ export function MyReports({ items, loading, error, onOpen, onRetry }: {
 }) {
   if (loading) return <div className="island island-empty" role="status" aria-busy="true">Loading reports…</div>;
   if (error) return <div className="island island-empty" role="alert">
-    <h3>Reports could not be loaded</h3>
     <p className="field-error">{error}</p>
     <button type="button" className="secondary-button" onClick={onRetry}>Retry</button>
   </div>;
   if (items.length === 0) return <div className="island island-empty">
     <h3>No reports yet</h3>
-    <p>Open a document and use Report an issue. Each report stays on that published version.</p>
+    <p>Open a document and select Report an issue.</p>
   </div>;
   return <ul className="report-list" aria-label="My reports">
     {items.map((item) => {

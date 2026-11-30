@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ArdenRepository } from "../db/repository.js";
+import { addFixtureApprover } from "../db/fixture-approver.integration-support.js";
 import { PgIndexGenerationStore } from "../indexing/store.js";
 import type { IndexGenerationManifest } from "../indexing/contracts.js";
 import type { TargetReadersInput } from "../target-readers/policy.js";
@@ -17,6 +18,8 @@ const repo = pool ? new ArdenRepository(pool) : null;
 const owner = randomUUID(), member = randomUUID(), other = randomUUID();
 const memberId = randomUUID(), otherId = randomUUID();
 let org = "", ownerMembership = "", draftId = "", version = 1;
+// Decision 0041 B1: the owner is an admin and cannot approve their own submissions.
+let approver = "";
 const date = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 
 // All publication tests share the worker queue and are deliberately registered in
@@ -30,9 +33,10 @@ describe.skipIf(!pool)("governed AI published sources and private history with r
       { name: `AI QA ${owner}`, departmentName: "Engineering" }, "ai-fixture");
     org = created.organizationId;
     ownerMembership = (await repo!.requireActiveMembership(owner, org))!.membershipId;
+    approver = (await addFixtureApprover(pool!, repo!, owner, org, created.departmentId!)).userId;
     for (const [user, membership] of [[member, memberId], [other, otherId]]) {
-      await pool!.query("INSERT INTO arden.user_account(user_id,email,full_name) VALUES ($1,$2,'AI reader')", [user, `${user}@example.test`]);
-      await pool!.query("INSERT INTO arden.organization_membership(membership_id,organization_id,user_id) VALUES ($1,$2,$3)", [membership, org, user]);
+      await pool!.query("INSERT INTO arden.account(id,email,full_name) VALUES ($1,$2,'AI reader')", [user, `${user}@example.test`]);
+      await pool!.query("INSERT INTO arden.membership(id,organization_id,account_id) VALUES ($1,$2,$3)", [membership, org, user]);
     }
     const draft = await repo!.createNewKnowledgeDraft(owner, org, { actorMembershipId: ownerMembership, title: "Published guide",
       classification: "INTERNAL", idempotencyKey: randomUUID(), content: { sourceUri: "arden-private-object://ai-fixture",
@@ -50,22 +54,22 @@ describe.skipIf(!pool)("governed AI published sources and private history with r
         await client.query("SET LOCAL search_path TO arden, public");
         // Synthetic fixture only; no production cleanup path uses trigger suppression.
         await client.query("SET LOCAL session_replication_role = replica");
-        for (const table of ["ai_turn_surface_binding", "ai_turn_evidence", "ai_conversation_turn", "ai_conversation"])
+        for (const table of ["turn_display_source", "turn_evidence", "conversation_turn", "conversation"])
           await client.query(`DELETE FROM ${table} WHERE organization_id = $1`, [org]);
-        await client.query("DELETE FROM knowledge_index_job WHERE generation_id IN (SELECT generation_id FROM knowledge_index_generation WHERE organization_id=$1)", [org]);
-        await client.query("DELETE FROM review_decision WHERE submission_id IN (SELECT submission_id FROM shared_submission WHERE organization_id=$1)", [org]);
-        await client.query("DELETE FROM shared_draft_version WHERE shared_draft_id=$1", [draftId]);
-        await client.query("DELETE FROM published_knowledge_version WHERE shared_draft_id=$1", [draftId]);
-        for (const table of ["knowledge_collection_document", "knowledge_collection", "knowledge_current_publication",
-          "knowledge_index_generation", "shared_submission", "shared_draft_audience", "shared_draft",
-          "selected_reader", "reader_selection", "knowledge_base", "audit_event", "audience_group_membership", "audience", "reviewer_grant"])
+        await client.query("DELETE FROM review_decision WHERE review_submission_id IN (SELECT id AS submission_id FROM review_submission WHERE organization_id=$1)", [org]);
+        await client.query("DELETE FROM working_version WHERE document_id=$1", [draftId]);
+        await client.query("DELETE FROM published_version WHERE document_id=$1", [draftId]);
+        for (const table of ["handbook", "current_publication",
+          "index_generation", "review_submission", "company_document",
+          "policy_reader", "reader_policy", "knowledge_base", "audit_event", "reviewer_grant"])
           await client.query(`DELETE FROM ${table} WHERE organization_id=$1`, [org]);
         for (const table of ["department_membership", "role_assignment"])
-          await client.query(`DELETE FROM ${table} WHERE membership_id IN (SELECT membership_id FROM organization_membership WHERE organization_id=$1)`, [org]);
-        await client.query("DELETE FROM role_permission WHERE role_id IN (SELECT role_id FROM role WHERE organization_id=$1)", [org]);
-        for (const table of ["organization_membership", "department", "role", "access_scope", "organization"])
+          await client.query(`DELETE FROM ${table} WHERE membership_id IN (SELECT id AS membership_id FROM membership WHERE organization_id=$1)`, [org]);
+        await client.query("DELETE FROM role_permission WHERE role_id IN (SELECT id AS role_id FROM role WHERE organization_id=$1)", [org]);
+        for (const table of ["membership", "department", "role", "access_scope"])
           await client.query(`DELETE FROM ${table} WHERE organization_id=$1`, [org]);
-        await client.query("DELETE FROM user_account WHERE user_id=ANY($1::uuid[])", [[owner, member, other]]);
+        await client.query("DELETE FROM organization WHERE id=$1", [org]);
+        await client.query("DELETE FROM account WHERE id=ANY($1::uuid[])", [[owner, member, other, ...(approver ? [approver] : [])]]);
         await client.query("COMMIT");
       } catch (error) { await client.query("ROLLBACK"); throw error; }
       finally { client.release(); }
@@ -74,15 +78,16 @@ describe.skipIf(!pool)("governed AI published sources and private history with r
   });
 
   async function publish(readers: TargetReadersInput = { mode: "ORGANIZATION" }, expirationDate: string | null = null) {
+    // Submission refuses a Valid until that has already passed, so an expired fixture is backdated after activation.
     const updated = await repo!.updateKnowledgeDraft(owner, org, draftId, version, {
-      management: { type: "Guide", version: `${version}.0`, expirationDate,
+      management: { type: "Guide", version: `${version}.0`, expirationDate: null,
         changeNote: version > 1 ? "Updated guidance." : "" }, targetReaders: readers,
     }, null, "ai-update");
     if (updated.kind !== "updated") throw new Error(`Update fixture failed: ${updated.kind}`);
     version = updated.draft.currentVersion;
     const submission = await repo!.submitKnowledgeDraft(owner, org, draftId, version, randomUUID(), "ai-submit");
     if (submission.kind !== "submitted") throw new Error(`Submit fixture failed: ${submission.kind}`);
-    const decision = await repo!.decideReview(owner, org, submission.submission.id, "APPROVE", submission.submission.snapshotVersionId,
+    const decision = await repo!.decideReview(approver, org, submission.submission.id, "APPROVE", submission.submission.snapshotVersionId,
       submission.submission.contentHash, null, randomUUID(), "ai-approve");
     expect(decision.kind).toBe("decided");
     const indexing = new PgIndexGenerationStore(pool!); const worker = randomUUID();
@@ -99,6 +104,18 @@ describe.skipIf(!pool)("governed AI published sources and private history with r
       markdownContentHash: createHash("sha256").update(text).digest("hex"),
       chunksDigest: createHash("sha256").update(JSON.stringify([chunk], Object.keys(chunk).sort())).digest("hex"), chunks: [chunk] };
     const publishedVersionId = await indexing.complete(job, worker, manifest);
+    if (expirationDate) {
+      const client = await pool!.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query("SET LOCAL session_replication_role = replica");
+        await client.query(`UPDATE arden.published_version
+          SET metadata = metadata || jsonb_build_object('expirationDate', $2::text) WHERE id = $1`,
+        [publishedVersionId, expirationDate]);
+        await client.query("COMMIT");
+      } catch (error) { await client.query("ROLLBACK"); throw error; }
+      finally { client.release(); }
+    }
     const reference: EvidenceReference = { generationId: job.generationId, publishedVersionId,
       snapshotVersionId: job.snapshotVersionId, snapshotContentHash: job.snapshotContentHash, chunkId: chunk.chunkId };
     return reference;
@@ -113,8 +130,8 @@ describe.skipIf(!pool)("governed AI published sources and private history with r
       to_regprocedure('arden.eligible_ai_publications(text)') IS NULL AS retired_selector,
       to_regprocedure('arden.eligible_ai_publications()') IS NOT NULL AS current_sources,
       NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='arden'
-          AND table_name='ai_conversation_turn' AND column_name='version_scope') AS retired_column,
-      to_regclass('arden.ai_turn_evidence') IS NOT NULL AS evidence_preserved`);
+          AND table_name='conversation_turn' AND column_name='version_scope') AS retired_column,
+      to_regclass('arden.turn_evidence') IS NOT NULL AS evidence_preserved`);
     expect(Object.values(result.rows[0])).toEqual([true, true, true, true, true, true]);
   });
 
@@ -127,8 +144,8 @@ describe.skipIf(!pool)("governed AI published sources and private history with r
     expect(await repo!.readerSources.resolve(member, randomUUID(), latest.publishedVersionId)).toBeNull();
     expect(await repo!.readerSources.resolve(member, org, randomUUID())).toBeNull();
     expect((await sources(member)).map(s => s.publishedVersionId)).toEqual([latest.publishedVersionId]);
-    // Superseded versions are not revived for citations or file reads.
-    expect(await repo!.getPublishedKnowledge(member, org, baseline.publishedVersionId)).toBeNull();
+    // Reader history is available with both frozen policies; AI still resolves only the current version.
+    expect(await repo!.getPublishedKnowledge(member, org, baseline.publishedVersionId)).toMatchObject({ earlier: true });
     const restricted = await publish({ mode: "SELECTED_MEMBERS", memberIds: [memberId, otherId] });
     expect(await sources(owner)).toEqual([]); // Org Admin is not an automatic reader.
     expect(await repo!.readerSources.resolve(owner, org, restricted.publishedVersionId)).toBeNull();
@@ -139,12 +156,12 @@ describe.skipIf(!pool)("governed AI published sources and private history with r
     const expired = await publish({ mode: "ORGANIZATION" }, date(-2));
     expect(await repo!.readerSources.resolve(member, org, expired.publishedVersionId)).toBeNull();
     expect(await sources(member)).toEqual([]); // no resurrection of a readable older policy
-    await pool!.query("DELETE FROM arden.knowledge_current_publication WHERE shared_draft_id=$1", [draftId]);
+    await pool!.query("DELETE FROM arden.current_publication WHERE document_id=$1", [draftId]);
     expect(await repo!.readerSources.resolve(member, org, restricted.publishedVersionId)).toBeNull();
     expect(await sources(member)).toEqual([]);
     await publish();
     expect(await sources(member)).toHaveLength(1); // a new publication is usable immediately
-    expect(await repo!.getPublishedKnowledge(member, org, baseline.publishedVersionId)).toBeNull();
+    expect(await repo!.getPublishedKnowledge(member, org, baseline.publishedVersionId)).toMatchObject({ earlier: true });
   }, 30_000);
 
   it("persists private turns atomically under runtime RLS, rejects stale evidence and serializes writers", async () => {
@@ -178,16 +195,16 @@ describe.skipIf(!pool)("governed AI published sources and private history with r
       turns: [{ id: savedTurnId, answer: "Use MFA.", feedback: "BAD" }] });
     expect(await conversations.setFeedback(member, org, id, savedTurnId, null)).toBe(true);
     expect(await conversations.load(member, org, id)).toEqual(before);
-    await pool!.query("UPDATE arden.organization_membership SET status='SUSPENDED' WHERE membership_id=$1", [memberId]);
+    await pool!.query("UPDATE arden.membership SET status='SUSPENDED' WHERE id=$1", [memberId]);
     expect(await conversations.setFeedback(member, org, id, savedTurnId, "GOOD")).toBe(false);
     expect(await repo!.readerSources.resolve(member, org, ref.publishedVersionId)).toBeNull();
     expect(await conversations.load(member, org, id)).toBeNull();
     expect(await repo!.listAuthorizedAiSources(member, org)).toBeNull();
-    await pool!.query("UPDATE arden.organization_membership SET status='ACTIVE' WHERE membership_id=$1", [memberId]);
+    await pool!.query("UPDATE arden.membership SET status='ACTIVE' WHERE id=$1", [memberId]);
     expect((await conversations.load(member, org, id))?.revision).toBe(1);
-    await pool!.query("UPDATE arden.user_account SET status='DISABLED' WHERE user_id=$1", [member]);
+    await pool!.query("UPDATE arden.account SET status='DISABLED' WHERE id=$1", [member]);
     expect(await conversations.load(member, org, id)).toBeNull();
-    await pool!.query("UPDATE arden.user_account SET status='ACTIVE' WHERE user_id=$1", [member]);
+    await pool!.query("UPDATE arden.account SET status='ACTIVE' WHERE id=$1", [member]);
   }, 30_000);
 
   it("withholds exact-document Q&A after real runtime membership revocation without storing turns", async () => {
@@ -211,13 +228,13 @@ describe.skipIf(!pool)("governed AI published sources and private history with r
     };
     expect((await new ReaderQuestion(gate, ai).answer(member, org, ref.publishedVersionId, requestId, "How to sign in?")).citations[0].versionId).toBe(ref.publishedVersionId);
     const revoked = new ReaderQuestion(gate, { ...ai, generate: async () => {
-      await pool!.query("UPDATE arden.organization_membership SET status='SUSPENDED' WHERE membership_id=$1", [memberId]);
+      await pool!.query("UPDATE arden.membership SET status='SUSPENDED' WHERE id=$1", [memberId]);
       return ai.generate();
     } });
     try {
       await expect(revoked.answer(member, org, ref.publishedVersionId, requestId, "How to sign in?")).rejects.toMatchObject({ code: "NOT_FOUND" });
       await expect(new ReaderQuestion(gate, ai).answer(member, org, ref.publishedVersionId, requestId, "q")).rejects.toMatchObject({ code: "NOT_FOUND" });
-    } finally { await pool!.query("UPDATE arden.organization_membership SET status='ACTIVE' WHERE membership_id=$1", [memberId]); }
+    } finally { await pool!.query("UPDATE arden.membership SET status='ACTIVE' WHERE id=$1", [memberId]); }
     expect(await repo!.conversations.list(member, org)).toEqual(historyBefore);
   }, 30_000);
 
@@ -248,14 +265,14 @@ describe.skipIf(!pool)("governed AI published sources and private history with r
     const allowed = new ReaderSummary(source, { summarizeReaderSource: async () => response });
     expect((await allowed.summarize(member, org, ref.publishedVersionId, requestId)).points[0].citations[0].versionId).toBe(ref.publishedVersionId);
     const revoked = new ReaderSummary(source, { summarizeReaderSource: async () => {
-      await pool!.query("UPDATE arden.organization_membership SET status='SUSPENDED' WHERE membership_id=$1", [memberId]);
+      await pool!.query("UPDATE arden.membership SET status='SUSPENDED' WHERE id=$1", [memberId]);
       return response;
     } });
     try {
       await expect(revoked.summarize(member, org, ref.publishedVersionId, requestId)).rejects.toMatchObject({ code: "NOT_FOUND" });
       await expect(gate.checkAccess(member, org, ref.publishedVersionId)).rejects.toMatchObject({ code: "NOT_FOUND" });
     } finally {
-      await pool!.query("UPDATE arden.organization_membership SET status='ACTIVE' WHERE membership_id=$1", [memberId]);
+      await pool!.query("UPDATE arden.membership SET status='ACTIVE' WHERE id=$1", [memberId]);
     }
     expect(await repo!.conversations.list(member, org)).toEqual(historyBefore); // Summary never appends chat history.
   }, 30_000);

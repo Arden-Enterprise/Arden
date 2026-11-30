@@ -21,8 +21,8 @@ afterEach(() => {
 
 const draft: api.KnowledgeDraftSummary = {
   id: "draft", organizationId: "org", title: "Team guide", classification: "INTERNAL",
-  responsibleDepartmentId: "dept", targetScopeType: "DEPARTMENT", teamTag: null, projectTag: null,
-  audienceIds: ["readers"], versionId: "version", mimeType: "text/plain", contentHash: "hash",
+  responsibleDepartmentId: "dept", targetScopeType: "DEPARTMENT",
+  versionId: "version", mimeType: "text/plain", contentHash: "hash",
   currentVersion: 1, hasPendingSubmission: true,
   createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-01T00:00:00Z",
 };
@@ -31,7 +31,7 @@ function submission(status: api.KnowledgeSubmission["status"]): api.KnowledgeSub
   return {
     id: "submission", draftId: "draft", snapshotVersionId: "version", title: draft.title,
     classification: "INTERNAL", responsibleDepartmentId: "dept", targetScopeType: "DEPARTMENT",
-    targetDepartmentId: "dept", audienceIds: ["readers"], contentHash: "hash",
+    targetDepartmentId: "dept", contentHash: "hash",
     status, publicationState: "NONE", submittedAt: "2026-10-01T00:00:00Z",
     publishedVersionId: null, decisionComment: null,
   };
@@ -50,12 +50,12 @@ function renderContributions(status: api.KnowledgeSubmission["status"]) {
   render(createElement(ServerKnowledgeFeaturePage, {
     platform: "web", organizationId: "org", organizationName: "Example", view: "knowledge",
     active: true, createdDraftId: null, contextOpen: false, onToggleContext: vi.fn(),
+    routeRequest: { location: { kind: "my-documents" }, navigationId: "my-documents" },
   }));
   return submissions;
 }
 
 async function openContribution() {
-  fireEvent.click(await screen.findByRole("tab", { name: /My Contributions/ }));
   fireEvent.click(await screen.findByRole("button", { name: "Open details for Team guide" }));
 }
 

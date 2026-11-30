@@ -239,7 +239,7 @@ describe("GraphPage", () => {
     resolveLoad(makePayload());
     expect(await screen.findByText("Security Policy")).toBeTruthy();
     const canvas = screen.getByTestId("react-flow-canvas");
-    expect(within(canvas).getByText("Uncategorized (legacy)")).toBeTruthy();
+    expect(within(canvas).getAllByText("Uncategorized").length).toBeGreaterThan(0);
     expect(getGraph).toHaveBeenCalledWith("web", "org-1", expect.objectContaining({ view: "accountability" }));
 
     // Filter to non-matching search with Isolate matching enabled -> honest empty state + Clear filters button.
@@ -604,7 +604,6 @@ describe("GraphPage", () => {
       classification: "INTERNAL",
       responsibleDepartmentId: "dept-eng",
       responsibleDepartmentName: "Engineering",
-      audienceIds: [],
       contentHash: "h",
       publishedAt: "2026-11-20T00:00:00Z",
       validFrom: "2026-11-20T00:00:00Z",

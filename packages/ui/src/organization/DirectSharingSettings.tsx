@@ -43,8 +43,7 @@ export function DirectSharingSettings({ platform, organizationId }: { platform: 
 
   return <section className="island admin-sharing" aria-labelledby="admin-sharing-title">
     <h3 id="admin-sharing-title">Sharing with people</h3>
-    <p className="island-meta">Members can let named colleagues read a private note or PDF without review. Shared items are labelled
-      as not reviewed and never become official documents. Sharing with a department or the whole organization always needs review.</p>
+    <p className="island-meta">Members can give individual colleagues view-only access to private notes and PDFs.</p>
     {!saved && !error && <p className="island-meta" role="status">Loading…</p>}
     {saved && <form className="admin-sharing-form" onSubmit={(event) => void submit(event)}>
       <label className="admin-sharing-toggle"><input type="checkbox" checked={enabled} disabled={busy}
@@ -53,10 +52,10 @@ export function DirectSharingSettings({ platform, organizationId }: { platform: 
         <input type="number" min={1} max={100} step={1} inputMode="numeric" value={limit} disabled={busy || !enabled}
           aria-invalid={!validLimit || undefined} aria-describedby="admin-sharing-limit-help"
           onChange={(event) => setLimit(event.target.value)} /></label>
-      <small id="admin-sharing-limit-help">{validLimit ? "Between 1 and 100. Shares already made stay until they are revoked."
+      <small id="admin-sharing-limit-help">{validLimit ? "1–100 people. Existing shares stay active."
         : "Enter a whole number from 1 to 100."}</small>
       {!enabled && saved.enabled && <p className="share-choice-reason" role="note">
-        Turning this off hides every item already shared with people until it is turned on again.</p>}
+        Existing recipients lose access while sharing is off.</p>}
       <div className="dialog-actions"><button type="submit" className="primary-button" disabled={busy || !changed || !validLimit}>
         {busy ? "Saving…" : "Save"}</button></div>
     </form>}

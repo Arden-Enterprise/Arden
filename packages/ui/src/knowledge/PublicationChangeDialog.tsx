@@ -17,7 +17,7 @@ const copy: Record<PublicationChangeType, { title: string; icon: IconName; effec
   },
   WITHDRAWAL: {
     title: "Request withdrawal", icon: "warning",
-    effect: "If a reviewer approves, this document leaves the Library and AI answers. Its versions stay in history, and publishing it again needs a new review.",
+    effect: "If approved, the document leaves Home, search and Ask Arden. Its history is kept. Republishing requires review.",
     submit: "Send for review", sent: "Withdrawal sent for review",
   },
 };

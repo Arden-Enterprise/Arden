@@ -30,7 +30,7 @@ describe("maintenance case screen", () => {
     expect(screen.getByLabelText("Reviewer rationale").getAttribute("aria-describedby")).toBeTruthy();
     expect(screen.getByRole("button", { name: "No change needed" }).hasAttribute("disabled")).toBe(true);
     expect(screen.getByText("Add both notes before recording no change.")).toBeTruthy();
-    expect(screen.getByText("The reporter sees this. It is stored separately from your rationale.")).toBeTruthy();
+    expect(screen.getByText("Visible to the reporter.")).toBeTruthy();
   });
 
   it("offers eligible reviewers by name and keeps reassignment closed until one is chosen", () => {
@@ -38,7 +38,7 @@ describe("maintenance case screen", () => {
       loading={false} error="" busy={false} reviewers={[{ membershipId: "member-next", displayName: "Synthetic Next" }]}
       onBack={() => undefined} onClaim={() => undefined} onResolve={() => undefined} onReassign={() => undefined}
       onMoreHistory={() => undefined} onRetry={() => undefined} />);
-    const picker = screen.getByRole("combobox", { name: "Eligible reviewer" });
+    const picker = screen.getByRole("combobox", { name: "Reviewer" });
     expect(picker.querySelector("option[value='member-next']")?.textContent).toBe("Synthetic Next");
     expect(screen.getByRole("button", { name: "Reassign" }).hasAttribute("disabled")).toBe(true);
     expect(screen.queryByText("Membership ID of a reviewer who did not write the document.")).toBeNull();

@@ -61,10 +61,9 @@ export function SystemSignInPage({
     <AuthLayout>
       <section className="auth-card" aria-labelledby="system-signin-title">
         <div className="auth-card-main">
-          <span className="auth-eyebrow">ARDEN SYSTEM CONSOLE</span>
           <h1 id="system-signin-title">System Admin sign in</h1>
           <p className="auth-helper-text" style={{ margin: "6px 0 18px" }}>
-            Sign in with a dedicated System Admin account. Organization member accounts cannot open the System Console.
+            Use your System Admin account.
           </p>
 
           {noticeMessage && !error && (

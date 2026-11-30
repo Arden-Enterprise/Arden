@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { createElement, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { KnowledgeLibraryBrowse, emptyLibraryFilters, filterLibrary } from "../src/knowledge/KnowledgeLibraryBrowse";
+import { KnowledgeHomeBrowse } from "../src/knowledge/KnowledgeHomeBrowse";
+import { KnowledgeMasterList } from "../src/knowledge/KnowledgeMasterList";
 import { KnowledgeCatalogEditor } from "../src/knowledge/KnowledgeCatalogEditor";
 import { KnowledgeMetadataFields, editableKnowledgeMetadata } from "../src/knowledge/KnowledgeMetadataFields";
 import { emptyKnowledgeMetadata } from "@arden/domain";
@@ -13,27 +15,35 @@ const collection = { id: "collection", name: "Employee handbook", description: "
 const catalog: api.KnowledgeCatalog = { canManage: false, collections: [collection] };
 const publication: api.PublishedKnowledge = { id: "readable", draftId: "draft", title: "Working together", classification: "INTERNAL",
   targetReaders: { mode: "ORGANIZATION", departmentId: null },
-  responsibleDepartmentId: "hr", responsibleDepartmentName: "HR", audienceIds: [], contentHash: "hash",
+  responsibleDepartmentId: "hr", responsibleDepartmentName: "HR", contentHash: "hash",
   publishedAt: "2026-11-12T10:00:00Z", validFrom: "2026-11-12T10:00:00Z", validUntil: null,
   management: { type: "Guide", version: "1.0",
     expirationDate: null, changeNote: "", releaseKind: "NEW" } };
-describe("live Library management components", () => {
+function homeOverview(items: api.PublishedKnowledge[], options: Partial<Parameters<typeof KnowledgeHomeBrowse>[0]> = {}) {
+  return createElement(KnowledgeHomeBrowse, {
+    source: "organization", state: { status: "ready", items }, catalog, catalogError: "", catalogLoading: false,
+    filters: emptyLibraryFilters(), query: "", onFilters: vi.fn(), onBrowseMasterList: vi.fn(),
+    onOpen: vi.fn(), onManage: vi.fn(), onRetry: vi.fn(), ...options,
+  });
+}
+
+describe("knowledge management components", () => {
   it("keeps a selected active Collection visible when its last document disappears", () => {
     const current = { ...catalog, collections: [{ ...collection, documentIds: [] }] };
     render(createElement(KnowledgeLibraryBrowse, { items: [], catalog: current, catalogError: "", query: "",
-      filters: { ...emptyLibraryFilters(), collectionId: collection.id }, onFilters: vi.fn(), discover: false,
-      onBrowse: vi.fn(), onOpen: vi.fn(), onManage: vi.fn() }));
-    const select = screen.getByRole("combobox", { name: "Collection" }) as HTMLSelectElement;
+      filters: { ...emptyLibraryFilters(), collectionId: collection.id }, onFilters: vi.fn(), showHandbookFilter: true, onOpen: vi.fn() }));
+    const select = screen.getByRole("combobox", { name: "Handbook" }) as HTMLSelectElement;
     expect(select.value).toBe(collection.id);
     expect(select.selectedOptions[0]?.textContent).toBe(collection.name);
     expect(screen.getByText("No documents available")).toBeTruthy();
   });
-  it("does not report an empty Topic catalog when loading the catalog failed", () => {
-    render(createElement(KnowledgeLibraryBrowse, { items: [], catalog: null,
-      catalogError: "Catalog is unavailable.", query: "", filters: emptyLibraryFilters(),
-      onFilters: vi.fn(), discover: true, onBrowse: vi.fn(), onOpen: vi.fn(), onManage: vi.fn() }));
+  it("reports a catalog outage on Home without disabling type shortcuts", () => {
+    const onBrowseMasterList = vi.fn();
+    render(homeOverview([], { catalog: null, catalogError: "Catalog is unavailable.", onBrowseMasterList }));
     expect(screen.getByText("Catalog is unavailable.")).toBeTruthy();
-    expect(screen.queryByText(/No topics yet/)).toBeNull();
+    expect(screen.queryByText("No handbooks available.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Guide" }));
+    expect(onBrowseMasterList).toHaveBeenCalledWith({ ...emptyLibraryFilters(), type: "Guide" });
   });
   it("uses exact canonical fields, not title prefixes, and keeps sort/filter behavior deterministic", () => {
     // Decision 0021: there is no Document Code to search.
@@ -44,31 +54,47 @@ describe("live Library management components", () => {
     const legacy = { ...publication, id: "legacy", title: "Policy guide", management: null };
     expect(filterLibrary([legacy], catalog, "", { ...emptyLibraryFilters(), type: "Guide" })).toEqual([]);
   });
-  it("browses a real collection, filters without a Topic control, and does not expose admin controls to members", () => {
+  it("browses a handbook in Master List and keeps management off member Home", () => {
     const onOpen = vi.fn();
     function Browse() {
-      const [filters, setFilters] = useState(emptyLibraryFilters), [discover, setDiscover] = useState(true);
-      return createElement(KnowledgeLibraryBrowse, { items: [publication], catalog, catalogError: "", query: "", filters,
-        onFilters: setFilters, discover, onBrowse: () => setDiscover(false), onOpen, onManage: vi.fn() });
+      const [filters, setFilters] = useState<ReturnType<typeof emptyLibraryFilters> | null>(null);
+      return filters ? createElement(KnowledgeMasterList, {
+        state: { status: "ready", items: [publication] }, catalog, catalogError: "", query: "", onSearch: vi.fn(),
+        filters, onFilters: setFilters, onOpen, onRefresh: vi.fn(), busy: false,
+      }) : homeOverview([publication], { onBrowseMasterList: setFilters });
     }
     render(createElement(Browse));
-    expect(screen.queryByRole("button", { name: /Manage collections/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Manage handbooks/ })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Topics" })).toBeNull();
     expect(screen.getByRole("button", { name: /Employee handbook/ }).querySelector("img")?.getAttribute("src")).toContain("employee-handbook.png");
     fireEvent.click(screen.getByRole("button", { name: /Employee handbook/ }));
-    expect(screen.getByRole("combobox", { name: "Type" })).toBeTruthy();
+    expect(screen.getByRole("table", { name: "Master List" })).toBeTruthy();
     expect(screen.queryByRole("combobox", { name: "Topic" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Read Working together" })); expect(onOpen).toHaveBeenCalledWith("readable");
     fireEvent.change(screen.getByRole("combobox", { name: "Type" }), { target: { value: "Procedure" } });
     expect(screen.getByText("No results")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" })); expect(screen.getByRole("button", { name: "Read Working together" })).toBeTruthy();
   });
-  it("hides empty/unreadable collections and presents unavailable catalog honestly", () => {
-    render(createElement(KnowledgeLibraryBrowse, { items: [], catalog, catalogError: "Catalog is unavailable.", query: "", filters: emptyLibraryFilters(),
-      onFilters: vi.fn(), discover: true, onBrowse: vi.fn(), onOpen: vi.fn(), onManage: vi.fn() }));
+  it("hides handbooks without readable publications", () => {
+    render(homeOverview([]));
     expect(screen.queryByRole("button", { name: /Employee handbook/ })).toBeNull();
-    expect(screen.getByText("No documents available")).toBeTruthy();
-    expect(screen.getByText("Catalog is unavailable.")).toBeTruthy();
+    expect(screen.getByText("No handbooks available.")).toBeTruthy();
+  });
+  it("limits the Home overview to ten active handbooks containing readable documents", () => {
+    const items = Array.from({ length: 12 }, (_, index) => ({
+      ...publication, id: `publication-${index}`, draftId: `draft-${index}`,
+    }));
+    const collections = items.map((item, index) => ({
+      ...collection, id: `handbook-${index}`, name: `Handbook ${index + 1}`, documentIds: [item.id],
+    }));
+    const overview = render(homeOverview(items, { catalog: { canManage: false, collections } }));
+    const handbooks = within(screen.getByRole("region", { name: "Handbooks" }));
+    expect(handbooks.getAllByRole("button")).toHaveLength(10);
+    expect(handbooks.queryByRole("button", { name: /Handbook 11/ })).toBeNull();
+    overview.unmount();
+    render(createElement(KnowledgeLibraryBrowse, { items, catalog: { canManage: false, collections },
+      query: "", filters: emptyLibraryFilters(), showHandbookFilter: true, onFilters: vi.fn(), onOpen: vi.fn() }));
+    expect(within(screen.getByRole("combobox", { name: "Handbook" })).getByRole("option", { name: "Handbook 11" })).toBeTruthy();
   });
   it("offers only unassigned Organization publications, even if restricted sources are readable", () => {
     const department = { ...publication, id: "department", title: "Department-only guide",
@@ -98,9 +124,9 @@ describe("live Library management components", () => {
     const onReaders = vi.fn();
     const view = render(createElement(KnowledgeMetadataFields, { value: emptyKnowledgeMetadata(), readers: null, departments: [],
       busy: false, isUpdate: false, platform: "web", organizationId: "org", onChange: vi.fn(), onReaders }));
-    expect((screen.getByRole("combobox", { name: "Target Readers" }) as HTMLSelectElement).value).toBe("");
-    expect(screen.getByLabelText(/^Valid until/)).toBeTruthy(); expect(screen.queryByLabelText(/Effective Date/)).toBeNull(); expect(screen.queryByLabelText("Change Note *")).toBeNull();
-    fireEvent.change(screen.getByRole("combobox", { name: "Target Readers" }), { target: { value: "SELECTED_MEMBERS" } });
+    expect((screen.getByRole("combobox", { name: "Read access" }) as HTMLSelectElement).value).toBe("");
+    expect(screen.getByLabelText(/^Expiration Date/)).toBeTruthy(); expect(screen.queryByLabelText(/Effective Date/)).toBeNull(); expect(screen.queryByLabelText("Change Note *")).toBeNull();
+    fireEvent.change(screen.getByRole("combobox", { name: "Read access" }), { target: { value: "SELECTED_MEMBERS" } });
     expect(onReaders).toHaveBeenCalledWith({ mode: "SELECTED_MEMBERS", departmentId: null, memberIds: [] });
     view.rerender(createElement(KnowledgeMetadataFields, { value: emptyKnowledgeMetadata(), readers: { mode: "SELECTED_MEMBERS", departmentId: null, memberIds: [] },
       departments: [], busy: false, isUpdate: true, platform: "web", organizationId: "org", onChange: vi.fn(), onReaders }));
@@ -116,7 +142,7 @@ describe("live Library management components", () => {
       busy: false, isUpdate: false, platform: "web" as const, organizationId: "org",
       onChange: vi.fn(), onReaders: vi.fn() };
     render(createElement(KnowledgeMetadataFields, props));
-    expect(screen.queryByLabelText(/Topic|Collection/)).toBeNull();
+    expect(screen.queryByLabelText(/Topic|Collection|Handbook/)).toBeNull();
     expect(screen.queryByText(/Ask an Org Admin to add a Topic/)).toBeNull();
   });
   it("clears retired Topic input on new saves without modifying historical response metadata", () => {

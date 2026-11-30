@@ -1,3 +1,4 @@
+import { parsePublishedVersions, parseReviewChanges } from "../knowledge/versionHistoryResponse";
 import type { Platform } from "./types";
 import { rememberReturnPath } from "../app/workspaceRoute";
 import type {
@@ -18,15 +19,18 @@ import type {
 export type TargetReaders = { mode: "ORGANIZATION" | "DEPARTMENT" | "SELECTED_MEMBERS";
   departmentId: string | null; memberIds: string[] };
 export type NotificationTarget = { view: "review-queue"; id: string } | { view: "knowledge"; publicationId?: string }
-  /** Decision 0032: My Contributions with this document selected (e.g. to decide an on-behalf renewal). */
+  /** Decision 0032: My Documents with this document selected (e.g. to decide an on-behalf renewal). */
   | { view: "contribution"; documentId: string }
   /** Decision 0034: a private item shared directly with this member. */
-  | { view: "shared-item"; itemId: string };
+  | { view: "shared-item"; itemId: string }
+  | { view: "reported-case"; caseId: string }
+  | { view: "maintenance-case"; caseId: string };
 export type NotificationItem = {
   id: string;
   type: "REVIEW_REQUESTED" | "REVIEW_APPROVED" | "REVIEW_REJECTED" | "PUBLICATION_ACTIVE"
     | "PUBLICATION_FAILED" | "DOCUMENT_SHARED_PERSONAL" | "DOCUMENT_SHARED_GROUP"
-    | "PRIMARY_DEPARTMENT_CHANGED" | "REVIEWER_GRANT_CREATED" | "REVIEWER_GRANT_REVOKED" | "DOCUMENT_SHARED_DIRECT";
+    | "PRIMARY_DEPARTMENT_CHANGED" | "REVIEWER_GRANT_CREATED" | "REVIEWER_GRANT_REVOKED" | "DOCUMENT_SHARED_DIRECT"
+    | "MAINTENANCE_CASE_UPDATED";
   message: string;
   createdAt: string;
   readAt: string | null;
@@ -105,9 +109,6 @@ export type KnowledgeDraftRecord = {
   pdfBase64?: string;
   responsibleDepartmentId: string | null;
   targetScopeType: "ORGANIZATION" | "DEPARTMENT" | null;
-  teamTag: string | null;
-  projectTag: string | null;
-  audienceIds: string[];
   currentVersion: { id: string; version: number; mimeType: "text/plain" | "application/pdf"; contentHash: string };
   createdAt: string;
   updatedAt: string;
@@ -129,9 +130,6 @@ export type KnowledgeDraftSummary = {
   classification: KnowledgeClassification;
   responsibleDepartmentId: string | null;
   targetScopeType: "ORGANIZATION" | "DEPARTMENT" | null;
-  teamTag: string | null;
-  projectTag: string | null;
-  audienceIds: string[];
   versionId: string;
   mimeType: "text/plain" | "application/pdf";
   contentHash: string;
@@ -152,7 +150,6 @@ export type KnowledgeSubmission = {
   responsibleDepartmentId: string;
   targetScopeType: "ORGANIZATION" | "DEPARTMENT";
   targetDepartmentId: string | null;
-  audienceIds: string[];
   contentHash: string;
   status: "PENDING_REVIEW" | "APPROVED" | "REJECTED" | "WITHDRAWN";
   publicationState: "NONE" | "PREPARING" | "ACTIVE" | "FAILED" | "SUPERSEDED" | "WITHDRAWN";
@@ -211,10 +208,12 @@ export type KnowledgeReviewDetail = KnowledgeSubmission & {
   mimeType: "text/plain" | "application/pdf";
   pdfBase64?: string;
   submittedByMembershipId: string;
-  teamTag: string | null;
-  projectTag: string | null;
 };
 export type PublishedKnowledge = {
+  /** Detail-only actor-relative authorship, computed by Core; no author identity is exposed. */
+  isAuthor?: boolean;
+  earlier?: boolean;
+  currentPublishedVersionId?: string;
   id: string;
   draftId: string;
   title: string;
@@ -225,7 +224,6 @@ export type PublishedKnowledge = {
   management?: (KnowledgeMetadata & { releaseKind?: "NEW" | "UPDATED" }) | null;
   versionLabel?: string;
   summary?: string;
-  audienceIds: string[];
   /** Approved readers without member identities; null for publications from before Target Readers. */
   targetReaders?: { mode: TargetReaders["mode"]; departmentId: string | null } | null;
   contentHash: string;
@@ -247,8 +245,6 @@ export type ReviewerGrant = {
   departmentId: string | null;
   classifications: KnowledgeClassification[];
   level: "STANDARD" | "SPECIALIST" | "SENIOR";
-  teamTag: string | null;
-  projectTag: string | null;
   validFrom: string;
   validUntil: string | null;
   status: "ACTIVE" | "INACTIVE";
@@ -380,10 +376,7 @@ export function loadKnowledgeOptions(platform: Platform, organizationId: string)
 }
 
 export async function listKnowledgeDrafts(platform: Platform, organizationId: string): Promise<KnowledgeDraftSummary[]> {
-  const result = await request<{ items: (Omit<KnowledgeDraftSummary, "audienceIds"> & { audienceIds?: string[] | null })[] }>(
-    platform, `${knowledgePath(organizationId)}/drafts`);
-  // The server sends `audienceIds` (an empty array when unset); keep screens safe from a missing value.
-  return result.items.map(({ audienceIds, ...item }) => ({ ...item, audienceIds: audienceIds ?? [] }));
+  return (await request<{ items: KnowledgeDraftSummary[] }>(platform, `${knowledgePath(organizationId)}/drafts`)).items;
 }
 
 export function loadKnowledgeDraft(platform: Platform, organizationId: string, draftId: string): Promise<KnowledgeDraftRecord> {
@@ -440,7 +433,7 @@ export async function replaceKnowledgePdf(platform: Platform, organizationId: st
 }
 
 export function saveKnowledgeDraft(platform: Platform, organizationId: string, draftId: string, version: number,
-  patch: Partial<Pick<KnowledgeDraftRecord, "title" | "body" | "classification" | "responsibleDepartmentId" | "targetScopeType" | "teamTag" | "projectTag" | "audienceIds">> & {
+  patch: Partial<Pick<KnowledgeDraftRecord, "title" | "body" | "classification" | "responsibleDepartmentId" | "targetScopeType">> & {
     management?: KnowledgeMetadata; targetReaders?: TargetReaders }): Promise<KnowledgeDraftRecord> {
   return request(platform, `${knowledgePath(organizationId)}/drafts/${draftId}`, {
     method: "PATCH", headers: { "If-Match": `"${version}"` }, body: JSON.stringify(patch),
@@ -591,20 +584,12 @@ export async function withdrawPublication(platform: Platform, organizationId: st
     { method: "POST", body: JSON.stringify({ reason }) });
 }
 
-export async function listPublicationReports(platform: Platform, organizationId: string): Promise<PublicationReport[]> {
-  return (await request<{ items: PublicationReport[] }>(platform, `${knowledgePath(organizationId)}/reports`)).items;
-}
-
 export async function listClosedPublicationReports(platform: Platform, organizationId: string, cursor?: string): Promise<{
   items: PublicationReport[]; nextCursor: string | null;
 }> {
   const query = new URLSearchParams({ disposition: "closed" });
   if (cursor) query.set("cursor", cursor);
   return request(platform, `${knowledgePath(organizationId)}/reports?${query}`);
-}
-
-export async function dismissPublicationReport(platform: Platform, organizationId: string, reportId: string): Promise<void> {
-  await request(platform, `${knowledgePath(organizationId)}/reports/${reportId}/dismiss`, { method: "POST" });
 }
 
 export type PublicationChangeRequest =
@@ -780,7 +765,7 @@ export async function listReviewerGrants(platform: Platform, organizationId: str
 }
 
 export function createReviewerGrant(platform: Platform, organizationId: string,
-  input: Pick<ReviewerGrant, "reviewerMembershipId" | "scope" | "departmentId" | "teamTag" | "projectTag" | "validUntil">): Promise<ReviewerGrant> {
+  input: Pick<ReviewerGrant, "reviewerMembershipId" | "scope" | "departmentId" | "validUntil">): Promise<ReviewerGrant> {
   return request(platform, `${knowledgePath(organizationId)}/reviewer-grants`, { method: "POST", body: JSON.stringify(input) });
 }
 
@@ -1132,4 +1117,19 @@ async function request<T>(platform: Platform, path: string, init: RequestInit = 
 function requireDesktopBridge() {
   if (!window.ardenDesktop) throw new ApiError(0, "Secure desktop session storage is unavailable.");
   return window.ardenDesktop;
+}
+
+export type PublishedVersionChoice = { publishedVersionId: string; label: string | null; publishedAt: string; current: boolean };
+export async function listPublishedVersions(platform: Platform, organizationId: string, documentId: string): Promise<{ items: PublishedVersionChoice[] }> {
+  return parsePublishedVersions(await request<unknown>(platform, `${knowledgePath(organizationId)}/documents/${documentId}/versions`));
+}
+export type ReviewOriginal = { mimeType: "text/plain" | "application/pdf"; body: string; pdfBase64?: string };
+export type ReviewChanges =
+  | { status: "FIRST_PUBLICATION" | "NOT_RECORDED" }
+  | { status: "AVAILABLE"; base: { publishedVersionId: string; label: string | null; publishedAt: string } & Partial<ReviewOriginal>;
+      rows: import("../maintenance/VersionChanges").VersionRow[]; proposed?: ReviewOriginal & { snapshotVersionId: string } }
+  | { status: "UNAVAILABLE"; reason: "TOO_LARGE" | "NO_TEXT"; base: ReviewOriginal & { publishedVersionId: string; label: string | null; publishedAt: string };
+      proposed: ReviewOriginal & { snapshotVersionId: string } };
+export async function loadReviewChanges(platform: Platform, organizationId: string, submissionId: string): Promise<ReviewChanges> {
+  return parseReviewChanges(await request<unknown>(platform, `${knowledgePath(organizationId)}/reviews/${submissionId}/changes`, {}, platform === "web" ? 45_000 : undefined));
 }

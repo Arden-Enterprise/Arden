@@ -91,7 +91,7 @@ describe("Share with people", () => {
   it("is offered with its consequence only while the organization allows it", async () => {
     await openShare();
     const people = await screen.findByRole("button", { name: /Share with people/ });
-    expect(people.textContent).toContain("Not reviewed · view only · not an official document");
+    expect(people.textContent).toContain("View only · Not reviewed");
     cleanup();
     settings = { enabled: false, recipientLimit: 3 };
     await openShare();
@@ -176,7 +176,7 @@ describe("Organization sharing setting", () => {
     expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(limit, { target: { value: "5" } });
     fireEvent.click(screen.getByRole("checkbox", { name: "Allow sharing with people" }));
-    expect(screen.getByRole("note").textContent).toContain("hides every item already shared");
+    expect(screen.getByRole("note").textContent).toContain("Existing recipients lose access while sharing is off");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Sharing settings saved."));
     expect(requests.find((request) => request.method === "PUT")?.body).toEqual({ enabled: false, recipientLimit: 5 });

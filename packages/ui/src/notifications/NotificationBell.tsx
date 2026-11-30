@@ -70,10 +70,7 @@ export function NotificationBell() {
       <section ref={dialogRef} id="arden-notification-dialog" className="notification-dialog" role="dialog" aria-modal="true"
         aria-labelledby={headingId} onKeyDown={onDialogKeyDown}>
         <header className="notification-dialog-header">
-          <div>
-            <h2 id={headingId}>Notifications</h2>
-            <p>{notifications.unreadCount ? `${notifications.unreadCount} unread` : "You're all caught up"}</p>
-          </div>
+          <h2 id={headingId}>Notifications</h2>
           <button ref={closeRef} type="button" className="notification-close" aria-label="Close notifications" onClick={close}>×</button>
         </header>
         <div className="notification-controls">
@@ -89,7 +86,7 @@ export function NotificationBell() {
             onClick={() => void notifications.markAllRead()}>Mark all read</button>
         </div>
         {notifications.realtimeAvailable === false && <p className="notification-offline" role="status">
-          Live updates are unavailable. Your inbox will refresh when you open Arden or reconnect.
+          Live updates paused. Reopen to refresh.
         </p>}
         {notifications.error && <div className="notification-error" role="alert">
           <span>{notifications.error}</span><button type="button" onClick={() => void notifications.refresh()}>Retry</button>
@@ -107,7 +104,7 @@ export function NotificationBell() {
             {item.target && <span className="notification-open-mark" aria-hidden="true">›</span>}
           </button>)}
           {!notifications.loading && notifications.items.length === 0 && !notifications.error && <p className="notification-empty">
-            {notifications.filter === "unread" ? "No unread notifications." : "You don't have any notifications yet."}
+            {notifications.filter === "unread" ? "No unread notifications." : "No notifications yet."}
           </p>}
           {notifications.loading && notifications.items.length === 0 && <p className="notification-empty" role="status">Loading notifications…</p>}
         </div>

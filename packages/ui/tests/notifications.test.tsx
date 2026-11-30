@@ -55,7 +55,7 @@ const organizationOne = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const organizationTwo = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const notificationId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const fixture: api.NotificationItem = {
-  id: notificationId, type: "REVIEW_REQUESTED", message: "A knowledge item is waiting for your review.",
+  id: notificationId, type: "REVIEW_REQUESTED", message: "A submission needs your review.",
   createdAt: "2026-11-19T10:00:00.000Z", readAt: null,
   target: { view: "review-queue", id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd" },
 };
@@ -83,8 +83,8 @@ describe("F21 in-app notification inbox", () => {
     const bell = await screen.findByRole("button", { name: "Notifications, 1 unread" });
     fireEvent.click(bell);
     expect(await screen.findByRole("dialog", { name: "Notifications" })).toBeTruthy();
-    expect((await screen.findByRole("status")).textContent).toContain("Live updates are unavailable");
-    const row = await screen.findByRole("button", { name: /knowledge item is waiting for your review\., unread/ });
+    expect((await screen.findByRole("status")).textContent).toContain("Live updates paused");
+    const row = await screen.findByRole("button", { name: /submission needs your review\., unread/ });
     fireEvent.click(row);
     await waitFor(() => expect(markRead).toHaveBeenCalledWith("web", organizationOne, notificationId));
     expect(onOpenTarget).toHaveBeenCalledWith(fixture.target);
@@ -191,7 +191,7 @@ describe("F21 in-app notification inbox", () => {
     }
     render(createElement(OrganizationHarness));
     fireEvent.click(await screen.findByRole("button", { name: "Notifications, 1 unread" }));
-    expect(await screen.findByRole("button", { name: /knowledge item is waiting for your review/ })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /submission needs your review/ })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Unread" }));
     await waitFor(() => expect(list).toHaveBeenLastCalledWith("web", organizationOne,
       expect.objectContaining({ unreadOnly: true })));
@@ -201,7 +201,7 @@ describe("F21 in-app notification inbox", () => {
       expect.objectContaining({ unreadOnly: false })));
     fireEvent.click(screen.getByRole("button", { name: "Notifications" }));
     expect(screen.getByRole("button", { name: "All" }).getAttribute("aria-pressed")).toBe("true");
-    expect(await screen.findByText("You don't have any notifications yet.")).toBeTruthy();
+    expect(await screen.findByText("No notifications yet.")).toBeTruthy();
     expect(screen.queryByText(fixture.message)).toBeNull();
   });
 
@@ -228,5 +228,112 @@ describe("F21 in-app notification inbox", () => {
     fireEvent.click(screen.getByRole("button", { name: "Mark same notification twice" }));
     await waitFor(() => expect(screen.getByTestId("unread-count").textContent).toBe("1"));
     expect(markRead).toHaveBeenCalledTimes(2);
+  });
+
+  describe("live-update recovery", () => {
+    const credential = () => ({
+      endpoint: "https://realtime.example.test/realtime/v1", apiKey: "publishable-key-value",
+      accessToken: "notification-reader-token", topic: `arden-notifications:staging:${organizationOne}:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb`,
+      expiresAt: new Date(Date.now() + 120_000).toISOString(),
+    });
+    function RealtimeProbe() {
+      const notifications = useNotifications();
+      return createElement("output", { "data-testid": "realtime" }, String(notifications?.realtimeAvailable));
+    }
+    const realtimeState = () => screen.getByTestId("realtime").textContent;
+    const flush = async (ms = 0) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+    function renderProbe(platform: "web" | "desktop" = "web") {
+      return render(createElement(NotificationProvider, { platform, organizationId: organizationOne, onOpenTarget: vi.fn(),
+        children: createElement(RealtimeProbe) }));
+    }
+    afterEach(() => { vi.useRealTimers(); delete window.ardenDesktop; });
+
+    it("retries after the initial Realtime connection fails instead of staying offline", async () => {
+      vi.useFakeTimers();
+      const list = vi.spyOn(api, "listNotifications").mockResolvedValue({ items: [], unreadCount: 0, nextCursor: null });
+      const getCredential = vi.spyOn(api, "getNotificationRealtimeCredential")
+        .mockRejectedValueOnce(new Error("temporarily unavailable"))
+        .mockResolvedValue(credential());
+      renderProbe();
+      await flush();
+      expect(realtimeState()).toBe("false");
+      expect(realtimeHarness.status).toBeNull();
+      await flush(2_000);
+      expect(getCredential).toHaveBeenCalledTimes(2);
+      expect(realtimeHarness.status).toEqual(expect.any(Function));
+      const listCalls = list.mock.calls.length;
+      await act(async () => { realtimeHarness.status?.("SUBSCRIBED"); });
+      await flush();
+      expect(realtimeState()).toBe("true");
+      expect(list.mock.calls.length).toBeGreaterThan(listCalls);
+    });
+
+    it("replaces a channel the server closed and hides brief interruptions", async () => {
+      vi.useFakeTimers();
+      vi.spyOn(api, "listNotifications").mockResolvedValue({ items: [], unreadCount: 0, nextCursor: null });
+      const getCredential = vi.spyOn(api, "getNotificationRealtimeCredential").mockResolvedValue(credential());
+      const view = renderProbe();
+      await flush();
+      const firstStatus = realtimeHarness.status;
+      await act(async () => { firstStatus?.("SUBSCRIBED"); });
+      expect(realtimeState()).toBe("true");
+      await act(async () => { firstStatus?.("CLOSED"); });
+      expect(realtimeState()).toBe("true");
+      await flush(2_000);
+      expect(getCredential).toHaveBeenCalledTimes(2);
+      expect(realtimeHarness.removeCount).toBe(1);
+      expect(realtimeHarness.status).not.toBe(firstStatus);
+      await act(async () => { firstStatus?.("CHANNEL_ERROR"); });
+      await act(async () => { realtimeHarness.status?.("SUBSCRIBED"); });
+      await flush(10_000);
+      expect(realtimeState()).toBe("true");
+      expect(getCredential).toHaveBeenCalledTimes(2);
+      view.unmount();
+      expect(realtimeHarness.removeCount).toBe(2);
+      expect(realtimeHarness.disconnectCount).toBe(2);
+    });
+
+    it("shows the offline notice when an interrupted channel does not recover", async () => {
+      vi.useFakeTimers();
+      vi.spyOn(api, "listNotifications").mockResolvedValue({ items: [], unreadCount: 0, nextCursor: null });
+      vi.spyOn(api, "getNotificationRealtimeCredential")
+        .mockResolvedValueOnce(credential())
+        .mockRejectedValue(new Error("offline"));
+      renderProbe();
+      await flush();
+      await act(async () => { realtimeHarness.status?.("SUBSCRIBED"); });
+      await act(async () => { realtimeHarness.status?.("CLOSED"); });
+      await flush(2_000);
+      expect(realtimeState()).toBe("false");
+    });
+
+    it("restarts the desktop stream after the main process reports a disconnect", async () => {
+      vi.useFakeTimers();
+      const list = vi.spyOn(api, "listNotifications").mockResolvedValue({ items: [], unreadCount: 0, nextCursor: null });
+      type StatusListener = (status: "connected" | "reconnected" | "disconnected" | "session-ended") => void;
+      let statusListener: StatusListener | null = null;
+      const calls: string[] = [];
+      const startNotificationStream = vi.fn(async () => { calls.push("start"); });
+      const stopNotificationStream = vi.fn(async () => { calls.push("stop"); });
+      window.ardenDesktop = {
+        requestApi: vi.fn(), clearSession: vi.fn(), startGoogleSignIn: vi.fn(),
+        startNotificationStream, stopNotificationStream,
+        subscribeNotificationEvents: () => () => undefined,
+        subscribeNotificationStatus: (listener: StatusListener) => { statusListener = listener; return () => { statusListener = null; }; },
+      } as unknown as NonNullable<typeof window.ardenDesktop>;
+      renderProbe("desktop");
+      await flush();
+      expect(startNotificationStream).toHaveBeenCalledTimes(1);
+      await act(async () => { statusListener?.("connected"); });
+      expect(realtimeState()).toBe("true");
+      await act(async () => { statusListener?.("disconnected"); });
+      await flush(2_000);
+      expect(calls).toEqual(["start", "stop", "start"]);
+      const listCalls = list.mock.calls.length;
+      await act(async () => { statusListener?.("connected"); });
+      await flush(10_000);
+      expect(realtimeState()).toBe("true");
+      expect(list.mock.calls.length).toBeGreaterThan(listCalls);
+    });
   });
 });

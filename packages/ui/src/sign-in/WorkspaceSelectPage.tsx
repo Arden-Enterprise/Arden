@@ -51,10 +51,9 @@ export function WorkspaceSelectPage({
       <AuthLayout wide>
         <section className="auth-card auth-workspace-card" aria-labelledby="account-ready-title">
           <div className="auth-card-main">
-            <span className="auth-eyebrow">ARDEN ACCOUNT</span>
             <h1 id="account-ready-title">Account setup complete</h1>
             <p className="auth-helper-text" style={{ textAlign: "center", margin: "8px 0 20px" }}>
-              No organization was created or joined. An authorized Arden operator assigns system-level access separately. Sign in again after access is assigned.
+              Accept an invitation to join an organization, or create one below.
             </p>
             <div className="auth-footer-links" style={{ justifyContent: "center" }}>
               <button type="button" className="auth-text-link" onClick={() => setShowAccountReady(false)}>
@@ -76,13 +75,7 @@ export function WorkspaceSelectPage({
         <div className="auth-card-main">
           {hasNoWorkspaces || showCreate ? (
             <>
-              <span className="auth-eyebrow">YOUR ORGANIZATION</span>
               <h1 id="workspace-select-title">Create your organization</h1>
-              <p className="auth-helper-text" style={{ textAlign: "center", margin: "8px 0 20px" }}>
-                {hasNoWorkspaces
-                  ? "You don’t have an active workspace yet. Set up an organization to get started."
-                  : "Set up a new organization workspace for your team."}
-              </p>
 
               {createError && (
                 <div className="auth-message" role="alert">
@@ -135,7 +128,7 @@ export function WorkspaceSelectPage({
             </>
           ) : (
             <>
-              <span className="auth-eyebrow">{isLive ? "YOUR WORKSPACES" : "DEMO WORKSPACE"}</span>
+              {!isLive && <span className="auth-eyebrow">DEMO WORKSPACE</span>}
               <h1 id="workspace-select-title">Choose your workspace</h1>
               {testMode && (
                 <p

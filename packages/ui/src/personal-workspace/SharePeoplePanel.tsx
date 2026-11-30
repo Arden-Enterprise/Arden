@@ -82,11 +82,11 @@ export function SharePeoplePanel({ platform, organizationId, item, onBack, onCon
     onKeyDown={(event) => { if (event.key === "Escape" && !busy) { event.stopPropagation(); onBack(); } }}>
     <div>
       <h2 id={titleId} ref={heading} tabIndex={-1}>Share with people</h2>
-      <p className="island-meta">Not reviewed · view only · not an official document</p>
+      <p className="island-meta">View only · Not reviewed</p>
     </div>
     {!shares && !error && <p className="island-meta" role="status">Loading who has access…</p>}
     {shares && <section aria-label="People with access" className="share-people">
-      {recipients.length === 0 ? <p className="island-meta">Only you can see “{item.title}”.</p>
+      {recipients.length === 0 ? <p className="island-meta">Only you have access.</p>
         : <ul className="share-recipients">{recipients.map((recipient) => <li key={recipient.shareId}>
           <span className="km-member-identity"><strong>{recipient.name}</strong>
             <small>{recipient.active ? recipient.email ?? "" : "No longer an active member"}</small></span>

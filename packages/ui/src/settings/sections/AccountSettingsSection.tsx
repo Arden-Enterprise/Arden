@@ -73,7 +73,6 @@ export function AccountSettingsSection({
     <div className="settings-section settings-account-section">
       <div className="settings-section-header">
         <h2>Account Settings</h2>
-        <p>Manage your profile, credentials, and active session details.</p>
       </div>
 
       {/* User Profile Card */}
@@ -127,16 +126,9 @@ export function AccountSettingsSection({
             {passwordSetupRequired ? (
               <div className="settings-banner settings-banner-notice">
                 <Icon name="shield" size={16} />
-                <div>
-                  <strong>Password Setup Required</strong>
-                  <p>You currently sign in via a third-party account or invite link. Create a password to enable direct email & password sign-in.</p>
-                </div>
+                <span>Set a password to sign in with email.</span>
               </div>
-            ) : (
-              <p className="settings-card-description">
-                Change your account password. Choose a strong password with at least 8 characters.
-              </p>
-            )}
+            ) : null}
 
             {error && (
               <div className="settings-banner settings-banner-error" role="alert">

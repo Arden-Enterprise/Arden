@@ -1,6 +1,6 @@
 # F21: In-app notifications
 
-- Spec revision/date: 4 / 2026-11-22
+- Spec revision/date: 5 / 2026-11-29
 - Decision state: accepted for implementation by the requesting user
 - Originator: current user supplied the plan; identity is unavailable in the public record
 - Decision owner: unknown; the user's explicit implementation authorization is recorded, but organizational authority is not inferred
@@ -12,6 +12,17 @@
 - Supersedes / superseded by: none; see [decision 0025](../decisions/0025-in-app-notifications.md)
 
 ## Goal, scope and decisions
+
+Navigation refinement explicitly requested by the maintainer on 29 November 2026:
+opening an authorized publication from a notification (or exact citation) selects
+My Contributions when its detail reports `isAuthor: true`. Otherwise the existing
+reader-mode destination applies. The boolean is computed by Core from the draft
+author's membership; no author membership ID is exposed and display names or OWNER
+departments do not determine authorship. Shared with me excludes the reader's own
+authored Department/Selected publications at the API, while Organization still
+includes their organization-wide publications. This changes tab placement only;
+notification entitlement, publication readership and exact-version authorization
+remain unchanged. See the [owning Home contract](../engineering/knowledge-organization-phases.md#authored-publications-refinement--29-november-2026).
 
 Give each active organization member a durable inbox, with Realtime used only to make the inbox refresh quickly. PostgreSQL/Core remains the source of truth for notification content, read state and current authorization. This follows [decision 0001](../decisions/0001-supabase-and-hybrid-development.md) and the current review/publication rules in [decisions 0011–0015](../decisions/0011-permission-aware-publication-and-semantic-documents.md).
 
@@ -33,10 +44,14 @@ The current approved `Change readers` workflow is the event source. This change 
 | `PRIMARY_DEPARTMENT_CHANGED` | The recipient's primary department changed. |
 | `REVIEWER_GRANT_CREATED` | The recipient received a reviewer grant. |
 | `REVIEWER_GRANT_REVOKED` | A reviewer grant was removed from the recipient. |
+| `PUBLICATION_EXPIRING` | A governed publication is nearing its validity expiry date. |
+| `PUBLICATION_RENEWAL_ON_BEHALF` | A renewal request was filed on behalf of the author. |
+| `DOCUMENT_SHARED_DIRECT` | A colleague shared a private note or PDF directly with the recipient (ADR 0034). |
+| `MAINTENANCE_CASE_UPDATED` | A Flow 4 Maintenance case was submitted, updated, or resolved (`0087`). |
 
 The API provides paged `all`/`unread` inbox reads with an unread count, mark-one-read, mark-all-read and a short-lived Realtime credential. Every request, item target and membership is checked using current server policy. A share notification names the person who requested the share and the published document title, without document body or excerpts. Core returns these details and a target only while the recipient can still read the current publication through PostgreSQL RLS; otherwise it returns generic unavailable text and no target.
 
-The server outbox broadcasts only `{ notificationId }` to an exact private topic. The client fetches the item through Core. Reader tokens are scoped to one environment namespace, organization and membership, expire after two minutes and remain in memory. The desktop main process owns Realtime and sends only validated IDs through narrow IPC. Reconnect, focus and inbox opening reconcile state through the API.
+The server outbox broadcasts only `{ notificationId }` to an exact private topic. The client fetches the item through Core. Reader tokens are scoped to one environment namespace, organization and membership, expire after two minutes and remain in memory. The desktop main process owns Realtime and sends only validated IDs through narrow IPC. Reconnect, focus and inbox opening reconcile state through the API. The client supervises its live-update connection: a failed start or a server-closed channel (for example after the two-minute token expired while the tab was throttled or the device slept) is replaced with backoff of 2 s up to 60 s, immediately on focus or `online`, and the offline notice appears only after an established connection stays down for four seconds.
 
 V1 does not include inspection alerts deferred by [decision 0024](../decisions/0024-admin-only-direct-withdrawal.md), email, OS push, AI/My Work/connector alerts, or role/suspend/restore events before those lifecycle flows exist. Notifications do not replace review queues, audit records or permission checks.
 
@@ -114,3 +129,9 @@ shared staging migration, release and signed-in/Realtime acceptance are separate
 ### F21 direct-share notice (decision 0034)
 
 `DOCUMENT_SHARED_DIRECT` tells a member that a colleague shared a private note or PDF with them without review. It names the owner and the item, never content, and opens the read-only reader (`/shared/:id`). Core returns the details and target only while the item is still shared with the reader; otherwise the generic unavailable message is shown. Revocation sends no notice. Evidence and remaining checks are in [F03-SHR](identity-and-access.md#f03-shr-share-button-and-direct-sharing).
+
+### F21 maintenance notification consolidation — 2026-11-29 (`57b09d8` / PR #112)
+
+- Migration `0087_consolidate_maintenance_notifications.sql` retired `maintenance_notification` and `maintenance_notification_receipt`, migrating historical notices and read state into `notification` (`event_type = 'MAINTENANCE_CASE_UPDATED'`, `resource_type = 'MAINTENANCE_CASE'`, `event_key = 'maintenance:*'`, `message` column) and dispatching new case notices through `enqueue_maintenance_case_notice(...)` and `notification_outbox`.
+- `GET /notifications` now returns `MAINTENANCE_CASE_UPDATED` items (redacting unavailable cases), and `ArdenShell.tsx` navigates clicks to `reported-case` (`Home → My reports`) or `maintenance-case` (`Reviews → Maintenance`).
+- Physical table names are `notification` and `notification_outbox` (`0091`–`0092`); see the derived [Flow 4 Mermaid ERD](flows/erd/flow-4-maintenance-notifications.mmd).

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 export function WorkspacePageHeader({ eyebrow, title, description, action, titleId, className = "" }: {
-  eyebrow: string;
+  eyebrow?: string;
   title: ReactNode;
   description?: ReactNode;
   action?: ReactNode;
@@ -12,7 +12,7 @@ export function WorkspacePageHeader({ eyebrow, title, description, action, title
   return <header className={`workspace-page-header${className ? ` ${className}` : ""}`}>
     <div className="workspace-page-header-row">
       <div className="workspace-page-header-text">
-        <span className="meta-label">{eyebrow}</span>
+        {eyebrow && <span className="meta-label">{eyebrow}</span>}
         <h1 id={titleId}>{title}</h1>
         {description && <p>{description}</p>}
       </div>

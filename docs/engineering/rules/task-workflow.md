@@ -64,7 +64,7 @@ Keep the change focused. Include applicable error, denied, empty, stale, outage,
 
 Update affected designs, contracts, setup, data-model, operations, and rule modules with the implementation. Preserve unrelated changes; follow [Git workflow](git-workflow.md).
 
-Map every in-scope acceptance ID to actual implementation/evidence or an explicit remaining owner/blocker. A partial path stays partial; deleting/deferring an accepted requirement is a scope decision under [specifications](specifications.md). Verify the actual merge target before reporting integration into main, and keep Knowledge finalization pending until its agreed publication is complete.
+Map every in-scope acceptance ID to actual implementation/evidence or an explicit remaining owner/blocker. A partial path stays partial; deleting/deferring an accepted requirement is a scope decision under [specifications](specifications.md). Verify the actual merge target before reporting integration into staging or main.
 
 ## Completion and the PR offer
 

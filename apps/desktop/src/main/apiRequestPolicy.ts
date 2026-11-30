@@ -40,9 +40,10 @@ const knowledgeChangeRequest = new RegExp(`^/api/v1/organizations/${uuid}/knowle
 const knowledgeRenewals = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/renewals$`);
 const knowledgeRenewalRequest = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/documents/${uuid}/renewal$`);
 // Decision 0023 governance: reads, and actions that carry a reason or message body.
-const governanceRead = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/(governance/publications|governance/inspections/${uuid}|documents/${uuid}/responsible-view|reports)$`);
-const governanceWithBody = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/(governance/publications/${uuid}/inspections|documents/${uuid}/withdrawal|published/${uuid}/reports)$`);
-const governanceDismiss = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/reports/${uuid}/dismiss$`);
+const governanceRead = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/(governance/publications|governance/inspections/${uuid}|documents/${uuid}/responsible-view)$`);
+const governanceWithBody = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/(governance/publications/${uuid}/inspections|documents/${uuid}/withdrawal)$`);
+const knowledgeReviewChanges = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/reviews/${uuid}/changes$`);
+const knowledgeVersionHistory = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/(documents/${uuid}/versions|reviews/${uuid}/changes)$`);
 const knowledgeReviewItem = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/reviews/${uuid}$`);
 const knowledgeReviewDecision = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/reviews/${uuid}/decisions$`);
 const knowledgeReviewAi = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/reviews/${uuid}/ai-review$`);
@@ -66,7 +67,6 @@ const maintenanceVersionItem = new RegExp(`^/api/v1/organizations/${uuid}/knowle
 const maintenanceLinks = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/links$`);
 const maintenanceAnalysis = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/analysis$`);
 const maintenanceCommand = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/(claim|reassign|decisions|compare|messages|publication-confirmation|publication-link|links|analysis|analysis-cancellation)$`);
-const maintenanceImport = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/imports$`);
 const closedReportQuery = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/reports$`);
 const aiAnswerPath = new RegExp(`^/api/v1/organizations/${uuid}/ai/answers$`);
 const writingActionPath = new RegExp(`^/api/v1/organizations/${uuid}/ai/writing-actions$`);
@@ -127,6 +127,7 @@ function parseRequestPathname(path: string): string | null {
 export function desktopApiResponseLimit(request: DesktopApiRequest): number {
   const pathname = parseRequestPathname(request.path);
   if (!pathname) return 1024 * 1024;
+  if (request.method === "GET" && knowledgeReviewChanges.test(pathname)) return 24 * 1024 * 1024;
   const pdfCreate = request.method === "POST" && pdfKnowledgeDraft.test(pathname);
   const privatePdfRead = request.method === "GET" && (privatePdfFile.test(pathname) || sharedWithMePdf.test(pathname));
   const knowledgeDetail = ((request.method === "GET" || request.method === "PATCH")
@@ -142,6 +143,7 @@ export function desktopApiResponseLimit(request: DesktopApiRequest): number {
 export function desktopApiTimeout(request: DesktopApiRequest): number | undefined {
   const pathname = parseRequestPathname(request.path);
   if (!pathname) return request.timeoutMs;
+  if (request.method === "GET" && knowledgeReviewChanges.test(pathname)) return 45_000;
   if (request.method === "POST" && knowledgeReviewAi.test(pathname)) return 85_000;
   if (request.method === "POST" && aiAnswerPath.test(pathname)) return 120_000;
   if (request.method === "POST" && writingActionPath.test(pathname)) return 90_000;
@@ -306,7 +308,7 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
     Boolean(request.body) && Boolean(request.idempotencyKey) && !request.ifMatch && !url.search;
   const knowledgeGet = (knowledgeCollection.test(url.pathname) || knowledgeDraftItem.test(url.pathname)
     || knowledgeDraftVersions.test(url.pathname)
-    || knowledgeReviewItem.test(url.pathname) || publishedKnowledgeItem.test(url.pathname))
+    || knowledgeReviewItem.test(url.pathname) || (knowledgeVersionHistory.test(url.pathname) && request.timeoutMs === undefined) || publishedKnowledgeItem.test(url.pathname))
     && request.method === "GET" && !request.body && !request.ifMatch && !request.idempotencyKey;
   const knowledgeCreate = newKnowledgeDraft.test(url.pathname) && request.method === "POST"
     && Boolean(request.body) && Boolean(request.idempotencyKey) && !request.ifMatch;
@@ -339,9 +341,8 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
     && [...url.searchParams.keys()].every((key) => key === "disposition" || key === "cursor")
     && url.searchParams.getAll("disposition").length === 1 && url.searchParams.get("disposition") === "closed"
     && reportCursors.length <= 1 && reportCursors.every((value) => new RegExp(`^${uuid}$`, "i").test(value));
-  const governance = (governanceRead.test(url.pathname) && request.method === "GET" && !request.body && (!url.search || closedReports))
-    || (governanceWithBody.test(url.pathname) && request.method === "POST" && Boolean(request.body))
-    || (governanceDismiss.test(url.pathname) && request.method === "POST" && !request.body);
+  const governance = ((governanceRead.test(url.pathname) || closedReports) && request.method === "GET" && !request.body)
+    || (governanceWithBody.test(url.pathname) && request.method === "POST" && Boolean(request.body));
   const governanceAllowed = governance && !request.ifMatch && !request.idempotencyKey;
   const grantCreate = reviewerGrantCollection.test(url.pathname)
     && request.method === "POST" && Boolean(request.body) && !request.ifMatch && !request.idempotencyKey;
@@ -437,8 +438,6 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
   const maintenanceRead = (maintenanceCase.test(url.pathname) || maintenanceHistory.test(url.pathname) || maintenanceReviewers.test(url.pathname) || maintenanceVersions.test(url.pathname) || maintenanceLinks.test(url.pathname) || maintenanceAnalysis.test(url.pathname))
     && request.method === "GET" && !request.body && !request.ifMatch && !request.idempotencyKey
     && (!url.search || (maintenanceHistory.test(url.pathname) && [...url.searchParams.keys()].every((key) => key === "cursor")));
-  const maintenanceImportPost = maintenanceImport.test(url.pathname) && request.method === "POST"
-    && !request.body && !request.ifMatch && !request.idempotencyKey && !url.search;
   const knowledgeGraphGet = knowledgeGraphPath.test(url.pathname) && request.method === "GET"
     && request.body === undefined && !request.ifMatch && !request.idempotencyKey && graphQuery(url);
   const knowledgeDocumentRelationshipCreate = knowledgeDocumentRelationshipsPath.test(url.pathname)
@@ -452,7 +451,7 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
   return (privateOrganizationRequest || placementGet || placementPatch || catalogGet || catalogPost || catalogPatch || otherRequest || sharedDraftCreate || knowledgeGet || knowledgeGraphGet || knowledgeDocumentRelationshipCreate || knowledgeDocumentRelationshipRemove || knowledgeCreate || knowledgePdfCreate || knowledgePatch
     || knowledgeSubmit || knowledgeDecision || knowledgeWithdraw || knowledgeChange || knowledgeRenewalsGet || knowledgeRenewalPost || governanceAllowed || grantCreate || grantDeactivate || aiAnswer || writingAction || reviewAi || aiConversationListGet || aiConversationItemGet || aiFeedback || readerSummary || adminGet
     || adminPost || adminAction || accountPost || invitationGet
-    || maintenanceImportPost || maintenanceList || maintenanceCreate || maintenanceRead || maintenanceWrite
+    || maintenanceList || maintenanceCreate || maintenanceRead || maintenanceWrite
     || systemAdministrationGet || systemAdministrationGrant || systemAdministrationRevoke || systemAdministrationCapability
     || systemConsoleGet || systemAuthRequest || systemAiFeedback
     || notificationsGet || notificationReadRequest || notificationReadAllRequest)

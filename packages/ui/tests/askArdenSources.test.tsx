@@ -156,7 +156,7 @@ describe("Ask Arden history popover", () => {
     const popover = screen.getByRole("dialog", { name: "Chat history" });
     expect((await within(popover).findByRole("alert")).textContent).toContain("History is unavailable.");
     fireEvent.click(within(popover).getByRole("button", { name: "Try again" }));
-    expect(await within(popover).findByText("No chats yet")).toBeTruthy();
+    expect(await within(popover).findByText("No chats yet.")).toBeTruthy();
     expect(list).toHaveBeenCalledTimes(2);
   });
 });

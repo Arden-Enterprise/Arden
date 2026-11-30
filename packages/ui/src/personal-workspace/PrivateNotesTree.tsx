@@ -220,10 +220,10 @@ export function PrivateNotesNavSection({ controller, navItem, pageVisible, colla
         <button type="button" className="pn-icon-button" aria-label="New note" title="New note" disabled={loading}
           onClick={() => { void controller.addNote(null); onOpen(); }}><Icon name="plus" size={15} /></button>
       </span>}
-      {!collapsed && <button type="button" className={`pn-icon-button pn-chevron${treeOpen ? " is-open" : ""}`} aria-label="Show or hide private notes"
+      {!collapsed && <button type="button" className={`pn-icon-button pn-chevron${treeOpen ? " is-open" : ""}`} aria-label="Show or hide private items"
           aria-expanded={treeOpen} aria-controls={treeId} onClick={() => controller.setTreeOpen(!treeOpen)}><Icon name="chevron" size={13} /></button>}
     </div>
-    {showTree && <div className="pn-tree" id={treeId} role="group" aria-label="Private notes">
+    {showTree && <div className="pn-tree" id={treeId} role="group" aria-label="Private items">
       {loading && <div className="pn-empty" role="status">Loading…</div>}
       {!loading && error && !state.notes.length && <div className="pn-feedback" role="alert">
         <span>Couldn’t load notes.</span>
@@ -241,7 +241,6 @@ export function PrivateNotesNavSection({ controller, navItem, pageVisible, colla
         <div className="pn-section-label">{collections.length ? "Collections & notes" : "Notes"}</div>
       </>}
       {!loading && rootItems.flatMap((item) => row(item, "tree", 0))}
-      {!loading && !error && !rootItems.length && <div className="pn-empty">No private notes yet</div>}
     </div>}
     <span className="sr-only" role="status" aria-live="polite">{pageVisible ? "" : controller.notice?.message ?? ""}</span>
   </div>;

@@ -22,16 +22,16 @@ describe("reader document information (15 Nov 2026 layout)", () => {
     expect(screen.getByText("Current")).toBeTruthy();
     expect(screen.getByText("Whole organization")).toBeTruthy();
     expect(screen.queryByText(/Effective date/i)).toBeNull();
-    expect(screen.queryByText("Valid until")).toBeNull();
+    expect(screen.queryByText("Expiration Date")).toBeNull();
     expect(screen.getByText("v1.0")).toBeTruthy();
   });
 
   it("shows the optional expiration date and the days left when it is close", () => {
     show({ ...base, expirationDate: "2026-11-27", versions: [{ id: "v1", label: "1.0", status: "EXPIRING", expiresInDays: 12 }] });
-    expect(screen.getByText("Valid until")).toBeTruthy();
-    // Decision 0032: the status chip and the amber Valid until both say how many days are left.
+    expect(screen.getByText("Expiration Date")).toBeTruthy();
+    // Decision 0032: the status chip and the amber Expiration Date both say how many days are left.
     expect(screen.getAllByText("Expires in 12 days")).toHaveLength(2);
-    const validUntil = screen.getByText("Valid until").nextElementSibling as HTMLElement;
+    const validUntil = screen.getByText("Expiration Date").nextElementSibling as HTMLElement;
     expect(validUntil.className).toContain("knowledge-reader-expiring");
     expect(validUntil.textContent).toContain("Expires in 12 days");
   });

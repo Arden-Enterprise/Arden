@@ -7,10 +7,9 @@ export function ReaderSummaryPanel({ id, labelledBy, summary }: { id: string; la
   const { state } = summary;
   return <section id={id} role="tabpanel" className="reader-ai-body" aria-labelledby={labelledBy}>
     {state.status === "closed" && <div className="reader-ai-notice">
-      <p>Summarize the whole version you are reading.</p>
       <button type="button" className="secondary-button" onClick={() => void summary.open()}>Summarize</button>
     </div>}
-    {state.status !== "closed" && state.status !== "paused" && <ReaderAiGenerated><span>Whole version</span></ReaderAiGenerated>}
+    {state.status === "ready" && <ReaderAiGenerated />}
     {(state.status === "loading" || state.status === "checking") && <div className="reader-ai-wait" role="status">
       <span>{state.status === "loading" ? "Preparing summary…" : "Updating…"}</span>
       <div className="reader-ai-skeleton" aria-hidden="true"><i /><i /><i /><i /></div>

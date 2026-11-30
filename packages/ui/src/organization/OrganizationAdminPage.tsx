@@ -67,8 +67,6 @@ export function OrganizationAdminPage({ platform, organizationId, organizationNa
   const [reviewerId, setReviewerId] = useState("");
   const [reviewScope, setReviewScope] = useState<ReviewerGrant["scope"]>("DEPARTMENT");
   const [reviewDepartmentId, setReviewDepartmentId] = useState("");
-  const [teamTag, setTeamTag] = useState("");
-  const [projectTag, setProjectTag] = useState("");
   const [grantFilter, setGrantFilter] = useState<"ACTIVE" | "INACTIVE">("ACTIVE");
   const [departmentNameInput, setDepartmentNameInput] = useState("");
   const [inviteEmail, setInviteEmail] = useState("");
@@ -206,8 +204,8 @@ export function OrganizationAdminPage({ platform, organizationId, organizationNa
       const created = await createReviewerGrant(platform, organizationId, {
         reviewerMembershipId: reviewerId, scope: reviewScope,
         departmentId: reviewScope === "DEPARTMENT" ? reviewDepartmentId : null,
-        teamTag: teamTag.trim() || null, projectTag: projectTag.trim() || null, validUntil: null,
-      }); setLastCreatedGrantId(created.id); setTeamTag(""); setProjectTag(""); setGrantFilter("ACTIVE"); setGrantSubmitted(false);
+        validUntil: null,
+      }); setLastCreatedGrantId(created.id); setGrantFilter("ACTIVE"); setGrantSubmitted(false);
     }, "Reviewer assigned");
   };
   const confirmAction = () => {
@@ -228,7 +226,6 @@ export function OrganizationAdminPage({ platform, organizationId, organizationNa
   const overlappingGrant = reviewerGrants.some((grant) => grant.status === "ACTIVE" && grant.reviewerMembershipId === reviewerId
     && grant.scope === reviewScope
     && (reviewScope === "ORGANIZATION" || grant.departmentId === reviewDepartmentId)
-    && grant.teamTag === (teamTag.trim() || null) && grant.projectTag === (projectTag.trim() || null)
     && grant.level === "STANDARD" && ["INTERNAL", "CONFIDENTIAL", "RESTRICTED"].every((value) =>
       grant.classifications.includes(value as ReviewerGrant["classifications"][number]))
     && (!grant.validUntil || new Date(grant.validUntil).getTime() > Date.now()));
@@ -250,13 +247,13 @@ export function OrganizationAdminPage({ platform, organizationId, organizationNa
   return <main id="arden-main" className="workspace-page organization-live-admin" aria-labelledby="organization-live-admin-title" tabIndex={-1}>
     <WorkspaceTopbar breadcrumb={`${organizationName} / Administration / ${tabNames[tab]}`} contextOpen={contextOpen} onToggleContext={onToggleContext} />
     <WorkspacePageContent className="organization-access-content" header={<div className="admin-page-header">
-      <WorkspacePageHeader className="organization-access-heading" eyebrow="MANAGE ORGANIZATION" title={tabNames[tab]}
+      <WorkspacePageHeader className="organization-access-heading" title={tabNames[tab]}
         titleId="organization-live-admin-title" action={headerAction} />
       <div className="island-seg admin-tabs" role="tablist" aria-label="Administration sections">{(Object.keys(tabNames) as AdminTab[]).map((name) => <button key={name}
         type="button" role="tab" aria-selected={tab === name} disabled={Boolean(inviteProgress)} onClick={() => selectTab(name)}>{tabNames[name]}
         {name !== "documents" && name !== "sharing" && <span className="island-badge">{tabCount[name]}</span>}</button>)}</div>
     </div>}>
-      {loading ? <div role="status" className="admin-loading island"><span className="sr-only">Loading organization data…</span>{[0, 1, 2].map((index) => <div key={index} className="admin-skeleton-row" aria-hidden="true"><span /><div><span /><span /></div></div>)}</div> : error && !data ? <div className="organization-notice is-danger" role="alert"><strong>Couldn’t load members.</strong><span>Try again.</span><button type="button" className="secondary-button" onClick={() => { setLoading(true); setError(""); void reload().catch(() => setError("Organization data could not be refreshed.")).finally(() => setLoading(false)); }}>Try again</button></div> : data && <>
+      {loading ? <div role="status" className="admin-loading island"><span className="sr-only">Loading organization data…</span>{[0, 1, 2].map((index) => <div key={index} className="admin-skeleton-row" aria-hidden="true"><span /><div><span /><span /></div></div>)}</div> : error && !data ? <div className="organization-notice is-danger" role="alert"><strong>Couldn’t load administration.</strong><button type="button" className="secondary-button" onClick={() => { setLoading(true); setError(""); void reload().catch(() => setError("Organization data could not be refreshed.")).finally(() => setLoading(false)); }}>Try again</button></div> : data && <>
         {error && !selectedMember && <p className="admin-feedback is-error" role="alert">{error}</p>}
         {tab === "members" && <div role="tabpanel" aria-label="Members" className="admin-tabpanel">
           <div className="admin-filters">
@@ -285,9 +282,9 @@ export function OrganizationAdminPage({ platform, organizationId, organizationNa
                   <IslandCell className="island-row-actions"><button type="button" className="secondary-button" onClick={() => setSelectedMemberId(member.id)} aria-label={`Manage ${member.name}`}>Manage</button></IslandCell>
                 </IslandRow>;
               })}
-            </IslandTable> : <div className="island island-empty"><h3>{members.length ? "No matching members" : "No members yet"}</h3><p>{members.length ? "Try a different search or clear the filters." : "Invite a member to start building your organization."}</p><button type="button" className="secondary-button" onClick={() => { setMemberQuery(""); setMemberStatus("ALL"); setMemberDepartment("ALL"); }}>{members.length ? "Clear filters" : "Reset"}</button></div>}
+            </IslandTable> : <div className="island island-empty"><h3>{members.length ? "No matching members" : "No members yet"}</h3>{members.length > 0 && <button type="button" className="secondary-button" onClick={() => { setMemberQuery(""); setMemberStatus("ALL"); setMemberDepartment("ALL"); }}>Clear filters</button>}</div>}
           </div>
-          {selectedMember && <MemberDetailIsland key={selectedMember.id} member={selectedMember} organizationName={organizationName} isAdmin={isOrgAdmin(selectedMember)}
+          {selectedMember && <MemberDetailIsland key={selectedMember.id} member={selectedMember} isAdmin={isOrgAdmin(selectedMember)}
             departmentName={departmentName} departments={data.departments}
             feedback={message} feedbackError={error} busy={busy}
             grants={reviewerGrants.filter((grant) => grant.reviewerMembershipId === selectedMember.id && grant.status === "ACTIVE")}
@@ -301,8 +298,8 @@ export function OrganizationAdminPage({ platform, organizationId, organizationNa
                   ? `Move ${selectedMember.name} to ${deptName}?`
                   : `Assign ${selectedMember.name} to ${deptName}?`,
                 description: isMoving
-                  ? `${selectedMember.name} will move from ${departmentName(selectedMember.departmentId)} to ${deptName}. Role assignments tied to the previous department will be removed.`
-                  : `${selectedMember.name} will be assigned to ${deptName} as their primary department.`,
+                  ? `Department access will move from ${departmentName(selectedMember.departmentId)} to ${deptName}.`
+                  : `This gives them department access in ${deptName}.`,
                 action: isMoving ? "Move department" : "Assign department",
                 run: () => changePrimaryDepartment(platform, organizationId, selectedMember.id, targetDepartmentId),
               });
@@ -321,7 +318,7 @@ export function OrganizationAdminPage({ platform, organizationId, organizationNa
                 const inDepartment = membersInDepartment(members, department.id);
                 return <IslandRow key={department.id} selected={selectedDepartmentId === department.id} className="is-clickable" onClick={() => setSelectedDepartmentId(department.id)}>
                   <IslandCell className="island-row-cell is-name"><button type="button" className="island-row-name" onClick={() => setSelectedDepartmentId(department.id)} aria-label={`Open ${department.name}`}>
-                    <span><strong>{department.name}</strong><small>Everyone in {department.name}</small></span></button></IslandCell>
+                    <strong>{department.name}</strong></button></IslandCell>
                   <IslandCell className="island-row-cell is-number">{inDepartment.length}</IslandCell>
                   <IslandCell className="island-row-cell is-number">{members.filter((member) => member.departmentId === department.id).length}</IslandCell>
                   <IslandCell className="island-row-cell is-number">{new Set(reviewerGrants.filter((grant) => grant.status === "ACTIVE" && grant.departmentId === department.id).map((grant) => grant.reviewerMembershipId)).size}</IslandCell>
@@ -362,22 +359,22 @@ export function OrganizationAdminPage({ platform, organizationId, organizationNa
                   })}><Icon name="close" size={14} /></button></> : <span className="island-action-slot" aria-hidden="true" />}</IslandCell>
                 </IslandRow>;
               })}
-            </IslandTable> : <div className="island island-empty"><h3>{data.invitations.length ? "No invitations with this status" : "No invitations yet"}</h3><p>{data.invitations.length ? "Choose another status." : "Send an invitation to add your first member."}</p></div>}
+            </IslandTable> : <div className="island island-empty"><h3>{data.invitations.length ? "No invitations with this status" : "No invitations yet"}</h3></div>}
           </div>
           <aside className="island island-panel island-side admin-form-island" aria-labelledby="admin-invite-title">
             <h2 id="admin-invite-title">Invite people</h2>
             <form className="admin-side-form" noValidate onSubmit={submitInvite}>
-              <label className="organization-field"><span id="admin-invite-label">Work emails</span><textarea id="admin-invite-email" rows={4} inputMode="email" spellCheck={false} placeholder={"name@company.com\ncolleague@company.com"} value={inviteEmail} disabled={busy} aria-invalid={Boolean(inviteError || invitePlan?.overLimit)} aria-labelledby="admin-invite-label" aria-describedby="admin-invite-help" onChange={(event) => { setInviteEmail(event.target.value); setInviteError(""); setInviteReport(null); }} /><small id="admin-invite-help" className={inviteError || invitePlan?.overLimit ? "field-error" : ""}>{inviteError || (invitePlan?.overLimit ? `Enter no more than ${MAX_INVITATIONS_PER_BATCH} unique email addresses at a time.` : `Enter up to ${MAX_INVITATIONS_PER_BATCH} emails, separated by commas, semicolons, spaces or new lines. Results show which invitations the mail server accepted for ${organizationName}.`)}</small></label>
+              <label className="organization-field"><span id="admin-invite-label">Work emails</span><textarea id="admin-invite-email" rows={4} inputMode="email" spellCheck={false} placeholder={"name@company.com\ncolleague@company.com"} value={inviteEmail} disabled={busy} aria-invalid={Boolean(inviteError || invitePlan?.overLimit)} aria-labelledby="admin-invite-label" aria-describedby="admin-invite-help" onChange={(event) => { setInviteEmail(event.target.value); setInviteError(""); setInviteReport(null); }} /><small id="admin-invite-help" className={inviteError || invitePlan?.overLimit ? "field-error" : ""}>{inviteError || (invitePlan?.overLimit ? `Enter no more than ${MAX_INVITATIONS_PER_BATCH} unique email addresses at a time.` : `Up to ${MAX_INVITATIONS_PER_BATCH} addresses. Separate them with commas or new lines.`)}</small></label>
               {invitePlan && invitePlan.candidates.length > 0 && <div className="admin-invite-preview">
                 <p aria-live="polite">{readyInviteCount} ready · {skippedInviteCount} skipped{invitePlan.duplicateCount > 0 ? ` (${invitePlan.duplicateCount} duplicate${invitePlan.duplicateCount === 1 ? "" : "s"} ignored)` : ""}</p>
                 <ul aria-label="Email addresses to review">{invitePlan.candidates.slice(0, MAX_INVITATIONS_PER_BATCH).map((candidate) => <li key={candidate.email}><span>{candidate.email}</span><small className={candidate.status === "ready" ? "is-ready" : "is-skipped"}>{invitationCandidateLabels[candidate.status]}</small></li>)}</ul>
-                {invitePlan.overLimit && <small>Showing the first {MAX_INVITATIONS_PER_BATCH} addresses. Remove extras before sending.</small>}
+                {invitePlan.overLimit && <small>Previewing the first {MAX_INVITATIONS_PER_BATCH} addresses.</small>}
               </div>}
               <button className="primary-button" type="submit" disabled={busy}>{inviteProgress ? `Sending ${inviteProgress.current} of ${inviteProgress.total}…` : busy ? "Please wait…" : invitePlan?.overLimit ? `Reduce to ${MAX_INVITATIONS_PER_BATCH} emails` : readyInviteCount <= 1 ? "Send invitation" : `Send ${readyInviteCount} invitations`}</button>
               <p className="sr-only" role="status">{inviteProgress ? `Sending invitation ${inviteProgress.current} of ${inviteProgress.total}.` : ""}</p>
               {(inviteEmail || inviteError) && <button type="button" className="secondary-button" disabled={busy} onClick={() => { setInviteEmail(""); setInviteError(""); setInviteReport(null); }}>Cancel</button>}
               {inviteReport && <div className="admin-invite-report">
-                <p role="status">Batch finished: {sentInviteCount} email{sentInviteCount === 1 ? "" : "s"} accepted by the mail server, {localInviteCount} saved locally, {reportAttentionCount} to review.</p>
+                <p role="status">{sentInviteCount} accepted by mail server · {localInviteCount} saved locally · {reportAttentionCount} need attention</p>
                 <ul aria-label="Invitation results">{inviteReport.plan.candidates.map((candidate) => {
                   const result = inviteReport.results.find((item) => item.email === candidate.email);
                   const label = result ? invitationResultLabel(result) : invitationCandidateLabels[candidate.status];
@@ -405,10 +402,9 @@ export function OrganizationAdminPage({ platform, organizationId, organizationNa
               headers={["REVIEWER", "COVERS", "DOCUMENTS", "STATUS", <span className="sr-only">Actions</span>]}>
               {reviewerGrants.filter((grant) => grant.status === grantFilter).map((grant) => {
                 const reviewer = data.members.find((member) => member.id === grant.reviewerMembershipId);
-                const tags = grant.teamTag || grant.projectTag ? [grant.teamTag && `Team: ${grant.teamTag}`, grant.projectTag && `Project: ${grant.projectTag}`].filter(Boolean).join(" · ") : "All teams and projects";
                 return <IslandRow key={grant.id} selected={lastCreatedGrantId === grant.id} className={grant.status === "INACTIVE" ? "is-muted" : ""}>
                   <IslandCell className="island-row-cell is-name"><span className="island-row-name is-static"><span className="island-avatar is-small" aria-hidden="true">{memberInitials(reviewer?.name ?? "Member")}</span>
-                    <span><strong>{reviewer?.name ?? "Member"}{lastCreatedGrantId === grant.id && <span className="admin-new-tag"> New</span>}</strong><small title={tags}>{tags}</small></span></span></IslandCell>
+                    <span><strong>{reviewer?.name ?? "Member"}{lastCreatedGrantId === grant.id && <span className="admin-new-tag"> New</span>}</strong></span></span></IslandCell>
                   <IslandCell>{grant.scope === "ORGANIZATION" ? "Whole organization" : departmentName(grant.departmentId)}</IslandCell>
                   <IslandCell>{grantCoverageLabel(grant.scope)}</IslandCell>
                   <IslandCell className="island-row-cell is-status"><span className={`island-chip has-dot${grant.status === "ACTIVE" ? " tone-success" : ""}`}>{titleCase(grant.status)}</span><small>{grantValidity(grant)}</small></IslandCell>
@@ -426,14 +422,10 @@ export function OrganizationAdminPage({ platform, organizationId, organizationNa
               <button type="button" aria-pressed={reviewScope === "DEPARTMENT"} disabled={busy} onClick={() => setReviewScope("DEPARTMENT")}>One department</button>
               <button type="button" aria-pressed={reviewScope === "ORGANIZATION"} disabled={busy} onClick={() => setReviewScope("ORGANIZATION")}>Whole organization</button>
             </div></div>
-            {reviewScope === "ORGANIZATION" && <p className="island-meta">Company-wide documents only. Assign department reviews separately.</p>}
+            {reviewScope === "ORGANIZATION" && <p className="island-meta">Covers documents shared with the whole organization.</p>}
             {reviewScope === "DEPARTMENT" && <label className="organization-field"><span>Department</span><select id="admin-review-department" disabled={busy} value={reviewDepartmentId} aria-invalid={grantSubmitted && !reviewDepartmentId} aria-describedby="admin-review-department-help" onChange={(event) => setReviewDepartmentId(event.target.value)}><option value="">Choose department</option>{data.departments.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><small id="admin-review-department-help" className={grantSubmitted && !reviewDepartmentId ? "field-error" : ""}>{grantSubmitted && !reviewDepartmentId ? "Choose a department." : ""}</small></label>}
-            <div className="admin-grant-tags">
-              <label className="organization-field"><span>Team tag <small>Optional</small></span><input maxLength={100} disabled={busy} value={teamTag} onChange={(event) => setTeamTag(event.target.value)} /></label>
-              <label className="organization-field"><span>Project tag <small>Optional</small></span><input maxLength={100} disabled={busy} value={projectTag} onChange={(event) => setProjectTag(event.target.value)} /></label>
-            </div>
-            {overlappingGrant && <p className="admin-feedback is-warning" role="status">Review permission already assigned for this scope and tags.</p>}
-            <div className="admin-grant-actions"><button type="submit" className="primary-button" disabled={busy || overlappingGrant}>{busy ? "Saving…" : "Assign reviewer"}</button><button type="button" className="secondary-button" disabled={busy} onClick={() => { setReviewerId(""); setReviewScope("DEPARTMENT"); setReviewDepartmentId(""); setTeamTag(""); setProjectTag(""); setGrantSubmitted(false); setError(""); }}>Cancel</button></div>
+            {overlappingGrant && <p className="admin-feedback is-warning" role="status">Review permission already assigned for this scope.</p>}
+            <div className="admin-grant-actions"><button type="submit" className="primary-button" disabled={busy || overlappingGrant}>{busy ? "Saving…" : "Assign reviewer"}</button><button type="button" className="secondary-button" disabled={busy} onClick={() => { setReviewerId(""); setReviewScope("DEPARTMENT"); setReviewDepartmentId(""); setGrantSubmitted(false); setError(""); }}>Cancel</button></div>
           </form>
           </div>
         </div>}

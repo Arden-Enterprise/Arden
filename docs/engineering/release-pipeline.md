@@ -5,6 +5,10 @@ This guide owns the branch-based application release procedure. Read the [approv
 ## Daily flow
 
 The built-image smoke exercises the actual hashed PDF module worker over HTTP.
+The API build and runtime use the same pinned Alpine base so native dependencies
+are installed for `musl`. The same smoke test runs PDF.js text extraction in the
+final API image with networking disabled to verify the native binding used by
+Reviews → Changes.
 It must return200 with a JavaScript MIME type and `nosniff`; a missing worker must
 return404, not the application shell. Nginx's stock MIME table omits `.mjs`, so
 `web.conf` explicitly extends the mapping without changing the default for binary
@@ -69,6 +73,10 @@ The candidate's migrations missing from the target ledger are the pending set. I
 | `STALE_RUN` | A newer or mismatched release identity superseded this job; use the current workflow run. |
 
 Every migration plan, upload, deployment and production promotion carries a short-lived GitHub Actions identity proof bound to that exact request. The server checks GitHub's signature and the repository/owner IDs, workflow, environment, branch, commit, run and hosted-runner claims. Only the release job gets `id-token: write`; PR/check jobs get no identity permission or deployment secret. Status inspection still works with the restricted SSH key alone. Stored receipts contain verified metadata, never the bearer token. Production rejects legacy or unauthenticated staging eligibility. Protecting the reviewed workflow is part of this trust boundary; the identity proves which job authorized the request, rather than independently proving its compilation/scanning logic.
+
+The staging workflow may upload the verified image pair when the receiver reports the exact operator range `0078`–`0092`. The job still exits with `REQUIRES_OPERATOR` and sends no activation request. This lets the operator verify the uploaded candidate and the previous release, then stop the old API and worker before the physical renames. After applying the approved SQL, verify `NO_PENDING` before starting the candidate. A root-only cutover needs its own recovery record and smoke checks. A later signed workflow can establish normal staging release evidence.
+
+The receiver reads up to 32 KiB for staging and production request headers so the complete 92-entry migration inventory and the job identity fit in one request. Both environments validate the request shape and GitHub identity separately from the byte limit.
 
 ### Ownership handoff must preserve application execution
 

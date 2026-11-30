@@ -41,7 +41,7 @@ export function ReaderAiPanel({ id, title, versionLabel, task, onTask, onClose, 
       <span className="reader-ai-mark"><img src={ardenAiMark} alt="" width={18} height={18} /></span>
       <div className="reader-ai-panel-heading">
         <h2 id={`${id}-title`}>Arden AI</h2>
-        <p title={title}>Uses only {title}{versionLabel ? ` · v${versionLabel}` : ""}</p>
+        <p title={title}>{title}{versionLabel ? ` · v${versionLabel}` : ""}</p>
       </div>
       <button type="button" className="island-icon-button reader-ai-close" aria-label="Close Arden AI" title="Close Arden AI" onClick={onClose}>
         <Icon name="close" size={14} />
@@ -49,14 +49,13 @@ export function ReaderAiPanel({ id, title, versionLabel, task, onTask, onClose, 
     </header>
 
     {task === null ? <div className="reader-ai-launcher">
-      <p>What do you want to do with this document?</p>
       <button type="button" className="reader-ai-task" onClick={() => onTask("summary")}>
         <span className="reader-ai-task-icon"><Icon name="document" size={15} /></span>
-        <span><strong>Summarize</strong><small>Key points from the whole version, with their sources.</small></span>
+        <strong>Summarize</strong>
       </button>
       <button type="button" className="reader-ai-task" onClick={() => onTask("question")}>
         <span className="reader-ai-task-icon"><Icon name="chat" size={15} /></span>
-        <span><strong>Ask a question</strong><small>Answers come from this version only.</small></span>
+        <strong>Ask a question</strong>
       </button>
     </div> : <div className="reader-ai-tabs" role="tablist" aria-label="Arden AI tasks">
       {tasks.map(item => <button key={item.task} id={readerAiTabId(id, item.task)} type="button" role="tab"
@@ -66,7 +65,6 @@ export function ReaderAiPanel({ id, title, versionLabel, task, onTask, onClose, 
 
     {children}
 
-    <p className="reader-ai-panel-footer">AI can be wrong. Check the cited sources before you act on it.</p>
   </aside>;
 }
 

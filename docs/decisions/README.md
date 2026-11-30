@@ -71,7 +71,7 @@ Version-matched official docs, repository code/tests, and authorized decisions.
 [0010](0010-audiences-and-system-administration.md) remains the audience and authorization source;
 its System Admin scope was explicitly refined on 2026-11-23 to a no-membership, read-only
 System Console with separate `MANAGE_SYSTEM_ADMINS` authority. PostgreSQL rehearsal and rollout
-remain pending for the implementation branch.
+remain pending for the implementation branch. [0041](0041-root-and-iam-administration.md) replaces that System Admin scope with one full-rights Root.
 
 [0026: Flat Organization Collection placement](0026-flat-organization-collection-placement.md)
 records the accepted one-folder/Admin/Allowed types/version/Archive rules.
@@ -128,3 +128,7 @@ AI Service Monorepo Consolidation and Isolated Release Pipeline: [0037 — Conso
 
 Invitation entry: [0038 — Invitation account routing and direct account setup](0038-invitation-account-routing-and-direct-setup.md) (accepted 27 November 2026) supersedes 0005's invitation-page account nonenumeration and Supabase-only confirmation, and narrowly relaxes 0001's service-role prohibition for a server-only invitation account capability.
 Reader groups: [0039 — Remove reader group management](0039-remove-reader-group-management.md) (accepted 28 November 2026) supersedes 0010's Org Admin-managed `GROUP` audiences. Target Readers (organization, department, selected members) are unchanged; legacy group-based reads stay frozen until a separate cleanup decision.
+
+Version history: [0040 — Approved publications are the document versions](0040-published-version-history-and-update-review-diff.md) (accepted 28 November 2026; partially implemented) makes Save overwrite one open `working_version` sealed on submit, counts only approved publications as versions named by the author's label, lets readers view earlier versions they could read (view-only), and gives reviewers a diff of an update against its base publication. Supersedes the 0022 history deferral.
+
+Administration model: [0041 — One installation Root and permission-scoped IAM admins](0041-root-and-iam-administration.md) (accepted 30 November 2026; implementation not started) merges System Admin into one audited Root that alone creates organizations, turns Org Admins into IAM admins holding only the permissions Root enables, forbids every admin from deciding their own submissions or granting themselves review authority, and notifies the author when an admin opens a document's content. Supersedes parts of 0005, 0010, 0011, 0014, 0023, 0024, 0032 and 0033; Target Readers and ordinary reviewer self-approval (0033) are unchanged.

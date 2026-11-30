@@ -9,15 +9,15 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 const base: api.PublishedKnowledge = { id: "v1", draftId: "d1", title: "Employee Lifecycle Responsibilities Reference for every department",
   classification: "INTERNAL", targetReaders: { mode: "ORGANIZATION", departmentId: null }, responsibleDepartmentId: "hr",
-  responsibleDepartmentName: "HR", audienceIds: [], contentHash: "hash", body: "", mimeType: "text/plain",
+  responsibleDepartmentName: "HR", contentHash: "hash", body: "", mimeType: "text/plain",
   publishedAt: "2026-11-12T00:00:00Z", validFrom: "2026-11-12T00:00:00Z", validUntil: null,
   management: { type: "Reference", version: "1.0", expirationDate: null, changeNote: "" } };
 const item = (id: string, management: Partial<NonNullable<api.PublishedKnowledge["management"]>>): api.PublishedKnowledge =>
   ({ ...base, id, draftId: `d-${id}`, title: `Document ${id}`, management: { ...base.management!, ...management } });
 
 function renderRegister(items: api.PublishedKnowledge[], showReaders = false) {
-  render(createElement(KnowledgeLibraryBrowse, { items, catalog: null, catalogError: "", query: "", filters: emptyLibraryFilters(),
-    onFilters: vi.fn(), discover: false, onBrowse: vi.fn(), onOpen: vi.fn(), onManage: vi.fn(), allowCollections: false, showReaders }));
+  render(createElement(KnowledgeLibraryBrowse, { items, query: "", filters: emptyLibraryFilters(),
+    onFilters: vi.fn(), onOpen: vi.fn(), showReaders }));
 }
 
 describe("document list rows", () => {

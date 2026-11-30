@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { CONTEXT_BASKET_MAX_DOCUMENTS, type GraphDocumentNode } from "@arden/domain";
-import { AppSidebar } from "./AppSidebar";
+import { AppSidebar, type KnowledgeSection } from "./AppSidebar";
 import { ASK_PANEL_MAX, askPanelMaxFor, clampAskPanelWidth, defaultAskPanelWidth, readAskPanelWidth, writeAskPanelWidth } from "./askPanelWidth";
 import { MobileTabIsland } from "./MobileTabIsland";
 import { AgentPanel } from "./AgentPanel";
@@ -197,7 +197,6 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
   const [contributionAttempt, setContributionAttempt] = useState<ContributionAttempt | null>(null);
   const [knowledgeCitationTarget, setKnowledgeCitationTarget] = useState<KnowledgeReaderTarget | null>(null);
   const [requestedReviewId, setRequestedReviewId] = useState<string | null>(null);
-  const [requestedContributionId, setRequestedContributionId] = useState<string | null>(null);
   const [requestedAdminTab, setRequestedAdminTab] = useState<"documents" | undefined>(undefined);
   const [requestedAdminInspection, setRequestedAdminInspection] = useState<{ documentId: string; title: string } | null>(null);
   const restoreStarted = useRef(false);
@@ -235,7 +234,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
   /** A Private location from the address that waits for the notes to load. */
   const waitingPrivateRoute = useRef<PrivateLocation | null>(null);
   /** A Back/Forward held behind the Administration discard dialog. */
-  const routeAfterDiscard = useRef<WorkspaceRoute | null>(null);
+  const routeAfterDiscard = useRef<{ route: WorkspaceRoute; history?: "push"; focusDocumentId?: string } | null>(null);
   const handleHistoryNavigation = useRef<(() => void) | null>(null);
   handleHistoryNavigation.current = null;
   /** A feature reported a new location after this render: the address waits for the render that includes it. */
@@ -251,11 +250,11 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
     : focus.kind === "collection" ? { kind: "collection", id: focus.id } : { kind: focus.kind };
 
   /** A screen finished handling an address (shown, refused or failed): record what it now shows in place. */
-  const settleRoute = useCallback(() => {
+  const settleRoute = useCallback((history?: "push") => {
     // Often called while the screen's own update is still to render; the address follows that render.
     reportedSinceRender.current = true;
     historyTarget.current = null;
-    replaceNextRoute.current = true;
+    replaceNextRoute.current = history !== "push";
     setRouteSync((tick) => tick + 1);
   }, []);
   const replaceWhenReported = (replace: boolean) => {
@@ -295,10 +294,11 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
   }, [privateNotes.loading, routeSync]);
 
   /** Asks the screens of a route to show its location; the view itself is set by the caller. */
-  const requestRouteLocation = (route: WorkspaceRoute) => {
+  const requestRouteLocation = (route: WorkspaceRoute, history?: "push", focusDocumentId?: string) => {
     const navigationId = crypto.randomUUID();
-    if (route.view === "knowledge" && !sameKnowledgeLocation(route.at, knowledgeRoute.home)) {
-      setKnowledgeRouteRequest({ location: route.at, navigationId });
+    if (route.view === "knowledge" && (focusDocumentId || !sameKnowledgeLocation(route.at, knowledgeRoute.home))) {
+      if (history === "push") historyTarget.current = workspacePath(route);
+      setKnowledgeRouteRequest({ location: route.at, navigationId, history, focusDocumentId });
     } else if (route.view === "review-queue" && !sameKnowledgeLocation(route.at, knowledgeRoute.reviews)) {
       setKnowledgeRouteRequest({ location: route.at, navigationId });
     } else if (route.view === "ask-arden" && route.conversationId !== conversationId) {
@@ -359,7 +359,6 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
     setServerOrganizationId(membership.organization.id);
     if (serverActorId.current) rememberLastOrganization(serverActorId.current, membership.organization.id);
     setRequestedReviewId(null);
-    setRequestedContributionId(null);
     setRequestedAdminInspection(null);
     setRequestedAdminTab(undefined);
     setCreatedKnowledgeDraft(null);
@@ -367,7 +366,6 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
     setContributionAttempt(null);
     setKnowledgeCitationTarget(null);
     setKnowledgeRoute(emptyKnowledgeRoute);
-    setKnowledgeRouteRequest(null);
     setConversationId(null);
     setAskRouteRequest(null);
     setReportIssueTarget(null);
@@ -395,7 +393,15 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
       if (currentBrowserPath(window.location) !== path) { try { window.history.replaceState(null, "", path); } catch {} }
       historyTarget.current = path;
     }
-    deferredRoute.current = route;
+    // Give Knowledge its address on the first render so a deep link does not fetch the default Home views.
+    if (route.view === "knowledge" || route.view === "review-queue") {
+      deferredRoute.current = null;
+      setKnowledgeRouteRequest(route.at.kind === "home" || route.at.kind === "reviews"
+        ? null : { location: route.at, navigationId: crypto.randomUUID() });
+    } else {
+      deferredRoute.current = route;
+      setKnowledgeRouteRequest(null);
+    }
     setGraphSearch(route.view === "graph" ? route.search : "");
     setActiveView(route.view);
     setEntryView("workspace");
@@ -613,7 +619,6 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
     setServerSession(null);
     setServerOrganizationId(null);
     setRequestedReviewId(null);
-    setRequestedContributionId(null);
     setRequestedAdminInspection(null);
     setRequestedAdminTab(undefined);
     setCreatedKnowledgeDraft(null);
@@ -829,7 +834,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
    *
    * @param view Target workspace view
    */
-  const navigate = (view: WorkspaceView) => {
+  const navigate = (view: WorkspaceView, section?: KnowledgeSection, focusDocumentId?: string) => {
     historyTarget.current = null;
     setNavOpen(false);
     // Links to Reviews (for example from Home) do nothing for members without review authority.
@@ -838,14 +843,16 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
       setIslandToast({ message: "Wait for invitations to finish before leaving Administration.", onDismiss: () => setIslandToast(null) });
       return;
     }
-    if (view !== "knowledge") setKnowledgeCitationTarget(null);
+    if (view !== "knowledge" || section) setKnowledgeCitationTarget(null);
     if (view === "ask-arden") setContextOpen(false);
     if (organizationDirty && activeView === "organization-access" && view !== activeView) {
+      if (section) routeAfterDiscard.current = { route: { view: "knowledge", at: { kind: section } }, history: "push", focusDocumentId };
       setPendingAction(view);
       return;
     }
     setOrganizationDirty(false);
     setActiveView(view);
+    if (section) requestRouteLocation({ view: "knowledge", at: { kind: section } }, "push", focusDocumentId);
   };
 
   /** Restores the address of the screen still shown after a Back or Forward that was refused. */
@@ -881,7 +888,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
       return;
     }
     if (organizationDirty && leavingAdministration) {
-      routeAfterDiscard.current = route;
+      routeAfterDiscard.current = { route };
       setPendingAction(route.view);
       keepCurrentRoute();
       return;
@@ -900,9 +907,11 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
       navigate("knowledge");
     } else if (target.view === "contribution") {
       setRequestedReviewId(null);
-      setKnowledgeCitationTarget(null);
-      setRequestedContributionId(target.documentId);
-      navigate("knowledge");
+      navigate("knowledge", "my-documents", target.documentId);
+    } else if (target.view === "reported-case" || target.view === "maintenance-case") {
+      showRoute(target.view === "reported-case"
+        ? { view: "knowledge", at: { kind: "report", caseId: target.caseId } }
+        : { view: "review-queue", at: { kind: "maintenance-case", caseId: target.caseId } });
     } else {
       setRequestedReviewId(null);
       setKnowledgeCitationTarget(target.publicationId ? {
@@ -988,6 +997,10 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
   const isUnassignedMember = Boolean(serverSession && activeMembership && needsDepartmentAssignment(activeMembership));
   const isKnowledgeView = activeView === "knowledge" || activeView === "review-queue";
   const knowledgeView = isKnowledgeView ? activeView : "knowledge";
+  const knowledgeLocation = knowledgeRoute.home.kind;
+  const knowledgeSection: KnowledgeSection = knowledgeLocation === "create" ? "create"
+    : knowledgeLocation === "draft" || knowledgeLocation === "my-documents" ? "my-documents"
+      : knowledgeLocation === "master-list" || knowledgeLocation === "master-document" ? "master-list" : "home";
   // Members need a private workspace in this organization.
   const canUsePrivateNotes = !isUnassignedMember && Boolean(activeMembership?.canUsePrivateWorkspace);
   // Older servers omit the field and still enforce reviewer access at the API.
@@ -1083,9 +1096,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
     anchor?: { blockId?: string; page?: number }) => {
     if (doc.openTarget === "MY_CONTRIBUTIONS") {
       setRequestedReviewId(null);
-      setKnowledgeCitationTarget(null);
-      setRequestedContributionId(doc.documentId);
-      navigate("knowledge");
+      navigate("knowledge", "my-documents", doc.documentId);
       return;
     }
     if (doc.openTarget === "ADMIN_INSPECTION") {
@@ -1174,6 +1185,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
         onToggleCollapsed={() => setNavCollapsed((collapsed) => !collapsed)}
         onSwitchWorkspace={openWorkspaceSelector}
         onCloseNavigation={() => setNavOpen(false)}
+        knowledgeSection={knowledgeSection}
         onNavigate={navigate}
         onSignOut={signOut}
         onOpenSettings={() => setSettingsOpen(true)}
@@ -1184,7 +1196,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
       />
       {navOpen && <button type="button" className="shell-nav-scrim" aria-label="Close navigation" onClick={() => setNavOpen(false)} />}
       <MobileTabIsland activeView={activeView} authenticated={Boolean(serverSession)} showAdmin={liveAdmin}
-        showReviews={canUseReviews}
+        showReviews={canUseReviews} knowledgeSection={knowledgeSection}
         assignedReviewCount={serverOrganizationId ? assignedReviewCount : undefined} onNavigate={navigate} />
 
       <ErrorBoundary>
@@ -1205,7 +1217,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
                 if (current) acceptServerSession(current);
               });
             }}
-            onOpenLibrary={() => navigate("knowledge")}
+            onOpenHome={() => navigate("knowledge", "home")}
             onSignOut={signOut}
             {...contextControl}
           />
@@ -1252,14 +1264,12 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
           platform={platform} organizationId={serverOrganizationId}
           organizationName={activeMembership?.organization.name}
           departmentName="Personal contribution"
+          authorName={memberName} authorEmail={serverSession?.actor.email ?? ""}
           isAdmin={liveAdmin}
           createdDraft={createdKnowledgeDraft?.organizationId === serverOrganizationId ? createdKnowledgeDraft : null}
           citationTarget={knowledgeCitationTarget}
           requestedReviewId={requestedReviewId} onReviewTargetHandled={() => setRequestedReviewId(null)}
-          requestedContributionId={requestedContributionId} onContributionTargetHandled={() => setRequestedContributionId(null)}
           onAssignedReviewCount={setAssignedReviewCount} awaitingAssignment={isUnassignedMember}
-          canUsePrivateWorkspace={activeMembership?.canUsePrivateWorkspace ?? false}
-          onOpenPrivateNotes={() => navigate("personal-workspace")}
           onDirtyChange={setKnowledgeDirty}
           routeRequest={knowledgeRouteRequest} onRouteChange={onKnowledgeRouteChange} onRouteSettled={settleRoute}
           onNavigate={navigate} {...contextControl} />
@@ -1353,10 +1363,11 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
               showWorkspaceSelector();
             }
             else if (routeAfterDiscard.current) {
+              const { route, history, focusDocumentId } = routeAfterDiscard.current;
               historyTarget.current = null;
-              requestRouteLocation(routeAfterDiscard.current);
+              requestRouteLocation(route, history, focusDocumentId);
               setOrganizationDirty(false);
-              setActiveView(routeAfterDiscard.current.view);
+              setActiveView(route.view);
             }
             else {
               setOrganizationDirty(false);

@@ -19,7 +19,7 @@ export function renewalStatus(state: Pick<PublicationRenewalState, "expirationDa
 
 const randomKey = () => globalThis.crypto.randomUUID();
 
-/** A reviewed renewal: only the Valid until changes, and only after another person approves it. */
+/** A reviewed renewal: only the expiration date changes, and only after another person approves it. */
 export function RenewPublicationDialog({ target, platform, organizationId, departmentName, onClose, onSent }: {
   target: Pick<PublicationRenewalState, "documentId" | "title" | "expirationDate" | "isAuthor" | "authorActive"
     | "authorName" | "responsibleDepartmentId">;
@@ -55,14 +55,14 @@ export function RenewPublicationDialog({ target, platform, organizationId, depar
     <form className="publication-change-form" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
       <div className="publication-change-effect">
         <p><strong>{target.title}</strong>{target.expirationDate && <> · valid until {libraryDateLabel(`${target.expirationDate}T00:00:00`)}</>}</p>
-        <p>Only its Valid until changes; content, readers and owner stay the same. Readers see the document again
+        <p>Only the expiration date changes; content, readers and owner stay the same. Readers see the document again
           only after the renewal is approved.</p>
         {target.isAuthor ? <p>A reviewer for {department} decides it.</p>
           : target.authorActive ? <p>You’re renewing on behalf of {target.authorName || "the author"}. They’ll see your name and
             reason and can approve or reject it within 3 days; after that a reviewer for {department} can decide.</p>
           : <p>The author is no longer active, so a reviewer for {department} decides it.</p>}
       </div>
-      <label className="island-field">New Valid until *
+      <label className="island-field">New Expiration Date *
         <input type="date" min={today} value={date} disabled={busy || noExpiry} aria-invalid={attempted && dateMissing}
           onChange={(event) => setDate(event.target.value)} />
         {attempted && dateMissing && <small className="field-error" role="alert">Choose a date after today, or no expiry.</small>}

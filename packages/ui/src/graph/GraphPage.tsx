@@ -607,8 +607,7 @@ export function GraphPage({
         {error ? (
           <div className="island island-empty graph-state-card" role="alert">
             <Icon name="warning" size={20} />
-            <h2>Knowledge Graph unavailable</h2>
-            <p>{error}</p>
+            <h2>{error}</h2>
             <button
               type="button"
               className="secondary-button"
@@ -623,11 +622,6 @@ export function GraphPage({
           <div className="island island-empty graph-state-card" role="status">
             <Icon name="graph" size={22} />
             <h2>{canClearEmpty ? "No matching documents" : "No published documents yet"}</h2>
-            <p>
-              {canClearEmpty
-                ? "Try adjusting or clearing your filters to see authorized documents."
-                : "Published Company documents you can read will appear here."}
-            </p>
             {canClearEmpty && (
               <button type="button" className="secondary-button" onClick={handleClearFilters}>
                 Clear filters

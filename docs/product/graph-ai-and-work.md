@@ -6,6 +6,14 @@ Provenance: ARD-50 records the project lead's graph/chat request and UI ownershi
 
 ## F11 Library and search
 
+Accepted refinement, requested by the maintainer on **29 November 2026**:
+Home `SHARED` excludes the caller's own authored publications at the API using
+draft author membership, independently of display names and owner departments.
+Own Organization-wide publications remain in Organization; My Contributions,
+read permissions, Graph, Search and Ask Arden retain their existing scope.
+Notification/citation entry uses a detail-only `isAuthor` boolean to return own
+documents to My Contributions. See [KM2-P1-AUTH acceptance and provenance](../engineering/knowledge-organization-phases.md#authored-publications-refinement--29-november-2026).
+
 ### Knowledge organization restructuring (KM2, 19 November 2026)
 
 At the requesting maintainer's explicit direction, keep Home, defer naming and

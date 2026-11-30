@@ -21,7 +21,7 @@ vi.mock("../src/knowledge/ArdenRichTextEditor", () => ({
 const grant: api.ReviewerGrant = {
   id: "grant", reviewerMembershipId: "reviewer", scope: "DEPARTMENT", departmentId: "department",
   classifications: ["INTERNAL", "CONFIDENTIAL", "RESTRICTED"], level: "STANDARD",
-  teamTag: null, projectTag: null, validFrom: "2026-11-01T00:00:00.000Z", validUntil: null, status: "ACTIVE",
+  validFrom: "2026-11-01T00:00:00.000Z", validUntil: null, status: "ACTIVE",
 };
 let restoreDialogs: () => void;
 let previousScroll: PropertyDescriptor | undefined;
@@ -55,49 +55,60 @@ describe("organization administration fixes", () => {
     expect(within(table).queryByText("Member")).toBeNull();
   });
 
-  it("blocks the same reviewer scope and tags, but permits a different team tag", async () => {
+  it("blocks a duplicate reviewer scope and permits another scope", async () => {
     render(createElement(OrganizationAdminPage, { platform: "web", organizationId: "org",
       organizationName: "Example", contextOpen: false, onToggleContext: vi.fn() }));
     fireEvent.click(await screen.findByRole("tab", { name: /Review permissions/ }));
     fireEvent.change(screen.getByLabelText("Reviewer"), { target: { value: "reviewer" } });
     fireEvent.change(screen.getByLabelText("Department"), { target: { value: "department" } });
     expect((screen.getByRole("button", { name: "Assign reviewer" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText("Review permission already assigned for this scope and tags.")).toBeTruthy();
+    expect(screen.getByText("Review permission already assigned for this scope.")).toBeTruthy();
     fireEvent.submit(document.getElementById("admin-grant-form")!);
     expect(api.createReviewerGrant).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByLabelText("Team tag Optional"), { target: { value: "Operations" } });
+    expect(screen.queryByLabelText(/team tag|project tag/i)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Whole organization" }));
     expect((screen.getByRole("button", { name: "Assign reviewer" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
 });
 
 describe("contribution version history", () => {
-  it("opens a saved version as read-only content", async () => {
+  it("lists versions by the author's label and opens one read-only", async () => {
     vi.mocked(api.listKnowledgeDrafts).mockResolvedValue([{
       id: "draft", organizationId: "org", title: "Runbook", classification: "INTERNAL",
-      responsibleDepartmentId: "department", targetScopeType: "DEPARTMENT", teamTag: null, projectTag: null,
-      audienceIds: [], versionId: "v2", mimeType: "text/plain", contentHash: "hash", currentVersion: 2,
+      responsibleDepartmentId: "department", targetScopeType: "DEPARTMENT",
+      versionId: "v3", mimeType: "text/plain", contentHash: "hash", currentVersion: 3,
       hasPendingSubmission: false, createdAt: "2026-11-01T00:00:00.000Z", updatedAt: "2026-11-02T00:00:00.000Z",
     }]);
-    vi.mocked(api.listKnowledgeSubmissions).mockResolvedValue([]);
+    const submission = (id: string, snapshotVersionId: string, version: string, status: api.KnowledgeSubmission["status"],
+      publicationState: api.KnowledgeSubmission["publicationState"], submittedAt: string): api.KnowledgeSubmission => ({
+      id, draftId: "draft", snapshotVersionId, title: "Runbook", classification: "INTERNAL", responsibleDepartmentId: "department",
+      targetScopeType: "DEPARTMENT", targetDepartmentId: "department", audienceIds: [], contentHash: "hash", status, publicationState,
+      submittedAt, publishedVersionId: null, decisionComment: null,
+      management: { type: "Guide", version, expirationDate: null, changeNote: "" },
+    });
+    vi.mocked(api.listKnowledgeSubmissions).mockResolvedValue([
+      submission("first", "v1", "1.0", "APPROVED", "ACTIVE", "2026-11-01T00:00:00.000Z"),
+      submission("rejected", "v2", "1.1", "REJECTED", "NONE", "2026-11-02T00:00:00.000Z"),
+    ]);
     vi.mocked(api.listPublishedKnowledge).mockResolvedValue([]);
     vi.mocked(api.listKnowledgeReviewBoard).mockResolvedValue({ items: [], decided: [] });
     vi.mocked(api.loadKnowledgeOptions).mockResolvedValue({ departments: [{ id: "department", name: "General" }],
       audiences: [], primaryDepartmentId: "department" });
-    vi.mocked(api.listKnowledgeDraftVersions).mockResolvedValue([
-      { id: "v2", version: 2, mimeType: "text/plain", createdAt: "2026-11-02T00:00:00.000Z" },
-      { id: "v1", version: 1, mimeType: "text/plain", createdAt: "2026-11-01T00:00:00.000Z" },
-    ]);
     vi.mocked(api.loadKnowledgeDraftVersion).mockResolvedValue({ id: "v1", version: 1,
       mimeType: "text/plain", createdAt: "2026-11-01T00:00:00.000Z", body: "Previous content" });
     render(createElement(ServerKnowledgeFeaturePage, { platform: "web", organizationId: "org",
       organizationName: "Example", view: "knowledge", active: true, createdDraftId: null,
-      contextOpen: false, onToggleContext: vi.fn() }));
-    fireEvent.click(await screen.findByRole("tab", { name: /My Contributions/ }));
+      contextOpen: false, onToggleContext: vi.fn(),
+      routeRequest: { location: { kind: "my-documents" }, navigationId: "my-documents" } }));
     fireEvent.click(await screen.findByRole("button", { name: "Open details for Runbook" }));
-    fireEvent.click(await screen.findByRole("button", { name: "View version 1" }));
-    expect(await screen.findByRole("dialog", { name: "Version v1" })).toBeTruthy();
+    // Saves are not versions, and a rejected submission is not a version.
+    expect(screen.queryByRole("button", { name: "View version 1.1" })).toBeNull();
+    expect(screen.queryByText(/^v\d/)).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "View version 1.0" }));
+    expect(await screen.findByRole("dialog", { name: "Version 1.0" })).toBeTruthy();
     expect(await screen.findByText("Previous content")).toBeTruthy();
     expect(api.loadKnowledgeDraftVersion).toHaveBeenCalledWith("web", "org", "draft", "v1");
+    expect(api.listKnowledgeDraftVersions).not.toHaveBeenCalled();
   });
 });

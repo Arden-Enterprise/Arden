@@ -155,12 +155,11 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, co
   return (
     <main id="arden-main" className="workspace-page" aria-labelledby="personal-workspace-title" tabIndex={-1}>
       <WorkspaceTopbar breadcrumb={breadcrumb} crumbs={crumbs} contextOpen={contextOpen} onToggleContext={onToggleContext} panel={sharePanel} />
-      <WorkspacePageContent className="personal-content is-single is-editing-note" header={<WorkspacePageHeader className="personal-title-row"
-        eyebrow="WORK"
-        title="Private"
+      <WorkspacePageContent className="personal-content is-single is-editing-note" header={view !== "root" && <WorkspacePageHeader className="personal-title-row"
+        title={ROOT_LABEL}
         titleId="personal-workspace-title"
       />}>
-        {loading && <p className="island-meta pn-page-status" role="status">Loading your private notes…</p>}
+        {loading && <p className="island-meta pn-page-status" role="status">Loading private items…</p>}
         {busyAction === "import-pdf" && <p className="island-meta pn-page-status" role="status">Reading the PDF…</p>}
         {error && <p className="admin-feedback is-error personal-feedback pn-page-status" role="alert">{error}</p>}
         {actionError && <p className="admin-feedback is-error personal-feedback pn-page-status" role="alert">{actionError}
@@ -180,10 +179,9 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, co
                   onClick={() => controller.startRename({ kind: "note", id: current.id }, "page")}>{current.title}</button></h2>}
             </>}
             notice={selectedNote.textAvailable ? undefined
-              : <p className="pn-page-meta">No text found in this PDF, so AI is unavailable for it.</p>}
+              : <p className="pn-page-meta">AI needs selectable text in this PDF.</p>}
             toolbar={<>
               <FavoriteToggle item={current} controller={controller} disabled={busyAction === "favorite"} />
-              <span className="island-chip"><Icon name="lock" size={12} />Only you</span>
               <span className="note-toolbar-spacer" />
               <button type="button" className="secondary-button" disabled={busyAction === "replace-pdf"}
                 onClick={() => void controller.replacePdf(current.id)}>{busyAction === "replace-pdf" ? "Replacing…" : "Replace file"}</button>
@@ -195,7 +193,6 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, co
             savedMessage={saveMessage || state.savedMessage}
             toolbar={<>
               <FavoriteToggle item={current} controller={controller} disabled={pending || busyAction === "favorite"} />
-              <span className="island-chip"><Icon name="lock" size={12} />Only you</span>
               <span className="private-state" aria-live="polite">{controller.autosaving ? "Saving…" : isDirty ? "Unsaved changes" : "Saved"}</span>
               <span className="note-toolbar-spacer" />
               {isDirty && <button type="button" className="secondary-button" disabled={saving} onClick={() => setDiscarding(true)}>Discard changes</button>}
@@ -235,7 +232,7 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, co
               {(() => {
                 const children = childrenOf(collections, state.notes, collection.id, titleOf);
                 return <>
-                  <p className="pn-page-meta">Collection · {children.length === 1 ? "1 item" : `${children.length} items`} · Only you</p>
+                  <p className="pn-page-meta">{children.length === 1 ? "1 item" : `${children.length} items`}</p>
                   {children.length ? <ItemListing items={children} onOpen={open} /> : <p className="pn-empty-page">This collection is empty.</p>}
                 </>;
               })()}
@@ -248,19 +245,16 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, co
             </div>
           </section>}
 
-          {view === "root" && <section className="pn-page" aria-labelledby="private-root-title">
-            <div className="pn-page-toolbar">
-              <span className="island-chip"><Icon name="lock" size={12} />Only you</span>
-            </div>
+          {view === "root" && <div className="pn-page">
             <div className="pn-page-body">
               <div className="pn-page-heading">
                 <span className="pn-page-icon" aria-hidden="true"><Icon name="lock" size={22} /></span>
-                <h2 id="private-root-title">{ROOT_LABEL}</h2>
+                <h1 id="personal-workspace-title">{ROOT_LABEL}</h1>
               </div>
               {(() => {
                 const children = childrenOf(collections, state.notes, null, titleOf);
                 return children.length ? <ItemListing items={children} onOpen={open} />
-                  : !loading && <p className="pn-empty-page">No private notes yet.</p>;
+                  : !loading && <p className="pn-empty-page">No private items yet.</p>;
               })()}
               <div className="pn-page-actions">
                 <button type="button" className="primary-button pn-root-new-note" disabled={loading || busyAction === "create-note"} onClick={() => void controller.addNote(null, "page").then(focusNoteTitle)}>
@@ -273,7 +267,7 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, co
                 {serverBacked && uploadPdfButton(null)}
               </div>
             </div>
-          </section>}
+          </div>}
 
           {view === "trash" && <PrivateNotesTrash controller={controller} />}
           {view === "archive" && <PrivateNotesArchive controller={controller} />}

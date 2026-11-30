@@ -103,7 +103,7 @@ export function usePrivateNotes(initialNotes: PrivateNote[], initialCollections:
       setTrash(loaded.trash);
       setFocus((focus) => focus.kind === "collection" && !loaded.collections.some((collection) => collection.id === focus.id) ? { kind: "root" } : focus);
     } catch (cause) {
-      if (generation === loadGeneration.current) setActionError(actionMessage(cause, "Private notes could not be refreshed."));
+      if (generation === loadGeneration.current) setActionError(actionMessage(cause, "Couldn’t refresh Private."));
     }
   };
 
@@ -167,7 +167,7 @@ export function usePrivateNotes(initialNotes: PrivateNote[], initialCollections:
     } catch (cause) {
       if (generation === loadGeneration.current) {
         dispatch({ type: "reset", notes: [] });
-        setError(cause instanceof Error ? cause.message : "Private notes could not be loaded.");
+        setError(cause instanceof Error ? cause.message : "Couldn’t load Private.");
       }
     } finally {
       if (generation === loadGeneration.current) setLoading(false);
@@ -381,7 +381,7 @@ export function usePrivateNotes(initialNotes: PrivateNote[], initialCollections:
       setFocus({ kind: "note" });
       setTreeOpen(true);
       if (collectionId) expandPath(collectionId, collectionId);
-      announce(note.textAvailable ? `Added “${note.title}”` : `Added “${note.title}”. It has no text, so AI is unavailable for it`);
+      announce(note.textAvailable ? `Added “${note.title}”` : `Added “${note.title}”. AI needs selectable text`);
     }, "The PDF couldn’t be added.");
   };
 

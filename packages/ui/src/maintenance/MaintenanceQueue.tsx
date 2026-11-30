@@ -50,13 +50,11 @@ export function MaintenanceQueue({ items, loading, error, onOpen, onRetry, focus
     <div className="review-board-groups">
       {loading && <p role="status" aria-busy="true">Loading cases…</p>}
       {error && <div className="island-empty" role="alert">
-        <h3>The queue could not be loaded</h3>
         <p className="field-error">{error}</p>
         <button type="button" className="secondary-button" onClick={onRetry}>Retry</button>
       </div>}
       {!loading && !error && visible.length === 0 && <div className="island-empty">
         <h3>{empty}</h3>
-        <p>Refresh after a new report arrives, or switch the queue filter.</p>
         <button type="button" className="secondary-button" onClick={onRetry}>Refresh</button>
       </div>}
       {visible.length > 0 && <ul className="maintenance-queue-list">

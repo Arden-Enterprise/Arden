@@ -102,12 +102,6 @@ export function resolveMaintenanceCase(platform: Platform, organizationId: strin
   });
 }
 
-export function importOpenMaintenanceReports(platform: Platform, organizationId: string): Promise<{
-  imported: Array<{ reportId: string; caseId: string }>; retained: string[]; held: string[];
-}> {
-  return apiRequest(platform, `${base(organizationId)}/imports`, { method: "POST" });
-}
-
 export type RelatedCase = { caseId: string; reporterStatus: ReporterStatus; title: string | null };
 
 export function listMaintenanceLinks(platform: Platform, organizationId: string, caseId: string): Promise<{ items: RelatedCase[] }> {

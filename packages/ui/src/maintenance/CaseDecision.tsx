@@ -29,16 +29,16 @@ function PublicationChange({ item, busy, onLinkPublication, onLinkPublicationReq
   const applicableVersion = proof?.state === "applicable" ? proof.publishedVersionId : null;
   return <div className="maintenance-subcard" role="group" aria-labelledby={titleId}>
     <div className="maintenance-subcard-head">
-      <p id={titleId}>Publication change · Flow 2</p>
+      <p id={titleId}>Publication change</p>
       {proof && <span className={`island-chip has-dot ${proofChip[proof.state].tone}`}>{proofChip[proof.state].label}</span>}
     </div>
     {proof && <p className="maintenance-rail-copy" role="status">{proofMessage(proof)}</p>}
-    {item.publicationLinkSubmissionId && <p className="island-note" role="status">A publication request is linked. The case stays open until that request applies.</p>}
+    {item.publicationLinkSubmissionId && <p className="island-note" role="status">Request linked. The case stays open until it takes effect.</p>}
     {onLinkPublicationRequest && <IdField label="Publication request ID" help="Paste the ID of the author's replacement or withdrawal request."
       value={requestId} onChange={setRequestId} actionLabel="Link request" busy={busy} onAction={onLinkPublicationRequest} />}
     {applicableVersion && item.publicationLinkVersionId !== applicableVersion && <button type="button" className="secondary-button"
       disabled={busy} onClick={() => onLinkPublication?.()}>Link current publication</button>}
-    {item.publicationLinkVersionId && <p className="island-note is-success" role="status">The applicable publication is linked.</p>}
+    {item.publicationLinkVersionId && <p className="island-note is-success" role="status">Publication linked.</p>}
   </div>;
 }
 
@@ -65,7 +65,7 @@ export function CaseDecision({ item, busy, onResolve, onConfirmPublication, onLi
     aria-describedby={helpId} onClick={() => onResolve(explanation.trim(), rationale.trim())}>No change needed</button>;
   return <section className="maintenance-rail-section" aria-labelledby={headingId}>
     <h3 id={headingId}>Decision</h3>
-    <NoteField label="Reporter explanation" placeholder="What the reporter will read" help="The reporter sees this. It is stored separately from your rationale."
+    <NoteField label="Reporter explanation" placeholder="What the reporter will read" help="Visible to the reporter."
       value={explanation} onChange={setExplanation} maxLength={2000} required />
     <NoteField label="Reviewer rationale" placeholder="Evidence and reasoning for reviewers" help="Only reviewers see this." value={rationale} onChange={setRationale} maxLength={2000} required />
     <PublicationChange item={item} busy={busy} onLinkPublication={onLinkPublication} onLinkPublicationRequest={onLinkPublicationRequest} />

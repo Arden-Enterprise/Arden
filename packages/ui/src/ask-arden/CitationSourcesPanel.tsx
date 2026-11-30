@@ -70,6 +70,5 @@ export function CitationSourcesPanel({ id, citations, selected, hideOpenDocument
         })}
       </section>)}
     </div>
-    <p className="ask-sources-footer">Passages are quoted from the exact version Arden used.</p>
   </aside>;
 }

@@ -120,7 +120,7 @@ describe("Keeping a PDF in Private", () => {
     expect(screen.getByRole("button", { name: "Replace file" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Share" })).toBeTruthy();
 
-    const tree = screen.getByRole("group", { name: "Private notes" });
+    const tree = screen.getByRole("group", { name: "Private items" });
     fireEvent.click(within(tree).getByRole("button", { name: "More actions for Board minutes" }));
     expect(within(screen.getByRole("menu")).queryByRole("menuitem", { name: "Import PDF" })).toBeNull();
   });
@@ -143,11 +143,11 @@ describe("Keeping a PDF in Private", () => {
     await connected();
     fireEvent.click(screen.getByRole("button", { name: "Upload PDF" }));
     await waitFor(() => expect(controllerRef.selectedNote?.kind).toBe("pdf"), { timeout: 5000 });
-    expect(controllerRef.notice?.message).toBe("Added “scan”. It has no text, so AI is unavailable for it");
-    expect(screen.getByText("No text found in this PDF, so AI is unavailable for it.")).toBeTruthy();
+    expect(controllerRef.notice?.message).toBe("Added “scan”. AI needs selectable text");
+    expect(screen.getByText("AI needs selectable text in this PDF.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Share" }));
     fireEvent.click(screen.getByRole("button", { name: /Contribute to a department/ }));
-    expect(screen.getByRole("note").textContent).toContain("No text was found in this PDF");
+    expect(screen.getByRole("note").textContent).toContain("This PDF needs selectable text before it can be published.");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
 
