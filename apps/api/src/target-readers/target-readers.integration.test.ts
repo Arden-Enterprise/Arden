@@ -1398,6 +1398,38 @@ describe.skipIf(!databaseUrl)("Target Readers with real PostgreSQL (migration 00
       expect(await decisionAudit(third.submission.id)).toEqual([expect.objectContaining({ selfApproved: true })]);
     });
 
+    it("refuses an admin's self-decision in PostgreSQL even without Document governance and with a grant (decision 0041 B1)", async () => {
+      if (!repository) throw new Error("Test database is unavailable");
+      const later = await publish("Own renewal of a partial admin", utcDay(20));
+      const own = await renew(ids.author, later.draftId, null);
+      if (own.kind !== "requested") throw new Error(`Renewal fixture failed: ${own.kind}`);
+      const governance = (status: "ACTIVE" | "REVOKED") => asSuperuser((client) => client.query(`UPDATE role_assignment
+          SET status = $2 WHERE membership_id = $1 AND role_id = (SELECT id FROM role WHERE organization_id IS NULL
+            AND code = 'IAM_DOCUMENT_GOVERNANCE')`, [ids.authorM, status]));
+      // The grant comes from another member, as B2 requires, and covers the author's own department.
+      const grant = await asSuperuser((client) => client.query(`INSERT INTO reviewer_grant (organization_id, reviewer_id,
+          scope, department_id, granted_by_id, classifications, level)
+        VALUES ($1, $2, 'DEPARTMENT', $3, $4, ARRAY['INTERNAL'], 'STANDARD') RETURNING id AS reviewer_grant_id`,
+      [ids.orgA, ids.authorM, ids.sales, ids.reviewerM]));
+      await governance("REVOKED");
+      try {
+        await expect(decideAs(ids.author, own.submission, "APPROVE")).resolves.toEqual({ kind: "denied", reason: "NOT_AUTHORIZED" });
+        await expect(asSuperuser(async (client) => {
+          await client.query("SELECT set_config('arden.actor_id', $1, true), set_config('arden.organization_id', $2, true)",
+            [ids.author, ids.orgA]);
+          await client.query(`INSERT INTO review_decision (review_submission_id, reviewer_id,
+              decision, is_snapshot_review, decision_request_id, working_version_id, content_hash)
+            SELECT id, $2, 'APPROVED', true, gen_random_uuid(), working_version_id, content_hash
+              FROM review_submission WHERE id = $1`, [own.submission.id, ids.authorM]);
+        }, false)).rejects.toMatchObject({ code: "23514", message: "An administrator cannot decide their own submission" });
+      } finally {
+        await governance("ACTIVE");
+        await asSuperuser((client) => client.query("UPDATE reviewer_grant SET status = 'INACTIVE' WHERE id = $1",
+          [grant.rows[0]!.reviewer_grant_id]));
+        await repository.withdrawKnowledgeSubmission(ids.author, ids.orgA, own.submission.id, "partial-admin-cleanup");
+      }
+    });
+
     it("needs Document governance for an admin's renewal on the author's behalf (decision 0041 C1)", async () => {
       if (!repository) throw new Error("Test database is unavailable");
       const { draftId } = await publish("Expired for a partial admin", utcDay(-1));

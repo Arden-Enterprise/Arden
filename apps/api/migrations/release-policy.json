@@ -582,6 +582,12 @@
       "filename": "0097_iam_permission_database_checks.sql",
       "sha256": "a9f98a0ba8d2a03450cf58514a69466de6ca2ff992fed2d257af7040c4cd8921",
       "rollout": "operator"
+    },
+    {
+      "id": "0098",
+      "filename": "0098_iam_review_and_role_grant_fixes.sql",
+      "sha256": "a4818011528d79464b0a2e2d704a6725ba6df9bd0ccb12feb068c0064d8006ec",
+      "rollout": "operator"
     }
   ]
 }
