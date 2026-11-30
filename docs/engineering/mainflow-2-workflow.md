@@ -146,7 +146,7 @@ Release the updated Web and Core together. Before enabling the strict contract, 
 
 ## 5. Reviewer grants (Organization Admin)
 
-- `GET /reviewer-grants` lists the organization's grants (Organization Admin only).
+- `GET /reviewer-grants` lists the organization's grants (Organization Admin holding the Reviewer grants IAM permission, decision 0041 C1; the same permission gates creation and deactivation).
 - `POST /reviewer-grants` creates one:
   - `scope` is `DEPARTMENT` (default) or `ORGANIZATION`.
   - `departmentId` is required for Department scope and forbidden for Organization scope (400 otherwise).

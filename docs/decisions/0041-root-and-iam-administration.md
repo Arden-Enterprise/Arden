@@ -5,7 +5,7 @@ Date: 2026-11-30
 Decision owner/approval: requesting project maintainer. In a design session held 2026-11-28 to 2026-11-30 the maintainer compared the current model (System Admin, Org Admin, admin self-approval) with the Root + IAM model in a side-by-side table, then settled every open point listed under Decision. The agreed rules were written into a team brief dated 2026-11-29 and closed on 2026-11-30 ("Đã chốt ngày 30/11/2026"). Team consultation: the brief was shared with the team as a Markdown copy; team responses are not recorded.
 Brainstorm originator / record author: the project maintainer raised the two complaints and the two-tier model; teammate Kiệt researched market practice (Slab, Guru, Tettra, Confluence admin key, Notion content search, AWS root/IAM). Record drafted by the coding agent from the agreed brief.
 Approval evidence and exact source revision: maintainer agreement in that session and the closed brief (private team document, not linked from this public record), against `origin/staging` `e4104f4` and `origin/main` `2b796c9`.
-Implementation: slice B (B1, B2) implemented on branch `feat/block-admin-self-approval` with migration `0095`; slices C–F not started.
+Implementation: slice B (B1, B2) merged into `staging` (PR #135, migration `0095`). Slice C1 (permission storage, migration of Org Admins, Core checks) implemented on `feat/iam-admin-permissions` with migration `0096`. Slices C2 and D–F not started.
 Supersedes / superseded by: supersedes in part [0005](0005-mainflow-1-organization-membership.md), [0010](0010-audiences-and-system-administration.md), [0011](0011-permission-aware-publication-and-semantic-documents.md), [0014](0014-author-owns-shared-drafts.md), [0023](0023-organization-admin-governance-access.md), [0024](0024-admin-only-direct-withdrawal.md), [0032](0032-expired-documents-renewal-and-home-columns.md) and [0033](0033-reviewer-self-approval.md), as listed in [Superseded parts](#superseded-parts). Target Readers ([0039](0039-remove-reader-group-management.md)), reviewer grant scopes ([0013](0013-audience-breadth-review-levels.md), [0015](0015-organization-wide-reviewer-grants.md)), ordinary reviewer self-approval (0033 §1–4), owner-private personal items and the publication lifecycle (0011, [0040](0040-published-version-history-and-update-review-diff.md)) are unchanged.
 
 ## Context and requirement
@@ -122,10 +122,19 @@ Agreed with the maintainer on 2026-11-30, one PR each into `staging`, in this or
 | --- | --- |
 | A | This record and the owning specifications |
 | B | B1 and B2: no admin self-approval, no self-granted reviewer grant |
-| C | IAM permissions: storage, Root toggles, migration of Org Admins to IAM admins with all permissions, management page |
-| D | Root: organization creation, organization picker, reading, review, contribution with department choice |
+| C1 | IAM permissions: storage as one system role per permission, migration of Org Admins to IAM admins with all permissions, permission checks in Core |
+| C2 | The same permission checks in PostgreSQL (RLS policies and reviewed definer routines) |
+| D | Root: organization creation, organization picker, reading, review, contribution with department choice, IAM admin management (create, disable, toggle permissions) and its page |
 | E | B3 and B4 notifications and audit, withdrawal notice |
 | F | First-Time Setup for Root and the recovery CLI |
+
+Slice C choices made by the maintainer on 2026-11-30:
+
+- Until Root exists (slice D), an IAM admin keeps deciding other people's submissions without a grant, so no organization is left without a decider. Slice D removes it together with Root's arrival. B1 applies throughout.
+- Permission checks are enforced in Core (C1) and in PostgreSQL (C2), in separate PRs.
+- The API and page for creating IAM admins and toggling permissions belong to slice D, because only Root may use them.
+
+Agent interpretation, to confirm: collection and Handbook curation (`knowledge_catalog` writes) and the governance views it relies on fall under **Document governance**, the closest permission in the complete list.
 
 ## Boundaries and consequences
 

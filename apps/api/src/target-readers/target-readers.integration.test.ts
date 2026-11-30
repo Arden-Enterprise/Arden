@@ -116,8 +116,11 @@ describe.skipIf(!databaseUrl)("Target Readers with real PostgreSQL (migration 00
       [ids.authorM, ids.reviewerM, ids.engineerM, ids.outsiderM, ids.sales, ids.engineering]);
       await client.query(`INSERT INTO access_scope (id, organization_id, scope) VALUES ($1, $2, 'ORGANIZATION')`,
         [ids.scopeA, ids.orgA]);
+      // Decision 0041: an IAM admin is ORG_ADMIN plus one role per permission (migration 0096); this one holds all five.
       await client.query(`INSERT INTO role_assignment (membership_id, role_id, access_scope_id)
-        SELECT $1, id, $2 FROM role WHERE code = 'ORG_ADMIN' AND is_system`, [ids.authorM, ids.scopeA]);
+        SELECT $1, id, $2 FROM role WHERE is_system AND organization_id IS NULL AND code IN ('ORG_ADMIN', 'IAM_MEMBERS', 'IAM_DEPARTMENTS', 'IAM_REVIEWER_GRANTS',
+          'IAM_DOCUMENT_GOVERNANCE', 'IAM_SHARING')`,
+      [ids.authorM, ids.scopeA]);
     });
     fixtureReady = true;
   });
@@ -1393,6 +1396,29 @@ describe.skipIf(!databaseUrl)("Target Readers with real PostgreSQL (migration 00
       await expect(decideAs(ids.reviewer, third.submission, "APPROVE"))
         .resolves.toMatchObject({ kind: "decided", submission: { status: "APPROVED" } });
       expect(await decisionAudit(third.submission.id)).toEqual([expect.objectContaining({ selfApproved: true })]);
+    });
+
+    it("needs Document governance for an admin's renewal on the author's behalf (decision 0041 C1)", async () => {
+      if (!repository) throw new Error("Test database is unavailable");
+      const { draftId } = await publish("Expired for a partial admin", utcDay(-1));
+      const assign = (codes: string[]) => asSuperuser((client) => client.query(`INSERT INTO role_assignment
+          (membership_id, role_id, access_scope_id) SELECT $1, id, $2 FROM role
+        WHERE is_system AND organization_id IS NULL AND code = ANY($3::text[])`, [ids.engineerM, ids.scopeA, codes]));
+      const revoke = () => asSuperuser((client) => client.query(`UPDATE role_assignment SET status = 'REVOKED'
+        WHERE membership_id = $1 AND status = 'ACTIVE' AND role_id IN (SELECT id FROM role WHERE is_system
+          AND organization_id IS NULL AND code IN ('ORG_ADMIN', 'IAM_DOCUMENT_GOVERNANCE'))`, [ids.engineerM]));
+      try {
+        // An admin marker without Document governance and without a reviewer grant cannot renew for the author.
+        await assign(["ORG_ADMIN"]);
+        await expect(renew(ids.engineer, draftId, utcDay(90))).resolves.toEqual({ kind: "not-found" });
+        await expect(count("SELECT count(*) FROM review_submission WHERE document_id = $1 AND request_type = 'RENEWAL'",
+          [draftId])).resolves.toBe(0);
+        await assign(["IAM_DOCUMENT_GOVERNANCE"]);
+        await expect(renew(ids.engineer, draftId, utcDay(90))).resolves.toMatchObject({ kind: "requested",
+          submission: { renewal: { onBehalfOfAuthor: true } } });
+      } finally {
+        await revoke();
+      }
     });
 
     it("applies the 7-day on-behalf window, refuses Admin self-approval and lets reviewers decide at once for an inactive author", async () => {

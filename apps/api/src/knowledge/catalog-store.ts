@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import { knowledgeTypes, matchesPublicationScope, type KnowledgeType } from "@arden/domain";
 import { canRead, type ReaderSelection } from "../target-readers/policy.js";
+import { iamPermissionHeldSql, iamPermissionRoleCodes } from "../iam/permissions.js";
 
 export type CatalogEntry = { id: string; name: string; description: string; status: "ACTIVE" | "INACTIVE"; version: number };
 export type CollectionEntry = CatalogEntry & { cover: "handbook" | "production"; documentIds: string[]; allowedTypes: KnowledgeType[] | null };
@@ -91,7 +92,10 @@ export class PgKnowledgeCatalogStore implements KnowledgeCatalogStore {
         WHERE om.account_id = $1 AND om.organization_id = $2 AND om.status = 'ACTIVE'
           AND ra.status = 'ACTIVE' AND ra.valid_from <= now() AND (ra.valid_until IS NULL OR ra.valid_until > now())
           AND r.code = 'ORG_ADMIN' AND r.is_system AND r.status = 'ACTIVE'
-          AND scope.organization_id = $2 AND scope.scope = 'ORGANIZATION' AND scope.status = 'ACTIVE'`, [userId, organizationId]);
+          AND scope.organization_id = $2 AND scope.scope = 'ORGANIZATION' AND scope.status = 'ACTIVE'
+          AND ${iamPermissionHeldSql("om.id", "om.organization_id", "$3::text")}`,
+      [userId, organizationId, iamPermissionRoleCodes.DOCUMENT_GOVERNANCE]);
+      // Decision 0041 C1: curation needs Document governance, the same check as writes.
       const canManage = Boolean(admin.rowCount);
       const collections = await client.query<CollectionEntry>(`SELECT c.id AS id, c.name,
         c.description, c.status, c.revision AS version, c.cover, c.allowed_types AS "allowedTypes",
