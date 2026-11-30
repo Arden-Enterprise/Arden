@@ -49,12 +49,16 @@ describe("listAssignedReviews", () => {
         approvalBlocked: true, versionNo: 3, requestType: "CONTENT", authorName: null }]);
   });
 
-  it("shows Organization Admin their own pending submission without a reviewer grant", () => {
+  it("keeps an admin's own pending submission out of their queue, even with a grant (decision 0041 B1)", () => {
     const self = { ...candidate, submission: { ...candidate.submission, submittedByMembershipId: "admin" },
       reviewerGrants: [] };
-    const result = listAssignedReviews({ actor: { membershipId: "admin", organizationId: "org",
-      status: "ACTIVE", isOrganizationAdmin: true }, now, candidates: [self] });
-    expect(result.map((item) => item.submissionId)).toEqual(["submission-1"]);
+    const admin = { membershipId: "admin", organizationId: "org", status: "ACTIVE" as const, isOrganizationAdmin: true };
+    expect(listAssignedReviews({ actor: admin, now, candidates: [self] })).toEqual([]);
+    expect(listAssignedReviews({ actor: admin, now, candidates: [{ ...self,
+      reviewerGrants: candidate.reviewerGrants.map((grant) => ({ ...grant, membershipId: "admin" })) }] })).toEqual([]);
+    const other = { ...self, submission: { ...self.submission, submittedByMembershipId: "author" } };
+    expect(listAssignedReviews({ actor: admin, now, candidates: [other] }).map((item) => item.submissionId))
+      .toEqual(["submission-1"]);
   });
 
   it("accepts a live grant that matches the classification and frozen scope", () => {

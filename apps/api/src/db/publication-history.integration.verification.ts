@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ArdenRepository } from "./repository.js";
+import { addFixtureApprover } from "./fixture-approver.integration-support.js";
 import { PgIndexGenerationStore } from "../indexing/store.js";
 import type { TargetReadersInput } from "../target-readers/policy.js";
 
@@ -13,6 +14,8 @@ export function registerPublicationHistoryVerification() {
   const owner = randomUUID();
   const readers = Array.from({ length: 4 }, () => ({ account: randomUUID(), membership: randomUUID() }));
   let org = "", department = "", author = "", document = "", version = 1;
+  // Decision 0041 B1: the owner is an admin and cannot approve their own submissions.
+  let approver = "";
 
   async function runtime(actor: string, sql: string, args: unknown[] = [], organization = org) {
     const client = await pool!.connect();
@@ -42,7 +45,7 @@ export function registerPublicationHistoryVerification() {
 
   async function publish(targetReaders: TargetReadersInput) {
     const submission = await submit(targetReaders);
-    const decision = await repo!.decideReview(owner, org, submission.id, "APPROVE", submission.snapshotVersionId,
+    const decision = await repo!.decideReview(approver, org, submission.id, "APPROVE", submission.snapshotVersionId,
       submission.contentHash, null, randomUUID(), "history-approve");
     expect(decision.kind).toBe("decided");
     const store = new PgIndexGenerationStore(pool!); const worker = randomUUID();
@@ -65,6 +68,7 @@ export function registerPublicationHistoryVerification() {
         { name: `History QA ${owner}`, departmentName: "Engineering" }, "history-fixture");
       org = created.organizationId; department = created.departmentId!;
       author = (await repo!.requireActiveMembership(owner, org))!.membershipId;
+      approver = (await addFixtureApprover(pool!, repo!, owner, org, department)).userId;
       for (const reader of readers) {
         await pool!.query("INSERT INTO arden.account(id,email,full_name) VALUES($1,$2,'History reader')", [reader.account, `${reader.account}@example.test`]);
         await pool!.query("INSERT INTO arden.membership(id,organization_id,account_id) VALUES($1,$2,$3)", [reader.membership, org, reader.account]);
@@ -97,7 +101,7 @@ export function registerPublicationHistoryVerification() {
           for (const table of ["membership", "department", "role", "access_scope"])
             await client.query(`DELETE FROM ${table} WHERE organization_id=$1`, [org]);
           await client.query("DELETE FROM organization WHERE id=$1", [org]);
-          await client.query("DELETE FROM account WHERE id=ANY($1::uuid[])", [[owner, ...readers.map(r => r.account)]]);
+          await client.query("DELETE FROM account WHERE id=ANY($1::uuid[])", [[owner, ...readers.map(r => r.account), ...(approver ? [approver] : [])]]);
           await client.query("COMMIT");
         } catch (error) { await client.query("ROLLBACK"); throw error; }
         finally { client.release(); }

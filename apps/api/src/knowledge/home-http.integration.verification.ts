@@ -15,7 +15,7 @@ import type { AskArdenClient } from "../answers/ai-client.js";
 import type { TargetReadersInput } from "../target-readers/policy.js";
 
 type Context = { pool: Pool; repository: ArdenRepository; organization: string;
-  owner: string; member: string; memberId: string; colleague: string; colleagueId: string; department: string };
+  owner: string; member: string; memberId: string; colleague: string; colleagueId: string; approver: string; department: string };
 type Json = Record<string, unknown>;
 const text = "Confirm access with your own account before requesting changes.";
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -77,7 +77,8 @@ export function registerHomeHttpVerification(context: () => Context) {
       return { id, saved, submission: submission.body };
     }
     async function approve(submission: Json) {
-      return request(context().owner, `${knowledge()}/reviews/${string(submission, "id")}/decisions`, 201, "POST", {
+      // Decision 0041 B1: the owner is an admin, so a separate reviewer approves the owner's submissions.
+      return request(context().approver, `${knowledge()}/reviews/${string(submission, "id")}/decisions`, 201, "POST", {
         action: "APPROVE", expectedSnapshotVersionId: string(submission, "snapshotVersionId"),
         expectedContentHash: string(submission, "contentHash"),
       }, { "idempotency-key": randomUUID() });
@@ -110,7 +111,7 @@ export function registerHomeHttpVerification(context: () => Context) {
       if (!identity.rows[0]?.name.startsWith("arden_test_")) throw new Error("Disposable test DB required");
       contentRoot = await mkdtemp(join(tmpdir(), "arden-km2-http-"));
       storage = new LocalPrivateContentStorage(contentRoot);
-      const users = [ctx.owner, ctx.member, ctx.colleague];
+      const users = [ctx.owner, ctx.member, ctx.colleague, ctx.approver];
       const auth: AuthProvider = {
         async signIn(input) {
           const user = users.find(id => input.email === `${id}@example.test`);
