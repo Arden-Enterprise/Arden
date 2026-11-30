@@ -1,6 +1,6 @@
 # Implementation status and rollout boundaries
 
-## Root user and IAM admins (ADR 0041) — slices B–D, 30 November–1 December 2026
+## Root user and IAM admins (ADR 0041) — slices B–F, 30 November–1 December 2026
 
 [ADR 0041](../decisions/0041-root-and-iam-administration.md) replaces the read-only, no-membership System Admin with one
 installation **Root** and turns Organization Admins into permission-scoped **IAM admins**. This supersedes the System
@@ -10,14 +10,15 @@ Admin description in the historical inventory below.
 | --- | --- | --- | --- |
 | B: no admin self-approval or self-granted reviewer grant | Merged (PR #135) | `0095` | Core and PostgreSQL refusals with mutation-checked real-database tests |
 | C1/C2: five IAM permissions in Core and PostgreSQL | Merged (PR #138, #139) | `0096`–`0098` | Per-permission refusals in Core and in admin-mode database writes |
-| D: Root user, Root route group, console organization and IAM management | PR #142, not merged | `0099`, `0100` | Real PostgreSQL with a dedicated `arden_system_auth` login; Root Library, review and drafting screens are API-only |
+| D: Root user, Root route group, console organization and IAM management | Merged (PR #142) | `0099`, `0100` | Real PostgreSQL with a dedicated `arden_system_auth` login; Root Library, review and drafting screens are API-only |
+| E: author and Root notices (B3, B4), Root renewal on behalf | `feat/root-notices-and-recovery`, not merged | `0101` | Mutation-checked real-database tests; Root reads its notices in the console |
+| F: one Root, setup into existing organizations, recovery command | `feat/root-notices-and-recovery`, not merged | `0102` | Mutation-checked real-database tests; the built command was run on a disposable database |
 
 Root keeps the isolated `arden_system` sign-in. Its hidden, department-less membership in each organization holds the
 `ROOT`, `ORG_ADMIN` and five IAM roles and is provisioned only by `arden_system` routines that `arden_system_auth` alone
 may execute. Root requests use `/api/v1/root/organizations/...` and are forwarded in-process to the unchanged
 organization routes under a per-process secret; each is audited before it runs. Only Root creates organizations. Not
-yet done: author and Root notifications (slice E), single-Root First-Time Setup and the recovery CLI (slice F), shared
-target rehearsal and deployment.
+yet done: Root Library, review and drafting screens, shared target rehearsal and deployment.
 
 ## Shared excludes authored publications — local refinement, 29 November 2026
 
