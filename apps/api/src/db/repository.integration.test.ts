@@ -419,6 +419,58 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
     await expect(repository.knowledgeCatalog.list(ids.owner, ids.organization)).resolves.toMatchObject({ canManage: true });
   });
 
+  it("refuses admin-mode writes and governance in PostgreSQL without the permission (decision 0041 C2)", async () => {
+    if (!pool) throw new Error("Test database is unavailable");
+    const toggle = (code: string, status: "ACTIVE" | "REVOKED") => pool.query(`UPDATE arden.role_assignment SET status = $3
+      WHERE membership_id = $1 AND role_id = (SELECT id FROM arden.role WHERE organization_id IS NULL AND code = $2)`,
+    [ids.ownerMembership, code, status]);
+    // Runs `sql` as the runtime role in admin mode, as Core does after its own check, and reports the SQLSTATE.
+    const asAdmin = async (sql: string, values: unknown[]) => {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query("SET LOCAL ROLE arden_runtime");
+        await client.query("SET LOCAL search_path TO arden, public");
+        await client.query(`SELECT set_config('arden.actor_id', $1, true), set_config('arden.organization_id', $2, true),
+          set_config('arden.org_admin', 'true', true)`, [ids.owner, ids.organization]);
+        const result = await client.query(sql, values);
+        return { ok: true as const, rows: result.rows };
+      } catch (error) {
+        return { ok: false as const, code: (error as { code?: string }).code };
+      } finally {
+        await client.query("ROLLBACK");
+        client.release();
+      }
+    };
+    const insertDepartment = () => asAdmin(`INSERT INTO department (id, organization_id, code, name, default_role_id)
+      VALUES ($1, $2, $3, 'Denied department', $4)`,
+    [randomUUID(), ids.organization, `IAM${randomUUID().replaceAll("-", "").slice(0, 8).toUpperCase()}`, ids.managerRole]);
+    const insertGrant = () => asAdmin(`INSERT INTO reviewer_grant (organization_id, reviewer_id, scope, department_id,
+      granted_by_id, classifications, level) VALUES ($1, $2, 'DEPARTMENT', $3, $4, ARRAY['INTERNAL'], 'STANDARD')`,
+    [ids.organization, ids.managerMembership, ids.department, ids.ownerMembership]);
+    const governance = () => asAdmin("SELECT count(*) FROM list_governance_publications()", []);
+    const sharing = () => asAdmin("SELECT update_organization_direct_share_settings($1, true, 10, 'iam-db') AS updated",
+      [ids.organization]);
+
+    await expect(insertDepartment()).resolves.toMatchObject({ ok: true });
+    await expect(insertGrant()).resolves.toMatchObject({ ok: true });
+    await expect(governance()).resolves.toMatchObject({ ok: true });
+    await expect(sharing()).resolves.toMatchObject({ ok: true, rows: [{ updated: true }] });
+    for (const [code, check, denied] of [
+      ["IAM_DEPARTMENTS", insertDepartment, { ok: false, code: "42501" }],
+      ["IAM_REVIEWER_GRANTS", insertGrant, { ok: false, code: "42501" }],
+      ["IAM_DOCUMENT_GOVERNANCE", governance, { ok: false, code: "42501" }],
+      ["IAM_SHARING", sharing, { ok: true, rows: [{ updated: false }] }],
+    ] as const) {
+      await toggle(code, "REVOKED");
+      try {
+        await expect(check(), code).resolves.toMatchObject(denied);
+      } finally {
+        await toggle(code, "ACTIVE");
+      }
+    }
+  });
+
   it("shows invited members to their Org Admin and permits a reviewer grant without exposing profiles to other actors", async () => {
     if (!repository || !pool) throw new Error("Test database is unavailable");
 

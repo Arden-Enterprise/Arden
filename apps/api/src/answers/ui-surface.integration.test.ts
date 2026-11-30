@@ -256,7 +256,7 @@ describe.skipIf(!databaseUrl)("UiSurface v3 persistence, hydration & 4-path revo
       ]);
       await client.query(`
         INSERT INTO role_assignment (membership_id, role_id, access_scope_id)
-        SELECT $1, id, $2 FROM role WHERE code = 'ORG_ADMIN' AND is_system`, [ids.adminM, ids.scope]);
+        SELECT $1, id, $2 FROM role WHERE is_system AND organization_id IS NULL AND code IN ('ORG_ADMIN', 'IAM_MEMBERS', 'IAM_DEPARTMENTS', 'IAM_REVIEWER_GRANTS', 'IAM_DOCUMENT_GOVERNANCE', 'IAM_SHARING')`, [ids.adminM, ids.scope]);
       await client.query(`
         INSERT INTO reviewer_grant (
           organization_id, reviewer_id, scope, department_id, granted_by_id,

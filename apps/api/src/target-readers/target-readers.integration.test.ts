@@ -1155,7 +1155,7 @@ describe.skipIf(!databaseUrl)("Target Readers with real PostgreSQL (migration 00
       // Both the temporary Admin role and withdrawal are rolled back, even if an assertion fails.
       await asSuperuser(async (client) => {
         await client.query(`INSERT INTO role_assignment (membership_id, role_id, access_scope_id)
-          SELECT $1, id, $2 FROM role WHERE code = 'ORG_ADMIN' AND is_system`, [ids.reviewerM, ids.scopeA]);
+          SELECT $1, id, $2 FROM role WHERE is_system AND organization_id IS NULL AND code IN ('ORG_ADMIN', 'IAM_MEMBERS', 'IAM_DEPARTMENTS', 'IAM_REVIEWER_GRANTS', 'IAM_DOCUMENT_GOVERNANCE', 'IAM_SHARING')`, [ids.reviewerM, ids.scopeA]);
         await client.query("SET LOCAL ROLE arden_runtime");
         await client.query("SELECT set_config('arden.actor_id', $1, true), set_config('arden.organization_id', $2, true)",
           [ids.reviewer, ids.orgA]);
