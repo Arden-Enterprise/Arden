@@ -23,7 +23,7 @@ All routes below are under `/api/v1/organizations/:organizationId/knowledge` and
 | **Author** | Owns their working drafts and their submission history. Cannot read another author's draft. |
 | **Department reviewer** | Holds an active `DEPARTMENT` reviewer grant for one department. Decides department- and group-only snapshots owned by that department, including their own (decision 0033; audited `selfApproved: true`, not shown in the UI). |
 | **Organization reviewer** | Holds an active `ORGANIZATION` reviewer grant. Decides snapshots readable by the whole organization, from any department, including their own (decision 0033). |
-| **Organization Admin** | Creates and deactivates grants. May inspect and decide every pending submission, including their own; a self-approval is audited with `selfApproved: true` (0011). Admin status grants no published-content readership by itself. *Accepted change, not implemented:* under [decision 0041](../decisions/0041-root-and-iam-administration.md) Root decides other people's submissions in every department without a grant, IAM admins decide only with a matching grant, and no admin decides their own (F05-AC5). |
+| **Organization Admin** | Creates and deactivates grants for other members, never for themselves (0041 B2, `403 REVIEWER_GRANT_SELF`). May inspect and decide every pending submission except their own, of any request type, even with a matching grant (0041 B1); their own submissions are absent from their queue. Admin status grants no published-content readership by itself. *Accepted, not implemented:* under [decision 0041](../decisions/0041-root-and-iam-administration.md) Root decides other people's submissions in every department without a grant and IAM admins decide only with a matching grant. |
 | **Reader** | Any member whose current audience membership admits them to the active publication. |
 
 ## 2. Lifecycle
@@ -152,6 +152,7 @@ Release the updated Web and Core together. Before enabling the strict contract, 
   - `departmentId` is required for Department scope and forbidden for Organization scope (400 otherwise).
   - `validUntil` is optional.
   - `classifications` and `level` are optional legacy fields: new grants store all classifications and `STANDARD`, and the product no longer shows levels.
+  - A grant for the requesting admin's own membership returns 403 `REVIEWER_GRANT_SELF` (decision 0041 B2); migration `0095` refuses such an insert in the database too. Existing grants are unchanged.
   - A second effective grant with the same reviewer, scope, department and legacy classification/level coverage returns 409 `REVIEWER_GRANT_EXISTS`. Migration `0031` deactivates earlier exact duplicates, keeps the oldest grant, and records an audit event; distinct legacy classification/level coverage remains available for frozen pending submissions. Apply it only through the reviewed migration path after a disposable database rehearsal.
 - `POST /reviewer-grants/:grantId/deactivate` deactivates a grant (204).
 - Every queue, detail and decision request rechecks the reviewer's current membership and grant.
@@ -262,7 +263,7 @@ The [Mainflow 3 error taxonomy](mainflow-3-phase-0-contract.md#error-taxonomy) i
 ## 10. Audit events
 
 - **Drafts:** `SHARED_DRAFT_CREATED`, `SHARED_DRAFT_UPDATED`.
-- **Submissions and decisions:** `KNOWLEDGE_SUBMITTED`, `KNOWLEDGE_SUBMISSION_WITHDRAWN`, `KNOWLEDGE_CHANGE_REQUESTED` (with `requestType`), `KNOWLEDGE_REVIEW_DECIDED` (with `requestType` for change requests) (with `selfApproved` when an Organization Admin decides their own submission).
+- **Submissions and decisions:** `KNOWLEDGE_SUBMITTED`, `KNOWLEDGE_SUBMISSION_WITHDRAWN`, `KNOWLEDGE_CHANGE_REQUESTED` (with `requestType`), `KNOWLEDGE_REVIEW_DECIDED` (with `requestType` for change requests) (with `selfApproved` when a reviewer decides their own submission under 0033; rows written before 0041 B1 may also record an Organization Admin self-decision).
 - **Grants:** `REVIEWER_GRANT_CREATED` (including scope), `REVIEWER_GRANT_DEACTIVATED`.
 - **Activation:** `KNOWLEDGE_INDEX_ACTIVATED`, written by the indexing pipeline.
 
@@ -323,6 +324,7 @@ The migration ledger is `apps/api/migrations`. Flow 2 relies on:
 | `0074_system_admin_isolated_lifecycle.sql` | Decision 0010 (2026-11-27): setup closes on the first isolated administrator only; server-side System Admin sessions and shared attempt throttling; administrator lifecycle on `arden_system`; drops runtime-callable `arden.system_console_report` for the `arden_system_auth`-only `arden_system.console_report` (paged contributions/quality, literal search, Private Notes feedback, one source per rating); wall-clock lease check for index usage. 44 baseline/share routines plus 13 Flow 4 signatures (57 total) in the 0001–0074 `arden` owner inventory; three superuser-owned `arden_system` routines; operator-class. |
 | `0093_working_version_live_draft.sql` | Decision 0040 rule 1: `working_version.sealed_at`; existing history is sealed; `protect_working_version()` (invoker) replaces the blanket immutability function behind `trg_shared_draft_version_immutable` and policy `flow2_working_version_author_update` lets only the active author overwrite an open, unsubmitted version or seal it; column `UPDATE` grants and a `file_uri` index. No `SECURITY DEFINER` change; operator-class. |
 | `0094` | Decision 0040 rules 4–6: a same-organization frozen `base_published_version_id` and a recorded marker distinguish update bases, first publications and legacy submissions. Narrow history reading requires both frozen reader checks; review-scoped base access requires the submission's matching reviewer authority. Operator-class; full-chain and post-ownership runtime verification are release gates. |
+| `0095` | Decision 0041 B1/B2: `validate_review_decision` refuses an Organization Admin deciding their own submission of any request type (`23514`); a new insert trigger refuses a reviewer grant whose reviewer is its granter. Replaces one reviewed definer body, adds no definer and no table; existing grants and decisions are unchanged. Operator-class. |
 
 Run migrations before starting an API build that depends on them. The 0022 code reads `reviewer_grant.scope` and `shared_submission.review_rule`. The 0024 code reads `shared_draft.draft_selection_id`, the submission selection columns and `publication_reader_selection_id()`.
 

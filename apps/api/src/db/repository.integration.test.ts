@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ArdenRepository, ReviewerGrantConflictError } from "./repository.js";
+import { ArdenRepository, ReviewerGrantConflictError, ReviewerGrantSelfError } from "./repository.js";
 import { registerKnowledgeCatalogVerification } from "../knowledge/catalog.integration.verification.js";
 import { registerGovernedAnsweringVerification } from "../answers/governed.integration.verification.js";
 import { registerPublicationHistoryVerification } from "./publication-history.integration.verification.js";
@@ -410,6 +410,21 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
     };
     await expect(repository.createReviewerGrant(ids.owner, ids.organization, grantInput,
       "integration-duplicate-grant")).rejects.toBeInstanceOf(ReviewerGrantConflictError);
+    // Decision 0041 B2: the admin cannot grant themselves review authority, in Core or directly in the database.
+    await expect(repository.createReviewerGrant(ids.owner, ids.organization,
+      { ...grantInput, reviewerMembershipId: ids.ownerMembership }, "integration-self-grant"))
+      .rejects.toBeInstanceOf(ReviewerGrantSelfError);
+    const selfInsert = await pool!.connect();
+    try {
+      await selfInsert.query("BEGIN");
+      await expect(selfInsert.query(`INSERT INTO arden.reviewer_grant (organization_id, reviewer_id, scope, department_id,
+          granted_by_id, classifications, level) VALUES ($1, $2, 'DEPARTMENT', $3, $2, ARRAY['INTERNAL'], 'STANDARD')`,
+        [ids.organization, ids.ownerMembership, ids.department]))
+        .rejects.toMatchObject({ code: "23514", message: "An administrator cannot grant review permission to themselves" });
+    } finally {
+      await selfInsert.query("ROLLBACK");
+      selfInsert.release();
+    }
     const confidentialGrant = { ...grantInput, classifications: ["CONFIDENTIAL" as const] };
     const concurrent = await Promise.allSettled([
       repository.createReviewerGrant(ids.owner, ids.organization, confidentialGrant, "integration-confidential-a"),

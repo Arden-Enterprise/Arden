@@ -266,6 +266,10 @@ export type ReviewerGrantRecord = Omit<ReviewerGrantInput, "level"> & {
 export class ReviewerGrantConflictError extends Error {
   constructor() { super("Reviewer permission already assigned for this scope."); }
 }
+/** Decision 0041 B2: an administrator cannot grant review authority to themselves. */
+export class ReviewerGrantSelfError extends Error {
+  constructor() { super("An administrator cannot grant review permission to themselves."); }
+}
 /** Proposed readers resolved for the reviewer's narrowing UI (T2.1/T2.2). */
 export type ProposedReadersDetail = {
   mode: ReaderMode;
@@ -2305,6 +2309,7 @@ export class ArdenRepository implements ArdenDataRepository {
   async createReviewerGrant(userId: string, organizationId: string, input: ReviewerGrantInput,
     requestId: string): Promise<ReviewerGrantRecord | null> {
     return this.withOrganizationAdmin(userId, organizationId, async (client, adminMembershipId) => {
+      if (input.reviewerMembershipId === adminMembershipId) throw new ReviewerGrantSelfError();
       const target = await client.query(`SELECT 1 FROM membership om
         JOIN account ua ON ua.id = om.account_id AND ua.status = 'ACTIVE'
         WHERE om.id = $1 AND om.organization_id = $2 AND om.status = 'ACTIVE'`,

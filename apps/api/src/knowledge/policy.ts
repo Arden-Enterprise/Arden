@@ -95,7 +95,10 @@ export function canRespondToSubmission(input: Omit<Parameters<typeof canReviewSn
   if (!activeInOrganization(actor, submission.organizationId) || submission.status !== "PENDING_REVIEW"
     || !Number.isInteger(submission.policyVersion) || submission.policyVersion <= 0
     || submission.policyVersion !== input.effectivePolicyVersion) return false;
-  if (actor.isOrganizationAdmin === true) return true;
+  if (actor.isOrganizationAdmin === true) {
+    // Decision 0041 B1: no admin decides their own submission, not even through a matching grant.
+    return submission.submittedByMembershipId !== actor.membershipId;
+  }
   // Decision 0033: a reviewer whose current grant matches may decide their own submission like any other.
   return grant !== null && grant.status === "ACTIVE"
     && grant.membershipId === actor.membershipId && grant.organizationId === submission.organizationId
