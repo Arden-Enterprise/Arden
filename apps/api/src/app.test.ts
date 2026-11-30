@@ -2504,6 +2504,24 @@ describe("API auth and private draft routes", () => {
       expect(answer.json().citations).toHaveLength(1);
     });
 
+    it("records Root opening a document detail and withholds the content when that record fails (0041 B4)", async () => {
+      await publish({ mode: "DEPARTMENT", departmentId: salesDepartmentId, memberIds: [] });
+      const headers = await ownerHeaders();
+      repository.readerActors.set(ownerId, { membershipId: ownerId, organizationId, status: "ACTIVE",
+        departmentIds: [salesDepartmentId] });
+      const open = () => app.inject({ method: "GET", url: `${root}/knowledge/published/${versionId}`, headers });
+      expect((await open()).statusCode).toBe(200);
+      expect(repository.rootDocumentViews).toEqual([]);
+      repository.readerActors.set(ownerId, { membershipId: ownerId, organizationId, status: "ACTIVE",
+        departmentIds: [], isRoot: true });
+      expect((await open()).statusCode).toBe(200);
+      expect(repository.rootDocumentViews).toEqual([`${ownerId}:${versionId}`]);
+      vi.spyOn(repository, "recordRootDocumentView").mockRejectedValueOnce(new Error("audit unavailable"));
+      const failed = await open();
+      expect(failed.statusCode).toBe(500);
+      expect(failed.body).not.toContain("Restricted runbook");
+    });
+
     it("denies a suspended member and a member whose department changed", async () => {
       await publish({ mode: "DEPARTMENT", departmentId: salesDepartmentId, memberIds: [] });
       const headers = await ownerHeaders();
@@ -3628,6 +3646,13 @@ class MemoryRepository implements ArdenDataRepository {
 
   async getTargetReaderActor(userId: string, requestedOrganization: string): Promise<ReaderActor | null> {
     return requestedOrganization === organizationId ? this.readerActors.get(userId) ?? null : null;
+  }
+
+  readonly rootDocumentViews: string[] = [];
+  async recordRootDocumentView(userId: string, requestedOrganization: string, publishedVersionId: string): Promise<boolean> {
+    if (requestedOrganization !== organizationId) throw new Error("Root view outside the organization");
+    this.rootDocumentViews.push(`${userId}:${publishedVersionId}`);
+    return true;
   }
 
   async canCreateDraft(userId: string, requestedOrganization: string): Promise<boolean> { return userId === ownerId && requestedOrganization === organizationId; }

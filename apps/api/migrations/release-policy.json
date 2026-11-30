@@ -600,6 +600,12 @@
       "filename": "0100_root_review_and_iam_validity_fixes.sql",
       "sha256": "efe3d9a133181acb291f75b724fa7b9a96040f80774127a45c7775234f2bf20c",
       "rollout": "operator"
+    },
+    {
+      "id": "0101",
+      "filename": "0101_admin_access_notices.sql",
+      "sha256": "34f17a97f615983779380a7c54c611f4cf2ecd13df69f4dca20263d0a39d2330",
+      "rollout": "operator"
     }
   ]
 }

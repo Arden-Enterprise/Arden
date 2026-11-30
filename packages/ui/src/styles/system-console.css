@@ -83,3 +83,8 @@
 .root-iam-actions { display: flex; flex-basis: 100%; gap: 10px; }
 .root-iam-message { margin-bottom: 14px; padding: 13px 15px; border: 1px solid var(--arden-border); border-radius: var(--arden-radius-sm); color: var(--arden-success); background: var(--arden-success-subtle); font-size: 13px; }
 @media (max-width: 460px) { .root-organization-create, .root-iam-add { align-items: stretch; flex-direction: column; }.root-organization-create input, .root-iam-add select { width: 100%; min-width: 0; box-sizing: border-box; } }
+.root-notices-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; color: var(--arden-text-muted); font-size: 13px; }
+.root-notices-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.root-notices-list li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; padding: 12px 14px; border: 1px solid var(--arden-border); border-radius: var(--arden-radius-island); background: var(--arden-surface-base); color: var(--arden-text-primary); font-size: 13px; overflow-wrap: anywhere; }
+.root-notices-list li.is-unread { border-color: var(--arden-accent); font-weight: 600; }
+.root-notices-list time { color: var(--arden-text-muted); font-weight: 400; white-space: nowrap; }

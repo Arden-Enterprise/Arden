@@ -22,6 +22,9 @@ describe("desktop API request allowlist", () => {
       assert.equal(validateDesktopApiRequest({ ...member, path: `${root}/${organizationId}/administration` }),
         validateDesktopApiRequest(member));
     }
+    // Root's console notices (0041 B3) read and clear Root's own notification inbox.
+    assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/notifications?limit=50`, method: "GET" }), true);
+    assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/notifications/read-all`, method: "POST" }), true);
     assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/not-a-route`, method: "GET" }), false);
     assert.equal(validateDesktopApiRequest({ path: "/api/v1/root/anything", method: "GET" }), false);
     // A non-canonical spelling that parses to a Root path is refused rather than validated recursively.

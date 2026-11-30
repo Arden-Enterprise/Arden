@@ -825,6 +825,11 @@ export interface ArdenDataRepository {
   arePublishedVersionsAvailable?(userId: string, organizationId: string, publishedVersionIds: readonly string[]): Promise<boolean>;
   /** The caller as a TargetReaderPolicy actor, or null when they are not an active member. */
   getTargetReaderActor(userId: string, organizationId: string): Promise<ReaderActor | null>;
+  /**
+   * Decision 0041 B4: Root opening another person's document detail is audited and notifies the author (once per
+   * document per day). Resolves false when Root opened its own document.
+   */
+  recordRootDocumentView(userId: string, organizationId: string, publishedVersionId: string): Promise<boolean>;
 }
 
 function membershipPermissionSql(permissionParameter: "$2" | "$3" | "$4"): string {
@@ -2892,6 +2897,14 @@ export class ArdenRepository implements ArdenDataRepository {
     });
   }
 
+  async recordRootDocumentView(userId: string, organizationId: string, publishedVersionId: string): Promise<boolean> {
+    return this.withActorContext(userId, organizationId, async (client) => {
+      const result = await client.query<{ recorded: boolean }>("SELECT record_root_document_view($1) AS recorded",
+        [publishedVersionId]);
+      return result.rows[0]?.recorded === true;
+    });
+  }
+
   private async proposedReadersDetail(client: PoolClient, submissionId: string,
     proposed: ReaderSelection | null): Promise<ProposedReadersDetail | null> {
     if (!proposed) return null;
@@ -3205,10 +3218,21 @@ export class ArdenRepository implements ArdenDataRepository {
   /**
    * Decision 0041 C1: a renewal request stands without admin authority when the actor is the author (not on behalf) or
    * holds review scope for it; otherwise the actor needs Document governance. Uses the database's own review-scope check.
+   * Root requests on an author's behalf only while no IAM admin holds Document governance (0041 interpretation 1).
    */
   private async renewalAuthorizedWithoutAdmin(client: PoolClient, userId: string, organizationId: string,
     submissionId: string): Promise<boolean> {
-    if (await this.holdsIamPermission(client, userId, organizationId, "DOCUMENT_GOVERNANCE")) return true;
+    if (await this.holdsIamPermission(client, userId, organizationId, "DOCUMENT_GOVERNANCE")) {
+      const review = await this.activeActorReviewContext(client, userId, organizationId);
+      if (!review?.isRoot) return true;
+      const facts = await client.query<{ authorized: boolean }>(`SELECT (NOT s.on_behalf_of_author OR NOT EXISTS (
+          SELECT 1 FROM membership m JOIN account a ON a.id = m.account_id AND a.status = 'ACTIVE'
+           WHERE m.organization_id = s.organization_id AND m.status = 'ACTIVE' AND m.id <> $2
+             AND ${iamPermissionHeldSql("m.id", "m.organization_id", "'ORG_ADMIN'")}
+             AND ${iamPermissionHeldSql("m.id", "m.organization_id", `'${iamPermissionRoleCodes.DOCUMENT_GOVERNANCE}'`)}))
+          AS authorized FROM review_submission s WHERE s.id = $1`, [submissionId, review.membershipId]);
+      return facts.rows[0]?.authorized === true;
+    }
     const facts = await client.query<{ authorized: boolean }>(`SELECT (NOT s.on_behalf_of_author
         OR actor_has_review_scope(s.organization_id, s.owner_department_id, s.classification, s.target_scope, s.review_rule))
         AS authorized FROM review_submission s WHERE s.id = $1`, [submissionId]);

@@ -2,8 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useState, type FormEvent } fro
 import { OrganizationAdminPage } from "../organization/OrganizationAdminPage";
 import {
   ApiError, createRootOrganization, iamPermissionOptions, loadOrganizationAdministration, listIamAdmins,
-  listRootOrganizations, setIamAdminPermissions, setOrganizationApiScope,
-  type IamAdmin, type IamPermission, type OrganizationAdministration, type RootOrganization,
+  listNotifications, listRootOrganizations, markAllNotificationsRead, setIamAdminPermissions, setOrganizationApiScope,
+  type IamAdmin, type IamPermission, type NotificationItem, type OrganizationAdministration, type RootOrganization,
 } from "../shared/api-client";
 import type { Platform } from "../shared/types";
 
@@ -65,7 +65,7 @@ function rootError(cause: unknown, fallback: string): string {
   return cause instanceof ApiError && cause.message ? cause.message : fallback;
 }
 
-type PanelTab = "iam" | "administration";
+type PanelTab = "iam" | "notices" | "administration";
 
 function RootOrganizationPanel({ platform, organization, onBack }: { platform: Platform; organization: RootOrganization;
   onBack: () => void }) {
@@ -84,12 +84,13 @@ function RootOrganizationPanel({ platform, organization, onBack }: { platform: P
       <button type="button" className="system-console-link" disabled={sendingInvitations} onClick={onBack}>← Back to organizations</button>
       <h2>{organization.name}</h2>
       <div role="tablist" aria-label="Organization management">
-        {([["iam", "IAM admins"], ["administration", "Administration"]] as const).map(([id, label]) =>
+        {([["iam", "IAM admins"], ["notices", "Notices"], ["administration", "Administration"]] as const).map(([id, label]) =>
           <button type="button" role="tab" key={id} aria-selected={tab === id} className={tab === id ? "is-active" : ""}
             disabled={sendingInvitations} onClick={() => setTab(id)}>{label}</button>)}
       </div>
     </div>
     {tab === "iam" ? <IamAdminsPanel platform={platform} organizationId={organization.id} />
+      : tab === "notices" ? <RootNoticesPanel platform={platform} organizationId={organization.id} />
       : <OrganizationAdminPage platform={platform} organizationId={organization.id} organizationName={organization.name}
         contextOpen={contextOpen} onToggleContext={() => setContextOpen((open) => !open)}
         onSendingInvitationsChange={setSendingInvitations} />}
@@ -170,6 +171,45 @@ function IamAdminsPanel({ platform, organizationId }: { platform: Platform; orga
         </select></label>
         <button type="submit" disabled={busy || !candidate}>Add with all permissions</button>
       </form>
+    </>}
+  </div>;
+}
+
+/**
+ * Decision 0041: Root has no member bell, so its notices for this organization (for example an IAM admin changing
+ * their own department, or a submission waiting for review) are listed here.
+ */
+function RootNoticesPanel({ platform, organizationId }: { platform: Platform; organizationId: string }) {
+  const [items, setItems] = useState<NotificationItem[] | null>(null);
+  const [unread, setUnread] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => {
+    setError(null);
+    try {
+      const page = await listNotifications(platform, organizationId, { limit: 50 });
+      setItems(page.items); setUnread(page.unreadCount);
+    } catch (cause) { setItems([]); setError(rootError(cause, "Couldn’t load notices.")); }
+  }, [platform, organizationId]);
+  useEffect(() => { void load(); }, [load]);
+  const markAll = async () => {
+    setBusy(true); setError(null);
+    try { await markAllNotificationsRead(platform, organizationId); await load(); }
+    catch (cause) { setError(rootError(cause, "Couldn’t mark the notices as read.")); }
+    finally { setBusy(false); }
+  };
+  return <div className="root-notices">
+    {error && <div role="alert" className="system-console-error">{error}</div>}
+    {items === null ? <p role="status" className="system-console-loading">Loading notices…</p> : <>
+      <div className="root-notices-actions">
+        <span>{unread === 0 ? "No unread notices" : `${unread} unread`}</span>
+        <button type="button" disabled={busy || unread === 0} onClick={() => void markAll()}>Mark all as read</button>
+      </div>
+      {items.length === 0 ? <p className="system-console-empty">No notices for this organization.</p>
+        : <ul className="root-notices-list">{items.map((item) => <li key={item.id} className={item.readAt ? "" : "is-unread"}>
+          <span>{item.message}</span>
+          <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time>
+        </li>)}</ul>}
     </>}
   </div>;
 }

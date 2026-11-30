@@ -53,7 +53,9 @@ DECLARE
         -- 0079 authorized Direct Share settings writer.
         'update_organization_direct_share_settings',
         -- 0094 version history and submission-scoped review base access.
-        'publication_history_access_ids', 'review_submission_base_version', 'capture_review_submission_base'];
+        'publication_history_access_ids', 'review_submission_base_version', 'capture_review_submission_base',
+        -- 0101 administrator access notices (decision 0041 B3/B4).
+        'notify_admin_access', 'record_root_document_view'];
     -- Flow 4 includes overloaded routines: match their exact signatures.
     expected_maintenance_signatures text[] := ARRAY[
         'enqueue_maintenance_submission_notices()',

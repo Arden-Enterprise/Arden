@@ -11,6 +11,8 @@ const api = vi.hoisted(() => ({
   setIamAdminPermissions: vi.fn(),
   loadOrganizationAdministration: vi.fn(),
   setOrganizationApiScope: vi.fn(),
+  listNotifications: vi.fn(),
+  markAllNotificationsRead: vi.fn(),
 }));
 vi.mock("../src/shared/api-client", async () => ({ ...(await vi.importActual("../src/shared/api-client")), ...api }));
 vi.mock("../src/organization/OrganizationAdminPage", () => ({
@@ -40,6 +42,10 @@ describe("Root organization management (decision 0041)", () => {
     api.listIamAdmins.mockResolvedValue([ivy]);
     api.setIamAdminPermissions.mockResolvedValue(undefined);
     api.loadOrganizationAdministration.mockResolvedValue(administration);
+    api.listNotifications.mockResolvedValue({ unreadCount: 1, nextCursor: null, items: [
+      { id: "44444444-4444-4444-8444-444444444444", type: "ADMIN_DEPARTMENT_CHANGED",
+        message: "Ivy changed their own primary department.", createdAt: "2026-12-01T08:00:00.000Z", readAt: null }] });
+    api.markAllNotificationsRead.mockResolvedValue({ updated: 1 });
   });
   afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
@@ -100,5 +106,17 @@ describe("Root organization management (decision 0041)", () => {
     view.unmount();
     expect(api.setOrganizationApiScope).toHaveBeenLastCalledWith("member");
   });
-});
 
+  it("lists Root's notices for the organization and marks them read (B3)", async () => {
+    render(createElement(RootOrganizations, { platform: "web" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Manage" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Notices" }));
+    expect(await screen.findByText("Ivy changed their own primary department.")).toBeTruthy();
+    expect(api.listNotifications).toHaveBeenCalledWith("web", organization.id, { limit: 50 });
+    expect(api.setOrganizationApiScope).toHaveBeenCalledWith("root");
+    api.listNotifications.mockResolvedValue({ unreadCount: 0, nextCursor: null, items: [] });
+    fireEvent.click(screen.getByRole("button", { name: "Mark all as read" }));
+    await waitFor(() => expect(api.markAllNotificationsRead).toHaveBeenCalledWith("web", organization.id));
+    expect(await screen.findByText("No notices for this organization.")).toBeTruthy();
+  });
+});

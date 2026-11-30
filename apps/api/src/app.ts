@@ -2238,9 +2238,11 @@ export function buildApp(dependencies: AppDependencies) {
       try {
         const { organizationId, publishedVersionId } = request.params;
         // T1.3: unreadable and missing publications return the same 404 RESOURCE_NOT_AVAILABLE.
+        let readByRoot = false;
         const readablePublication = async () => {
           const actor = await dependencies.repository.getTargetReaderActor(context.userId, organizationId);
           if (!actor) return null;
+          readByRoot = actor.isRoot === true;
           const found = await dependencies.repository.getPublishedKnowledge(context.userId, organizationId, publishedVersionId);
           if (!found || !canRead(actor, { organizationId, readers: found.targetReaders })) return null;
           if (found.earlier) {
@@ -2276,6 +2278,8 @@ export function buildApp(dependencies: AppDependencies) {
           return reply.code(404).send(resourceNotAvailable(request.id));
         }
         if (stillAuthorized.expired) return expiredPublication(stillAuthorized);
+        // Decision 0041 B4: the author learns that Root opened the content; without the record, nothing is shown.
+        if (readByRoot) await dependencies.repository.recordRootDocumentView(context.userId, organizationId, publication.id);
         reply.header("Cache-Control", "no-store");
         return { id: publication.id, draftId: publication.draftId, title: publication.title,
           isAuthor: stillAuthorized.authoredByActor ?? false,
