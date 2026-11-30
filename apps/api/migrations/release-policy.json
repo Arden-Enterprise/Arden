@@ -564,6 +564,12 @@
       "filename": "0094_publication_history_and_review_base.sql",
       "sha256": "b0b8dec947da2cb7369c7293a7e3886373e29aaea9501813eefbccbc24c34e35",
       "rollout": "operator"
+    },
+    {
+      "id": "0095",
+      "filename": "0095_block_admin_self_review.sql",
+      "sha256": "798979a463e8d1d98376fe7c3456bb241ed62c5a5b2e6b360a3d0e97998a3e8b",
+      "rollout": "operator"
     }
   ]
 }

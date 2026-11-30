@@ -3,7 +3,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { accountPasswordMaximumLength, accountPasswordMaximumLengthMessage, accountPasswordRequirementsMessage, meetsAccountPasswordRequirements, parseSemanticDocument, plainTextToSemanticDocument, serializeSemanticDocument, validateSemanticDocument, semanticDocumentHasText, matchesPublicationScope, publicationScopes, type PublicationScope } from "@arden/domain";
 import type { AuthProvider, AuthSessionTokens } from "./auth/provider.js";
 import { SignInThrottle } from "./auth/sign-in-throttle.js";
-import { ReviewerGrantConflictError, type ArdenDataRepository, type DraftCursor, type DraftPatch,
+import { ReviewerGrantConflictError, ReviewerGrantSelfError, type ArdenDataRepository, type DraftCursor, type DraftPatch,
   type DraftWrite, type PrivateDraft, type PublishedKnowledge, type ReviewerGrantInput, type SharedDraftPatch,
   type SharedKnowledgeDraft, type SharedKnowledgeSubmission, type GovernanceDocumentView, type StoredContentFields } from "./db/repository.js";
 import { newSessionExpiry, readSessionExpiry, sealSession } from "./auth/session-timebox.js";
@@ -1938,6 +1938,10 @@ export function buildApp(dependencies: AppDependencies) {
         if (error instanceof ReviewerGrantConflictError) {
           return reply.code(409).send(safeError("REVIEWER_GRANT_EXISTS",
             "Review permission already assigned for this scope.", request.id));
+        }
+        if (error instanceof ReviewerGrantSelfError) {
+          return reply.code(403).send(safeError("REVIEWER_GRANT_SELF",
+            "Ask another administrator to grant you review permission.", request.id));
         }
         request.log.error({ errorType: safeErrorType(error), requestId: request.id }, "Reviewer grant creation failed");
         return reply.code(500).send(safeError("INTERNAL_ERROR", "The request could not be completed.", request.id));

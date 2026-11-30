@@ -56,12 +56,14 @@ describe("submission and review policy", () => {
     expect(canRespondToSubmission(input)).toBe(true);
   });
 
-  it("allows Organization Admin to review and self-approve without a reviewer grant", () => {
+  it("lets Organization Admin review without a grant but never self-approve (decisions 0011, 0041 B1)", () => {
     const submission = { organizationId: "org", submittedByMembershipId: "author", departmentId: "dept",
       status: "PENDING_REVIEW" as const, classification: "RESTRICTED" as const, policyVersion: 2,
       readerBreadth: "ORGANIZATION_WIDE" as const, reviewRule: "GRANT_SCOPE" as const };
-    expect(canRespondToSubmission({ actor: { ...actor, isOrganizationAdmin: true }, submission,
+    expect(canRespondToSubmission({ actor: { ...actor, membershipId: "admin", isOrganizationAdmin: true }, submission,
       grant: null, effectivePolicyVersion: 2, now })).toBe(true);
+    expect(canRespondToSubmission({ actor: { ...actor, isOrganizationAdmin: true }, submission,
+      grant: null, effectivePolicyVersion: 2, now })).toBe(false);
   });
 
   describe("reviewer grant scope derived from frozen readers (decision 0015)", () => {
@@ -135,9 +137,20 @@ describe("submission and review policy", () => {
         grant: { ...grant, membershipId: "author", validUntil: now } })).toBe(false);
     });
 
-    it("keeps Organization Admin final authority from decision 0011", () => {
-      expect(canRespondToSubmission({ ...input, actor: { ...actor, isOrganizationAdmin: true },
+    it("lets an Organization Admin decide other people's submissions without a grant (decision 0011)", () => {
+      expect(canRespondToSubmission({ ...input, actor: { ...actor, membershipId: "admin", isOrganizationAdmin: true },
         submission: organizationWide, grant: null })).toBe(true);
+    });
+
+    it("refuses an admin's own submission even with a matching grant (decision 0041 B1)", () => {
+      const admin = { ...actor, membershipId: "author", isOrganizationAdmin: true };
+      expect(canRespondToSubmission({ ...input, actor: admin, submission: organizationWide, grant: null })).toBe(false);
+      expect(canRespondToSubmission({ ...input, actor: admin, submission: organizationWide,
+        grant: { ...organizationGrant, membershipId: "author" } })).toBe(false);
+      expect(canRespondToSubmission({ ...input, actor: admin, submission,
+        grant: { ...grant, membershipId: "author" } })).toBe(false);
+      expect(canReviewSnapshot({ ...input, actor: admin, submission, readersEnforceable: true,
+        grant: { ...grant, membershipId: "author" } })).toBe(false);
     });
 
   });

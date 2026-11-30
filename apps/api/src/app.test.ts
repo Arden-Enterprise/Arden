@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { comparisonPdf } from "./knowledge/pdf-text.test-support.js";
 import { buildApp } from "./app.js";
 import type { AuthProvider, SupabaseSignUp } from "./auth/provider.js";
-import { ReviewerGrantConflictError, type ReviewBaseVersion, type PublishedVersionSummary, type ActiveMembership, type ArdenDataRepository, type DecidedReview, type AuthorizedAiSource, type CreatedOrganization, type CreateSharedDraftResult, type OrganizationSetup, type DecideReviewResult, type DeleteDepartmentResult, type DraftCursor, type DraftListItem, type DraftPatch, type DraftUpdateResult, type DraftWrite, type KnowledgeDraftVersion, type KnowledgeOptions, type MembershipSummary, type OrganizationAdminData, type PrivateContributionSource, type PrivateDraft, type PublishedKnowledge, type ReviewerGrantInput, type ReviewerGrantRecord, type ReviewDetail, type SharedDraftPatch, type SharedKnowledgeDraft, type SharedKnowledgeSubmission, type StoredContentFields, type SubmitKnowledgeDraftResult, type UpdateSharedDraftResult, type WithdrawKnowledgeSubmissionResult, type RetryKnowledgePublicationResult, type GovernancePublication, type GovernanceInspectionView, type GovernanceDocumentView, type PublicationReport, type OpenGovernanceInspectionResult, type DirectWithdrawalResult, type ReportPublicationResult, type PublicationChangeInput, type RequestPublicationChangeResult, type PublicationRenewalInput, type PublicationRenewalState, type RequestPublicationRenewalResult } from "./db/repository.js";
+import { ReviewerGrantConflictError, ReviewerGrantSelfError, type ReviewBaseVersion, type PublishedVersionSummary, type ActiveMembership, type ArdenDataRepository, type DecidedReview, type AuthorizedAiSource, type CreatedOrganization, type CreateSharedDraftResult, type OrganizationSetup, type DecideReviewResult, type DeleteDepartmentResult, type DraftCursor, type DraftListItem, type DraftPatch, type DraftUpdateResult, type DraftWrite, type KnowledgeDraftVersion, type KnowledgeOptions, type MembershipSummary, type OrganizationAdminData, type PrivateContributionSource, type PrivateDraft, type PublishedKnowledge, type ReviewerGrantInput, type ReviewerGrantRecord, type ReviewDetail, type SharedDraftPatch, type SharedKnowledgeDraft, type SharedKnowledgeSubmission, type StoredContentFields, type SubmitKnowledgeDraftResult, type UpdateSharedDraftResult, type WithdrawKnowledgeSubmissionResult, type RetryKnowledgePublicationResult, type GovernancePublication, type GovernanceInspectionView, type GovernanceDocumentView, type PublicationReport, type OpenGovernanceInspectionResult, type DirectWithdrawalResult, type ReportPublicationResult, type PublicationChangeInput, type RequestPublicationChangeResult, type PublicationRenewalInput, type PublicationRenewalState, type RequestPublicationRenewalResult } from "./db/repository.js";
 import type { AssignedReview } from "./knowledge/review-queue.js";
 import type { ReviewAction } from "./knowledge/review-decision.js";
 import { LocalPrivateContentStorage } from "./private-notes/content-storage.js";
@@ -1793,6 +1793,17 @@ describe("API auth and private draft routes", () => {
     expect(duplicate.json().error.code).toBe("REVIEWER_GRANT_EXISTS");
   });
 
+  it("refuses an administrator granting review permission to themselves (decision 0041 B2)", async () => {
+    const session = await desktopSession(app, "owner@example.test");
+    const self = await app.inject({ method: "POST",
+      url: `/api/v1/organizations/${organizationId}/knowledge/reviewer-grants`,
+      headers: { cookie: session, origin: "http://localhost:5180" },
+      payload: { reviewerMembershipId: ownerId, scope: "ORGANIZATION" } });
+    expect(self.statusCode).toBe(403);
+    expect(self.json().error.code).toBe("REVIEWER_GRANT_SELF");
+    expect(repository.reviewerGrant).toBeNull();
+  });
+
   it("creates whole-organization grants and rejects mismatched scope metadata (decision 0015)", async () => {
     const session = await desktopSession(app, "owner@example.test");
     const url = `/api/v1/organizations/${organizationId}/knowledge/reviewer-grants`;
@@ -3487,6 +3498,8 @@ class MemoryRepository implements ArdenDataRepository {
   }
 
   async createReviewerGrant(userId: string, requestedOrganization: string, input: ReviewerGrantInput): Promise<ReviewerGrantRecord | null> {
+    // The owner's membership shares the owner's id in this fake; decision 0041 B2 refuses a self-grant.
+    if (userId === ownerId && input.reviewerMembershipId === ownerId) throw new ReviewerGrantSelfError();
     if (userId !== ownerId || requestedOrganization !== organizationId || input.reviewerMembershipId !== otherId) return null;
     if (this.reviewerGrant?.status === "ACTIVE" && this.reviewerGrant.scope === input.scope
       && this.reviewerGrant.departmentId === input.departmentId
