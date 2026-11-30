@@ -70,15 +70,15 @@ export function ContributePrivateNoteDialog({ platform, organizationId, source, 
     onKeyDown={(event) => { if (event.key === "Escape" && !busy) { event.stopPropagation(); onClose(); } }}>
     <div>
       <h2 id={titleId} ref={heading} tabIndex={-1}>Create review draft</h2>
-      <p className="island-meta">Your original stays private.</p>
+      <p className="island-meta">The original keeps its current access.</p>
     </div>
     <div className="knowledge-source-preview">
       <strong>{source.title}</strong>
-      {source.isPdf ? <p>PDF file · the review draft gets a copy of this file.</p>
+      {source.isPdf ? <p>PDF file</p>
         : <p className={excerpt ? undefined : "is-empty"}>{excerpt || "Nothing written in this note yet."}</p>}
     </div>
     {source.isPdf && source.hasText === false && <p className="share-choice-reason" role="note">
-      No text was found in this PDF. Publishing needs text that Arden can index, so a reviewed copy of a scan can’t become current.
+      This PDF needs selectable text before it can be published.
     </p>}
     <form className="knowledge-contribute-form" onSubmit={(event) => void submit(event)}>
       {retryPending && !error && <p role="status">Couldn’t confirm draft creation.</p>}

@@ -23,7 +23,7 @@ export function KnowledgeHomeNavigation({ tab, onTab, views, draftCount, onPriva
       <button id="home-tab-drafts" type="button" role="tab" tabIndex={tab === "drafts" ? 0 : -1} aria-selected={tab === "drafts"} onClick={() => onTab("drafts")}>My Contributions{draftCount !== undefined && <span className="island-badge">{draftCount}</span>}</button>
       <button id="home-tab-reports" type="button" role="tab" tabIndex={tab === "reports" ? 0 : -1} aria-selected={tab === "reports"} onClick={() => onTab("reports")}>My reports</button>
     </div>
-    <div className="km-private-entry"><button type="button" className="secondary-button" disabled={!canUsePrivateWorkspace || !onPrivateNotes} onClick={onPrivateNotes}>Private notes</button>
-      <span className="island-meta">{canUsePrivateWorkspace ? "Only you" : "Unavailable in this workspace"}</span></div>
+    <div className="km-private-entry"><button type="button" className="secondary-button" disabled={!canUsePrivateWorkspace || !onPrivateNotes} onClick={onPrivateNotes}>Private</button>
+      {!canUsePrivateWorkspace && <span className="island-meta">Unavailable in this workspace</span>}</div>
   </div>;
 }

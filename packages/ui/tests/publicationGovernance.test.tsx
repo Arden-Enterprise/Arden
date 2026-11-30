@@ -40,7 +40,7 @@ describe("decision 0023 Administration → Documents", () => {
       readers: { mode: "SELECTED_MEMBERS", departmentId: null, names: ["Avery", "Blake"] } });
     fireEvent.click(within(row).getByRole("button", { name: "Inspect" }));
     const dialog = screen.getByRole("dialog", { name: "Inspect document" });
-    expect(within(dialog).getByText(/won’t\s+become a reader/)).toBeTruthy();
+    expect(within(dialog).getByText(/Inspection opens this document here only/)).toBeTruthy();
     // Compact reason dialog: the document title describes the dialog and focus starts in the reason field.
     expect(within(dialog).getByText("Salary bands").id).toBe(dialog.getAttribute("aria-describedby"));
     const field = within(dialog).getByRole("textbox", { name: /Reason/ });
@@ -81,12 +81,12 @@ describe("decision 0023 Administration → Documents", () => {
     const list = renderPanel([item({ readable: true, openReports: 2 })]);
     const row = (await screen.findByText("Salary bands")).closest("[role=row]") as HTMLElement;
     expect(within(row).queryByRole("button", { name: "Inspect" })).toBeNull();
-    expect(within(row).getByText("Readable in Library")).toBeTruthy();
+    expect(within(row).getByText("Readable from Home")).toBeTruthy();
     expect(within(row).getByText("2 reported")).toBeTruthy();
     const withdraw = vi.spyOn(api, "withdrawPublication").mockResolvedValue();
     fireEvent.click(within(row).getByRole("button", { name: "Withdraw" }));
     const dialog = screen.getByRole("dialog", { name: "Withdraw publication" });
-    expect(within(dialog).getByText(/author sees your reason/)).toBeTruthy();
+    expect(within(dialog).getByText(/author can see your reason/)).toBeTruthy();
     fireEvent.change(within(dialog).getByRole("textbox", { name: /Reason/ }), { target: { value: "Legal hold" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Withdraw" }));
     await waitFor(() => expect(withdraw).toHaveBeenCalledWith("web", "org", "doc", "Legal hold"));

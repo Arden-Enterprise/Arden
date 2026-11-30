@@ -4,7 +4,7 @@ import type { KnowledgeSubmission } from "../shared/api-client";
 export function reviewRequestPresentation(type: KnowledgeSubmission["requestType"]) {
   if (type === "WITHDRAWAL") return {
     label: "Withdrawal", title: "Withdraw this document?",
-    effect: "This document will be removed from Library and AI answers.", success: "Document withdrawn",
+    effect: "This document will leave Home, search and Ask Arden.", success: "Document withdrawn",
   };
   if (type === "RENEWAL") return {
     label: "Renewal", title: "Renew this document?",

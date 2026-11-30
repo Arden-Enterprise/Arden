@@ -89,7 +89,7 @@ describe("T2.2 reviewer approves fewer readers", () => {
     expect(ai).not.toHaveBeenCalled();
     const runAi = screen.getByRole("button", { name: "Review with AI" });
     // The card names itself once; its action is a short Run beside the title.
-    expect(runAi.textContent).toBe("Run");
+    expect(runAi.textContent).toBe("Review with AI");
     fireEvent.click(runAi);
     expect(screen.queryByRole("button", { name: /Review with AI|Run/ })).toBeNull();
     const result = await screen.findByRole("region", { name: "AI review results" });
@@ -216,7 +216,7 @@ describe("T6.4 author requests a reader change or withdrawal", () => {
       status: "PENDING_REVIEW", publicationState: "NONE", requestType: "WITHDRAWAL", requestReason: "Outdated" });
     fireEvent.click(screen.getByRole("button", { name: "Withdraw document" }));
     const dialog = screen.getByRole("dialog", { name: "Request withdrawal" });
-    expect(within(dialog).getByText(/leaves the Library and AI answers/)).toBeTruthy();
+    expect(within(dialog).getByText(/leaves Home, search and Ask Arden/)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Send for review" }));
     expect(within(dialog).getByText("Enter a reason.")).toBeTruthy();
     expect(send).not.toHaveBeenCalled();

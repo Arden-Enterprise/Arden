@@ -66,7 +66,7 @@ describe("Share button", () => {
     const panel = screen.getByRole("dialog", { name: "Share" });
     expect(panel.textContent).toContain("Onboarding checklist");
     const contribute = within(panel).getByRole("button", { name: /Contribute to a department or the organization/ });
-    expect(contribute.textContent).toContain("Creates a copy for review · becomes an official document after approval");
+    expect(contribute.textContent).toContain("Creates a separate draft for review");
   });
 
   it("opens the existing contribution form, goes back to the choices and creates the copy", async () => {

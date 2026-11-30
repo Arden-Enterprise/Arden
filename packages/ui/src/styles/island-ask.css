@@ -322,7 +322,6 @@
 }
 .ask-source-open:hover:not(:disabled) { background: var(--arden-accent-subtle); }
 .ask-source-open:disabled { color: var(--arden-text-disabled); cursor: default; }
-.ask-sources-footer { margin: 0; padding: 8px 16px 12px; border-top: 1px solid var(--arden-border); color: var(--arden-text-muted); font-size: 11px; }
 @media (max-width: 899px) {
   .ask-arden-stage.has-sources { grid-template-columns: minmax(0, 1fr); }
   .ask-sources-panel {

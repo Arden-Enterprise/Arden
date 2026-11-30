@@ -200,7 +200,7 @@ Requested and refined by the user on 7 November 2026. New-account password entry
 
 ## User-facing copy
 
-Approved by the requesting maintainer on 30 October 2026 (ARD-74). Prefer short task labels and statuses over explanations of implementation. Delete copy that repeats a title, field, action or status; do not replace it with longer prose or a tooltip. Avoid server/API, snapshot, grant, indexing, hash and schema vocabulary in routine user-facing text. Internal API/schema identifiers remain unchanged.
+Approved by the requesting maintainer on 30 October 2026 (ARD-74). Prefer short task labels and statuses over explanations of implementation. Delete copy that repeats a title, field, action or status; do not replace it with longer prose or a tooltip. Avoid server/API, snapshot, grant, indexing, hash and schema vocabulary in routine user-facing text. Internal API/schema identifiers remain unchanged. Use the current navigation labels (Home and Private) in actions and status messages. Do not display historical data labels as permission types or show controls for unsupported operations. Notification text describes the event once and retains only details the recipient can still access.
 
 Keep essential consequences at the decision point: unsaved work being lost, a private original remaining private when copied, and access/assignment changes. Keep accessible names, concrete validation and file limits, and visible Demo/unavailable labels. Approval/preparation/publication and uncertain/failed/successful outcomes must remain distinct. Show errors without raw internal exception text. Apply the same copy to shared web/desktop UI; do not change permissions, immutable submissions or retry identity to shorten a message.
 

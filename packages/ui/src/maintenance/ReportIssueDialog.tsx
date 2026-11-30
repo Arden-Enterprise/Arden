@@ -23,7 +23,6 @@ export function ReportIssueDialog({ title, versionLabel, busy, purpose = "report
   const descriptionId = useId();
   const pageId = useId();
   const passageId = useId();
-  const helpId = useId();
   const errorId = useId();
   const descriptionErrorId = useId();
   const pageErrorId = useId();
@@ -97,14 +96,13 @@ export function ReportIssueDialog({ title, versionLabel, busy, purpose = "report
         <label className="island-field" htmlFor={descriptionId}>
           <span>{reviewing ? "Review objective" : "What needs attention?"}</span>
           <textarea id={descriptionId} ref={descriptionInput} required aria-invalid={descriptionInvalid || undefined}
-            aria-describedby={descriptionInvalid ? descriptionErrorId : reviewing ? helpId : undefined}
+            aria-describedby={descriptionInvalid ? descriptionErrorId : undefined}
             maxLength={4000} value={description} disabled={busy}
             onChange={(event) => { setDescription(event.target.value); editField("description"); }} />
         </label>
         {descriptionInvalid && <small id={descriptionErrorId} className="field-error" role="alert">
           {reviewing ? "Enter a review objective." : "Describe the issue."}
         </small>}
-        {reviewing && <small id={helpId}>Only a reviewer assigned to this document can start a review.</small>}
       </div>
       <fieldset className="maintenance-location">
         <legend>Location <span>(optional)</span></legend>

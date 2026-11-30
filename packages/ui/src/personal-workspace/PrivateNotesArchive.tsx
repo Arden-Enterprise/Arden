@@ -33,7 +33,6 @@ export function PrivateNotesArchive({ controller }: { controller: PrivateNotesCo
       <span className="pn-page-icon" aria-hidden="true"><Icon name="archive" size={22} /></span>
       <h2 id="private-archive-title">Archived notes</h2>
     </div>
-    <p className="pn-page-meta">Find notes you’ve archived and restore the ones you want to keep using. Only you can see them.</p>
     <div className="pn-archive-controls">
       <label className="pn-archive-search">
         <Icon name="search" size={15} />

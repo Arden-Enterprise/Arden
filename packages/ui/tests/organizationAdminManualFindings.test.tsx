@@ -95,8 +95,9 @@ describe("organization admin manual findings", () => {
     expect(tabs.map((tab) => tab.textContent?.replace(/\d+$/, ""))).toEqual(
       ["Members", "Departments", "Invitations", "Review permissions", "Documents", "Sharing"]);
     fireEvent.click(await screen.findByRole("button", { name: "Open details for Ready" }));
-    const readers = await screen.findByRole("region", { name: "Readers" });
-    expect(within(readers).getByText("Everyone in Test Org")).toBeTruthy();
+    const member = await screen.findByRole("complementary", { name: "Ready" });
+    expect(within(member).getAllByText("Member")).toHaveLength(1);
+    expect(within(member).queryByRole("button", { name: /make org admin|remove from organization/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /reader group/i })).toBeNull();
   });
 

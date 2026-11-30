@@ -222,13 +222,6 @@
   color: var(--arden-text-primary);
 }
 
-.settings-card-description {
-  margin: 0;
-  font-size: 13px;
-  color: var(--arden-text-secondary);
-  line-height: 1.5;
-}
-
 /* ---------- Account Section Specifics ---------- */
 .settings-profile-summary {
   display: flex;

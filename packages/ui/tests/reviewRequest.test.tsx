@@ -13,7 +13,7 @@ describe("publication request review presentation", () => {
   it.each([
     { type: undefined, title: "Approve this submission?", effect: "This version will be prepared for publication.", success: "Preparing publication" },
     { type: "CONTENT" as const, title: "Approve this submission?", effect: "This version will be prepared for publication.", success: "Preparing publication" },
-    { type: "WITHDRAWAL" as const, title: "Withdraw this document?", effect: "This document will be removed from Library and AI answers.", success: "Document withdrawn" },
+    { type: "WITHDRAWAL" as const, title: "Withdraw this document?", effect: "This document will leave Home, search and Ask Arden.", success: "Document withdrawn" },
     { type: "READER_CHANGE" as const, title: "Change this document’s readers?", effect: "The proposed readers will replace the current readers.", success: "Readers updated" },
   ])("shows the real $type effect and never submits until confirmed", async ({ type, title, effect, success }) => {
     const detail: api.KnowledgeReviewDetail = { id: "submission", draftId: "draft", snapshotVersionId: "snapshot",

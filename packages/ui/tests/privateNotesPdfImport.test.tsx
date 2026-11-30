@@ -108,7 +108,7 @@ function Workspace({ connect, onOpen }: { connect?: boolean; onOpen?: () => void
       onContributionAttemptChange: vi.fn(), onKnowledgeDraftCreated: vi.fn(), contextOpen: false, onToggleContext: vi.fn(),
     }));
 }
-const tree = () => screen.getByRole("group", { name: "Private notes" });
+const tree = () => screen.getByRole("group", { name: "Private items" });
 
 describe("PDF text into an existing note", () => {
   const pdf: PdfText = { fileName: "Kickoff_meeting.pdf", metadataTitle: null, pages: ["Page one", "Page two"] };

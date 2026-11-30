@@ -1534,7 +1534,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
           </aside>
         </div>
       </section> : screen === "create" ? <>
-        <button type="button" className="knowledge-back-button knowledge-live-back" disabled={busy} onClick={cancelCreation}>← Back to library</button>
+        <button type="button" className="knowledge-back-button knowledge-live-back" disabled={busy} onClick={cancelCreation}>← Home</button>
         <KnowledgeHeading eyebrow="KNOWLEDGE" title="New draft" />
         <form className="island island-panel knowledge-create-island" onSubmit={(event) => { event.preventDefault(); createDraft(); }}>
           <fieldset className="knowledge-create-source" disabled={busy}><legend>Content source</legend>
@@ -1550,7 +1550,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             <input ref={fileInput} className="knowledge-hidden-file-input" tabIndex={-1} type="file" accept=".pdf,application/pdf" disabled={busy} aria-label="Choose PDF file" onChange={(event) => chooseFile(event.target.files?.[0] ?? null)} />
             <button ref={chooseFileButton} type="button" className="secondary-button" disabled={busy} aria-invalid={Boolean(newFileError)} aria-describedby="knowledge-pdf-help" onClick={() => fileInput.current?.click()}>Choose file</button>
             <small id="knowledge-pdf-help" className={newFileError ? "field-error" : ""} role={newFileError ? "alert" : undefined}>{newFileError}</small>
-            {newFile && !newFileError && <div className="knowledge-selected-pdf"><strong>{newFile.name}</strong><span>{(newFile.size / 1024 / 1024).toFixed(1)} MB · ready to upload</span><button type="button" disabled={busy} onClick={() => { chooseFile(null); if (fileInput.current) fileInput.current.value = ""; }}>Remove</button></div>}
+            {newFile && !newFileError && <div className="knowledge-selected-pdf"><strong>{newFile.name}</strong><span>{(newFile.size / 1024 / 1024).toFixed(1)} MB</span><button type="button" disabled={busy} onClick={() => { chooseFile(null); if (fileInput.current) fileInput.current.value = ""; }}>Remove</button></div>}
           </div> : <div className="arden-document-field"><span>Document text</span>
             <Suspense fallback={<DocumentSurfaceLoading />}><ArdenRichTextEditor key="new-shared-knowledge"
               body={newBody} instanceKey="new-shared-knowledge" disabled={busy} platform={platform} organizationId={organizationId}
@@ -1571,7 +1571,6 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
                 <span className={`island-chip has-dot ${chipTone(currentDraftStatus?.tone ?? "")}`}>{currentDraftStatus?.label}</span>
               </div>
               <div className="draft-actions" role="group" aria-label="Draft actions">
-                <button type="button" className="secondary-button" disabled={busy} onClick={cancelEditing}>Back</button>
                 <button type="button" className="primary-button" disabled={busy || draft.hasPendingSubmission
                   || !options || !contributions.data || !ownerDepartmentId || autosave.state === "conflict"
                   || submitError?.recovery === "blocked" || (snapshotAlreadySubmitted && !dirty && !detailsOutOfSync)}
@@ -1725,7 +1724,6 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         {awaitingAssignment && <p className="island-note knowledge-awaiting-assignment" role="status">
           Waiting for an admin to assign your department. You can read documents shared with the whole organization.</p>}
         <KnowledgeHeading eyebrow="KNOWLEDGE" title={libraryTab === "drafts" ? "My Contributions" : libraryTab === "reports" ? "My reports" : "Home"}
-          description=""
           action={!managingCatalog && <div className="knowledge-live-actions"><button type="button" className="island-icon-button" aria-label="Refresh" title="Refresh" disabled={busy} onClick={() => {
             setError("");
             if (libraryTab === "drafts") void refreshContributions();
@@ -1927,7 +1925,7 @@ function DocumentVersions({ draftId, submissions, busy, onOpen }: {
     .filter(item => item.draftId === draftId && (item.requestType ?? "CONTENT") === "CONTENT"
       && (item.status === "PENDING_REVIEW" || item.status === "APPROVED"))
     .sort((left, right) => Date.parse(right.submittedAt) - Date.parse(left.submittedAt));
-  if (!versions.length) return <p className="island-meta">No versions yet. The first approved submission becomes the first version.</p>;
+  if (!versions.length) return <p className="island-meta">No versions yet.</p>;
   return <ol className="island-timeline">
     {versions.map((item) => {
       const label = item.management?.version?.trim() || "Not recorded";

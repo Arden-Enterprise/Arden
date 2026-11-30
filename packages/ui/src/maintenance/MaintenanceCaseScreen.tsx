@@ -61,7 +61,7 @@ export function MaintenanceCaseScreen({ item, loading, error, onBack, comparison
     <h2>Report status</h2>
     <MaintenanceStatus status={item.reporterStatus} />
     <p className="maintenance-id">{item.caseId}</p>
-    <p>The document is no longer available to you. The report status is all that can be shown.</p>
+    <p>You no longer have access to the document.</p>
     <BackButton onBack={onBack} />
   </div>;
   const open = item.reporterStatus !== "Resolved";
