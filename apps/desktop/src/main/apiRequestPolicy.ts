@@ -288,6 +288,8 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
   if (url.origin !== "https://arden.invalid" || url.hash) return false;
 
   if (url.pathname.startsWith("/api/v1/root/")) {
+    // Only the canonical spelling is accepted; for example a backslash would otherwise parse to the same pathname.
+    if (!request.path.startsWith(`${url.pathname}`) && request.path !== `${url.pathname}${url.search}`) return false;
     const plain = !url.search && !request.ifMatch && !request.idempotencyKey;
     if (rootOrganizationCollection.test(url.pathname)) {
       return plain && ((request.method === "GET" && !request.body) || (request.method === "POST" && Boolean(request.body)));
@@ -295,8 +297,9 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
     if (rootIamAdminCollection.test(url.pathname)) return plain && request.method === "GET" && !request.body;
     if (rootIamAdminItem.test(url.pathname)) return plain && request.method === "PUT" && Boolean(request.body);
     // A Root forward is allowed exactly when the same organization request would be.
+    // The forwarded path is built from the parsed URL, so it can never re-enter this Root branch.
     return rootOrganizationForward.test(url.pathname) && isAllowedRequest({ ...request,
-      path: request.path.replace("/api/v1/root/organizations/", "/api/v1/organizations/") });
+      path: `${url.pathname.replace(/^\/api\/v1\/root\/organizations\//, "/api/v1/organizations/")}${url.search}` });
   }
 
   const isPrivateDraft = privateDraftPath.test(url.pathname);

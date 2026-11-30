@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState, type FormEvent } from "react";
 import { OrganizationAdminPage } from "../organization/OrganizationAdminPage";
 import {
   ApiError, createRootOrganization, iamPermissionOptions, loadOrganizationAdministration, listIamAdmins,
@@ -71,24 +71,28 @@ function RootOrganizationPanel({ platform, organization, onBack }: { platform: P
   onBack: () => void }) {
   const [tab, setTab] = useState<PanelTab>("iam");
   const [contextOpen, setContextOpen] = useState(false);
+  // An invitation batch keeps sending after its page unmounts, so leaving is held until it finishes (as in ArdenShell).
+  const [sendingInvitations, setSendingInvitations] = useState(false);
   // Organization screens call the member paths; while this panel is mounted they go through Root's route group.
-  useEffect(() => {
+  // A layout effect runs for the whole commit before any child's passive effect starts its first request.
+  useLayoutEffect(() => {
     setOrganizationApiScope("root");
     return () => setOrganizationApiScope("member");
   }, []);
   return <section className="root-organization-panel" aria-label={`Manage ${organization.name}`}>
     <div className="root-organization-header">
-      <button type="button" className="system-console-link" onClick={onBack}>← Back to organizations</button>
+      <button type="button" className="system-console-link" disabled={sendingInvitations} onClick={onBack}>← Back to organizations</button>
       <h2>{organization.name}</h2>
       <div role="tablist" aria-label="Organization management">
         {([["iam", "IAM admins"], ["administration", "Administration"]] as const).map(([id, label]) =>
           <button type="button" role="tab" key={id} aria-selected={tab === id} className={tab === id ? "is-active" : ""}
-            onClick={() => setTab(id)}>{label}</button>)}
+            disabled={sendingInvitations} onClick={() => setTab(id)}>{label}</button>)}
       </div>
     </div>
     {tab === "iam" ? <IamAdminsPanel platform={platform} organizationId={organization.id} />
       : <OrganizationAdminPage platform={platform} organizationId={organization.id} organizationName={organization.name}
-        contextOpen={contextOpen} onToggleContext={() => setContextOpen((open) => !open)} />}
+        contextOpen={contextOpen} onToggleContext={() => setContextOpen((open) => !open)}
+        onSendingInvitationsChange={setSendingInvitations} />}
   </section>;
 }
 
@@ -101,14 +105,17 @@ function IamAdminsPanel({ platform, organizationId }: { platform: Platform; orga
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(async () => {
+  /** `saved` refreshes that card from the server and keeps unsaved edits on the other cards. */
+  const load = useCallback(async (saved?: string) => {
     setError(null);
     try {
       const [iam, administration] = await Promise.all([listIamAdmins(platform, organizationId),
         loadOrganizationAdministration(platform, organizationId)]);
       setAdmins(iam);
       setMembers(administration.members.filter((member) => member.status === "ACTIVE"));
-      setDrafts(Object.fromEntries(iam.map((admin) => [admin.membershipId, admin.permissions])));
+      setDrafts((current) => Object.fromEntries(iam.map((admin) => [admin.membershipId,
+        saved !== undefined && admin.membershipId !== saved && current[admin.membershipId]
+          ? current[admin.membershipId]! : admin.permissions])));
     } catch (cause) { setAdmins([]); setError(rootError(cause, "Couldn’t load IAM admins.")); }
   }, [platform, organizationId]);
   useEffect(() => { void load(); }, [load]);
@@ -118,7 +125,7 @@ function IamAdminsPanel({ platform, organizationId }: { platform: Platform; orga
     try {
       await setIamAdminPermissions(platform, organizationId, membershipId, permissions);
       setMessage(done);
-      await load();
+      await load(membershipId);
     } catch (cause) { setError(rootError(cause, "Couldn’t save the permissions.")); }
     finally { setBusy(false); }
   };

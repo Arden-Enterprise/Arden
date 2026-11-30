@@ -14,8 +14,11 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("../src/shared/api-client", async () => ({ ...(await vi.importActual("../src/shared/api-client")), ...api }));
 vi.mock("../src/organization/OrganizationAdminPage", () => ({
-  OrganizationAdminPage: ({ organizationName }: { organizationName: string }) =>
+  OrganizationAdminPage: ({ organizationName, onSendingInvitationsChange }: { organizationName: string;
+    onSendingInvitationsChange?: (sending: boolean) => void }) => createElement("div", null,
     createElement("p", null, `Administration of ${organizationName}`),
+    createElement("button", { type: "button", onClick: () => onSendingInvitationsChange?.(true) }, "Start sending"),
+    createElement("button", { type: "button", onClick: () => onSendingInvitationsChange?.(false) }, "Finish sending")),
 }));
 
 const { RootOrganizations } = await import("../src/system-console/RootOrganizations");
@@ -50,10 +53,28 @@ describe("Root organization management (decision 0041)", () => {
     expect(api.listRootOrganizations).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps unsaved permission edits on other IAM admins when one is saved", async () => {
+    const max: IamAdmin = { membershipId: "33333333-3333-4333-8333-333333333333", fullName: "Max", email: "max@example.test",
+      permissions: ["DEPARTMENTS"] };
+    api.listIamAdmins.mockResolvedValue([ivy, max]);
+    render(createElement(RootOrganizations, { platform: "web" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Manage" }));
+    const maxCard = await screen.findByRole("group", { name: /Max/ });
+    fireEvent.click(within(maxCard).getByLabelText("Sharing configuration"));
+    fireEvent.click(within(screen.getByRole("group", { name: /Ivy/ })).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.listIamAdmins).toHaveBeenCalledTimes(2));
+    expect((within(screen.getByRole("group", { name: /Max/ })).getByLabelText("Sharing configuration") as HTMLInputElement)
+      .checked).toBe(true);
+  });
+
   it("scopes organization screens to Root while managing IAM admins", async () => {
     const view = render(createElement(RootOrganizations, { platform: "web" }));
     fireEvent.click(await screen.findByRole("button", { name: "Manage" }));
     expect(api.setOrganizationApiScope).toHaveBeenCalledWith("root");
+    // The scope is set before the IAM panel's first organization request.
+    await waitFor(() => expect(api.loadOrganizationAdministration).toHaveBeenCalled());
+    expect(api.setOrganizationApiScope.mock.invocationCallOrder[0]!)
+      .toBeLessThan(api.loadOrganizationAdministration.mock.invocationCallOrder[0]!);
     const ivyPermissions = await screen.findByRole("group", { name: /Ivy/ });
     fireEvent.click(within(ivyPermissions).getByLabelText("Sharing configuration"));
     fireEvent.click(within(ivyPermissions).getByRole("button", { name: "Save" }));
@@ -70,6 +91,12 @@ describe("Root organization management (decision 0041)", () => {
       "33333333-3333-4333-8333-333333333333", ["MEMBERS", "DEPARTMENTS", "REVIEWER_GRANTS", "DOCUMENT_GOVERNANCE", "SHARING"]));
     fireEvent.click(screen.getByRole("tab", { name: "Administration" }));
     expect(screen.getByText("Administration of Acme")).toBeTruthy();
+    // Leaving is held while an invitation batch is still sending.
+    fireEvent.click(screen.getByRole("button", { name: "Start sending" }));
+    expect((screen.getByRole("button", { name: /Back to organizations/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("tab", { name: "IAM admins" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Finish sending" }));
+    expect((screen.getByRole("button", { name: /Back to organizations/ }) as HTMLButtonElement).disabled).toBe(false);
     view.unmount();
     expect(api.setOrganizationApiScope).toHaveBeenLastCalledWith("member");
   });

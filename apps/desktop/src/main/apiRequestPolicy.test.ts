@@ -24,6 +24,12 @@ describe("desktop API request allowlist", () => {
     }
     assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/not-a-route`, method: "GET" }), false);
     assert.equal(validateDesktopApiRequest({ path: "/api/v1/root/anything", method: "GET" }), false);
+    // A non-canonical spelling that parses to a Root path is refused rather than validated recursively.
+    const backslash = String.fromCharCode(92);
+    assert.equal(validateDesktopApiRequest({ path: `/api/v1/root${backslash}organizations/${organizationId}/administration`,
+      method: "GET" }), false);
+    assert.equal(validateDesktopApiRequest({ path: `/api/v1/root/organizations${backslash}${organizationId}/administration`,
+      method: "GET" }), false);
   });
 
   it("permits reviewer AI only with a snapshot identity and a main-owned timeout", () => {
