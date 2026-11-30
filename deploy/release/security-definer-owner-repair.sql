@@ -9,7 +9,7 @@ SELECT pg_advisory_xact_lock(hashtext('arden:migrations'));
 DO $repair_internal_execution$
 DECLARE
     item record;
-    -- Exact `arden` inventory after migrations 0001-0096 (57 routines; 0095 replaces one body, 0095-0096 add no definer).
+    -- Exact `arden` inventory after migrations 0001-0098 (57 routines; 0095, 0097 and 0098 replace definer bodies, 0095-0098 add no definer).
     -- `arden_system` routines are never transferred to the migration role (see the owner template).
     expected_names text[] := ARRAY[
         -- Reviewed baseline (0001-0022).

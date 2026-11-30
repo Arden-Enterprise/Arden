@@ -118,6 +118,17 @@ describe.skipIf(!pool)("KM catalog and immutable metadata with real runtime RLS"
     await pool.end();
   });
 
+  it("lets the creator assign IAM roles only while creating the organization (decision 0041)", async () => {
+    const assign = (code: string) => runtimeCatalog(owner, true, (client) => client.query(`INSERT INTO arden.role_assignment
+        (membership_id, role_id, access_scope_id)
+      SELECT $1, r.id, s.id FROM arden.role r CROSS JOIN arden.access_scope s
+       WHERE r.organization_id IS NULL AND r.is_system AND r.code = $2
+         AND s.organization_id = $3 AND s.scope = 'ORGANIZATION' AND s.department_id IS NULL`, [memberId, code, org]));
+    for (const code of ["IAM_SHARING", "ORG_ADMIN"]) {
+      await expect(assign(code), code).rejects.toMatchObject({ code: "42501" });
+    }
+  });
+
   registerHomeHttpVerification(() => ({ pool: pool!, repository: repository!, organization: org,
     owner, member, memberId, colleague, colleagueId, approver, department }));
   registerLegacyMetadataVerification(() => ({ pool: pool!, publish: () => publishCollectionFixture({ mode: "ORGANIZATION" }) }));

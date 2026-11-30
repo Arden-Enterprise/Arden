@@ -98,7 +98,7 @@ async function seed(target: Pool) {
     const scope = await client.query<{ access_scope_id: string }>(`INSERT INTO access_scope (organization_id, scope)
       VALUES ($1, 'ORGANIZATION') RETURNING id AS access_scope_id`, [org]);
     await client.query(`INSERT INTO role_assignment (membership_id, role_id, access_scope_id)
-      SELECT $1, id, $2 FROM role WHERE organization_id IS NULL AND code = 'ORG_ADMIN' AND is_system`,
+      SELECT $1, id, $2 FROM role WHERE is_system AND organization_id IS NULL AND code IN ('ORG_ADMIN', 'IAM_MEMBERS', 'IAM_DEPARTMENTS', 'IAM_REVIEWER_GRANTS', 'IAM_DOCUMENT_GOVERNANCE', 'IAM_SHARING')`,
     [admin.membershipId, scope.rows[0]?.access_scope_id]);
     await client.query(`INSERT INTO reviewer_grant (organization_id, reviewer_id, granted_by_id,
         classifications, scope)
