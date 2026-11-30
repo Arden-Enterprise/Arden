@@ -22,7 +22,7 @@ const SCOPE_LABELS: Record<GraphReaderScope, { icon: IconName; label: string }> 
   ORGANIZATION: { icon: "building", label: "Organization" },
   DEPARTMENT: { icon: "people", label: "Department" },
   SELECTED_MEMBERS: { icon: "lock", label: "Selected" },
-  LEGACY_AUDIENCE: { icon: "layers", label: "Legacy" },
+  LEGACY_AUDIENCE: { icon: "layers", label: "Other readers" },
 };
 const RELATIONSHIP_LABELS: Record<DocumentRelationshipType, string> = {
   REFERENCES: "references",

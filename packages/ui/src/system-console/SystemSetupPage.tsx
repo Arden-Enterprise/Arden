@@ -99,10 +99,9 @@ export function SystemSetupPage({
     <AuthLayout wide>
       <section className="auth-card auth-workspace-card" aria-labelledby="system-setup-title">
         <div className="auth-card-main">
-          <span className="auth-eyebrow">FIRST-TIME INSTALLATION SETUP</span>
           <h1 id="system-setup-title">Create the first System Admin</h1>
           <p className="auth-helper-text" style={{ textAlign: "center", margin: "8px 0 20px" }}>
-            This dedicated account is stored separately from organization members and manages read-only System Console monitoring. Setup closes permanently once completed.
+            Setup closes permanently after this account is created.
           </p>
 
           {error && (

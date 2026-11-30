@@ -51,14 +51,14 @@ describe("System Console", () => {
     });
 
     render(createElement(SystemConsolePage, { platform, onSignOut: vi.fn() }));
-    expect(await screen.findByRole("heading", { name: "Tổng quan" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /Tổ chứcTrạng thái và quy mô/ }));
+    expect(await screen.findByRole("heading", { name: "Overview" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^Organizations$/ }));
     expect(await screen.findByText("Northwind")).toBeTruthy();
-    expect(within(screen.getByRole("table")).getByRole("cell", { name: "Đang hoạt động" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Chi tiết" }));
-    expect(await screen.findByRole("heading", { name: "Chi tiết tổ chức" })).toBeTruthy();
-    expect(await screen.findByText("Dữ liệu tham chiếu (bytes)")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /Tạo tổ chức|Sửa tổ chức|Tạm dừng tổ chức|Cấp quyền/ })).toBeNull();
+    expect(within(screen.getByRole("table")).getByRole("cell", { name: "Active" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    expect(await screen.findByRole("heading", { name: "Organization details" })).toBeTruthy();
+    expect(await screen.findByText("Referenced storage (bytes)")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Create organization|Edit organization|Suspend organization|Grant access/ })).toBeNull();
     expect(api.getSystemConsoleOrganization).toHaveBeenCalledWith(platform, organizationId, expect.objectContaining({
       from: expect.any(String), to: expect.any(String),
     }));
@@ -67,11 +67,11 @@ describe("System Console", () => {
   it("rejects overlong custom ranges while allowing a one-day report", async () => {
     api.getSystemConsoleReport.mockResolvedValue({ organizations: { total: 1 } });
     render(createElement(SystemConsolePage, { platform: "web", onSignOut: vi.fn() }));
-    await screen.findByRole("heading", { name: "Tổng quan" });
+    await screen.findByRole("heading", { name: "Overview" });
     const before = api.getSystemConsoleReport.mock.calls.length;
-    fireEvent.change(screen.getByLabelText("Khoảng thời gian"), { target: { value: "custom" } });
-    const from = screen.getByLabelText("Từ ngày");
-    const to = screen.getByLabelText("Đến ngày");
+    fireEvent.change(screen.getByLabelText("Date range"), { target: { value: "custom" } });
+    const from = screen.getByLabelText("From");
+    const to = screen.getByLabelText("To");
     fireEvent.change(from, { target: { value: "2024-01-01" } });
     fireEvent.change(to, { target: { value: "2026-01-01" } });
     expect(await screen.findByRole("alert")).toBeTruthy();
@@ -85,15 +85,15 @@ describe("System Console", () => {
   it("routes every report group through its matching read-only endpoint", async () => {
     api.getSystemConsoleReport.mockResolvedValue({});
     render(createElement(SystemConsolePage, { platform: "web", onSignOut: vi.fn() }));
-    await screen.findByRole("heading", { name: "Tổng quan" });
+    await screen.findByRole("heading", { name: "Overview" });
     const sections = [
-      ["Kho tri thức", "knowledge"], ["Sử dụng AI", "ai-usage"],
-      ["Đóng góp tri thức", "contributions"], ["Phản hồi AI & lỗi", "feedback"],
-      ["Chất lượng tri thức", "quality"], ["Sức khỏe hệ thống", "health"],
-      ["Phản hồi Private Notes", "private-feedback"],
+      ["Knowledge", "knowledge"], ["AI usage", "ai-usage"],
+      ["Contributions", "contributions"], ["Feedback & reports", "feedback"],
+      ["Knowledge quality", "quality"], ["Service health", "health"],
+      ["Private AI feedback", "private-feedback"],
     ] as const;
     for (const [label, endpoint] of sections) {
-      fireEvent.click(screen.getByRole("button", { name: new RegExp(label) }));
+      fireEvent.click(screen.getByRole("button", { name: label, exact: true }));
       await waitFor(() => expect(api.getSystemConsoleReport).toHaveBeenLastCalledWith("web", endpoint, expect.objectContaining({
         from: expect.any(String), to: expect.any(String),
       })));
@@ -106,7 +106,7 @@ describe("System Console", () => {
     api.getSystemConsoleReport.mockResolvedValue({ organizations: { total: 0 } });
 
     render(createElement(ArdenShell, { platform: "web" }));
-    expect(await screen.findByRole("heading", { name: "Tổng quan" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Overview" })).toBeTruthy();
     await waitFor(() => expect(api.getSystemConsoleReport).toHaveBeenCalled());
   });
 
@@ -122,7 +122,7 @@ describe("System Console", () => {
 
     render(createElement(ArdenShell, { platform: "web" }));
     expect(await screen.findByRole("heading", { name: /choose your workspace/i })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Tổng quan" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Overview" })).toBeNull();
   });
 
   it("keeps a password-recovery link on its page instead of restoring the System Console", async () => {
@@ -133,7 +133,7 @@ describe("System Console", () => {
     render(createElement(ArdenShell, { platform: "web" }));
     await waitFor(() => expect(api.restoreSystemSession).toHaveBeenCalled());
     await waitFor(() => expect(screen.queryByText(/Loading Arden/)).toBeNull());
-    expect(screen.queryByRole("heading", { name: "Tổng quan" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Overview" })).toBeNull();
     expect(api.getSystemConsoleReport).not.toHaveBeenCalled();
   });
 
@@ -142,11 +142,11 @@ describe("System Console", () => {
       ? { page: 1, pageSize: 25, total: 30, items: [{ organizationId, departmentId: null, submitted: 3, approved: 2, rejected: 0, pending: 1 }] }
       : {});
     render(createElement(SystemConsolePage, { platform: "web", onSignOut: vi.fn() }));
-    await screen.findByRole("heading", { name: "Tổng quan" });
-    fireEvent.click(screen.getByRole("button", { name: /Đóng góp tri thức/ }));
-    expect(await screen.findByText("30 dòng")).toBeTruthy();
+    await screen.findByRole("heading", { name: "Overview" });
+    fireEvent.click(screen.getByRole("button", { name: /Contributions/ }));
+    expect(await screen.findByText("30 rows")).toBeTruthy();
     expect(api.getSystemConsoleReport).toHaveBeenLastCalledWith("web", "contributions", expect.objectContaining({ page: 1, pageSize: 25 }));
-    fireEvent.click(screen.getByRole("button", { name: "Sau" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
     await waitFor(() => expect(api.getSystemConsoleReport).toHaveBeenLastCalledWith("web", "contributions",
       expect.objectContaining({ page: 2 })));
   });
@@ -162,7 +162,7 @@ describe("System Console", () => {
 
     render(createElement(ArdenShell, { platform: "web" }));
     expect(await screen.findByRole("heading", { name: /choose your workspace/i })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Tổng quan" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Overview" })).toBeNull();
     expect(api.getSystemConsoleReport).not.toHaveBeenCalled();
   });
 
@@ -205,7 +205,7 @@ describe("System Console", () => {
     fireEvent.change(screen.getByLabelText("Confirm password"), { target: { value: "StrongPassword!1" } });
     fireEvent.click(screen.getByRole("button", { name: "Create System Admin" }));
 
-    expect(await screen.findByRole("heading", { name: "Tổng quan" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Overview" })).toBeTruthy();
     expect(api.completeSystemSetup).toHaveBeenCalledWith("web", {
       setupToken: "valid-setup-token-123456",
       email: "sysadmin@arden.local",

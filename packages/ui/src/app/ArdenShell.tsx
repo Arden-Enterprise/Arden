@@ -1209,7 +1209,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
                 if (current) acceptServerSession(current);
               });
             }}
-            onOpenLibrary={() => navigate("knowledge")}
+            onOpenHome={() => navigate("knowledge")}
             onSignOut={signOut}
             {...contextControl}
           />

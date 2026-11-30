@@ -63,9 +63,8 @@ export function ChatHistoryPopover({ id, anchor, items, loading, error, currentI
       {loading && !items.length ? <div className="ask-history-skeleton" role="status" aria-label="Loading chats"><i /><i /><i /><i /></div>
         : error && !items.length ? <div className="ask-history-note is-error" role="alert"><p>{error}</p>
           <button type="button" className="secondary-button" onClick={onRetry}>Try again</button></div>
-        : !items.length ? <div className="ask-history-note"><strong>No chats yet</strong>
-          <p>Chats you start in Ask Arden are saved here.</p></div>
-        : !groups.length ? <div className="ask-history-note" role="status"><p>No chat titles match “{query.trim()}”. Search looks at titles only.</p>
+        : !items.length ? <div className="ask-history-note">No chats yet.</div>
+        : !groups.length ? <div className="ask-history-note" role="status"><p>No chat titles match “{query.trim()}”.</p>
           <button type="button" className="secondary-button" onClick={() => { setQuery(""); search.current?.focus(); }}>Clear search</button></div>
         : groups.map((group) => <div key={group.label} role="group" aria-labelledby={`${id}-${group.label}`}>
           <p id={`${id}-${group.label}`} className="ask-history-group">{group.label}</p>

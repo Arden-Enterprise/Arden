@@ -571,12 +571,7 @@
 .island-detail-section > .secondary-button { justify-self: start; }
 .island-side-footer { padding-top: 12px; border-top: 1px solid var(--arden-border); }
 .island-box p { margin: 4px 0 0; }
-.island-box-title { display: flex; align-items: center; gap: 8px; }
-.island-box-title .island-chip { margin-left: auto; }
 .island-avatar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.island-grant-summary { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
-.island-grant-summary li { display: grid; gap: 1px; }
-.island-grant-summary span { color: var(--arden-text-secondary); font-size: 12px; }
 .island-row-title { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .island-row-cell.is-name { display: block; }
 .island-row-cell.is-chips { display: flex; flex-wrap: wrap; gap: 4px; }

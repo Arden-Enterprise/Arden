@@ -56,7 +56,7 @@ const textOf = (element: Element) => {
   copy.querySelectorAll(".arden-icon").forEach((icon) => icon.remove());
   return copy.textContent ?? "";
 };
-const tree = () => screen.getByRole("group", { name: "Private notes" });
+const tree = () => screen.getByRole("group", { name: "Private items" });
 const rowTitles = () => [...tree().querySelectorAll<HTMLElement>(".pn-row-main, .pn-section-label")].map(textOf);
 const rowOf = (title: string) => within(tree()).getAllByRole("button", { name: title }).at(-1)!.closest(".pn-row") as HTMLElement;
 const openRowMenu = (title: string) => fireEvent.click(within(tree()).getAllByRole("button", { name: `More actions for ${title}` }).at(-1)!);
@@ -149,7 +149,7 @@ describe("arranging notes in the sidebar tree", () => {
 
     transfer = dataTransfer();
     fireEvent.dragStart(rowOf("Beta"), { dataTransfer: transfer });
-    const rootRow = screen.getByRole("button", { name: "Show or hide private notes" }).closest(".pn-nav-row") as HTMLElement;
+    const rootRow = screen.getByRole("button", { name: "Show or hide private items" }).closest(".pn-nav-row") as HTMLElement;
     await act(async () => fireEvent.drop(rootRow, { dataTransfer: transfer }));
     expect(controllerRef.state.notes.find((note) => note.id === "n2")?.collectionId).toBeNull();
   });

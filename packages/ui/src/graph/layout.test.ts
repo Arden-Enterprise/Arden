@@ -135,10 +135,10 @@ describe("GraphLayoutEngine (computeGraphLayout)", () => {
     expect(nodeById.get("dept:dept-eng")?.width).toBe(BRANCH_NODE_WIDTH);
     expect(nodeById.get("dept:dept-sec")?.type).toBe("branchNode");
 
-    // Legacy null type is grouped under "Uncategorized (legacy)".
+    // Legacy null type is grouped under "Uncategorized".
     const uncategorized = nodeById.get("type:dept-eng:UNCATEGORIZED");
     expect(uncategorized).toBeDefined();
-    expect(uncategorized?.data.label).toBe("Uncategorized (legacy)");
+    expect(uncategorized?.data.label).toBe("Uncategorized");
     expect(uncategorized?.data.totalCount).toBe(1);
 
     const policyBranch = nodeById.get("type:dept-sec:POLICY_AND_STANDARD");
@@ -158,7 +158,7 @@ describe("GraphLayoutEngine (computeGraphLayout)", () => {
     expect(result.outlineRows.find((row) => row.id === "type:dept-eng:UNCATEGORIZED")).toMatchObject({
       level: 3,
       parentId: "dept:dept-eng",
-      label: "Uncategorized (legacy)",
+      label: "Uncategorized",
     });
     expect(result.outlineRows.find((row) => row.id === "doc:doc-2")).toMatchObject({
       level: 4,

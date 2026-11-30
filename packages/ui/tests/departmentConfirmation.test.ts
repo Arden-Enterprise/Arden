@@ -104,7 +104,7 @@ describe("OrganizationAdminPage department assignment confirmation", () => {
     // Confirmation dialog should appear with Assign title
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: /assign alice unassigned to engineering\?/i })).toBeTruthy();
-      expect(screen.getByText(/alice unassigned will be assigned to engineering as their primary department/i)).toBeTruthy();
+      expect(screen.getByText(/this gives them department access in engineering/i)).toBeTruthy();
     });
 
     // Click confirm button
@@ -152,7 +152,7 @@ describe("OrganizationAdminPage department assignment confirmation", () => {
     // Confirmation dialog should appear with Move title
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: /move bob inengineering to product\?/i })).toBeTruthy();
-      expect(screen.getByText(/bob inengineering will move from engineering to product\. role assignments tied to the previous department will be removed\./i)).toBeTruthy();
+      expect(screen.getByText(/department access will move from engineering to product/i)).toBeTruthy();
     });
 
     // Click confirm

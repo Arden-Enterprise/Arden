@@ -265,10 +265,10 @@ describe("connected Home composition", () => {
   });
   it("keeps private originals as a capability-gated route, never a published source", async () => {
     const lists = setup(), open = vi.fn(); const view = render(createElement(ServerKnowledgeFeaturePage, { ...props, onOpenPrivateNotes: open }));
-    fireEvent.click(await screen.findByRole("button", { name: "Private notes" })); expect(open).toHaveBeenCalledOnce();
-    expect(screen.getByText("Only you")).toBeTruthy(); expect(lists.mock.calls).toHaveLength(3);
+    fireEvent.click(await screen.findByRole("button", { name: "Private" })); expect(open).toHaveBeenCalledOnce();
+    expect(lists.mock.calls).toHaveLength(3);
     view.rerender(createElement(ServerKnowledgeFeaturePage, { ...props, onOpenPrivateNotes: open, canUsePrivateWorkspace: false }));
-    expect((screen.getByRole("button", { name: "Private notes" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Private" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText("Unavailable in this workspace")).toBeTruthy();
   });
   it("lets keyboard users reach My reports and keeps Contributions separate", async () => {
@@ -284,7 +284,7 @@ describe("connected Home composition", () => {
     await waitFor(() => expect(listReports).toHaveBeenCalledWith("web", "org", "mine"));
     fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
     expect(tab(/My Contributions/)).toBe(document.activeElement);
-    expect(await screen.findByText("No contributions yet")).toBeTruthy(); expect(screen.queryByText("Only you")).toBeTruthy();
+    expect(await screen.findByText("No contributions yet")).toBeTruthy();
     expect(read(common.title)).toBeNull(); expect(screen.queryByRole("combobox", { name: "Collection" })).toBeNull();
   });
   it("keeps All usable when catalog fails and never reports Unassigned as empty", async () => {

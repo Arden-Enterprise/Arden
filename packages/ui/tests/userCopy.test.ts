@@ -131,7 +131,7 @@ describe("concise user-facing copy", () => {
       });
     }
     render(createElement(CopyForm));
-    expect(screen.getByText("Your original stays private.")).toBeTruthy();
+    expect(screen.getByText("The original keeps its current access.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Create draft" }));
     const retry = await screen.findByRole("button", { name: "Retry" });
     expect(screen.getAllByText("Couldn’t confirm draft creation.")).toHaveLength(1);
@@ -146,7 +146,7 @@ describe("concise user-facing copy", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     function BrokenPage(): never { throw new Error("internal database diagnostic"); }
     render(createElement(ErrorBoundary, null, createElement(BrokenPage)));
-    expect(screen.getByText("Couldn’t open this page.")).toBeTruthy();
+    expect(screen.getByText("Couldn’t open this page")).toBeTruthy();
     expect(screen.queryByText("internal database diagnostic")).toBeNull();
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
@@ -162,11 +162,11 @@ describe("concise user-facing copy", () => {
     await screen.findByRole("heading", { name: "Document details" });
     expect(screen.queryByRole("button", { name: "Save changes", exact: true })).toBeNull();
     fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Unsaved title" } });
-    fireEvent.click(screen.getByRole("button", { name: "Back", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "← My Contributions", exact: true }));
     fireEvent.click(await screen.findByRole("button", { name: "Keep working" }));
     expect((screen.getByRole("textbox", { name: "Title" }) as HTMLInputElement).value).toBe("Unsaved title");
     expect(screen.getByText("Couldn’t save changes.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Back", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "← My Contributions", exact: true }));
     fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
     expect(screen.queryByRole("heading", { name: "Document details" })).toBeNull();
     expect(save).toHaveBeenCalled();
@@ -185,7 +185,7 @@ describe("concise user-facing copy", () => {
     fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
     fireEvent.click(screen.getByRole("button", { name: "New draft", exact: true }));
     expect((screen.getByRole("textbox", { name: "Title" }) as HTMLInputElement).value).toBe("");
-    fireEvent.click(screen.getByRole("button", { name: "← Back to library" }));
+    fireEvent.click(screen.getByRole("button", { name: "← Home" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(create).not.toHaveBeenCalled();
   });

@@ -77,7 +77,7 @@ export function formatReaderScope(scope: GraphReaderScope): string {
     case "SELECTED_MEMBERS":
       return "Selected members";
     case "LEGACY_AUDIENCE":
-      return "Custom audience";
+      return "Other readers";
     default: {
       const exhaustive: never = scope;
       return exhaustive;

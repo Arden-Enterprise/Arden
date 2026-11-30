@@ -237,7 +237,7 @@ describe("AccountSettingsSection", () => {
       })
     );
 
-    expect(screen.getByText(/Password Setup Required/i)).toBeTruthy();
+    expect(screen.getByText(/Set a password to sign in with email/i)).toBeTruthy();
 
     const newPasswordInput = screen.getByLabelText(/create password/i);
     const confirmInput = screen.getByLabelText(/confirm password/i);

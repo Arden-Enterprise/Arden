@@ -41,7 +41,6 @@ export class ErrorBoundary extends Component<Props, State> {
           <main className="workspace-page" role="alert" style={{ padding: "2rem" }}>
             <div className="island island-empty">
               <h3>Arden was updated</h3>
-              <p>Reload to open this page.</p>
               <button type="button" className="secondary-button" onClick={() => window.location.reload()}>
                 Reload
               </button>
@@ -52,8 +51,7 @@ export class ErrorBoundary extends Component<Props, State> {
       return (
         <main className="workspace-page" role="alert" style={{ padding: "2rem" }}>
           <div className="island island-empty">
-            <h3>Something went wrong</h3>
-            <p>Couldn’t open this page.</p>
+            <h3>Couldn’t open this page</h3>
             <button type="button" className="secondary-button" onClick={this.reset}>
               Try again
             </button>

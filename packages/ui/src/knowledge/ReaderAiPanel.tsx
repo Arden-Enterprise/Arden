@@ -41,7 +41,7 @@ export function ReaderAiPanel({ id, title, versionLabel, task, onTask, onClose, 
       <span className="reader-ai-mark"><img src={ardenAiMark} alt="" width={18} height={18} /></span>
       <div className="reader-ai-panel-heading">
         <h2 id={`${id}-title`}>Arden AI</h2>
-        <p title={title}>Uses only {title}{versionLabel ? ` · v${versionLabel}` : ""}</p>
+        <p title={title}>{title}{versionLabel ? ` · v${versionLabel}` : ""}</p>
       </div>
       <button type="button" className="island-icon-button reader-ai-close" aria-label="Close Arden AI" title="Close Arden AI" onClick={onClose}>
         <Icon name="close" size={14} />
