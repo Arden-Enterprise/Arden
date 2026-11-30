@@ -588,6 +588,12 @@
       "filename": "0098_iam_review_and_role_grant_fixes.sql",
       "sha256": "a4818011528d79464b0a2e2d704a6725ba6df9bd0ccb12feb068c0064d8006ec",
       "rollout": "operator"
+    },
+    {
+      "id": "0099",
+      "filename": "0099_root_user_access.sql",
+      "sha256": "a0cb9ad907333951db863a5086ff9404eabc017e35bdf94ddbc02c36be888c9d",
+      "rollout": "operator"
     }
   ]
 }

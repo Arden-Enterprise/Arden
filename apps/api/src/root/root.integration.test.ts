@@ -1,0 +1,228 @@
+import { randomUUID } from "node:crypto";
+import { Pool } from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { ArdenRepository } from "../db/repository.js";
+import { PgIndexGenerationStore } from "../indexing/store.js";
+import { SystemAuthDatabase } from "../system-auth/database.js";
+import { PgRootAccessStore, rootAccountEmail } from "./store.js";
+
+/**
+ * Decision 0041 slice D with real PostgreSQL roles: Root provisioning only through `arden_system_auth`, a
+ * department-less hidden ROOT membership, Root reading every publication and deciding without a grant, IAM admins
+ * needing a grant, and Root-managed IAM permissions with audit.
+ */
+const databaseUrl = process.env.ARDEN_TEST_DATABASE_URL;
+const admin = databaseUrl ? new Pool({ connectionString: databaseUrl, max: 4, options: "-c search_path=arden,public" }) : null;
+const repository = admin ? new ArdenRepository(admin) : null;
+const suffix = randomUUID().replaceAll("-", "").slice(0, 10);
+const systemLogin = `arden_test_root_${suffix}`;
+const password = randomUUID();
+const rootId = randomUUID();
+const author = { account: randomUUID(), membership: randomUUID() };
+const iamAdmin = { account: randomUUID(), membership: randomUUID() };
+const outsider = { account: randomUUID(), membership: randomUUID() };
+let systemPool: Pool | null = null;
+let store: PgRootAccessStore | null = null;
+let organizationId = "";
+let departmentId = "";
+
+function loginUrl(user: string): string {
+  const url = new URL(databaseUrl!);
+  url.username = user;
+  url.password = password;
+  return url.href;
+}
+
+async function asRuntime<T>(actor: string, work: (client: import("pg").PoolClient) => Promise<T>): Promise<T> {
+  const client = await admin!.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SET LOCAL ROLE arden_runtime");
+    await client.query("SET LOCAL search_path TO arden, public");
+    await client.query("SELECT set_config('arden.actor_id', $1, true), set_config('arden.organization_id', $2, true)",
+      [actor, organizationId]);
+    return await work(client);
+  } finally {
+    await client.query("ROLLBACK").catch(() => undefined);
+    client.release();
+  }
+}
+
+async function submitAsAuthor(title: string) {
+  const draft = await repository!.createNewKnowledgeDraft(author.account, organizationId, { actorMembershipId: author.membership,
+    title, classification: "INTERNAL", idempotencyKey: randomUUID(), content: { sourceUri: `arden-private-object://${title}`,
+      mimeType: "text/plain", contentHash: "a".repeat(64) }, requestId: "root-create" });
+  if (draft.kind !== "created") throw new Error(`Draft fixture failed: ${draft.kind}`);
+  const saved = await repository!.updateKnowledgeDraft(author.account, organizationId, draft.draft.id, 1, {
+    management: { type: "Guide", version: "1.0", expirationDate: null, changeNote: "" },
+    targetReaders: { mode: "SELECTED_MEMBERS", memberIds: [author.membership, iamAdmin.membership] },
+  }, null, "root-save");
+  if (saved.kind !== "updated") throw new Error(`Save fixture failed: ${saved.kind}`);
+  const submitted = await repository!.submitKnowledgeDraft(author.account, organizationId, draft.draft.id,
+    saved.draft.currentVersion, randomUUID(), "root-submit");
+  if (submitted.kind !== "submitted") throw new Error(`Submit fixture failed: ${submitted.kind}`);
+  return submitted.submission;
+}
+
+describe.skipIf(!databaseUrl)("Root user with real PostgreSQL roles (decision 0041)", () => {
+  beforeAll(async () => {
+    const identity = await admin!.query<{ database_name: string; is_superuser: boolean }>(
+      "SELECT current_database() AS database_name, rolsuper AS is_superuser FROM pg_roles WHERE rolname = current_user");
+    if (!identity.rows[0]?.database_name.startsWith("arden_test_") || !identity.rows[0]?.is_superuser) {
+      throw new Error("Refusing Root fixtures outside a superuser connection to arden_test_*");
+    }
+    await admin!.query(`CREATE ROLE ${systemLogin} LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`);
+    await admin!.query(`GRANT arden_system_auth TO ${systemLogin}`);
+    await admin!.query(`GRANT CONNECT ON DATABASE ${identity.rows[0].database_name} TO ${systemLogin}`);
+    systemPool = new Pool({ connectionString: loginUrl(systemLogin), max: 2 });
+    store = new PgRootAccessStore(new SystemAuthDatabase(systemPool));
+    await admin!.query(`INSERT INTO arden_system.administrator (id, email, full_name, password_hash, status, can_manage_system_admins)
+      VALUES ($1, $2, 'Root Person', $3, 'ACTIVE', true)`,
+    [rootId, `root-${suffix}@arden.test`, `scrypt$32768$8$1$${"0".repeat(32)}$${"1".repeat(128)}`]);
+
+    await store.provision(rootId, null);
+    const created = await repository!.createOrganization(rootId, rootAccountEmail(rootId), null,
+      { name: `Root QA ${suffix}`, departmentName: "Operations" }, "root-org", { rootCreator: true });
+    organizationId = created.organizationId;
+    departmentId = created.departmentId!;
+    await store.provision(rootId, organizationId);
+    for (const [person, name] of [[author, "Author"], [iamAdmin, "Ivy Admin"], [outsider, "Outsider"]] as const) {
+      await admin!.query("INSERT INTO arden.account (id, email, full_name) VALUES ($1, $2, $3)",
+        [person.account, `${person.account}@example.test`, name]);
+      await admin!.query("INSERT INTO arden.membership (id, organization_id, account_id) VALUES ($1, $2, $3)",
+        [person.membership, organizationId, person.account]);
+      await admin!.query("INSERT INTO arden.department_membership (membership_id, department_id, is_primary) VALUES ($1, $2, true)",
+        [person.membership, departmentId]);
+    }
+  });
+
+  afterAll(async () => {
+    await systemPool?.end();
+    if (!admin) return;
+    const client = await admin.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL session_replication_role = replica");
+      await client.query("SET LOCAL search_path TO arden, public");
+      if (organizationId) {
+        await client.query("DELETE FROM review_decision WHERE review_submission_id IN (SELECT id FROM review_submission WHERE organization_id = $1)", [organizationId]);
+        await client.query("DELETE FROM working_version WHERE document_id IN (SELECT id FROM company_document WHERE organization_id = $1)", [organizationId]);
+        await client.query("DELETE FROM published_version WHERE document_id IN (SELECT id FROM company_document WHERE organization_id = $1)", [organizationId]);
+        for (const table of ["current_publication", "index_generation", "review_submission", "company_document", "policy_reader",
+          "reader_policy", "knowledge_base", "audit_event", "reviewer_grant", "notification"]) {
+          await client.query(`DELETE FROM ${table} WHERE organization_id = $1`, [organizationId]);
+        }
+        for (const table of ["department_membership", "role_assignment"]) {
+          await client.query(`DELETE FROM ${table} WHERE membership_id IN (SELECT id FROM membership WHERE organization_id = $1)`, [organizationId]);
+        }
+        await client.query("DELETE FROM role_permission WHERE role_id IN (SELECT id FROM role WHERE organization_id = $1)", [organizationId]);
+        await client.query("DELETE FROM private_workspace WHERE membership_id IN (SELECT id FROM membership WHERE organization_id = $1)", [organizationId]);
+        for (const table of ["membership", "department", "role", "access_scope"]) {
+          await client.query(`DELETE FROM ${table} WHERE organization_id = $1`, [organizationId]);
+        }
+        await client.query("DELETE FROM organization WHERE id = $1", [organizationId]);
+      }
+      await client.query("DELETE FROM account WHERE id = ANY($1::uuid[])",
+        [[rootId, author.account, iamAdmin.account, outsider.account]]);
+      await client.query("DELETE FROM arden_system.administrator WHERE id = $1", [rootId]);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+    const database = (await admin.query<{ name: string }>("SELECT current_database() AS name")).rows[0]!.name;
+    await admin.query(`REVOKE CONNECT ON DATABASE ${database} FROM ${systemLogin}`).catch(() => undefined);
+    await admin.query(`DROP ROLE IF EXISTS ${systemLogin}`).catch(() => undefined);
+    await admin.end();
+  });
+
+  it("provisions Root only through arden_system_auth, as a department-less ROOT member", async () => {
+    await expect(asRuntime(author.account, (client) => client.query(
+      "SELECT arden_system.provision_root_membership($1, $2)", [rootId, organizationId]))).rejects.toMatchObject({ code: "42501" });
+    const roles = await admin!.query<{ codes: string[]; departments: number }>(`SELECT
+        ARRAY(SELECT r.code FROM arden.role_assignment ra JOIN arden.role r ON r.id = ra.role_id
+               WHERE ra.membership_id = m.id AND ra.status = 'ACTIVE' ORDER BY r.code) AS codes,
+        (SELECT count(*)::int FROM arden.department_membership dm WHERE dm.membership_id = m.id) AS departments
+      FROM arden.membership m WHERE m.organization_id = $1 AND m.account_id = $2`, [organizationId, rootId]);
+    expect(roles.rows).toEqual([{ codes: ["IAM_DEPARTMENTS", "IAM_DOCUMENT_GOVERNANCE", "IAM_MEMBERS", "IAM_REVIEWER_GRANTS",
+      "IAM_SHARING", "ORG_ADMIN", "ROOT"], departments: 0 }]);
+    expect((await store!.listOrganizations(rootId)).map((item) => item.id)).toContain(organizationId);
+  });
+
+  it("lets Root decide without a grant and read every publication; an IAM admin needs a grant", async () => {
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, ["MEMBERS"], "root-iam");
+    const submission = await submitAsAuthor("Root reviewed guide");
+    // The IAM admin is a selected reader but holds no reviewer grant, so it cannot decide.
+    await expect(repository!.decideReview(iamAdmin.account, organizationId, submission.id, "APPROVE",
+      submission.snapshotVersionId, submission.contentHash, null, randomUUID(), "iam-decide"))
+      .resolves.toEqual({ kind: "denied", reason: "NOT_AUTHORIZED" });
+    // Written directly, with the facts read first, so a refusal cannot come from an empty SELECT. Without review
+    // scope the pending submission is invisible to the IAM admin, so the readers trigger finds no row (P0002); with
+    // visibility, the insert policy (42501) or validate_review_decision (23514) would refuse it.
+    await expect(asRuntime(iamAdmin.account, (client) => client.query(`INSERT INTO review_decision (review_submission_id,
+        reviewer_id, decision, is_snapshot_review, decision_request_id, working_version_id, content_hash)
+      VALUES ($1, $2, 'APPROVED', true, gen_random_uuid(), $3, $4)`,
+    [submission.id, iamAdmin.membership, submission.snapshotVersionId, submission.contentHash])))
+      .rejects.toMatchObject({ code: expect.stringMatching(/^(23514|42501|P0002)$/) });
+
+    const decided = await repository!.decideReview(rootId, organizationId, submission.id, "APPROVE",
+      submission.snapshotVersionId, submission.contentHash, null, randomUUID(), "root-decide");
+    expect(decided.kind).toBe("decided");
+    const indexing = new PgIndexGenerationStore(admin!);
+    const worker = randomUUID();
+    const job = await indexing.claim(worker, 90);
+    if (!job || job.submissionId !== submission.id) throw new Error("Unexpected index job");
+    const publishedId = await indexing.complete(job, worker, { contractVersion: 1, usageContractVersion: 1, usageEvents: [],
+      jobId: job.jobId, generationId: job.generationId, snapshotVersionId: job.snapshotVersionId,
+      snapshotContentHash: job.snapshotContentHash, compilerVersion: "semantic-markdown-v1",
+      chunkingVersion: "langchain-section-token-v1", embeddingModel: "text-embedding-3-small", embeddingDimensions: 1536,
+      markdownContentHash: "d".repeat(64), chunksDigest: "e".repeat(64), chunks: [{ chunkId: "f".repeat(64), ordinal: 0,
+        contentHash: "1".repeat(64), startOffset: 0, endOffset: 10, sourceBlockIds: ["body"], parentSectionBlockId: null }] });
+
+    // Root is not a selected reader yet reads the publication; an ordinary member who is not selected does not.
+    await expect(repository!.getPublishedKnowledge(rootId, organizationId, publishedId)).resolves.not.toBeNull();
+    await expect(repository!.getPublishedKnowledge(outsider.account, organizationId, publishedId)).resolves.toBeNull();
+  });
+
+  it("lets Root contribute by choosing the responsible department, and refuses Root's own submission", async () => {
+    const rootMembership = (await repository!.requireActiveMembership(rootId, organizationId))!.membershipId;
+    const own = await repository!.createNewKnowledgeDraft(rootId, organizationId, { actorMembershipId: rootMembership,
+      title: "Root guide", classification: "INTERNAL", idempotencyKey: randomUUID(), content: {
+        sourceUri: "arden-private-object://root-guide", mimeType: "text/plain", contentHash: "b".repeat(64) },
+      requestId: "root-own" });
+    if (own.kind !== "created") throw new Error(`Root draft failed: ${own.kind}`);
+    const management = { type: "Guide" as const, version: "1.0", expirationDate: null, changeNote: "" };
+    await expect(repository!.updateKnowledgeDraft(rootId, organizationId, own.draft.id, 1,
+      { management, targetReaders: { mode: "ORGANIZATION" }, responsibleDepartmentId: randomUUID() }, null, "root-bad"))
+      .resolves.toMatchObject({ kind: "invalid-metadata" });
+    const saved = await repository!.updateKnowledgeDraft(rootId, organizationId, own.draft.id, 1,
+      { management, targetReaders: { mode: "ORGANIZATION" }, responsibleDepartmentId: departmentId }, null, "root-save");
+    if (saved.kind !== "updated") throw new Error(`Root save failed: ${saved.kind}`);
+    const submitted = await repository!.submitKnowledgeDraft(rootId, organizationId, own.draft.id,
+      saved.draft.currentVersion, randomUUID(), "root-submit");
+    if (submitted.kind !== "submitted") throw new Error(`Root submit failed: ${submitted.kind}`);
+    await expect(repository!.decideReview(rootId, organizationId, submitted.submission.id, "APPROVE",
+      submitted.submission.snapshotVersionId, submitted.submission.contentHash, null, randomUUID(), "root-self"))
+      .resolves.toEqual({ kind: "denied", reason: "NOT_AUTHORIZED" });
+    await repository!.withdrawKnowledgeSubmission(rootId, organizationId, submitted.submission.id, "root-withdraw");
+  });
+
+  it("manages IAM admins with audit and hides Root from the IAM list", async () => {
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, ["MEMBERS", "SHARING"], "root-iam-2");
+    expect(await store!.listIamAdmins(rootId, organizationId)).toEqual([expect.objectContaining({
+      membershipId: iamAdmin.membership, permissions: ["MEMBERS", "SHARING"] })]);
+    const rootMembership = (await repository!.requireActiveMembership(rootId, organizationId))!.membershipId;
+    await expect(store!.setIamAdminPermissions(rootId, organizationId, rootMembership, [], "root-self")).resolves.toBe(false);
+    await expect(store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, [], "root-remove")).resolves.toBe(true);
+    expect(await store!.listIamAdmins(rootId, organizationId)).toEqual([]);
+    await store!.recordAction(rootId, organizationId, "GET", "/knowledge/published", 200, "root-audit");
+    const audit = await admin!.query<{ event_type: string; count: string }>(`SELECT event_type, count(*)::text AS count
+      FROM arden.audit_event WHERE organization_id = $1 AND actor_id = $2
+       AND event_type IN ('IAM_ADMIN_PERMISSIONS_SET', 'ROOT_ACTION') GROUP BY event_type ORDER BY event_type`,
+    [organizationId, rootMembership]);
+    // Three accepted changes; the refused attempt on Root itself writes nothing.
+    expect(audit.rows).toEqual([{ event_type: "IAM_ADMIN_PERMISSIONS_SET", count: "3" }, { event_type: "ROOT_ACTION", count: "1" }]);
+  });
+});

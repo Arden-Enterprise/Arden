@@ -54,7 +54,7 @@ export function listAssignedReviews(input: {
       now: input.now,
       effectivePolicyVersion: candidate.effectivePolicyVersion,
     });
-    const authorized = input.actor.isOrganizationAdmin === true
+    const authorized = input.actor.isRoot === true
       ? authorize(null)
       : candidate.reviewerGrants.some(authorize);
     if (!authorized) continue;
