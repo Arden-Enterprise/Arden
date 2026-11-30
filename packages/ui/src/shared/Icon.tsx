@@ -6,6 +6,7 @@ export const iconGlyphs = {
   chevron: "\uf155",
   close: "\uf4f6",
   document: "\uf57a",
+  "rectangle-list": "\ufb1f",
   knowledge: "\uf274",
   "book-open": "\uf281",
   lock: "\uf8d5",

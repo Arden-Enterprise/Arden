@@ -50,7 +50,7 @@ export type NavigationItem = {
 export const releaseNavigation: NavigationItem = { label: "Release Document", shortLabel: "Release", icon: "document", view: "knowledge" };
 export const workNavigation: NavigationItem[] = [
   { label: "Home", shortLabel: "Home", icon: "home", view: "knowledge", knowledgeSection: "home" },
-  { label: "Master List", shortLabel: "Master", icon: "layers", view: "knowledge", knowledgeSection: "master-list" },
+  { label: "Master List", shortLabel: "Master", icon: "rectangle-list", view: "knowledge", knowledgeSection: "master-list" },
   releaseNavigation,
   { label: "Graph", shortLabel: "Graph", icon: "graph", view: "graph" },
   { label: "Ask Arden", shortLabel: "Ask", icon: "chat", view: "ask-arden" },

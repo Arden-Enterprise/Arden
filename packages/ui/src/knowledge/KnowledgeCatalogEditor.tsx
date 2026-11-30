@@ -5,10 +5,6 @@ import type { Platform } from "../shared/types";
 import { Icon } from "../shared/Icon";
 import { CollectionForm } from "./CollectionForm";
 import { CollectionPlacementEditor } from "./CollectionPlacementEditor";
-import handbookCover from "../assets/knowledge/employee-handbook.png";
-import productionCover from "../assets/knowledge/production-handbook.png";
-
-export const knowledgeCovers = { handbook: handbookCover, production: productionCover };
 type Props = { platform: Platform; organizationId: string; catalog: KnowledgeCatalog; publications: PublishedKnowledge[];
   publicationsUnavailable?: boolean; onSaved: () => Promise<void>; onClose: () => void };
 
