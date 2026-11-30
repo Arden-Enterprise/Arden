@@ -1,6 +1,6 @@
 # AI reviewers: limits and setup reference
 
-Research snapshot: **2026-10-02**. Rechecked **2026-10-24**: CodeRabbit plans/rate limits/configuration schema, Greptile file-reference schema and Qodo review triggers. Other vendor facts below retain the earlier snapshot date. Limits, eligibility, defaults, and billing can change. Recheck the linked sources before changing integration settings or relying on an allowance. The account dashboard and applicable contract determine actual entitlement.
+Research snapshot: **2026-10-02**. Rechecked **2026-10-24**: CodeRabbit plans/rate limits/configuration schema, Greptile file-reference schema and Qodo review triggers. Rechecked **2026-11-30**: CodeRabbit plans/rate limits and Arden's effective OSS file cap. Other vendor facts below retain their earlier snapshot dates. Limits, eligibility, defaults, and billing can change. Recheck the linked sources before changing integration settings or relying on an allowance. The account dashboard and applicable contract determine actual entitlement.
 
 Standing workflow lives in [PR rules](rules/pull-requests.md) and [Git rules](rules/git-workflow.md). Local targets/ceilings and the [reviewer fit check](rules/git-workflow.md#fit-the-enabled-reviewers) work together; no vendor guarantees complete analysis merely because a PR meets Arden's counts.
 
@@ -16,6 +16,8 @@ Standing workflow lives in [PR rules](rules/pull-requests.md) and [Git rules](ru
 | Enterprise | 12 baseline; contract may differ | 300 |
 
 OSS capacity varies with community/popularity. Files are counted after path exclusions. Grandfathered Pro+ subscribers retain 10/hour. Public repositories below 10 stars require a manual trigger. Eligible usage pricing supports at most 300 files; it does not remove that ceiling. [Official plans and limits](https://docs.coderabbit.ai/management/plans)
+
+For Arden (a public repository currently under 10 stars), treat the effective CodeRabbit OSS cap as **100 files per review** (the floor of CodeRabbit's 100–300 OSS range, counted after path exclusions) with manual review triggers required unless repository popularity qualifies for a higher OSS tier. This aligns with Arden's 100-total-file PR ceiling while keeping the 400 non-generated source-line normal target unchanged in [Git rules](rules/git-workflow.md#reviewable-pr-size).
 
 Review runs consume allowance. Three local commits in one push can cost one review; three separate pushes can cost three. Opening, incremental pushes, manual requests, rebases, reopening, or marking ready can trigger runs depending on configuration. Rolling/fair-use limits can reduce capacity. A superseded running review can consume allowance without delivering feedback. Default automatic review pauses after five reviewed commits; this is not a maximum PR commit count. A rate-limited check can pass even though no review ran. [Review counting and limits](https://docs.coderabbit.ai/management/rate-limits)
 
