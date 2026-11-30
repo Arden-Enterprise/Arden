@@ -17,8 +17,7 @@ const documents = (count: number): PublishedKnowledge[] => Array.from({ length: 
   management: { type: "Guide", version: "1.0", expirationDate: null, changeNote: "" } }));
 
 function browse(items: PublishedKnowledge[], filters: LibraryFilters = emptyLibraryFilters(), query = "") {
-  const props = { items, catalog: null, catalogError: "", query, filters, onFilters: vi.fn(), discover: false,
-    onBrowse: vi.fn(), onOpen: vi.fn(), onManage: vi.fn(), allowCollections: false };
+  const props = { items, query, filters, onFilters: vi.fn(), onOpen: vi.fn() };
   const view = render(createElement(KnowledgeLibraryBrowse, props));
   return { ...view, update: (next: Partial<typeof props>) => view.rerender(createElement(KnowledgeLibraryBrowse, { ...props, ...next })) };
 }

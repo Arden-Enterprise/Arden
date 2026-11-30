@@ -69,7 +69,7 @@ function dateLabel(value: string): string {
  * Reading layout: document information on the left, the viewer on the right. The title appears once,
  * in the viewer bar (the page h1); status and classification live in the information panel.
  */
-export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, informationActions, focusTarget, onBack, onVersionChange, summaryOptions, versionError, versionBusy, onRetryVersions }: {
+export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, informationActions, focusTarget, backLabel = "Home", onBack, onVersionChange, summaryOptions, versionError, versionBusy, onRetryVersions }: {
   metadata: ReaderDocumentMetadata;
   content: ReactNode;
   /** Actions for the viewer bar, such as Download PDF. */
@@ -77,6 +77,7 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
   /** Actions shown inside the Document Information island (e.g. View in Graph, Manage links). */
   informationActions?: ReactNode;
   focusTarget?: KnowledgeCitationReference | null;
+  backLabel?: string;
   onBack: () => void;
   onVersionChange?: (versionId: string) => void;
   summaryOptions?: ReaderSummaryOptions;
@@ -172,7 +173,7 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
     if (event.key === "Escape" && aiOpen) { event.stopPropagation(); closeAi(); }
   }}>
     <button type="button" className="knowledge-reader-back" onClick={onBack}>
-      <Icon name="arrow" size={12} />Home
+      <Icon name="arrow" size={12} />{backLabel}
     </button>
     {versionError && <div className="island-note" role="status">Couldn’t load versions. <button type="button" className="island-link-button" onClick={onRetryVersions}>Try again</button></div>}
     {earlier && <div className="island-note is-warning knowledge-reader-expired" role="note">
@@ -210,7 +211,7 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
           <div><dt>Status</dt><dd><span className={`island-chip knowledge-reader-status is-${activeVersion.status === "PUBLISHED" ? "effective" : activeVersion.status.toLowerCase()}`}>
             {statusLabel(activeVersion)}</span></dd></div>
           {metadata.sensitiveLabel && <div><dt>Classification</dt><dd><span className="island-chip tone-warning">{metadata.sensitiveLabel}</span></dd></div>}
-          {metadata.expirationDate && <div><dt>Valid until</dt>{activeVersion.status === "EXPIRING"
+          {metadata.expirationDate && <div><dt>Expiration Date</dt>{activeVersion.status === "EXPIRING"
             // Decision 0032: amber with the days left at 30 days or less.
             ? <dd className="knowledge-reader-expiring">{dateLabel(metadata.expirationDate)}<small>{activeVersion.expiresInDays === 0
               ? "Expires today" : `Expires in ${activeVersion.expiresInDays} ${activeVersion.expiresInDays === 1 ? "day" : "days"}`}</small></dd>

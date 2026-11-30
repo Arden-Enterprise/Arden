@@ -8,7 +8,7 @@ export function reviewRequestPresentation(type: KnowledgeSubmission["requestType
   };
   if (type === "RENEWAL") return {
     label: "Renewal", title: "Renew this document?",
-    effect: "Only its Valid until changes; readers see it again until the new date.", success: "Renewal approved",
+    effect: "Only the expiration date changes; readers see it again until the new date.", success: "Renewal approved",
   };
   if (type === "READER_CHANGE") return {
     label: "Reader change", title: "Change this document’s readers?",

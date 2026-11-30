@@ -41,7 +41,7 @@ export function useKnowledgeScreenData(platform: Platform, organizationId: strin
   contributions: boolean;
   documentOwnership: boolean;
   contributionList: boolean;
-  home: boolean;
+  catalog: boolean;
   metadata: boolean;
 }) {
   const reviewBoard = useScreenRequest(scopes.reviews, useCallback(
@@ -65,7 +65,7 @@ export function useKnowledgeScreenData(platform: Platform, organizationId: strin
     const items = await listPublicationRenewals(platform, organizationId);
     return new Map(items.filter(item => item.isAuthor).map(item => [item.documentId, item]));
   }, [platform, organizationId]));
-  const catalog = useScreenRequest(scopes.home, useCallback(
+  const catalog = useScreenRequest(scopes.catalog, useCallback(
     () => loadKnowledgeCatalog(platform, organizationId), [platform, organizationId],
   ));
   // Department labels can arrive after the board. A slow lookup must not block the review queue.

@@ -22,13 +22,13 @@ describe("business document metadata", () => {
     expect(submittableVersion("999.9", ["999.8"])).toBe(true);
     expect(submittableVersion("999.9", ["999.9"])).toBe(false);
   });
-  it("requires Valid until to be a later day than today at submission", () => {
+  it("requires the expiration date to be a later day than today at submission", () => {
     const value = { ...emptyKnowledgeMetadata(), type: "Guide" as const, version: "1.0" };
-    expect(expirationDateError({ ...value, expirationDate: "2026-11-27" }, "2026-11-28")).toBe("Choose a Valid until date after today.");
-    expect(expirationDateError({ ...value, expirationDate: "2026-11-28" }, "2026-11-28")).toBe("Choose a Valid until date after today.");
+    expect(expirationDateError({ ...value, expirationDate: "2026-11-27" }, "2026-11-28")).toBe("Choose an expiration date after today.");
+    expect(expirationDateError({ ...value, expirationDate: "2026-11-28" }, "2026-11-28")).toBe("Choose an expiration date after today.");
     expect(expirationDateError({ ...value, expirationDate: "2026-11-29" }, "2026-11-28")).toBeNull();
     expect(metadataSubmissionErrors({ ...value, expirationDate: "2026-11-01" }, false, "2026-11-28"))
-      .toEqual(["Choose a Valid until date after today."]);
+      .toEqual(["Choose an expiration date after today."]);
     expect(metadataSubmissionErrors({ ...value, expirationDate: null }, false, "2026-11-28")).toEqual([]);
     // Without a reference day (legacy callers) only the format is checked.
     expect(metadataSubmissionErrors({ ...value, expirationDate: "2026-11-01" }, false)).toEqual([]);

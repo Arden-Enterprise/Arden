@@ -49,7 +49,7 @@ describe("Topic-free contribution readiness", () => {
     const button = await open(draft(), unavailable);
     expect(button.hasAttribute("disabled")).toBe(false);
     expect(screen.queryByLabelText(/Topic|Collection/)).toBeNull();
-    expect(screen.getByRole("button", { name: "← My Contributions", exact: true })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "← My Documents", exact: true })).toBeTruthy();
     fireEvent.click(button);
     await waitFor(() => expect(submit).toHaveBeenCalledWith("web", "org", "draft", 1, expect.any(String)));
   });

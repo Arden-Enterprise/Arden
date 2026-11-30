@@ -88,7 +88,7 @@ describe("decision 0032 validity for responsible people", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Send for review" }));
     expect(within(dialog).getByText("Choose a date after today, or no expiry.")).toBeTruthy();
     expect(within(dialog).getByText("Enter a reason.")).toBeTruthy();
-    fireEvent.change(within(dialog).getByLabelText(/New Valid until/), { target: { value: "2027-05-31" } });
+    fireEvent.change(within(dialog).getByLabelText(/New Expiration Date/), { target: { value: "2027-05-31" } });
     fireEvent.change(within(dialog).getByRole("textbox", { name: /Reason/ }), { target: { value: " Checked again " } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Send for review" }));
     expect(await within(dialog).findByText("A renewal is already waiting for review.")).toBeTruthy();

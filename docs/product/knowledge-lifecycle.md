@@ -13,7 +13,13 @@ Provenance: the public records identify project lead/task-owner decisions; exact
 
 ## F07 Creation and contribution
 
-Paths: start a new shared draft, or save a private note and explicitly contribute a separate copy → responsible department/audience metadata → saved working content. Private originals remain owner-only in both main and branch plans.
+Paths: use New submission for a new shared draft, or save a private item and explicitly contribute a separate copy. New submission shows the content and metadata together. The author can choose a PDF or write text and fill the form in either order.
+
+The requesting maintainer approved the single form, **Read access** and **Expiration Date** on 30 November 2026 and then approved **Release Document** as the author entry point.
+
+**Release Document** expands in the workspace navigation to show **My Documents** at `/release-document` and **New submission** at `/new`. The phone navigation opens the same list above its button. My Documents shows the author's drafts, submission statuses and document actions. The saved draft keeps its `/drafts/:id` address. Home stays the default workspace entry. Author notification and graph destinations open My Documents with the matching document selected.
+
+**Save draft** saves the document and its complete selections without sending it to review. Type and Read access can be left empty for a draft. **Submit for review** validates the required fields, saves the working copy, then submits its exact saved revision. The form keeps input if a write fails. Retry reuses the draft after creation and replays an uncertain submission with its original revision and key. The UI label Read access maps to the existing `targetReaders` policy. Expiration Date is optional, and Change Note is entered by the author on an update.
 
 | Acceptance ID | Complete path to verify | Evidence / remaining |
 | --- | --- | --- |
@@ -22,6 +28,8 @@ Paths: start a new shared draft, or save a private note and explicitly contribut
 | F07-AC3 | Idempotent creation/retry, invalid metadata, revoked membership and failed content storage have explicit results without duplicate/orphaned records. | Include API, storage and database failure boundaries in affected implementation. |
 | F07-AC4 | A new shared draft, from a PDF or from a contributed private note, belongs to the author's primary department from creation (decision 0014), so no extra save is needed before Submit. An author without a primary department still creates a draft and must have a primary department before submitting. The draft form displays Author and Department read-only and fixes the Department reader option to the author's department. | Primary-department assignment shipped in PR #121 with real PostgreSQL integration tests. PR #122 updates the form. The Department reader restriction applies in the form; Core still accepts any active department under the existing Target Readers API. |
 | F07-AC5 | Draft updates, PDF replacement and reviewer-grant creation reject retired Audience, Team and Project fields. Draft, submission, review, publication and reviewer-grant responses omit those fields. | Target Readers remains the sole source of read authority. [API behavior](../engineering/mainflow-2-workflow.md#retired-audience-and-teamproject-api-fields). |
+| F07-AC6 | From New submission, an author can choose a PDF before or after filling metadata, save and resume a draft, or submit the same form. A retry after a failed write preserves the inputs and creates at most one draft and one review request for that attempt. | Verify PDF and text, validation, exact revision, retry and the author and reviewer views. |
+| F07-AC7 | A member can navigate from Home to Release Document, switch between New submission and My Documents, reopen a saved draft, and return to My Documents. Existing form and draft addresses still resolve. The discard prompt protects an unsaved form when leaving the section. | Verify shared renderer navigation, browser Back and Forward, reload, and draft reopening. |
 
 ## F08 Content versions and import
 
@@ -50,11 +58,15 @@ Paths: complete metadata → freeze selected content/metadata/hash → assigned/
 | F09-AC2 | Reviewer queue/detail/decisions recheck current authority, self-review policy and enforceable audience, without exposing another author's original. | G1/G3 affect self-approval and required review level; approval provenance must be resolved first. |
 | F09-AC3 | Every accepted outcome has correct author feedback, audit and next-step behavior. Reasons, cancellation authority, re-submission and required review stages follow the selected specification. | Main has Approve/Request Revision/Reject; branch has Approve/Reject and candidate cancellation. Neither can be silently dropped or combined. |
 | F09-AC4 (BM04 F-06 / DS-02a) | An authorized reviewer opens a pending content submission and requests AI review. The assistant gives a summary and optional checks with source excerpts from that snapshot. The reviewer chooses the outcome through the existing decision controls. | Test exact snapshot and grant checks, text/PDF citations, disabled/failure paths and the independent decision. [Integration contract](../engineering/reviewer-ai.md) |
-| F09-AC5 | Decision 0040 rule 3: the version is the author's label `N.N`, chosen with a −/+ stepper in steps of 0.1. It starts at 1.0, or at the highest label this document already published (active, superseded or withdrawn) + 0.1. Submit rejects a label equal to or below that one. Valid until must be after today (UTC) when the draft is submitted. | Accepted by the maintainer on 28 November 2026. Enforced in the submit command and the UI, merged into staging in PR #122 (`443fa31`). |
+| F09-AC5 | Decision 0040 rule 3: the version is the author's label `N.N`, chosen with a −/+ stepper in steps of 0.1. It starts at 1.0, or at the highest label this document already published (active, superseded or withdrawn) + 0.1. Submit rejects a label equal to or below that one. A supplied Expiration Date must be after today (UTC) when the draft is submitted. | Accepted by the maintainer on 28 November 2026. Enforced in the submit command and the UI, merged into staging in PR #122 (`443fa31`). |
 
 ## F10 Publication and activation
 
 Paths: final approved immutable snapshot → consistent publication preparation/activation → current published read → later approved replacement; withdrawal/republish where accepted. ARD-39/ARD-41/ARD-55 own related pipeline work.
+
+**Master List** is the register for current publications with Organization readership. It uses the existing scoped API. Members can search titles and listed metadata, and filter by type, owning department, handbook, or Unassigned. The list opens the existing reader and keeps its search and filters on return within the same session. A Master List link rechecks the publication on open. Older versions remain accessible through the reader's existing authorized version history.
+
+Home's Organization overview displays the five document types and up to ten active **Handbooks** with readable Organization publications. Selecting either shortcut opens Master List with the corresponding filter. Shared with me and Other documents retain their own lists and search on Home. The **Newly published** button beside Notifications opens a table of up to eight current Organization publications, newest first. Selecting one opens the existing reader after rechecking its scope. Handbook management uses the existing catalog capability and API, with `handbook` and `handbook_placement` behind the catalog.
 
 | Acceptance ID | Complete path to verify | Evidence / remaining |
 | --- | --- | --- |
@@ -62,6 +74,8 @@ Paths: final approved immutable snapshot → consistent publication preparation/
 | F10-AC2 | Storage/index/provider failure, duplicate event, worker restart and competing generations preserve consistent state and idempotent retries. The old active version remains usable where the selected contract requires it. | Index/worker integration is not established by main's publication endpoint. |
 | F10-AC3 | Published reading, search, RAG and history apply the same current-access/version policy; unpublish/revoke/re-publish and historical citation behavior match the accepted contract. | Branch removal of temporal validity and republish authority require explicit integration reconciliation. |
 | F10-AC4 | Direct withdrawal requires current same-organization Admin authority, reason and audit. Reviewer grants alone are refused without side effects. Existing author-request review remains separate. | [ADR 0024 GWD-01–04](../decisions/0024-admin-only-direct-withdrawal.md); forward operator 0038, API/UI and real post-ownership database verification. PR #52 only, not deployment. |
+| F10-AC6 | Master List requests Organization publications. Search and filters operate on that list. Home's type and handbook shortcuts preselect their corresponding filter. When a selected publication is missing, inaccessible, or has restricted readership, its Master List link shows an unavailable state. | Verify scope selection, shortcuts, search, reader return and reload in the shared renderer. |
+| F10-AC7 | Home lists Handbooks and shows type shortcuts without counts. Private is opened from workspace navigation. The Newly published dialog opens beside Notifications, shows the shared publication table with only current Organization publications, and supports dismissal and exact-document opening. | Verify handbook filtering, the Home and Private navigation boundaries, table order and scope, keyboard focus restoration, and horizontal scrolling on mobile. |
 
 ## Published version history and update comparison
 

@@ -16,8 +16,8 @@ const item = (id: string, management: Partial<NonNullable<api.PublishedKnowledge
   ({ ...base, id, draftId: `d-${id}`, title: `Document ${id}`, management: { ...base.management!, ...management } });
 
 function renderRegister(items: api.PublishedKnowledge[], showReaders = false) {
-  render(createElement(KnowledgeLibraryBrowse, { items, catalog: null, catalogError: "", query: "", filters: emptyLibraryFilters(),
-    onFilters: vi.fn(), discover: false, onBrowse: vi.fn(), onOpen: vi.fn(), onManage: vi.fn(), allowCollections: false, showReaders }));
+  render(createElement(KnowledgeLibraryBrowse, { items, query: "", filters: emptyLibraryFilters(),
+    onFilters: vi.fn(), onOpen: vi.fn(), showReaders }));
 }
 
 describe("document list rows", () => {

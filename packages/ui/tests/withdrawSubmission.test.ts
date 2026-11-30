@@ -50,12 +50,12 @@ function renderContributions(status: api.KnowledgeSubmission["status"]) {
   render(createElement(ServerKnowledgeFeaturePage, {
     platform: "web", organizationId: "org", organizationName: "Example", view: "knowledge",
     active: true, createdDraftId: null, contextOpen: false, onToggleContext: vi.fn(),
+    routeRequest: { location: { kind: "my-documents" }, navigationId: "my-documents" },
   }));
   return submissions;
 }
 
 async function openContribution() {
-  fireEvent.click(await screen.findByRole("tab", { name: /My Contributions/ }));
   fireEvent.click(await screen.findByRole("button", { name: "Open details for Team guide" }));
 }
 

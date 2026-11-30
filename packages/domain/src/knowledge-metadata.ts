@@ -44,10 +44,10 @@ export function submittableVersion(version: string, publishedLabels: ReadonlyArr
   return candidate >= (parseVersionTenths(minimumVersion(publishedLabels)) ?? firstVersionTenths)
     && publishedLabels.every(label => candidate > (parseVersionTenths(label) ?? -1));
 }
-/** Valid until must be a later day than `today` (YYYY-MM-DD), like a renewal (decision 0032, migration 0068). */
+/** The expiration date must be a later day than `today` (YYYY-MM-DD), like a renewal (decision 0032, migration 0068). */
 export function expirationDateError(value: KnowledgeMetadata, today: string): string | null {
   return value.expirationDate && isCalendarDate(value.expirationDate) && value.expirationDate <= today
-    ? "Choose a Valid until date after today." : null;
+    ? "Choose an expiration date after today." : null;
 }
 export function metadataSubmissionErrors(value: KnowledgeMetadata, isUpdate: boolean, today?: string): string[] {
   const errors: string[] = [];

@@ -51,13 +51,13 @@ describe("draft version stepper", () => {
         readerDepartment: { id: "eng", name: "Engineering" } });
     }
     render(createElement(Harness));
-    fireEvent.change(screen.getByRole("combobox", { name: "Target Readers" }), { target: { value: "DEPARTMENT" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "Read access" }), { target: { value: "DEPARTMENT" } });
     expect(readers.at(-1)).toEqual({ mode: "DEPARTMENT", departmentId: "eng", memberIds: [] });
     expect(screen.queryByRole("combobox", { name: "Reader department" })).toBeNull();
     expect(screen.getByText("Engineering", { selector: "strong" })).toBeTruthy();
   });
 
-  it("offers only future Valid until dates and flags a past one", () => {
+  it("offers only future expiration dates and flags a past one", () => {
     const today = new Date().toLocaleDateString("en-CA");
     function Harness() {
       const [value, setValue] = useState<KnowledgeMetadata>({ ...emptyKnowledgeMetadata(), expirationDate: "2020-01-01" });
@@ -65,9 +65,9 @@ describe("draft version stepper", () => {
         platform: "web", organizationId: "org", onChange: setValue, onReaders: () => undefined });
     }
     render(createElement(Harness));
-    const input = screen.getByLabelText(/^Valid until/) as HTMLInputElement;
+    const input = screen.getByLabelText(/^Expiration Date/) as HTMLInputElement;
     expect(input.min > today).toBe(true);
-    expect(screen.getByRole("alert").textContent).toBe("Choose a Valid until date after today.");
+    expect(screen.getByRole("alert").textContent).toBe("Choose an expiration date after today.");
     fireEvent.change(input, { target: { value: input.min } });
     expect(screen.queryByRole("alert")).toBeNull();
   });

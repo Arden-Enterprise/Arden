@@ -1811,7 +1811,7 @@ export function buildApp(dependencies: AppDependencies) {
         if (result.kind === "invalid-reason") return reply.code(400).send(safeError("INVALID_REASON",
           "Give a reason of 1 to 1000 characters.", request.id));
         if (result.kind === "invalid-date") return reply.code(400).send(safeError("INVALID_EXPIRATION_DATE",
-          "Choose a Valid until date after today, or no expiry.", request.id));
+          "Choose an expiration date after today, or leave it empty.", request.id));
         if (result.kind === "not-renewable") return reply.code(409).send(safeError("NOT_RENEWABLE",
           "This document has no expiry to renew.", request.id));
         if (result.kind === "not-yet") return reply.code(409).send(safeError("RENEWAL_NOT_YET_AVAILABLE",

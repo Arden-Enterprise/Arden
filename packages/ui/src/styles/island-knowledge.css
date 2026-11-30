@@ -35,7 +35,7 @@
 .knowledge-version-preview .knowledge-pdf-document { min-height: 460px; }
 
 /* Library */
-.knowledge-library-tabs { margin-top: -4px; }
+.knowledge-library-tabs { margin-bottom: 20px; }
 .knowledge-result-name { width: 100%; }
 .contribution-reason { margin: 0; }
 .contribution-reason p { color: var(--arden-text-primary); }
@@ -162,8 +162,13 @@
 }
 
 /* Create, draft editor and published document */
-.knowledge-create-island { display: grid; gap: 16px; max-width: 880px; }
-.arden-app-shell .knowledge-create-source { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; margin: 0; padding: 0; border: 0; }
+.new-submission { display: grid; gap: 12px; }
+.new-submission-header { padding: 0; }
+.new-submission-header h1 { margin: 0; }
+.my-documents-header { padding: 0; margin-bottom: 12px; justify-content: space-between; }
+.my-documents-header h1 { margin: 0; }
+.new-submission-state { margin: 0; }
+.arden-app-shell .knowledge-create-source { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr)); gap: 8px; margin: 0; padding: 0; min-width: 0; border: 0; }
 .arden-app-shell .knowledge-create-source legend { margin-bottom: 6px; color: var(--arden-text-secondary); font-size: 12px; font-weight: 600; }
 .arden-app-shell .knowledge-create-source label {
   display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 10px 12px; border: 1px solid var(--arden-border); border-radius: 12px;
@@ -174,12 +179,12 @@
 .arden-app-shell .knowledge-create-source label:focus-within { outline: 2px solid var(--arden-focus-ring); outline-offset: 2px; }
 .arden-app-shell .knowledge-create-source label > span:last-child { display: grid; }
 .arden-app-shell .knowledge-create-source small { color: var(--arden-text-secondary); font-size: 12px; }
-.knowledge-create-fields { display: grid; grid-template-columns: minmax(0, 640px); gap: 12px; }
 .arden-app-shell .knowledge-pdf-choose { border-color: var(--arden-border-strong); border-radius: 12px; background: var(--arden-bg-sidebar); }
 .arden-app-shell .knowledge-pdf-choose.is-drag-active { border-color: var(--arden-violet-hover); background: var(--arden-accent-subtle); }
 .arden-app-shell .knowledge-selected-pdf { border-radius: 10px; }
 
-.draft-workspace { display: flex; flex-direction: column; gap: 12px; }
+.draft-workspace { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 5fr); align-items: start; gap: 16px; }
+.arden-app-shell .new-submission-content { gap: 16px; padding: 18px; }
 .arden-app-shell .draft-document {
   display: flex; flex-direction: column; gap: 0; min-width: 0; padding-bottom: 18px;
   border-color: #1c1c22; border-radius: 10px; background: #141418; box-shadow: none;
@@ -235,7 +240,7 @@
 .draft-document > .knowledge-notice { margin: 0 18px; }
 .draft-document-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--arden-border); }
 .draft-document-body { display: grid; gap: 16px; min-width: 0; padding: 20px 28px 0; }
-/* Document details: one full-width form above the document, in titled sections with two columns. */
+/* Draft metadata and content share a page and stack when space is limited. */
 .draft-details { display: flex; flex-direction: column; gap: 0; min-width: 0; padding: 0 !important; }
 .arden-app-shell .draft-details { border-color: #1c1c22; background: #141418; box-shadow: none; }
 .draft-details-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 14px 18px; }
@@ -267,13 +272,14 @@
 .arden-app-shell .km-form-section .km-readers > legend { margin-bottom: 6px; padding: 0; color: var(--arden-text-secondary); font-size: 12px; font-weight: 600; }
 .km-fixed-department { margin: 0; color: var(--arden-text-secondary); font-size: 13px; }
 .km-fixed-department strong { color: var(--arden-text-primary); font-weight: 600; }
-/* The draft's PDF sits below the form, so it can use most of the window height. */
 .arden-app-shell .draft-document .knowledge-pdf-document object { height: calc(100vh - 120px); min-height: 640px; max-height: none; }
 
+@container knowledge-page (max-width: 920px) {
+  .draft-workspace { grid-template-columns: minmax(0, 1fr); }
+}
 @container workspace (max-width: 760px) {
   .km-form-grid { grid-template-columns: minmax(0, 1fr); }
   .draft-details-hint { justify-content: flex-start; }
-  .knowledge-create-fields { grid-template-columns: 1fr; }
   .draft-document-body { padding: 16px; }
 }
 
@@ -482,7 +488,7 @@
   .knowledge-reader-content .is-citation-source, .pdf-reader-page .textLayer mark.pdf-citation-mark { animation: none; }
 }
 
-/* My Contributions keeps a wider detail island than administration (reviewer note and history). */
+/* My Documents keeps a wider detail island than administration for reviewer notes and history. */
 .island-split > .island-side.contribution-side { flex: 1 1 360px; max-width: 400px; }
 
 /* Compact back link and a collapsible information panel so the document can take the full width. */
@@ -517,7 +523,8 @@
 /* Keep a clear gap between a truncated title and the Owner column. */
 .island-row.library-row > .island-row-cell.is-name { padding-right: 32px; }
 
-/* My Contributions reuses the Library row hierarchy; the version follows the title in muted text. */
+/* My Documents puts the version beside the title. */
+.my-documents-table .island-row.library-row > .island-row-cell.is-name { padding-right: 12px; }
 .library-row-heading { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .library-row-heading > .library-row-title { min-width: 0; }
 .library-row-version { flex: none; color: var(--arden-text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }

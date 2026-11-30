@@ -99,8 +99,8 @@ describe("contribution version history", () => {
       mimeType: "text/plain", createdAt: "2026-11-01T00:00:00.000Z", body: "Previous content" });
     render(createElement(ServerKnowledgeFeaturePage, { platform: "web", organizationId: "org",
       organizationName: "Example", view: "knowledge", active: true, createdDraftId: null,
-      contextOpen: false, onToggleContext: vi.fn() }));
-    fireEvent.click(await screen.findByRole("tab", { name: /My Contributions/ }));
+      contextOpen: false, onToggleContext: vi.fn(),
+      routeRequest: { location: { kind: "my-documents" }, navigationId: "my-documents" } }));
     fireEvent.click(await screen.findByRole("button", { name: "Open details for Runbook" }));
     // Saves are not versions, and a rejected submission is not a version.
     expect(screen.queryByRole("button", { name: "View version 1.1" })).toBeNull();

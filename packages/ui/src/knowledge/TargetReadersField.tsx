@@ -4,7 +4,7 @@ import type { Platform } from "../shared/types";
 import { Icon } from "../shared/Icon";
 
 const modeLabels: Record<TargetReaders["mode"], string> = {
-  ORGANIZATION: "Everyone in organization", DEPARTMENT: "Department", SELECTED_MEMBERS: "Selected members",
+  ORGANIZATION: "Everyone in the organization", DEPARTMENT: "Department", SELECTED_MEMBERS: "Selected members",
 };
 
 /** True when the selection is complete enough to send; the server still validates membership and limits. */
@@ -12,6 +12,13 @@ export function targetReadersComplete(readers: TargetReaders | null | undefined)
   return Boolean(readers && (readers.mode === "ORGANIZATION"
     || (readers.mode === "DEPARTMENT" && readers.departmentId)
     || (readers.mode === "SELECTED_MEMBERS" && readers.memberIds.length >= 2 && readers.memberIds.length <= 100)));
+}
+
+export function readerSelectionError(readers: TargetReaders | null | undefined): string {
+  if (targetReadersComplete(readers)) return "";
+  if (readers?.mode === "SELECTED_MEMBERS") return readers.memberIds.length > 100
+    ? "Select up to 100 members." : "Select at least 2 members.";
+  return "Choose who can read this document.";
 }
 
 /**
@@ -63,7 +70,8 @@ export function TargetReadersField({ readers, departments, busy, platform, organ
       onReaders({ mode, departmentId: mode === "DEPARTMENT" && fixedDepartment ? fixedDepartment.id : null, memberIds: [] });
       setQuery(""); setMatches([]);
     }}><option value="" disabled>Choose readers</option>
-      {modes.map(mode => <option key={mode} value={mode}>{modeLabels[mode]}</option>)}</select>
+      {modes.map(mode => <option key={mode} value={mode}>{mode === "DEPARTMENT" && fixedDepartment !== undefined
+        ? "My department" : modeLabels[mode]}</option>)}</select>
     {readers?.mode === "DEPARTMENT" && fixedDepartment !== undefined && <p className="km-fixed-department">
       {fixedDepartment ? <>Readers: everyone in <strong>{fixedDepartment.name}</strong></> : "Ask an admin to assign your department."}</p>}
     {readers?.mode === "DEPARTMENT" && fixedDepartment === undefined && <select aria-label="Reader department" value={readers.departmentId ?? ""} onChange={event => onReaders({ ...readers, departmentId: event.target.value || null })}>

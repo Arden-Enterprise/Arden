@@ -53,10 +53,10 @@ describe("Collection configuration", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Name *" }), { target: { value: "My edit" } });
     view.rerender(createElement(CollectionForm, { ...props, entry: { ...folder, version: 4, name: "Other edit" } }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await screen.findByText("Collection changed. Reload before editing.");
+    await screen.findByText("Handbook changed. Reload before editing.");
     expect(save.mock.calls[0]![3]?.version).toBe(3);
     expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Reload collections" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reload handbooks" }));
     await waitFor(() => expect(props.onSaved).toHaveBeenCalledOnce()); expect(save).toHaveBeenCalledOnce();
   });
   it("does not retry an uncertain create or misreport a confirmed save if refresh fails", async () => {
@@ -80,13 +80,13 @@ describe("Collection configuration", () => {
     });
     const save = vi.spyOn(api, "saveKnowledgeCatalogEntry").mockResolvedValue({ ...folder, status: "INACTIVE" });
     render(createElement(CollectionForm, { ...formProps(), entry: folder }));
-    const opener = screen.getByRole("button", { name: "Archive collection" }); opener.focus(); fireEvent.click(opener);
+    const opener = screen.getByRole("button", { name: "Archive handbook" }); opener.focus(); fireEvent.click(opener);
     const dialog = screen.getByRole("alertdialog"); expect(within(dialog).getByText(/They stay published/)).toBeTruthy();
     within(dialog).getByRole("button", { name: "Cancel" }).focus();
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" })); expect(save).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(opener);
-    fireEvent.click(screen.getByRole("button", { name: "Archive collection" }));
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Archive collection" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive handbook" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Archive handbook" }));
     await waitFor(() => expect(save).toHaveBeenCalledOnce());
     expect(save.mock.calls[0]![4]).toMatchObject({ status: "INACTIVE", allowedTypes: ["Guide"] });
     expect(save.mock.calls[0]![4]).not.toHaveProperty("documentIds");
@@ -116,7 +116,7 @@ describe("one-document placement", () => {
     await screen.findByRole("option", { name: folder.name });
     expect(api.loadCollectionPlacement).toHaveBeenCalledWith(platform, "org", source.draftId);
     expect(screen.queryByRole("option", { name: /Policies|Archived|Legacy/ })).toBeNull();
-    fireEvent.change(screen.getByRole("combobox", { name: "Collection" }), { target: { value: folder.id } });
+    fireEvent.change(screen.getByRole("combobox", { name: "Handbook" }), { target: { value: folder.id } });
     fireEvent.click(screen.getByRole("button", { name: "Move" }));
     await waitFor(() => expect(props.onSaved).toHaveBeenCalledOnce());
     expect(save).toHaveBeenCalledWith(platform, "org", { documentId: source.draftId, collectionId: null, revision: 7 }, folder.id);
@@ -125,7 +125,7 @@ describe("one-document placement", () => {
     vi.spyOn(api, "loadCollectionPlacement").mockResolvedValue({ documentId: source.draftId, collectionId: folder.id, revision: 2 });
     const save = vi.spyOn(api, "saveCollectionPlacement").mockResolvedValue({ documentId: source.draftId, collectionId: null, revision: 3 });
     render(createElement(CollectionPlacementEditor, moveProps()));
-    await screen.findByRole("combobox", { name: "Collection" });
+    await screen.findByRole("combobox", { name: "Handbook" });
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "" } }); fireEvent.click(screen.getByRole("button", { name: "Move" }));
     await waitFor(() => expect(save).toHaveBeenCalledOnce()); expect(save.mock.calls[0]![3]).toBeNull();
   });
@@ -173,9 +173,9 @@ describe("manager integration", () => {
     const save = vi.spyOn(api, "saveKnowledgeCatalogEntry").mockResolvedValue(folder);
     const load = vi.spyOn(api, "loadKnowledgeCatalog").mockRejectedValueOnce(new Error("offline")).mockResolvedValue(catalog);
     render(createElement(KnowledgeCatalogEditor, { platform: "web", organizationId: "org", catalog, publications: [source], onSaved: vi.fn(), onClose: vi.fn() }));
-    fireEvent.click(screen.getByRole("button", { name: "New collection" })); fill(); fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "New handbook" })); fill(); fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText("Saved. Reload to update this view.");
-    fireEvent.click(screen.getByRole("button", { name: "Reload collections" })); await screen.findByText("Updated.");
+    fireEvent.click(screen.getByRole("button", { name: "Reload handbooks" })); await screen.findByText("Updated.");
     expect(save).toHaveBeenCalledOnce(); expect(load).toHaveBeenCalledTimes(2);
   });
   it("refreshes after a move, shows folder contents and returns focus on Cancel", async () => {

@@ -7,9 +7,9 @@ import { Icon, type IconName } from "../shared/Icon";
  * `data-autofocus`, else the form's first field, instead of the close button.
  */
 export function KnowledgeDialog({ title, children, onClose, dismissible = true, confirmation = false, compact = false,
-  subtitle, icon, tone = "default" }: {
+  subtitle, icon, tone = "default", className = "" }: {
   title: string; children: ReactNode; onClose: () => void; dismissible?: boolean; confirmation?: boolean;
-  compact?: boolean; subtitle?: ReactNode; icon?: IconName; tone?: "default" | "danger";
+  compact?: boolean; subtitle?: ReactNode; icon?: IconName; tone?: "default" | "danger"; className?: string;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -22,9 +22,9 @@ export function KnowledgeDialog({ title, children, onClose, dismissible = true, 
       ?? dialog?.querySelector<HTMLElement>("form :is(input, select, textarea):not(:disabled)"))?.focus();
     return () => { dialog?.close(); if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus(); };
   }, [compact]);
-  const className = ["knowledge-dialog", confirmation && "knowledge-confirm-dialog", compact && "is-compact",
-    tone === "danger" && "is-danger"].filter(Boolean).join(" ");
-  return <dialog className={className} ref={dialogRef} role={confirmation ? "alertdialog" : "dialog"} aria-modal="true"
+  const dialogClass = ["knowledge-dialog", confirmation && "knowledge-confirm-dialog", compact && "is-compact",
+    tone === "danger" && "is-danger", className].filter(Boolean).join(" ");
+  return <dialog className={dialogClass} ref={dialogRef} role={confirmation ? "alertdialog" : "dialog"} aria-modal="true"
     aria-labelledby={titleId} aria-describedby={subtitle ? subtitleId : undefined}
     onCancel={(event) => { event.preventDefault(); if (dismissible) onClose(); }}>
     <div className="knowledge-dialog-heading">

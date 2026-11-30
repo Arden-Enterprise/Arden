@@ -89,15 +89,15 @@ describe("Reviews loading", () => {
     expect(api.loadKnowledgeCatalog).not.toHaveBeenCalled();
     expect(api.listPublicationRenewals).not.toHaveBeenCalled();
 
-    page.rerender(createElement(ServerKnowledgeFeaturePage, { ...props, view: "knowledge" }));
-    fireEvent.click(await screen.findByRole("tab", { name: /My Contributions/ }));
-    await screen.findByText("Loading contributions…");
+    page.rerender(createElement(ServerKnowledgeFeaturePage, { ...props, view: "knowledge",
+      routeRequest: { location: { kind: "my-documents" }, navigationId: "my-documents" } }));
+    await screen.findByText("Loading documents…");
     expect(api.listKnowledgeSubmissions).toHaveBeenCalledExactlyOnceWith(platform, "org");
     page.rerender(createElement(ServerKnowledgeFeaturePage, props));
     await screen.findByRole("heading", { name: /^Reviews$/ });
     await act(async () => { stalled.resolve([]); });
     expect(api.listKnowledgeReviewBoard).toHaveBeenCalledTimes(2);
-    expect(screen.queryByText("No contributions yet")).toBeNull();
+    expect(screen.queryByText("No documents yet")).toBeNull();
     expect(api.listKnowledgeSubmissions).toHaveBeenCalledTimes(1);
   });
 

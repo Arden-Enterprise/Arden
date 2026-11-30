@@ -27,6 +27,7 @@ function mockKnowledge(publicationState: api.KnowledgeSubmission["publicationSta
   const draft: api.KnowledgeDraftRecord = {
     id: "draft", organizationId: "org", title: "Team guide", body: "Document content",
     classification: "INTERNAL", responsibleDepartmentId: "dept", targetScopeType: "DEPARTMENT",
+    targetReaders: { mode: "DEPARTMENT", departmentId: "dept", memberIds: [] },
     hasPendingSubmission: false,
     createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-01T00:00:00Z",
     currentVersion: { id: "version", version: 1, mimeType: "text/plain", contentHash: "private-hash" },
@@ -162,11 +163,11 @@ describe("concise user-facing copy", () => {
     await screen.findByRole("heading", { name: "Document details" });
     expect(screen.queryByRole("button", { name: "Save changes", exact: true })).toBeNull();
     fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Unsaved title" } });
-    fireEvent.click(screen.getByRole("button", { name: "← My Contributions", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "← My Documents", exact: true }));
     fireEvent.click(await screen.findByRole("button", { name: "Keep working" }));
     expect((screen.getByRole("textbox", { name: "Title" }) as HTMLInputElement).value).toBe("Unsaved title");
     expect(screen.getByText("Couldn’t save changes.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "← My Contributions", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "← My Documents", exact: true }));
     fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
     expect(screen.queryByRole("heading", { name: "Document details" })).toBeNull();
     expect(save).toHaveBeenCalled();
@@ -175,17 +176,18 @@ describe("concise user-facing copy", () => {
   it("discards a new document form and starts the next form empty", async () => {
     mockKnowledge();
     const create = vi.spyOn(api, "createNewKnowledgeDraft");
-    render(createElement(ServerKnowledgeFeaturePage, {
+    const openForm = (navigationId: string) => createElement(ServerKnowledgeFeaturePage, {
       platform: "web", organizationId: "org", organizationName: "Example", view: "knowledge",
       active: true, createdDraftId: null, contextOpen: false, onToggleContext: vi.fn(),
-    }));
-    fireEvent.click(await screen.findByRole("button", { name: "New draft", exact: true }));
+      routeRequest: { location: { kind: "create" }, navigationId },
+    });
+    const page = render(openForm("first"));
     fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Never saved" } });
     fireEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
     fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
-    fireEvent.click(screen.getByRole("button", { name: "New draft", exact: true }));
+    page.rerender(openForm("second"));
     expect((screen.getByRole("textbox", { name: "Title" }) as HTMLInputElement).value).toBe("");
-    fireEvent.click(screen.getByRole("button", { name: "← Home" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(create).not.toHaveBeenCalled();
   });

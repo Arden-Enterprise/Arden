@@ -39,9 +39,9 @@ export function CollectionForm({ platform, organizationId, entry: suppliedEntry,
       if (!live.current) return;
       setArchive(false); setBlocked(true);
       // Never blindly repeat a create or a write whose result may be unknown.
-      setError(cause instanceof ApiError && cause.status === 412 ? "Collection changed. Reload before editing."
-        : cause instanceof ApiError && cause.status === 409 ? "Collection could not be saved. Reload and check its name."
-        : cause instanceof ApiError && [400, 404].includes(cause.status) ? "Collection is unavailable or its details are no longer valid. Reload to check."
+      setError(cause instanceof ApiError && cause.status === 412 ? "Handbook changed. Reload before editing."
+        : cause instanceof ApiError && cause.status === 409 ? "Handbook could not be saved. Reload and check its name."
+        : cause instanceof ApiError && [400, 404].includes(cause.status) ? "Handbook is unavailable or its details are no longer valid. Reload to check."
         : "Couldn’t confirm the change. Reload to check.");
       setBusy(false); onBusy(false); return;
     }
@@ -56,9 +56,9 @@ export function CollectionForm({ platform, organizationId, entry: suppliedEntry,
     finally { if (live.current) { setBusy(false); onBusy(false); } }
   };
   return <form className="km-catalog-form knowledge-live-form" onSubmit={event => { event.preventDefault(); void save(value); }}>
-    <h3 ref={heading} tabIndex={-1}>{entry ? archived ? "Archived collection" : "Edit collection" : "New collection"}</h3>
+    <h3 ref={heading} tabIndex={-1}>{entry ? archived ? "Archived handbook" : "Edit handbook" : "New handbook"}</h3>
     {error && <p className="knowledge-live-error" role="alert">{error}</p>}
-    {blocked && <button type="button" className="secondary-button" disabled={busy} onClick={() => void reload()}>Reload collections</button>}
+    {blocked && <button type="button" className="secondary-button" disabled={busy} onClick={() => void reload()}>Reload handbooks</button>}
     <fieldset className="km-collection-fields" disabled={busy || blocked || archived}>
       <label className="island-field">Name *<input required maxLength={80} value={value.name}
         onChange={event => setValue({ ...value, name: event.target.value })} /></label>
@@ -76,10 +76,10 @@ export function CollectionForm({ platform, organizationId, entry: suppliedEntry,
     <div className="knowledge-live-actions">
       {!archived && <button type="submit" className="primary-button" disabled={busy || blocked || !dirty || !value.name.trim() || !value.allowedTypes?.length}>{busy ? "Saving…" : "Save"}</button>}
       <button type="button" className="secondary-button" disabled={busy} onClick={cancel}>Cancel</button>
-      {entry && !archived && <button type="button" className="km-text-button" disabled={busy || blocked || dirty || !value.allowedTypes?.length} onClick={() => setArchive(true)}>Archive collection</button>}
+      {entry && !archived && <button type="button" className="km-text-button" disabled={busy || blocked || dirty || !value.allowedTypes?.length} onClick={() => setArchive(true)}>Archive handbook</button>}
     </div>
     {archive && <IslandConfirm title={`Archive ${entry?.name}?`} description="Documents will return to Unassigned. They stay published."
-      actionLabel="Archive collection" busy={busy} error="" onCancel={() => { if (!busy) setArchive(false); }} onConfirm={() => void save({ ...value, status: "INACTIVE" })} />}
+      actionLabel="Archive handbook" busy={busy} error="" onCancel={() => { if (!busy) setArchive(false); }} onConfirm={() => void save({ ...value, status: "INACTIVE" })} />}
     {discard && <DiscardChangesDialog exiting={false} onCancel={() => setDiscard(false)} onDiscard={onCancel} />}
   </form>;
 }

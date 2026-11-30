@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ArdenShell } from "../src/app/ArdenShell";
@@ -17,7 +17,7 @@ vi.mock("../src/knowledge/ArdenRichTextEditor", () => import("./richEditorStub")
 
 describe("workspace routes", () => {
   it("round-trips every workspace screen through its path", () => {
-    const paths = ["/", "/new", "/documents/version-1", "/drafts/draft-1", "/reports/case-1",
+    const paths = ["/", "/master-list", "/master-list/version-1", "/release-document", "/new", "/documents/version-1", "/drafts/draft-1", "/reports/case-1",
       "/reviews", "/reviews/submission-1", "/reviews/maintenance", "/reviews/maintenance/case-1",
       "/ask", "/ask/chat-1", "/private", "/private/notes/note-1", "/private/collections/c-1", "/private/trash", "/private/archive",
       "/admin"];
@@ -26,7 +26,7 @@ describe("workspace routes", () => {
   });
 
   it("rejects addresses that are not workspace screens", () => {
-    for (const path of ["/invite/abc", "/reset-password", "/documents", "/documents/a/b", "/new/x", "/admin/x",
+    for (const path of ["/invite/abc", "/reset-password", "/documents", "/documents/a/b", "/master-list/a/b", "/new/x", "/admin/x",
       "/private/notes", "/private/other", "/reviews/maintenance/a/b", "/documents/a%2Fb", "/unknown"]) {
       expect(parseWorkspacePath(path)).toBeNull();
     }
@@ -84,6 +84,18 @@ function privateNote(id: string, title: string) {
     updatedAt: "2026-11-24T00:00:00Z", body: `${title} body`, collectionId: null, favoritedAt: null };
 }
 
+const organizationPublication: apiClient.PublishedKnowledge = {
+  id: "organization-policy", draftId: "policy", title: "Annual leave policy", classification: "INTERNAL",
+  responsibleDepartmentId: "hr", responsibleDepartmentName: "People Operations",
+  targetReaders: { mode: "ORGANIZATION", departmentId: null }, body: "Annual leave policy body.",
+  mimeType: "text/plain", contentHash: "hash", publishedAt: "2026-11-24T00:00:00Z", validFrom: "2026-11-24T00:00:00Z",
+  validUntil: null,
+};
+const departmentPublication: apiClient.PublishedKnowledge = {
+  ...organizationPublication, id: "restricted-policy", draftId: "restricted", title: "Department-only leave appendix",
+  targetReaders: { mode: "DEPARTMENT", departmentId: "dept-1" },
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
   window.history.replaceState(null, "", "/");
@@ -118,6 +130,112 @@ afterEach(() => {
 });
 
 describe("ArdenShell browser history", () => {
+  it("opens a Home type shortcut as the active Master List page and returns to Home", async () => {
+    const guide: apiClient.PublishedKnowledge = { ...organizationPublication,
+      management: { type: "Guide", version: "1.0", expirationDate: null, changeNote: "" } };
+    vi.mocked(apiClient.listPublishedKnowledge).mockImplementation(async (_platform, _org, scope) =>
+      scope === "ORGANIZATION" ? [guide] : []);
+    await enterWorkspace();
+    const nav = within(screen.getByRole("navigation", { name: "Workspace" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Guide$/ }));
+    await waitFor(() => expect(window.location.pathname).toBe("/master-list"));
+    expect(nav.getByRole("button", { name: "Master List" }).getAttribute("aria-current")).toBe("page");
+    expect(nav.getByRole("button", { name: "Home" }).hasAttribute("aria-current")).toBe(false);
+    expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Type" }).value).toBe("Guide");
+    window.history.back();
+    await screen.findByRole("heading", { name: "Handbooks" });
+    await waitFor(() => expect(nav.getByRole("button", { name: "Home" }).getAttribute("aria-current")).toBe("page"));
+  });
+
+  it("searches only Organization publications in Master List and returns to the filtered results", async () => {
+    const travel = { ...organizationPublication, id: "travel-policy", draftId: "travel", title: "Business travel procedure" };
+    const list = vi.mocked(apiClient.listPublishedKnowledge).mockImplementation(async (_platform, _org, scope) =>
+      scope === "ORGANIZATION" ? [organizationPublication, travel] : [departmentPublication]);
+    const load = vi.spyOn(apiClient, "loadPublishedKnowledge").mockResolvedValue(organizationPublication);
+    await enterWorkspace();
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+    list.mockClear();
+    const nav = within(screen.getByRole("navigation", { name: "Workspace" }));
+    fireEvent.click(nav.getByRole("button", { name: "Master List" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/master-list"));
+    const table = within(await screen.findByRole("table", { name: "Master List" }));
+    expect(list).toHaveBeenCalledExactlyOnceWith("web", "org-1", "ORGANIZATION");
+    expect(table.queryByText(departmentPublication.title)).toBeNull();
+    const search = screen.getByRole("searchbox", { name: "Search organization documents" });
+    fireEvent.change(search, { target: { value: "annual leave" } });
+    expect(table.queryByText(travel.title)).toBeNull();
+    fireEvent.click(table.getByRole("button", { name: /Read Annual leave policy/ }));
+    await screen.findByRole("heading", { name: organizationPublication.title });
+    await waitFor(() => expect(window.location.pathname).toBe("/master-list/organization-policy"));
+    expect(load).toHaveBeenCalledWith("web", "org-1", organizationPublication.id);
+    expect(nav.getByRole("button", { name: "Master List" }).getAttribute("aria-current")).toBe("page");
+    fireEvent.click(within(screen.getByRole("main")).getByRole("button", { name: /^Master List$/ }));
+    expect(await screen.findByDisplayValue("annual leave")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Read Business travel/ })).toBeNull();
+  });
+
+  it("refuses a Master List link to a publication that is readable only by the department", async () => {
+    const load = vi.spyOn(apiClient, "loadPublishedKnowledge").mockResolvedValue(departmentPublication);
+    window.history.replaceState(null, "", "/master-list/restricted-policy");
+    await enterWorkspace();
+    await screen.findByText("This document is unavailable in Master List.");
+    expect(screen.queryByRole("heading", { name: departmentPublication.title })).toBeNull();
+    expect(load).toHaveBeenCalledWith("web", "org-1", "restricted-policy");
+    await waitFor(() => expect(window.location.pathname).toBe("/master-list"));
+    expect(apiClient.listPublishedKnowledge).toHaveBeenCalledExactlyOnceWith("web", "org-1", "ORGANIZATION");
+  });
+
+  it("opens and reopens an owned draft through Release Document and browser history", async () => {
+    const document = { id: "draft-1", organizationId: "org-1", title: "Equipment handover",
+      classification: "INTERNAL" as const, responsibleDepartmentId: "dept-1", targetScopeType: null,
+      hasPendingSubmission: false, createdAt: "2026-11-24T00:00:00Z", updatedAt: "2026-11-24T00:00:00Z" };
+    const version = { id: "draft-version", version: 1, mimeType: "text/plain" as const, contentHash: "hash" };
+    vi.mocked(apiClient.listKnowledgeDrafts).mockResolvedValue([{ ...document, ...version, id: document.id,
+      currentVersion: version.version, versionId: version.id }]);
+    const load = vi.spyOn(apiClient, "loadKnowledgeDraft").mockResolvedValue({
+      ...document, currentVersion: version, status: "ACTIVE", body: "Return the equipment to the store.",
+    });
+    await enterWorkspace();
+    const nav = screen.getByRole("navigation", { name: "Workspace" });
+    expect(screen.queryByRole("tab", { name: /My Contributions/ })).toBeNull();
+    expect(apiClient.listKnowledgeDrafts).not.toHaveBeenCalled();
+    const release = within(nav).getByRole("button", { name: "Release Document" });
+    expect(release.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(release);
+    expect(release.getAttribute("aria-expanded")).toBe("true");
+    expect(window.location.pathname).toBe("/");
+    const sections = within(within(nav).getByRole("list", { name: "Release Document" }));
+    fireEvent.click(sections.getByRole("button", { name: "My Documents" }));
+    await screen.findByRole("heading", { name: "My Documents" });
+    await waitFor(() => expect(window.location.pathname).toBe("/release-document"));
+    expect(sections.getByRole("button", { name: "My Documents" }).getAttribute("aria-current")).toBe("page");
+    fireEvent.click(sections.getByRole("button", { name: "New submission" }));
+    await screen.findByRole("heading", { name: "New submission" });
+    await waitFor(() => expect(window.location.pathname).toBe("/new"));
+    expect(sections.getByRole("button", { name: "New submission" }).getAttribute("aria-current")).toBe("page");
+    window.history.back();
+    fireEvent.click(await screen.findByRole("button", { name: "Open details for Equipment handover" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open draft" }));
+    await screen.findByDisplayValue("Equipment handover");
+    await waitFor(() => expect(window.location.pathname).toBe("/drafts/draft-1"));
+    expect(load).toHaveBeenLastCalledWith("web", "org-1", "draft-1");
+    window.history.back();
+    await screen.findByRole("heading", { name: "My Documents" });
+    window.history.forward();
+    await screen.findByDisplayValue("Equipment handover");
+    await waitFor(() => expect(window.location.pathname).toBe("/drafts/draft-1"));
+  });
+
+  it("opens My Documents directly after a reload", async () => {
+    window.history.replaceState(null, "", "/release-document");
+    await enterWorkspace();
+    await screen.findByRole("heading", { name: "My Documents" });
+    expect(window.location.pathname).toBe("/release-document");
+    const nav = screen.getByRole("navigation", { name: "Workspace" });
+    await waitFor(() => expect(within(nav).getByRole("button", { name: "Release Document" }).getAttribute("aria-expanded")).toBe("true"));
+    expect(await screen.findByText("No documents yet")).toBeTruthy();
+  });
+
   it("gives each screen an address so Back and Forward move between screens instead of leaving Arden", async () => {
     await enterWorkspace();
     expect(window.location.pathname).toBe("/");
@@ -190,7 +308,8 @@ describe("ArdenShell browser history", () => {
 
   it("steps back through Private notes to Home without rewriting earlier entries", async () => {
     await enterWorkspace();
-    fireEvent.click(screen.getAllByRole("button", { name: "Private" })[0]);
+    const nav = within(screen.getByRole("navigation", { name: "Workspace" }));
+    fireEvent.click(nav.getByRole("button", { name: "Private" }));
     // Private picks its first note on opening; that choice takes the Private entry instead of adding one.
     await waitFor(() => expect(window.location.pathname).toMatch(/^\/private\/notes\//));
     const firstPrivatePath = window.location.pathname;

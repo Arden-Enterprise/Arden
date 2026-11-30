@@ -19,7 +19,7 @@ import type {
 export type TargetReaders = { mode: "ORGANIZATION" | "DEPARTMENT" | "SELECTED_MEMBERS";
   departmentId: string | null; memberIds: string[] };
 export type NotificationTarget = { view: "review-queue"; id: string } | { view: "knowledge"; publicationId?: string }
-  /** Decision 0032: My Contributions with this document selected (e.g. to decide an on-behalf renewal). */
+  /** Decision 0032: My Documents with this document selected (e.g. to decide an on-behalf renewal). */
   | { view: "contribution"; documentId: string }
   /** Decision 0034: a private item shared directly with this member. */
   | { view: "shared-item"; itemId: string }
