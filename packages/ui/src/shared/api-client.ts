@@ -991,6 +991,39 @@ export async function apiRequest<T>(platform: Platform, path: string, init: Requ
   return request<T>(platform, path, init);
 }
 
+export type IamPermission = "MEMBERS" | "DEPARTMENTS" | "REVIEWER_GRANTS" | "DOCUMENT_GOVERNANCE" | "SHARING";
+export const iamPermissionOptions: ReadonlyArray<{ id: IamPermission; label: string; description: string }> = [
+  { id: "MEMBERS", label: "Members", description: "Invite and deactivate members, assign departments" },
+  { id: "DEPARTMENTS", label: "Departments", description: "Create, edit and delete departments" },
+  { id: "REVIEWER_GRANTS", label: "Reviewer grants", description: "Grant and revoke other members' review permission" },
+  { id: "DOCUMENT_GOVERNANCE", label: "Document governance", description: "Catalog, audited inspection, direct withdrawal" },
+  { id: "SHARING", label: "Sharing configuration", description: "Direct-share settings" },
+];
+export type RootOrganization = { id: string; name: string; status: string; createdAt: string };
+export type IamAdmin = { membershipId: string; fullName: string; email: string; permissions: IamPermission[] };
+
+/** Decision 0041 Root route group; these calls need the isolated Root session. */
+export async function listRootOrganizations(platform: Platform): Promise<RootOrganization[]> {
+  return (await request<{ items: RootOrganization[] }>(platform, "/api/v1/root/organizations")).items;
+}
+
+export async function createRootOrganization(platform: Platform, input: { name: string; departmentName?: string }):
+  Promise<{ id: string; name: string }> {
+  return (await request<{ organization: { id: string; name: string } }>(platform, "/api/v1/root/organizations", {
+    method: "POST", body: JSON.stringify(input) })).organization;
+}
+
+export async function listIamAdmins(platform: Platform, organizationId: string): Promise<IamAdmin[]> {
+  return (await request<{ items: IamAdmin[] }>(platform, `/api/v1/root/organizations/${organizationId}/iam-admins`)).items;
+}
+
+/** An empty list removes IAM admin status. */
+export async function setIamAdminPermissions(platform: Platform, organizationId: string, membershipId: string,
+  permissions: readonly IamPermission[]): Promise<void> {
+  await request<void>(platform, `/api/v1/root/organizations/${organizationId}/iam-admins/${membershipId}`, {
+    method: "PUT", body: JSON.stringify({ permissions }) });
+}
+
 export async function listNotifications(platform: Platform, organizationId: string, input: {
   cursor?: string | null; unreadOnly?: boolean; limit?: number;
 } = {}): Promise<NotificationPage> {
@@ -1016,7 +1049,25 @@ export async function getNotificationRealtimeCredential(platform: Platform, orga
 
 type ApiResponse = { status: number; body: string; etag?: string; location?: string };
 
-async function request<T>(platform: Platform, path: string, init: RequestInit = {}, timeoutMs?: number): Promise<T> {
+/**
+ * Decision 0041: the Root console reuses the organization screens through Root's own route group. While it is
+ * mounted, organization-scoped paths are sent to `/api/v1/root/organizations/...`; member screens never set it.
+ */
+let organizationApiScope: "member" | "root" = "member";
+const memberOrganizationPrefix = "/api/v1/organizations/";
+const rootOrganizationPrefix = "/api/v1/root/organizations/";
+
+export function setOrganizationApiScope(scope: "member" | "root"): void {
+  organizationApiScope = scope;
+}
+
+export function scopedOrganizationPath(path: string): string {
+  return organizationApiScope === "root" && path.startsWith(memberOrganizationPrefix)
+    ? `${rootOrganizationPrefix}${path.slice(memberOrganizationPrefix.length)}` : path;
+}
+
+async function request<T>(platform: Platform, rawPath: string, init: RequestInit = {}, timeoutMs?: number): Promise<T> {
+  const path = scopedOrganizationPath(rawPath);
   const rawMethod = init.method ?? "GET";
   if (rawMethod !== "GET" && rawMethod !== "POST" && rawMethod !== "PATCH" && rawMethod !== "PUT") {
     throw new ApiError(0, "This request method is not available in the Arden client.");

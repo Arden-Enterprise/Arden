@@ -2,14 +2,16 @@ import { useEffect, useMemo, useState } from "react";
 import { ApiError, getSystemConsoleOrganization, getSystemConsoleReport, type SystemConsoleQuery,
   type SystemConsoleReport, type SystemConsoleReportName } from "../shared/api-client";
 import type { Platform } from "../shared/types";
+import { RootOrganizations } from "./RootOrganizations";
 
-type Section = SystemConsoleReportName;
+type Section = SystemConsoleReportName | "manage";
 /** Sections whose report returns a bounded page of rows (at most 50). */
 const pagedSections = new Set<Section>(["organizations", "contributions", "quality"]);
 type Props = { platform: Platform; onSignOut: () => void };
 type Row = Record<string, unknown>;
 const nav: Array<{ id: Section; label: string }> = [
   { id: "overview", label: "Overview" },
+  { id: "manage", label: "Manage organizations" },
   { id: "organizations", label: "Organizations" },
   { id: "knowledge", label: "Knowledge" },
   { id: "ai-usage", label: "AI usage" },
@@ -124,10 +126,11 @@ export function SystemConsolePage({ platform, onSignOut }: Props) {
       setError("Choose a date range of up to 366 days.");
       return () => { current = false; };
     }
+    if (section === "manage") { setLoading(false); setReport(null); setError(null); return () => { current = false; }; }
     setLoading(true); setError(null);
     const request = selectedOrganization
       ? getSystemConsoleOrganization(platform, selectedOrganization, query)
-      : getSystemConsoleReport(platform, section, query);
+      : getSystemConsoleReport(platform, section as SystemConsoleReportName, query);
     void request.then(data => { if (current) setReport(data); })
       .catch(cause => { if (current) { setReport(null); setError(safeError(cause)); } })
       .finally(() => { if (current) setLoading(false); });
@@ -154,8 +157,9 @@ export function SystemConsolePage({ platform, onSignOut }: Props) {
     <div className="system-console-main">
       <header className="system-console-header">
         <h1>{selectedOrganization ? "Organization details" : sectionInfo.label}</h1>
-        <div className="system-console-live"><span /> Read only</div>
+        {section !== "manage" && <div className="system-console-live"><span /> Read only</div>}
       </header>
+      {section === "manage" ? <RootOrganizations platform={platform} /> : <>
       <section className="system-console-filters" aria-label="Date filters">
         <label>Date range<select value={preset} onChange={event => setPreset(event.target.value as typeof preset)}>
           <option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option><option value="custom">Custom</option>
@@ -203,6 +207,7 @@ export function SystemConsolePage({ platform, onSignOut }: Props) {
             unit={total === 1 ? "row" : "rows"} onPage={setPage} />}
           {section === "private-feedback" && <RowsTable title="Past 12 weeks (UTC)" data={rows(report.weeks)} columns={["weekStart", "good", "bad"]} />}
         </>}
+      </>}
       </>}
     </div>
   </main>;

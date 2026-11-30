@@ -85,6 +85,11 @@ const systemAdministratorRevoke = new RegExp(`^/api/v1/system/administrators/${u
 const systemAdministratorCapability = new RegExp(`^/api/v1/system/administrators/${uuid}$`);
 const systemConsoleRead = new RegExp(`^/api/v1/system/(overview|organizations|organizations/${uuid}|reports/(knowledge|ai-usage|contributions|feedback|quality)|analytics/private-feedback|health)$`);
 const systemSetupStatusPath = /^\/api\/v1\/system\/setup\/status$/;
+// Decision 0041: Root's own routes, and Root's forwards of organization routes.
+const rootOrganizationCollection = /^\/api\/v1\/root\/organizations$/;
+const rootIamAdminCollection = new RegExp(`^/api/v1/root/organizations/${uuid}/iam-admins$`);
+const rootIamAdminItem = new RegExp(`^/api/v1/root/organizations/${uuid}/iam-admins/${uuid}$`);
+const rootOrganizationForward = new RegExp(`^/api/v1/root/organizations/${uuid}/.+$`);
 const systemSetupPostPath = /^\/api\/v1\/system\/setup$/;
 const systemAuthMePath = /^\/api\/v1\/system\/auth\/me$/;
 const systemAuthSignInPath = /^\/api\/v1\/system\/auth\/sign-in$/;
@@ -101,10 +106,12 @@ export function validateDesktopApiRequest(value: unknown): value is DesktopApiRe
   if (Object.keys(request).some((key) => !["path", "method", "body", "ifMatch", "idempotencyKey", "timeoutMs"].includes(key))) return false;
   if (typeof request.path !== "string" || request.path.length > 2048 || !request.path.startsWith("/") || request.path.startsWith("//")) return false;
   if (request.method !== "GET" && request.method !== "POST" && request.method !== "PATCH" && request.method !== "PUT") return false;
-  const pdfUpload = typeof request.path === "string" && (pdfKnowledgeDraft.test(request.path)
-    || (request.method === "PATCH" && knowledgeDraftItem.test(request.path))
-    || (request.method === "POST" && privatePdfCreate.test(request.path))
-    || (request.method === "PUT" && privatePdfFile.test(request.path)));
+  // A Root forward (decision 0041) carries the same body limits as the organization route it forwards to.
+  const policyPath = request.path.replace(/^\/api\/v1\/root\/organizations\//, "/api/v1/organizations/");
+  const pdfUpload = pdfKnowledgeDraft.test(policyPath)
+    || (request.method === "PATCH" && knowledgeDraftItem.test(policyPath))
+    || (request.method === "POST" && privatePdfCreate.test(policyPath))
+    || (request.method === "PUT" && privatePdfFile.test(policyPath));
   if (request.body !== undefined && (typeof request.body !== "string" || Buffer.byteLength(request.body, "utf8") >
     (pdfUpload ? 7_100_000 : 128 * 1024))) return false;
   if (request.ifMatch !== undefined && (typeof request.ifMatch !== "string" || request.ifMatch.length > 80)) return false;
@@ -279,6 +286,18 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
   try { url = new URL(request.path, "https://arden.invalid"); }
   catch { return false; }
   if (url.origin !== "https://arden.invalid" || url.hash) return false;
+
+  if (url.pathname.startsWith("/api/v1/root/")) {
+    const plain = !url.search && !request.ifMatch && !request.idempotencyKey;
+    if (rootOrganizationCollection.test(url.pathname)) {
+      return plain && ((request.method === "GET" && !request.body) || (request.method === "POST" && Boolean(request.body)));
+    }
+    if (rootIamAdminCollection.test(url.pathname)) return plain && request.method === "GET" && !request.body;
+    if (rootIamAdminItem.test(url.pathname)) return plain && request.method === "PUT" && Boolean(request.body);
+    // A Root forward is allowed exactly when the same organization request would be.
+    return rootOrganizationForward.test(url.pathname) && isAllowedRequest({ ...request,
+      path: request.path.replace("/api/v1/root/organizations/", "/api/v1/organizations/") });
+  }
 
   const isPrivateDraft = privateDraftPath.test(url.pathname);
   const collection = isPrivateDraft && url.pathname.endsWith("/drafts");

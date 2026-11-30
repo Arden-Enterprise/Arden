@@ -1,0 +1,77 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { createElement } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { IamAdmin, OrganizationAdministration, RootOrganization } from "../src/shared/api-client";
+
+const api = vi.hoisted(() => ({
+  listRootOrganizations: vi.fn(),
+  createRootOrganization: vi.fn(),
+  listIamAdmins: vi.fn(),
+  setIamAdminPermissions: vi.fn(),
+  loadOrganizationAdministration: vi.fn(),
+  setOrganizationApiScope: vi.fn(),
+}));
+vi.mock("../src/shared/api-client", async () => ({ ...(await vi.importActual("../src/shared/api-client")), ...api }));
+vi.mock("../src/organization/OrganizationAdminPage", () => ({
+  OrganizationAdminPage: ({ organizationName }: { organizationName: string }) =>
+    createElement("p", null, `Administration of ${organizationName}`),
+}));
+
+const { RootOrganizations } = await import("../src/system-console/RootOrganizations");
+
+const organization: RootOrganization = { id: "11111111-1111-4111-8111-111111111111", name: "Acme", status: "ACTIVE",
+  createdAt: "2026-11-30T00:00:00.000Z" };
+const ivy: IamAdmin = { membershipId: "22222222-2222-4222-8222-222222222222", fullName: "Ivy", email: "ivy@example.test",
+  permissions: ["MEMBERS"] };
+const administration = { departments: [], roles: [], invitations: [], members: [
+  { id: ivy.membershipId, email: ivy.email, name: "Ivy", status: "ACTIVE", departmentId: null, isOrganizationAdmin: true, roleIds: [], roleNames: [] },
+  { id: "33333333-3333-4333-8333-333333333333", email: "max@example.test", name: "Max", status: "ACTIVE", departmentId: null,
+    isOrganizationAdmin: false, roleIds: [], roleNames: [] },
+] } satisfies OrganizationAdministration;
+
+describe("Root organization management (decision 0041)", () => {
+  beforeEach(() => {
+    api.listRootOrganizations.mockResolvedValue([organization]);
+    api.createRootOrganization.mockResolvedValue({ id: organization.id, name: "New Co" });
+    api.listIamAdmins.mockResolvedValue([ivy]);
+    api.setIamAdminPermissions.mockResolvedValue(undefined);
+    api.loadOrganizationAdministration.mockResolvedValue(administration);
+  });
+  afterEach(() => { cleanup(); vi.clearAllMocks(); });
+
+  it("lists organizations and creates one with an optional first department", async () => {
+    render(createElement(RootOrganizations, { platform: "web" }));
+    expect(await screen.findByText("Acme")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: " New Co " } });
+    fireEvent.change(screen.getByLabelText("First department (optional)"), { target: { value: "Ops" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(api.createRootOrganization).toHaveBeenCalledWith("web", { name: "New Co", departmentName: "Ops" }));
+    expect(api.listRootOrganizations).toHaveBeenCalledTimes(2);
+  });
+
+  it("scopes organization screens to Root while managing IAM admins", async () => {
+    const view = render(createElement(RootOrganizations, { platform: "web" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Manage" }));
+    expect(api.setOrganizationApiScope).toHaveBeenCalledWith("root");
+    const ivyPermissions = await screen.findByRole("group", { name: /Ivy/ });
+    fireEvent.click(within(ivyPermissions).getByLabelText("Sharing configuration"));
+    fireEvent.click(within(ivyPermissions).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.setIamAdminPermissions).toHaveBeenCalledWith("web", organization.id, ivy.membershipId,
+      ["MEMBERS", "SHARING"]));
+    fireEvent.click(within(await screen.findByRole("group", { name: /Ivy/ })).getByRole("button", { name: "Remove IAM admin" }));
+    await waitFor(() => expect(api.setIamAdminPermissions).toHaveBeenLastCalledWith("web", organization.id, ivy.membershipId, []));
+    // Only members who are not IAM admins yet are offered, and are added with all permissions.
+    const picker = screen.getByLabelText("Make a member an IAM admin") as HTMLSelectElement;
+    expect([...picker.options].map((option) => option.text)).toEqual(["Choose an active member", "Max · max@example.test"]);
+    fireEvent.change(picker, { target: { value: "33333333-3333-4333-8333-333333333333" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add with all permissions" }));
+    await waitFor(() => expect(api.setIamAdminPermissions).toHaveBeenLastCalledWith("web", organization.id,
+      "33333333-3333-4333-8333-333333333333", ["MEMBERS", "DEPARTMENTS", "REVIEWER_GRANTS", "DOCUMENT_GOVERNANCE", "SHARING"]));
+    fireEvent.click(screen.getByRole("tab", { name: "Administration" }));
+    expect(screen.getByText("Administration of Acme")).toBeTruthy();
+    view.unmount();
+    expect(api.setOrganizationApiScope).toHaveBeenLastCalledWith("member");
+  });
+});
+

@@ -1220,7 +1220,10 @@ export class ArdenRepository implements ArdenDataRepository {
             AND ra.valid_from <= now() AND (ra.valid_until IS NULL OR ra.valid_until > now())
           LEFT JOIN access_scope role_scope ON role_scope.id = ra.access_scope_id
           LEFT JOIN role r ON r.id = ra.role_id AND r.status = 'ACTIVE'
-         WHERE om.organization_id = $1 GROUP BY om.id, ua.email, ua.full_name, om.status
+         WHERE om.organization_id = $1
+           -- Decision 0041: Root's hidden membership is not an organization member.
+           AND NOT ${iamPermissionHeldSql("om.id", "om.organization_id", "'ROOT'")}
+         GROUP BY om.id, ua.email, ua.full_name, om.status
          ORDER BY ua.full_name, ua.email`, [organizationId]);
       const invitations = await client.query<{
         id: string; email: string; department_id: string; status: string; expires_at: Date;

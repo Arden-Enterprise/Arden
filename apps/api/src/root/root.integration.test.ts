@@ -215,6 +215,10 @@ describe.skipIf(!databaseUrl)("Root user with real PostgreSQL roles (decision 00
       membershipId: iamAdmin.membership, permissions: ["MEMBERS", "SHARING"] })]);
     const rootMembership = (await repository!.requireActiveMembership(rootId, organizationId))!.membershipId;
     await expect(store!.setIamAdminPermissions(rootId, organizationId, rootMembership, [], "root-self")).resolves.toBe(false);
+    // Root administers the organization without appearing among its members.
+    const overview = await repository!.getOrganizationAdministration(rootId, organizationId);
+    expect(overview?.members.map((member) => member.id)).not.toContain(rootMembership);
+    expect(overview?.members.map((member) => member.id)).toContain(iamAdmin.membership);
     await expect(store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, [], "root-remove")).resolves.toBe(true);
     expect(await store!.listIamAdmins(rootId, organizationId)).toEqual([]);
     await store!.recordAction(rootId, organizationId, "GET", "/knowledge/published", 200, "root-audit");

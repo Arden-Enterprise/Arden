@@ -166,7 +166,7 @@ describe("System Console", () => {
     expect(api.getSystemConsoleReport).not.toHaveBeenCalled();
   });
 
-  it("does not force an unassigned account to create an organization", async () => {
+  it("tells an account without an organization to ask for an invitation (decision 0041)", async () => {
     api.restoreSession.mockResolvedValue({
       actor: { id: "22222222-2222-4222-8222-222222222222", email: "dedicated@example.test", emailVerified: true },
       account: { passwordSetupRequired: false },
@@ -174,9 +174,10 @@ describe("System Console", () => {
     } satisfies CurrentSession);
 
     render(createElement(ArdenShell, { platform: "web" }));
-    expect(await screen.findByRole("heading", { name: /create your organization/i })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /continue without creating an organization/i }));
     expect(await screen.findByRole("heading", { name: /account setup complete/i })).toBeTruthy();
+    expect(screen.getByText(/ask your organization’s administrator to invite you/i)).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: /create your organization/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /create an organization instead/i })).toBeNull();
     expect(api.getSystemConsoleReport).not.toHaveBeenCalled();
   });
 

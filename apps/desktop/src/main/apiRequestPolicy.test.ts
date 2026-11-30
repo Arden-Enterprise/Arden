@@ -8,6 +8,24 @@ const idempotencyKey = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const sharedDraftPath = `/api/v1/organizations/${organizationId}/knowledge/drafts`;
 
 describe("desktop API request allowlist", () => {
+  it("allows Root routes and Root forwards exactly like the organization routes they forward to (decision 0041)", () => {
+    const root = "/api/v1/root/organizations";
+    assert.equal(validateDesktopApiRequest({ path: root, method: "GET" }), true);
+    assert.equal(validateDesktopApiRequest({ path: root, method: "POST", body: JSON.stringify({ name: "Acme" }) }), true);
+    assert.equal(validateDesktopApiRequest({ path: root, method: "PATCH", body: "{}" }), false);
+    assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/iam-admins`, method: "GET" }), true);
+    assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/iam-admins/${organizationId}`, method: "PUT",
+      body: JSON.stringify({ permissions: [] }) }), true);
+    assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/iam-admins/${organizationId}`, method: "GET" }), false);
+    for (const method of ["GET", "POST"] as const) {
+      const member = { path: `/api/v1/organizations/${organizationId}/administration`, method };
+      assert.equal(validateDesktopApiRequest({ ...member, path: `${root}/${organizationId}/administration` }),
+        validateDesktopApiRequest(member));
+    }
+    assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/not-a-route`, method: "GET" }), false);
+    assert.equal(validateDesktopApiRequest({ path: "/api/v1/root/anything", method: "GET" }), false);
+  });
+
   it("permits reviewer AI only with a snapshot identity and a main-owned timeout", () => {
     const path = `/api/v1/organizations/${organizationId}/knowledge/reviews/${sourcePrivateVersionId}/ai-review`;
     const input = { snapshotVersionId: sourcePrivateVersionId, snapshotContentHash: "a".repeat(64) };
