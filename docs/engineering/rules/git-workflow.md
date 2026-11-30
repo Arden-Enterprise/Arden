@@ -34,22 +34,21 @@ The naming check validates syntax, types, lengths, the listed generic descriptio
 
 ## Reviewable PR size
 
-Use these initial Arden review limits for the complete PR against its intended base:
+Arden's local PR size limit against the intended base is **100 changed files only** — there is no per-PR line-of-code (LOC) limit:
 
-| Measure | Normal target | Routine review ceiling |
-| --- | --- | --- |
-| Commits introduced | 10 or fewer coherent commits | 100 commits |
-| Authored files changed | 25 or fewer | Count toward the total-file ceiling |
-| Total files changed | Report all files, including generated, lockfiles, renames, and deletions | 100 files |
-| Added plus deleted non-generated source lines | 400 or fewer | Explain a larger atomic change; no separate line ceiling |
+| Measure | Policy |
+| --- | --- |
+| Total files changed | **100 or fewer** changed files (including generated files, lockfiles, renames, and deletions); classify authored source, documentation, and generated/lockfile files in the PR |
+| Lines of code changed (LOC) | **No per-PR LOC limit**; report diff size only for visibility and reviewer context checks |
+| Commits introduced | **No separate PR-size commit cap**; keep each commit a coherent unit of work and respect any applicable merge-method limit in the [reviewer reference](../ai-reviewers.md#github-platform-limits-are-separate) |
 
-These are local review policies, not universal CodeRabbit, Greptile, Qodo, Copilot, Bugbot, or Gemini limits. The source-line target agrees with the [quality scorecard](../quality-metrics.md). Apply the reviewer capacity checks below in addition to these targets; a local ceiling is never permission to exceed a vendor limit.
+This is a local review policy aligned with Arden's effective 100-file CodeRabbit OSS floor, not a universal CodeRabbit, Greptile, Qodo, Copilot, Bugbot, or Gemini limit. Apply the reviewer capacity checks below in addition to this ceiling; a local ceiling is never permission to exceed a vendor limit.
 
-Above a normal target, split independent concerns or explain why the larger atomic change is safer in the PR. Above either ceiling, split the work before routine automated review, or obtain a named maintainer's documented exception with the reason, affected files, and an alternative coverage plan before publication. Do not create artificial file fragments, broken PR chains, or silently excluded files to satisfy a count.
+Above the 100-file ceiling, split independent concerns before routine automated review, or obtain a named maintainer's documented exception with the reason, affected files, and an alternative coverage plan before publication. Do not create artificial file fragments, broken PR chains, or silently excluded files to satisfy a count.
 
-A PR holds one coherent outcome. Keep each commit a meaningful unit; do not pad or collapse commits merely to meet a target. Rewriting published history still requires specific authorization. Vendor review events, file limits, and merge-method limits are different quantities; the [reviewer reference](../ai-reviewers.md) explains them.
+A PR holds one coherent outcome. Keep each commit a meaningful unit; do not pad or collapse commits merely to satisfy a count. Rewriting published history still requires specific authorization. Vendor review events, file limits, and merge-method limits are different quantities; the [reviewer reference](../ai-reviewers.md) explains them.
 
-Record the metrics when marking ready and after review fixes. Count commits reachable from the PR head but absent from the intended base, and count files/source lines in the merge-base diff. For example, substitute verified refs for BASE_REF and HEAD_REF:
+Record the metrics when marking ready and after review fixes. Count commits reachable from the PR head but absent from the intended base, and count changed files (and optional diff lines/bytes) in the merge-base diff. For example, substitute verified refs for BASE_REF and HEAD_REF:
 
 ```sh
 git rev-list --count BASE_REF..HEAD_REF
@@ -57,18 +56,18 @@ git diff --name-only BASE_REF...HEAD_REF
 git diff --numstat BASE_REF...HEAD_REF
 ```
 
-Classify authored source, documentation, and generated/lockfile changes explicitly; do not treat raw numstat totals as source lines. Report review-triggering push batches and completed AI review runs where observable; use unknown when unavailable. Follow the [scorecard](../quality-metrics.md) for monthly trends.
+Classify authored source, documentation, and generated/lockfile changes explicitly. Report review-triggering push batches and completed AI review runs where observable; use unknown when unavailable. Follow the [scorecard](../quality-metrics.md) for monthly trends.
 
 ## Fit the enabled reviewers
 
 Before the initial review and each follow-up batch, use the dated [vendor reference](../ai-reviewers.md) and current approved account/settings evidence. Check only reviewers enabled and authorized for this repository; the reference is not a requirement to buy or install them all.
 
-- **Files and commits:** Stay within Arden's ceilings and each enabled tool's verified lower cap. Use that vendor's counting basis, including path exclusions where applicable. Report total files, review-eligible files per tool, and excluded/unreviewed files separately. Never remove necessary changes or hide files just to obtain a passing review.
+- **Files and commits:** Stay within Arden's 100-file ceiling and each enabled tool's verified lower cap. Use that vendor's counting basis, including path exclusions where applicable. Report total files, review-eligible files per tool, and excluded/unreviewed files separately. Never remove necessary changes or hide files just to obtain a passing review.
 - **Diff and context:** Check applicable diff-byte, single-file, token, and instruction limits. Count the whole submitted context, not only changed source lines. Use a matching tokenizer when an exact token cap applies; character counts and line counts are not exact token counts. Identify truncated rules/content and unsupported files. Unknown limits remain unknown, not unlimited.
 - **Runs and budgets:** Check the actual entitlement, trigger settings, charged identity, remaining capacity, reset window, review tier, and approved spend before requesting a run. Aim for one initial run per reviewer, then one run per prepared related-fix batch. Account for automatic runs before issuing manual duplicates. Keep private balances and billing details in approved private storage; report only safe capacity/coverage status publicly.
 - **Exceptions:** A maintainer can accept a larger Arden review packet but cannot override a vendor cap or unavailable quota. Split the reviewable work, wait for capacity, or document authorized alternative review coverage. Do not silently buy overflow, switch identities, or declare skipped work reviewed.
 
-Arden's total-file ceiling leaves room below many published limits, including the lowest documented CodeRabbit OSS tier. It does not prove compatibility with a tool whose cap is unpublished, configurable, or account-specific. The PR records the reviewer-specific fit check and final-revision coverage.
+Arden's 100-file ceiling stays at or below many published limits, including the lowest documented CodeRabbit OSS tier. It does not prove compatibility with a tool whose cap is unpublished, configurable, or account-specific. The PR records the reviewer-specific fit check and final-revision coverage.
 
 ## Push in review batches
 
