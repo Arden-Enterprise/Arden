@@ -1,0 +1,175 @@
+import { useCallback, useEffect, useLayoutEffect, useState, type FormEvent } from "react";
+import { OrganizationAdminPage } from "../organization/OrganizationAdminPage";
+import {
+  ApiError, createRootOrganization, iamPermissionOptions, loadOrganizationAdministration, listIamAdmins,
+  listRootOrganizations, setIamAdminPermissions, setOrganizationApiScope,
+  type IamAdmin, type IamPermission, type OrganizationAdministration, type RootOrganization,
+} from "../shared/api-client";
+import type { Platform } from "../shared/types";
+
+/** Decision 0041: Root manages organizations and their IAM admins from the System Console. */
+export function RootOrganizations({ platform }: { platform: Platform }) {
+  const [organizations, setOrganizations] = useState<RootOrganization[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<RootOrganization | null>(null);
+  const [name, setName] = useState("");
+  const [departmentName, setDepartmentName] = useState("");
+  const [creating, setCreating] = useState(false);
+
+  const load = useCallback(async () => {
+    setError(null);
+    try { setOrganizations(await listRootOrganizations(platform)); }
+    catch (cause) { setOrganizations([]); setError(rootError(cause, "Couldn’t load organizations.")); }
+  }, [platform]);
+  useEffect(() => { void load(); }, [load]);
+
+  const create = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const trimmed = name.trim();
+    if (!trimmed) { setError("Enter a name for the organization."); return; }
+    setCreating(true); setError(null);
+    try {
+      await createRootOrganization(platform, { name: trimmed, ...(departmentName.trim() ? { departmentName: departmentName.trim() } : {}) });
+      setName(""); setDepartmentName("");
+      await load();
+    } catch (cause) { setError(rootError(cause, "Couldn’t create the organization.")); }
+    finally { setCreating(false); }
+  };
+
+  if (selected) return <RootOrganizationPanel platform={platform} organization={selected} onBack={() => setSelected(null)} />;
+
+  return <section className="root-organizations" aria-label="Manage organizations">
+    <form className="root-organization-create" onSubmit={create}>
+      <h2>Create organization</h2>
+      <label>Name<input value={name} maxLength={120} onChange={(event) => setName(event.target.value)} required /></label>
+      <label>First department (optional)<input value={departmentName} maxLength={80}
+        onChange={(event) => setDepartmentName(event.target.value)} /></label>
+      <button type="submit" disabled={creating}>{creating ? "Creating…" : "Create"}</button>
+    </form>
+    {error && <div role="alert" className="system-console-error">{error}</div>}
+    {organizations === null ? <p role="status" className="system-console-loading">Loading organizations…</p>
+      : <div className="system-console-table-wrap"><table className="system-console-table">
+        <thead><tr><th>Organization</th><th>Status</th><th /></tr></thead>
+        <tbody>{organizations.map((organization) => <tr key={organization.id}>
+          <td><strong>{organization.name}</strong><small>{organization.id}</small></td>
+          <td>{organization.status === "ACTIVE" ? "Active" : organization.status}</td>
+          <td><button type="button" className="system-console-link" disabled={organization.status !== "ACTIVE"}
+            onClick={() => setSelected(organization)}>Manage</button></td>
+        </tr>)}</tbody>
+      </table>{organizations.length === 0 && <p className="system-console-empty">No organizations yet.</p>}</div>}
+  </section>;
+}
+
+function rootError(cause: unknown, fallback: string): string {
+  if (cause instanceof ApiError && cause.status === 404) return "Root access isn’t available for this account.";
+  return cause instanceof ApiError && cause.message ? cause.message : fallback;
+}
+
+type PanelTab = "iam" | "administration";
+
+function RootOrganizationPanel({ platform, organization, onBack }: { platform: Platform; organization: RootOrganization;
+  onBack: () => void }) {
+  const [tab, setTab] = useState<PanelTab>("iam");
+  const [contextOpen, setContextOpen] = useState(false);
+  // An invitation batch keeps sending after its page unmounts, so leaving is held until it finishes (as in ArdenShell).
+  const [sendingInvitations, setSendingInvitations] = useState(false);
+  // Organization screens call the member paths; while this panel is mounted they go through Root's route group.
+  // A layout effect runs for the whole commit before any child's passive effect starts its first request.
+  useLayoutEffect(() => {
+    setOrganizationApiScope("root");
+    return () => setOrganizationApiScope("member");
+  }, []);
+  return <section className="root-organization-panel" aria-label={`Manage ${organization.name}`}>
+    <div className="root-organization-header">
+      <button type="button" className="system-console-link" disabled={sendingInvitations} onClick={onBack}>← Back to organizations</button>
+      <h2>{organization.name}</h2>
+      <div role="tablist" aria-label="Organization management">
+        {([["iam", "IAM admins"], ["administration", "Administration"]] as const).map(([id, label]) =>
+          <button type="button" role="tab" key={id} aria-selected={tab === id} className={tab === id ? "is-active" : ""}
+            disabled={sendingInvitations} onClick={() => setTab(id)}>{label}</button>)}
+      </div>
+    </div>
+    {tab === "iam" ? <IamAdminsPanel platform={platform} organizationId={organization.id} />
+      : <OrganizationAdminPage platform={platform} organizationId={organization.id} organizationName={organization.name}
+        contextOpen={contextOpen} onToggleContext={() => setContextOpen((open) => !open)}
+        onSendingInvitationsChange={setSendingInvitations} />}
+  </section>;
+}
+
+function IamAdminsPanel({ platform, organizationId }: { platform: Platform; organizationId: string }) {
+  const [admins, setAdmins] = useState<IamAdmin[] | null>(null);
+  const [members, setMembers] = useState<OrganizationAdministration["members"]>([]);
+  const [drafts, setDrafts] = useState<Record<string, IamPermission[]>>({});
+  const [candidate, setCandidate] = useState("");
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  /** `saved` refreshes that card from the server and keeps unsaved edits on the other cards. */
+  const load = useCallback(async (saved?: string) => {
+    setError(null);
+    try {
+      const [iam, administration] = await Promise.all([listIamAdmins(platform, organizationId),
+        loadOrganizationAdministration(platform, organizationId)]);
+      setAdmins(iam);
+      setMembers(administration.members.filter((member) => member.status === "ACTIVE"));
+      setDrafts((current) => Object.fromEntries(iam.map((admin) => [admin.membershipId,
+        saved !== undefined && admin.membershipId !== saved && current[admin.membershipId]
+          ? current[admin.membershipId]! : admin.permissions])));
+    } catch (cause) { setAdmins([]); setError(rootError(cause, "Couldn’t load IAM admins.")); }
+  }, [platform, organizationId]);
+  useEffect(() => { void load(); }, [load]);
+
+  const save = async (membershipId: string, permissions: IamPermission[], done: string) => {
+    setBusy(true); setError(null); setMessage(null);
+    try {
+      await setIamAdminPermissions(platform, organizationId, membershipId, permissions);
+      setMessage(done);
+      await load(membershipId);
+    } catch (cause) { setError(rootError(cause, "Couldn’t save the permissions.")); }
+    finally { setBusy(false); }
+  };
+  const toggle = (membershipId: string, permission: IamPermission) => setDrafts((current) => {
+    const held = current[membershipId] ?? [];
+    return { ...current, [membershipId]: held.includes(permission) ? held.filter((item) => item !== permission) : [...held, permission] };
+  });
+  const adminIds = new Set((admins ?? []).map((admin) => admin.membershipId));
+  const candidates = members.filter((member) => !adminIds.has(member.id));
+
+  return <div className="root-iam-admins">
+    <p className="system-console-footnote">IAM admins are members with the permissions you enable. They decide
+      submissions only with a reviewer grant and never their own.</p>
+    {error && <div role="alert" className="system-console-error">{error}</div>}
+    {message && <div role="status" className="root-iam-message">{message}</div>}
+    {admins === null ? <p role="status" className="system-console-loading">Loading IAM admins…</p> : <>
+      {admins.length === 0 && <p className="system-console-empty">This organization has no IAM admins. You can manage it yourself.</p>}
+      {admins.map((admin) => {
+        const draft = drafts[admin.membershipId] ?? [];
+        return <fieldset key={admin.membershipId} className="root-iam-admin" disabled={busy}>
+          <legend><strong>{admin.fullName}</strong> <small>{admin.email}</small></legend>
+          {iamPermissionOptions.map((option) => <label key={option.id} title={option.description}>
+            <input type="checkbox" checked={draft.includes(option.id)} onChange={() => toggle(admin.membershipId, option.id)} />
+            {option.label}</label>)}
+          <div className="root-iam-actions">
+            <button type="button" disabled={draft.length === 0}
+              onClick={() => void save(admin.membershipId, draft, `Saved permissions for ${admin.fullName}.`)}>Save</button>
+            <button type="button" className="danger"
+              onClick={() => void save(admin.membershipId, [], `${admin.fullName} is no longer an IAM admin.`)}>Remove IAM admin</button>
+          </div>
+        </fieldset>;
+      })}
+      <form className="root-iam-add" onSubmit={(event) => {
+        event.preventDefault();
+        const member = candidates.find((item) => item.id === candidate);
+        if (member) void save(member.id, iamPermissionOptions.map((option) => option.id), `${member.name} is now an IAM admin.`);
+      }}>
+        <label>Make a member an IAM admin<select value={candidate} disabled={busy}
+          onChange={(event) => setCandidate(event.target.value)}>
+          <option value="">Choose an active member</option>
+          {candidates.map((member) => <option key={member.id} value={member.id}>{member.name} · {member.email}</option>)}
+        </select></label>
+        <button type="submit" disabled={busy || !candidate}>Add with all permissions</button>
+      </form>
+    </>}
+  </div>;
+}

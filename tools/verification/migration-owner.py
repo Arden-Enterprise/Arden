@@ -10,13 +10,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "deploy" / "release
 from management import migration_role_name, migration_role_probe_sql, valid_migration_role_probe
 
 
-REVIEWED_FULL_SCHEMA_MIGRATION_COUNT = 98
+REVIEWED_FULL_SCHEMA_MIGRATION_COUNT = 100
 REVIEWED_BASELINE_DEFINER_COUNT = 45
 # Isolated System Admin executors (0072/0074). They stay superuser-owned and outside the transfer.
 REVIEWED_SYSTEM_DEFINERS = {
     "console_report(uuid, text, uuid, timestamp with time zone, timestamp with time zone, text, text, integer, integer)",
     "installation_setup_status()",
     "protect_last_administrator()",
+    # Decision 0041 Root routines (0099), executable only by arden_system_auth.
+    "provision_root_membership(uuid, uuid)",
+    "list_root_organizations(uuid)",
+    "list_iam_admins(uuid, uuid)",
+    "set_iam_admin_permissions(uuid, uuid, uuid, text[], text)",
+    "record_root_action(uuid, uuid, text, text, integer, text)",
 }
 REVIEWED_GRAPH_DEFINERS = {
     "current_readable_document_ids()",

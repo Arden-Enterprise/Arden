@@ -759,37 +759,6 @@ describe("API auth and private draft routes", () => {
     }
   });
 
-  it("creates an organization with the verified caller as its first admin and primary-department member", async () => {
-    const session = await desktopSession(app, "owner@example.test");
-    const response = await app.inject({
-      method: "POST", url: "/api/v1/organizations",
-      headers: { cookie: session, origin: "http://localhost:5180" },
-      payload: { name: " Product Team ", departmentName: " Product " },
-    });
-    expect(response.statusCode).toBe(201);
-    expect(response.json().organization).toEqual({
-      organizationId: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", name: "Product Team",
-      departmentId: "ffffffff-ffff-4fff-8fff-ffffffffffff", departmentName: "Product",
-    });
-    expect(repository.createdOrganization).toMatchObject({ userId: ownerId, email: "owner@example.test", name: "Product Team" });
-  });
-
-  it("creates an organization without initial departments when departmentName is omitted", async () => {
-    const session = await desktopSession(app, "owner@example.test");
-    const response = await app.inject({
-      method: "POST", url: "/api/v1/organizations",
-      headers: { cookie: session, origin: "http://localhost:5180" },
-      payload: { name: "Blank Org" },
-    });
-    expect(response.statusCode).toBe(201);
-    expect(response.json().organization).toEqual({
-      organizationId: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
-      name: "Blank Org",
-      departmentId: null,
-      departmentName: null,
-    });
-  });
-
   it("exposes organization administration and department mutations only to the Org Admin", async () => {
     const adminSession = await desktopSession(app, "owner@example.test");
     const adminData = await app.inject({ method: "GET", url: `/api/v1/organizations/${organizationId}/administration`, headers: { cookie: adminSession } });
@@ -863,12 +832,17 @@ describe("API auth and private draft routes", () => {
     expect(responses.map((response) => response.statusCode)).toEqual([404, 404, 404, 404, 404, 404, 404]);
   });
 
-  it("requires a signed-in verified email and validates organization setup input", async () => {
-    const noSession = await app.inject({ method: "POST", url: "/api/v1/organizations", headers: { origin: "http://localhost:5180" }, payload: { name: "Org", departmentName: "Team" } });
+  it("refuses organization creation to members: only Root creates organizations (decision 0041)", async () => {
+    const noSession = await app.inject({ method: "POST", url: "/api/v1/organizations", headers: { origin: "http://localhost:5180" },
+      payload: { name: "Org", departmentName: "Team" } });
     expect(noSession.statusCode).toBe(401);
     const session = await desktopSession(app, "owner@example.test");
-    const invalid = await app.inject({ method: "POST", url: "/api/v1/organizations", headers: { cookie: session, origin: "http://localhost:5180" }, payload: { name: "  ", departmentName: "Team" } });
-    expect(invalid.statusCode).toBe(400);
+    for (const payload of [{ name: " Product Team ", departmentName: " Product " }, { name: "Blank Org" }]) {
+      const response = await app.inject({ method: "POST", url: "/api/v1/organizations",
+        headers: { cookie: session, origin: "http://localhost:5180" }, payload });
+      expect(response.statusCode).toBe(403);
+      expect(response.json().error.code).toBe("ROOT_ONLY");
+    }
     expect(repository.createdOrganization).toBeNull();
   });
 

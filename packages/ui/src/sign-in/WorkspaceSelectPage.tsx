@@ -27,6 +27,8 @@ export function WorkspaceSelectPage({
   const isLive = memberships !== undefined;
   const choices = memberships?.filter((item) => item.status === "active") ?? [];
   const hasNoWorkspaces = isLive && choices.length === 0;
+  // Decision 0041: only Root creates organizations; members join by invitation.
+  const canCreate = Boolean(onCreateOrganization);
 
   const handleCreate = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -46,19 +48,20 @@ export function WorkspaceSelectPage({
     }
   };
 
-  if (hasNoWorkspaces && showAccountReady) {
+  if (hasNoWorkspaces && (showAccountReady || !canCreate)) {
     return (
       <AuthLayout wide>
         <section className="auth-card auth-workspace-card" aria-labelledby="account-ready-title">
           <div className="auth-card-main">
             <h1 id="account-ready-title">Account setup complete</h1>
             <p className="auth-helper-text" style={{ textAlign: "center", margin: "8px 0 20px" }}>
-              Accept an invitation to join an organization, or create one below.
+              {canCreate ? "Accept an invitation to join an organization, or create one below."
+                : "Your account isn’t in an organization yet. Ask your organization’s administrator to invite you."}
             </p>
             <div className="auth-footer-links" style={{ justifyContent: "center" }}>
-              <button type="button" className="auth-text-link" onClick={() => setShowAccountReady(false)}>
+              {canCreate && <button type="button" className="auth-text-link" onClick={() => setShowAccountReady(false)}>
                 Create an organization instead
-              </button>
+              </button>}
               <button type="button" className="auth-text-link" onClick={onBack}>
                 Sign out
               </button>
@@ -73,7 +76,7 @@ export function WorkspaceSelectPage({
     <AuthLayout wide>
       <section className="auth-card auth-workspace-card" aria-labelledby="workspace-select-title">
         <div className="auth-card-main">
-          {hasNoWorkspaces || showCreate ? (
+          {(hasNoWorkspaces && canCreate) || showCreate ? (
             <>
               <h1 id="workspace-select-title">Create your organization</h1>
 

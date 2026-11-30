@@ -52,7 +52,8 @@ describe("listAssignedReviews", () => {
   it("keeps an admin's own pending submission out of their queue, even with a grant (decision 0041 B1)", () => {
     const self = { ...candidate, submission: { ...candidate.submission, submittedByMembershipId: "admin" },
       reviewerGrants: [] };
-    const admin = { membershipId: "admin", organizationId: "org", status: "ACTIVE" as const, isOrganizationAdmin: true };
+    const admin = { membershipId: "admin", organizationId: "org", status: "ACTIVE" as const, isOrganizationAdmin: true,
+      isRoot: true };
     expect(listAssignedReviews({ actor: admin, now, candidates: [self] })).toEqual([]);
     expect(listAssignedReviews({ actor: admin, now, candidates: [{ ...self,
       reviewerGrants: candidate.reviewerGrants.map((grant) => ({ ...grant, membershipId: "admin" })) }] })).toEqual([]);

@@ -817,10 +817,11 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
         organizationName="organization"
         memberships={serverSession.memberships}
         testMode={serverSession.testMode}
-        onCreateOrganization={async (name, departmentName) => {
+        // Decision 0041: only Root creates organizations; the loopback local test mode keeps it for seeding.
+        onCreateOrganization={serverSession.testMode ? async (name, departmentName) => {
           await apiCreateOrganization(platform, name, departmentName);
           await acceptServerSession(await currentSession(platform));
-        }}
+        } : undefined}
         onBack={finishSignOut}
         onContinue={(organizationId) => {
           const membership = serverSession.memberships.find((item) => item.organization.id === organizationId);

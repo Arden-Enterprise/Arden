@@ -41,10 +41,14 @@ import { isNormalizedEmail } from "./email-address.js";
 import { GraphProjectionService } from "./graph/graph-service.js";
 import { DocumentRelationshipService } from "./graph/relationship-service.js";
 import { registerGraphRoutes } from "./graph/graph-routes.js";
+import { createRootGateway, registerRootRoutes } from "./root/routes.js";
+import { rootAccountEmail } from "./root/store.js";
 
 const maxBodyBytes = 100_000;
 const maxPdfBytes = 5 * 1024 * 1024;
 const maxPdfBase64Length = Math.ceil(maxPdfBytes / 3) * 4;
+/** Private PDF item uploads carry the file, its extracted text and metadata. */
+const pdfItemBodyLimit = maxPdfBase64Length + maxBodyBytes * 6 + 4096;
 const maxTitleCodePoints = 200;
 const defaultListLimit = 50;
 const uuidPattern = "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
@@ -127,8 +131,17 @@ export function buildApp(dependencies: AppDependencies) {
       done(error as Error, undefined);
     }
   });
-  const requestActor = (request: FastifyRequest, reply: FastifyReply) =>
-    requireAuthenticatedActor(request, reply, dependencies.auth, dependencies.secureCookies, sessionKey, dependencies.testActor);
+  // Decision 0041: an in-process forward from the Root route group carries Root's linked account; no client can
+  // produce the per-process secret, so member sessions and external callers never take this branch.
+  const rootGateway = createRootGateway();
+  const requestActor = async (request: FastifyRequest, reply: FastifyReply): Promise<SessionContext | null> => {
+    const rootActorId = request.headers[rootGateway.actorHeader];
+    if (rootGateway.matches(request.headers[rootGateway.header]) && typeof rootActorId === "string") {
+      return { userId: rootActorId, email: rootAccountEmail(rootActorId), fullName: null, emailVerified: true };
+    }
+    return requireAuthenticatedActor(request, reply, dependencies.auth, dependencies.secureCookies, sessionKey,
+      dependencies.testActor);
+  };
   registerKnowledgeCatalogRoutes(app, dependencies.repository.knowledgeCatalog, requestActor, uuidPattern);
   registerAnswerRoutes(app, dependencies.repository, dependencies.askArden ?? null, requestActor, uuidPattern,
     { useUiSurfaceV3: dependencies.useUiSurfaceV3 });
@@ -146,6 +159,16 @@ export function buildApp(dependencies: AppDependencies) {
     passwordWork,
   });
   const systemActor = createSystemActorResolver(systemServices?.auth, sessionKey, dependencies.secureCookies);
+  registerRootRoutes(app, { store: systemServices?.root, systemActor, gateway: rootGateway,
+    createOrganization: (userId, email, fullName, setup, requestId, options) =>
+      dependencies.repository.createOrganization(userId, email, fullName, setup, requestId, options),
+    // The same limits as the organization upload routes registered below.
+    uploadRoutes: [
+      { method: "POST", path: "knowledge/drafts/pdf", bodyLimit: maxPdfBase64Length + 4096 },
+      { method: "PATCH", path: "knowledge/drafts/:draftId", bodyLimit: maxPdfBase64Length + maxBodyBytes },
+      { method: "POST", path: "private-workspace/drafts/pdf", bodyLimit: pdfItemBodyLimit },
+      { method: "PUT", path: "private-workspace/drafts/:draftId/pdf", bodyLimit: pdfItemBodyLimit },
+    ] });
   const privateAiOrganizations = dependencies.privateNoteAiOrganizations ?? new Set<string>();
   const feedbackTickets = privateFeedbackTickets(sessionKey);
   const ratePrivateAnswer = dependencies.repository.ratePrivateAnswer?.bind(dependencies.repository);
@@ -727,6 +750,12 @@ export function buildApp(dependencies: AppDependencies) {
   }, async (request, reply) => {
     const context = await requestActor(request, reply);
     if (!context) return;
+    // Decision 0041: only Root creates organizations (POST /api/v1/root/organizations). The loopback-only local
+    // test actor (decision 0006) keeps this path so manual local testing can still seed an organization.
+    if (!dependencies.testActor) {
+      return reply.code(403).send(safeError("ROOT_ONLY",
+        "Only the installation Root can create organizations. Ask Root to create one or to invite you.", request.id));
+    }
     const name = request.body.name.trim();
     const departmentName = request.body.departmentName?.trim();
     if (!isValidLabel(name, 120) || (departmentName && !isValidLabel(departmentName, 80)) || !context.emailVerified || !isNormalizedEmail(context.email)) {
@@ -2422,7 +2451,6 @@ export function buildApp(dependencies: AppDependencies) {
       collectionId: { anyOf: [{ type: "string", pattern: uuidPattern }, { type: "null" }] },
     },
   } as const;
-  const pdfItemBodyLimit = maxPdfBase64Length + maxBodyBytes * 6 + 4096;
   type PdfItemBody = { title?: string; pdfBase64: string; text?: string; collectionId?: string | null };
   /** Validates the upload and stores the file and its text; returns null for an invalid request. */
   const storePdfItem = async (body: PdfItemBody): Promise<StoredContentFields | "invalid"> => {

@@ -9,7 +9,9 @@ export const allKnowledgeClassifications: readonly KnowledgeClassification[] = [
 /** How widely a frozen snapshot is shared. ORGANIZATION_WIDE means it is shared with the entire organization. */
 export type ReaderBreadth = "ORGANIZATION_WIDE" | "LIMITED";
 export type MembershipActor = { membershipId: string; organizationId: string;
-  status: "ACTIVE" | "INVITED" | "SUSPENDED" | "LEFT"; isOrganizationAdmin?: boolean };
+  status: "ACTIVE" | "INVITED" | "SUSPENDED" | "LEFT"; isOrganizationAdmin?: boolean;
+  /** Decision 0041: the installation Root, acting through its hidden membership. */
+  isRoot?: boolean };
 
 function activeInOrganization(actor: MembershipActor | null, organizationId: string): actor is MembershipActor {
   return actor !== null && actor.status === "ACTIVE" && actor.organizationId === organizationId;
@@ -34,6 +36,17 @@ export function resolveResponsibleDepartment(requested: string | null | undefine
     return { ok: true, departmentId: authorPrimaryDepartmentId };
   }
   return { ok: false };
+}
+
+/**
+ * Decision 0041: Root has no department and chooses the responsible department from the organization's active
+ * departments. Omitted keeps the draft's current choice; anything outside the active set is rejected.
+ */
+export function resolveRootResponsibleDepartment(requested: string | null | undefined, current: string | null,
+  activeDepartmentIds: ReadonlySet<string>): { ok: true; departmentId: string | null } | { ok: false } {
+  if (requested === undefined) return { ok: true, departmentId: current };
+  if (requested === null) return { ok: true, departmentId: null };
+  return activeDepartmentIds.has(requested) ? { ok: true, departmentId: requested } : { ok: false };
 }
 
 type SubmissionSnapshot = { actor: MembershipActor | null;
@@ -95,10 +108,10 @@ export function canRespondToSubmission(input: Omit<Parameters<typeof canReviewSn
   if (!activeInOrganization(actor, submission.organizationId) || submission.status !== "PENDING_REVIEW"
     || !Number.isInteger(submission.policyVersion) || submission.policyVersion <= 0
     || submission.policyVersion !== input.effectivePolicyVersion) return false;
-  if (actor.isOrganizationAdmin === true) {
-    // Decision 0041 B1: no admin decides their own submission, not even through a matching grant.
-    return submission.submittedByMembershipId !== actor.membershipId;
-  }
+  // Decision 0041 B1: no admin (IAM admin or Root) decides their own submission, not even through a matching grant.
+  if (actor.isOrganizationAdmin === true && submission.submittedByMembershipId === actor.membershipId) return false;
+  // Decision 0041: only Root decides without a grant; IAM admins need a matching grant like any reviewer.
+  if (actor.isRoot === true) return true;
   // Decision 0033: a reviewer whose current grant matches may decide their own submission like any other.
   return grant !== null && grant.status === "ACTIVE"
     && grant.membershipId === actor.membershipId && grant.organizationId === submission.organizationId

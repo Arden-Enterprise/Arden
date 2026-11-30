@@ -102,13 +102,14 @@ describe("planReviewDecision", () => {
       .toEqual({ kind: "DENIED", reason: "COMMENT_REQUIRED" });
   });
 
-  it("lets Organization Admin approve another person's submission without a reviewer grant", () => {
+  it("lets Root approve another person's submission without a grant, but not an IAM admin (decision 0041)", () => {
     const adminFacts: ReviewDecisionFacts = {
       ...facts,
       actor: { membershipId: "admin", organizationId: "org", status: "ACTIVE", isOrganizationAdmin: true },
       reviewerGrants: [],
     };
-    expect(planReviewDecision(adminFacts, request)).toMatchObject({
+    expect(planReviewDecision(adminFacts, request)).toEqual({ kind: "DENIED", reason: "NOT_AUTHORIZED" });
+    expect(planReviewDecision({ ...adminFacts, actor: { ...adminFacts.actor!, isRoot: true } }, request)).toMatchObject({
       kind: "APPROVE_FOR_PREPARATION", decision: "APPROVED",
     });
   });

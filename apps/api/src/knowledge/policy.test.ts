@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { canContributePrivateDocument, canRespondToSubmission, canReviewSnapshot,
-  canSubmitReaderSnapshot, resolveResponsibleDepartment, type MembershipActor } from "./policy.js";
+  canSubmitReaderSnapshot, resolveResponsibleDepartment, resolveRootResponsibleDepartment, type MembershipActor } from "./policy.js";
 
 const actor: MembershipActor = { membershipId: "author", organizationId: "org", status: "ACTIVE" };
 const now = new Date("2026-10-09T00:00:00Z");
@@ -56,13 +56,16 @@ describe("submission and review policy", () => {
     expect(canRespondToSubmission(input)).toBe(true);
   });
 
-  it("lets Organization Admin review without a grant but never self-approve (decisions 0011, 0041 B1)", () => {
+  it("lets only Root review without a grant, and no admin self-approve (decision 0041)", () => {
     const submission = { organizationId: "org", submittedByMembershipId: "author", departmentId: "dept",
       status: "PENDING_REVIEW" as const, classification: "RESTRICTED" as const, policyVersion: 2,
       readerBreadth: "ORGANIZATION_WIDE" as const, reviewRule: "GRANT_SCOPE" as const };
+    const root = { ...actor, membershipId: "root", isOrganizationAdmin: true, isRoot: true };
+    expect(canRespondToSubmission({ actor: root, submission, grant: null, effectivePolicyVersion: 2, now })).toBe(true);
+    // An IAM admin is an ordinary reviewer here: no grant, no decision.
     expect(canRespondToSubmission({ actor: { ...actor, membershipId: "admin", isOrganizationAdmin: true }, submission,
-      grant: null, effectivePolicyVersion: 2, now })).toBe(true);
-    expect(canRespondToSubmission({ actor: { ...actor, isOrganizationAdmin: true }, submission,
+      grant: null, effectivePolicyVersion: 2, now })).toBe(false);
+    expect(canRespondToSubmission({ actor: { ...root, membershipId: "author" }, submission,
       grant: null, effectivePolicyVersion: 2, now })).toBe(false);
   });
 
@@ -137,9 +140,11 @@ describe("submission and review policy", () => {
         grant: { ...grant, membershipId: "author", validUntil: now } })).toBe(false);
     });
 
-    it("lets an Organization Admin decide other people's submissions without a grant (decision 0011)", () => {
-      expect(canRespondToSubmission({ ...input, actor: { ...actor, membershipId: "admin", isOrganizationAdmin: true },
-        submission: organizationWide, grant: null })).toBe(true);
+    it("lets an IAM admin decide other people's submissions only with a matching grant (decision 0041)", () => {
+      const admin = { ...actor, membershipId: "reviewer", isOrganizationAdmin: true };
+      expect(canRespondToSubmission({ ...input, actor: admin, submission: organizationWide, grant: null })).toBe(false);
+      expect(canRespondToSubmission({ ...input, actor: admin, submission: organizationWide,
+        grant: organizationGrant })).toBe(true);
     });
 
     it("refuses an admin's own submission even with a matching grant (decision 0041 B1)", () => {
@@ -153,5 +158,15 @@ describe("submission and review policy", () => {
         grant: { ...grant, membershipId: "author" } })).toBe(false);
     });
 
+  });
+});
+
+describe("Root responsible department (decision 0041)", () => {
+  const active = new Set(["sales", "ops"]);
+  it("keeps the current choice when omitted and accepts only an active department of the organization", () => {
+    expect(resolveRootResponsibleDepartment(undefined, "sales", active)).toEqual({ ok: true, departmentId: "sales" });
+    expect(resolveRootResponsibleDepartment("ops", "sales", active)).toEqual({ ok: true, departmentId: "ops" });
+    expect(resolveRootResponsibleDepartment(null, "sales", active)).toEqual({ ok: true, departmentId: null });
+    expect(resolveRootResponsibleDepartment("archived", null, active)).toEqual({ ok: false });
   });
 });

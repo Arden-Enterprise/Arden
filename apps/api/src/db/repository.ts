@@ -16,7 +16,8 @@ import { PgPrivateOrganizationStore, isActiveCollection, lockTree, type PrivateO
 import { MaintenanceCaseService, type MaintenancePort } from "../maintenance/case-service.js";
 import { MaintenanceError } from "../maintenance/contracts.js";
 import { createHash, randomUUID } from "node:crypto";
-import { canContributePrivateDocument, canRespondToSubmission, canSubmitReaderSnapshot, resolveResponsibleDepartment, type KnowledgeClassification } from "../knowledge/policy.js";
+import { canContributePrivateDocument, canRespondToSubmission, canSubmitReaderSnapshot, resolveResponsibleDepartment,
+  resolveRootResponsibleDepartment, type KnowledgeClassification } from "../knowledge/policy.js";
 import { listAssignedReviews, type AssignedReview } from "../knowledge/review-queue.js";
 import { planReviewDecision, type ReviewAction, type ReviewDecisionPlan } from "../knowledge/review-decision.js";
 import { canRead, maxSelectedReaders, validateSelection, type ReaderActor, type ReaderMode, type ReaderSelection,
@@ -726,7 +727,8 @@ export interface ArdenDataRepository {
   recordAiUsageEvents(userId: string, organizationId: string, requestId: string,
     events: ProviderUsageEvent[]): Promise<boolean>;
   submitAiAnswerFeedback(userId: string, organizationId: string, requestId: string, rating: "POSITIVE" | "NEGATIVE"): Promise<boolean>;
-  createOrganization(userId: string, email: string, fullName: string | null, setup: OrganizationSetup, requestId: string): Promise<CreatedOrganization>;
+  createOrganization(userId: string, email: string, fullName: string | null, setup: OrganizationSetup, requestId: string,
+    options?: { rootCreator?: boolean }): Promise<CreatedOrganization>;
   createInvitation(userId: string, organizationId: string, departmentId: string | null | undefined, email: string, tokenHash: string, expiresAt: Date, requestId: string): Promise<CreatedInvitation | null>;
   rotateInvitation(userId: string, organizationId: string, invitationId: string, tokenHash: string, requestId: string): Promise<CreatedInvitation | null>;
   revokeInvitation(userId: string, organizationId: string, invitationId: string, requestId: string): Promise<boolean>;
@@ -1014,7 +1016,8 @@ export class ArdenRepository implements ArdenDataRepository {
     });
   }
 
-  async createOrganization(userId: string, email: string, fullName: string | null, setup: OrganizationSetup, requestId: string): Promise<CreatedOrganization> {
+  async createOrganization(userId: string, email: string, fullName: string | null, setup: OrganizationSetup, requestId: string,
+    options: { rootCreator?: boolean } = {}): Promise<CreatedOrganization> {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
@@ -1080,7 +1083,8 @@ export class ArdenRepository implements ArdenDataRepository {
       const membershipId = membership.rows[0]?.membership_id;
       if (!membershipId) throw new Error("Creator membership creation returned no id");
 
-      if (departmentId && departmentRoleId && departmentScopeId) {
+      // Decision 0041: Root has no department; it joins through its hidden membership only.
+      if (departmentId && departmentRoleId && departmentScopeId && !options.rootCreator) {
         await client.query(`
           INSERT INTO department_membership (membership_id, department_id, is_primary, status)
           VALUES ($1, $2, true, 'ACTIVE')`, [membershipId, departmentId]);
@@ -1216,7 +1220,10 @@ export class ArdenRepository implements ArdenDataRepository {
             AND ra.valid_from <= now() AND (ra.valid_until IS NULL OR ra.valid_until > now())
           LEFT JOIN access_scope role_scope ON role_scope.id = ra.access_scope_id
           LEFT JOIN role r ON r.id = ra.role_id AND r.status = 'ACTIVE'
-         WHERE om.organization_id = $1 GROUP BY om.id, ua.email, ua.full_name, om.status
+         WHERE om.organization_id = $1
+           -- Decision 0041: Root's hidden membership is not an organization member.
+           AND NOT ${iamPermissionHeldSql("om.id", "om.organization_id", "'ROOT'")}
+         GROUP BY om.id, ua.email, ua.full_name, om.status
          ORDER BY ua.full_name, ua.email`, [organizationId]);
       const invitations = await client.query<{
         id: string; email: string; department_id: string; status: string; expires_at: Date;
@@ -1869,9 +1876,13 @@ export class ArdenRepository implements ArdenDataRepository {
         const value = patch.management;
         management = { schemaVersion: 1, type: value.type, version: value.version.trim(), expirationDate: value.expirationDate, changeNote: value.changeNote.trim() };
       }
-      // Decision 0014: the responsible department always follows the author's primary department.
-      const responsible = resolveResponsibleDepartment(patch.responsibleDepartmentId,
-        await this.actorPrimaryDepartment(client, userId, organizationId));
+      // Decision 0014: the responsible department always follows the author's primary department;
+      // decision 0041: Root, which has none, chooses it from the active departments.
+      const responsible = await this.actorIsRoot(client, userId, organizationId)
+        ? resolveRootResponsibleDepartment(patch.responsibleDepartmentId, current.responsibleDepartmentId,
+          await this.activeDepartmentIds(client, organizationId))
+        : resolveResponsibleDepartment(patch.responsibleDepartmentId,
+          await this.actorPrimaryDepartment(client, userId, organizationId));
       if (!responsible.ok) return { kind: "invalid-metadata" };
       const next = {
         title: patch.title ?? current.title,
@@ -1982,7 +1993,9 @@ export class ArdenRepository implements ArdenDataRepository {
       }, await this.loadSelectionFacts(client, organizationId, proposedReaders));
       const ready = canSubmitReaderSnapshot({
         responsibleDepartmentId: row.responsible_department_id,
-        authorPrimaryDepartmentId: await this.actorPrimaryDepartment(client, userId, organizationId),
+        // Decision 0041: Root's chosen responsible department stands in for a primary department.
+        authorPrimaryDepartmentId: await this.actorIsRoot(client, userId, organizationId)
+          ? row.responsible_department_id : await this.actorPrimaryDepartment(client, userId, organizationId),
         actor: { membershipId: row.author_membership_id, organizationId, status: "ACTIVE" },
         draft: { organizationId, authorMembershipId: row.author_membership_id, status: row.status,
           currentVersionId: row.shared_draft_version_id },
@@ -2411,7 +2424,7 @@ export class ArdenRepository implements ArdenDataRepository {
       if (!actor) return null;
       const { membershipId } = actor;
       const grants = await this.loadActorReviewerGrants(client, membershipId, organizationId);
-      if (!actor.isOrganizationAdmin && grants.length === 0) return [];
+      if (!actor.isRoot && grants.length === 0) return [];
       if (submissionIds !== null && submissionIds.length === 0) return [];
       // Decision 0033: a reviewer's own submissions are listed like any other; the policy checks the grant.
       const resourceFilter = submissionIds === null ? "" : "AND s.id = ANY($2::uuid[])";
@@ -2489,7 +2502,7 @@ export class ArdenRepository implements ArdenDataRepository {
         submission: reviewAuthorizationFromRow(row, organizationId),
         grant, now: new Date(), effectivePolicyVersion: 1,
       });
-      const authorized = actor.isOrganizationAdmin ? authorize(null) : grants.some(authorize);
+      const authorized = actor.isRoot ? authorize(null) : grants.some(authorize);
       if (!authorized) return null;
       return {
         basePublishedVersionId: row.base_published_version_id, basePublishedVersionRecorded: row.base_published_version_recorded,
@@ -2860,8 +2873,10 @@ export class ArdenRepository implements ArdenDataRepository {
 
   async getTargetReaderActor(userId: string, organizationId: string): Promise<ReaderActor | null> {
     return this.withActorContext(userId, organizationId, async (client) => {
-      const result = await client.query<{ membership_id: string; status: ReaderActor["status"]; department_ids: string[] }>(`
+      const result = await client.query<{ membership_id: string; status: ReaderActor["status"]; department_ids: string[];
+        is_root: boolean }>(`
         SELECT om.id AS membership_id, om.status,
+               ${iamPermissionHeldSql("om.id", "om.organization_id", "'ROOT'")} AS is_root,
                ARRAY(SELECT dm.department_id::text FROM department_membership dm
                        JOIN department d ON d.id = dm.department_id
                                         AND d.organization_id = om.organization_id AND d.status = 'ACTIVE'
@@ -2873,7 +2888,7 @@ export class ArdenRepository implements ArdenDataRepository {
          WHERE om.account_id = $1 AND om.organization_id = $2`, [userId, organizationId]);
       const row = result.rows[0];
       return row ? { membershipId: row.membership_id, organizationId, status: row.status,
-        departmentIds: row.department_ids } : null;
+        departmentIds: row.department_ids, ...(row.is_root ? { isRoot: true } : {}) } : null;
     });
   }
 
@@ -3222,7 +3237,9 @@ export class ArdenRepository implements ArdenDataRepository {
         AND (ra.valid_until IS NULL OR ra.valid_until > now())`, [membershipId, organizationId]);
     const isOrganizationAdmin = admin.rowCount !== 0;
     await client.query("SELECT set_config('arden.org_admin', $1, true)", [isOrganizationAdmin ? "true" : "false"]);
-    return { membershipId, organizationId, status: "ACTIVE" as const, isOrganizationAdmin };
+    const root = await client.query(`SELECT ${iamPermissionHeldSql("$1::uuid", "$2::uuid", "'ROOT'")} AS held`,
+      [membershipId, organizationId]);
+    return { membershipId, organizationId, status: "ACTIVE" as const, isOrganizationAdmin, isRoot: root.rows[0]?.held === true };
   }
 
   private async loadActorReviewerGrants(client: PoolClient, membershipId: string, organizationId: string) {
@@ -3245,6 +3262,21 @@ export class ArdenRepository implements ArdenDataRepository {
   }
 
   /** The actor's active primary department in an active department, read under the actor's own RLS context. */
+  /** Decision 0041: whether the actor acts as Root in this organization (hidden ROOT membership). */
+  private async actorIsRoot(client: PoolClient, userId: string, organizationId: string): Promise<boolean> {
+    const membershipId = await this.activeActorMembership(client, userId, organizationId);
+    if (!membershipId) return false;
+    const root = await client.query(`SELECT ${iamPermissionHeldSql("$1::uuid", "$2::uuid", "'ROOT'")} AS held`,
+      [membershipId, organizationId]);
+    return root.rows[0]?.held === true;
+  }
+
+  private async activeDepartmentIds(client: PoolClient, organizationId: string): Promise<Set<string>> {
+    const result = await client.query<{ department_id: string }>(`SELECT id AS department_id FROM department
+      WHERE organization_id = $1 AND status = 'ACTIVE'`, [organizationId]);
+    return new Set(result.rows.map((row) => row.department_id));
+  }
+
   private async actorPrimaryDepartment(client: PoolClient, userId: string, organizationId: string): Promise<string | null> {
     const result = await client.query<{ department_id: string }>(`
       SELECT dm.department_id FROM department_membership dm
