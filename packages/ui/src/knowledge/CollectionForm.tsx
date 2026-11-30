@@ -69,7 +69,7 @@ export function CollectionForm({ platform, organizationId, entry: suppliedEntry,
       </fieldset>
       <label className="island-field">Description<textarea rows={2} maxLength={300} value={value.description}
         onChange={event => setValue({ ...value, description: event.target.value })} /></label>
-      <label className="island-field">Cover<select value={value.cover} onChange={event => setValue({ ...value, cover: event.target.value as "handbook" | "production" })}>
+      <label className="island-field">Icon<select value={value.cover} onChange={event => setValue({ ...value, cover: event.target.value as "handbook" | "production" })}>
         <option value="handbook">People & practices</option><option value="production">Systems & operations</option></select></label>
     </fieldset>
     {entry && !archived && dirty && <p className="island-note">Documents outside the allowed types will return to Unassigned.</p>}

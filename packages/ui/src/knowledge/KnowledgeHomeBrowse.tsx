@@ -1,7 +1,6 @@
 import { knowledgeTypes } from "@arden/domain";
 import { Icon } from "../shared/Icon";
 import type { KnowledgeCatalog, PublishedKnowledge } from "../shared/api-client";
-import { knowledgeCovers } from "./KnowledgeCatalogEditor";
 import { KnowledgeLibraryBrowse, emptyLibraryFilters, visibleHandbooks, type LibraryFilters } from "./KnowledgeLibraryBrowse";
 import type { HomeSource, HomeSourceState } from "./useHomePublications";
 
@@ -37,7 +36,7 @@ function OrganizationOverview({ items, catalog, catalogError, catalogLoading, on
         : catalogLoading && !catalog ? <p role="status" className="km-empty-inline">Loading handbooks…</p>
           : handbooks.length ? <div className="km-handbooks">{handbooks.map(handbook => (
             <button className="km-handbook" type="button" key={handbook.id} onClick={() => onBrowse({ ...emptyLibraryFilters(), collectionId: handbook.id })}>
-              <img src={knowledgeCovers[handbook.cover]} alt="" loading="lazy" />
+              <span className="km-handbook-icon"><Icon name={handbook.cover === "production" ? "layers" : "book-open"} size={19} /></span>
               <span className="km-handbook-copy"><strong>{handbook.name}</strong>{handbook.description && <span>{handbook.description}</span>}</span>
               <Icon name="arrow" size={14} />
             </button>
