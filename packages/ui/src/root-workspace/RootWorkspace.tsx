@@ -279,7 +279,7 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
       {organization && route.view === "notices" && <RootNoticesPanel key={organization.id} platform={platform} organizationId={organization.id} />}
       {organization && route.view === "iam" && <IamMatrix key={organization.id} platform={platform} organization={organization} />}
       {organization && route.view === "administration" && <div className="arden-app-shell arden-island-embedded">
-        <OrganizationAdminPage platform={platform} embedded
+        <OrganizationAdminPage key={organization.id} platform={platform} embedded
         organizationId={organization.id} organizationName={organization.name} contextOpen={contextOpen}
         onToggleContext={() => setContextOpen((open) => !open)} onSendingInvitationsChange={setSendingInvitations} /></div>}
     </div>
