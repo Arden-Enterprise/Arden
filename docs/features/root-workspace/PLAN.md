@@ -113,6 +113,8 @@ Steps:
 - [ ] Verify: the migrations check, `pnpm --filter @arden/api test`, release tests, and the PostgreSQL suite in CI.
 
 ### Task 3: Root shell, shared theme, switcher, status island
+
+> Delivered in `6f7d47f`: the shell reuses the System Console token block and sidebar styles, and the organization navigation lists only screens that already exist (Notices, IAM admins, Administration). The move of shared component selectors to `.arden-island-theme` happens in Task 5, together with the first embedded member screen, so it can be checked against that screen.
 **Files:**
 - Create `packages/ui/src/root-workspace/{RootWorkspace,RootSidebar,OrganizationSwitcher,RootStatusIsland}.tsx`, `rootWorkspaceContext.ts` and `packages/ui/src/styles/root-workspace.css`.
 - Modify `SystemConsolePage.tsx`, `system-console.css`, `island-shell.css` and the other island CSS files (selectors move to `.arden-island-theme`), `ArdenShell.tsx` (adds the class), and `OrganizationAdminPage.tsx` (`embedded` prop).
