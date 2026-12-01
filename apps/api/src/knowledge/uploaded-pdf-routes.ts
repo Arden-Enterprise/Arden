@@ -93,12 +93,10 @@ export function registerUploadedPdfRoutes(app: FastifyInstance, input: {
     if (!actor) return;
     const result = await store.remove(actor.userId, request.params.organizationId, request.params.pdfId, request.id);
     if (!result) return missing(reply, request);
-    if (result.eraseUri) {
-      try { await storage.remove(result.eraseUri); }
-      catch (error) {
-        request.log.error({ errorType: error instanceof Error ? error.name : "UnknownError" }, "Uploaded PDF removal failed");
-        return fail(reply, request, 503, "PDF_REMOVAL_PENDING", "Access ended. Try again to finish removing the PDF.");
-      }
+    try { await storage.remove(result.eraseUri); }
+    catch (error) {
+      request.log.error({ errorType: error instanceof Error ? error.name : "UnknownError" }, "Uploaded PDF removal failed");
+      return fail(reply, request, 503, "PDF_REMOVAL_PENDING", "Access ended. Try again to finish removing the PDF.");
     }
     return noStore(reply).send({ deleted: true });
   });
