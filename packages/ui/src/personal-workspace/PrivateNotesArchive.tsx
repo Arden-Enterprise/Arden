@@ -33,7 +33,6 @@ export function PrivateNotesArchive({ controller }: { controller: PrivateNotesCo
       <span className="pn-page-icon" aria-hidden="true"><Icon name="archive" size={22} /></span>
       <h2 id="private-archive-title">Archived notes</h2>
     </div>
-    <p className="pn-page-meta">Find notes you’ve archived and restore the ones you want to keep using. Only you can see them.</p>
     <div className="pn-archive-controls">
       <label className="pn-archive-search">
         <Icon name="search" size={15} />
@@ -74,7 +73,7 @@ export function PrivateNotesArchive({ controller }: { controller: PrivateNotesCo
                 <Icon name="unarchive" size={14} />Unarchive
               </button>
               <button type="button" className="secondary-button pn-danger-button" disabled={busy} aria-label={`Delete ${title}: move it to trash`}
-                title="Moves the note to Trash, where it stays for 30 days" onClick={() => void controller.trashArchived(item.id)}>
+                data-tooltip="Moves the note to Trash, where it stays for 30 days" onClick={() => void controller.trashArchived(item.id)}>
                 <Icon name="trash" size={14} />Delete
               </button>
             </span>

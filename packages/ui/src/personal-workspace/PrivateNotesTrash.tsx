@@ -26,7 +26,7 @@ export function PrivateNotesTrash({ controller }: { controller: PrivateNotesCont
       <span className="pn-page-icon" aria-hidden="true"><Icon name="trash" size={22} /></span>
       <h2 id="private-trash-title">Trash</h2>
     </div>
-    <p className="pn-page-meta">Items in trash are permanently deleted after 30 days. Only you can see them.</p>
+    <p className="pn-page-meta">Trash is permanently deleted after 30 days.</p>
     {trashLoading && !trash.length && <p className="pn-page-meta" role="status">Loading trash…</p>}
     {trashError && <p className="admin-feedback is-error" role="alert">{trashError} <button type="button" className="pn-link-button" onClick={() => void controller.loadTrash()}>Retry</button></p>}
     {!trashLoading && !trashError && !trash.length && <p className="pn-empty-page">Trash is empty.</p>}

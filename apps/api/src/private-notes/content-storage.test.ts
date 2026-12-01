@@ -40,4 +40,13 @@ describe("private note content storage", () => {
     await storage.remove(stored.sourceUri);
     await expect(storage.readPdf(stored.sourceUri, stored.contentHash)).rejects.toThrow();
   });
+
+  it("reuses a reserved PDF object only when the bytes match", async () => {
+    const id = "259d2881-6aa1-5f65-923f-9222ccde27fa";
+    const bytes = Buffer.from("%PDF-1.4\nOriginal");
+    const stored = await storage.writePdf(bytes, id);
+    await expect(storage.writePdf(bytes, id)).resolves.toEqual(stored);
+    await expect(storage.writePdf(Buffer.from("%PDF-1.4\nDifferent"), id)).rejects.toThrow("integrity check failed");
+    await expect(storage.readPdf(stored.sourceUri, stored.contentHash)).resolves.toEqual(bytes);
+  });
 });

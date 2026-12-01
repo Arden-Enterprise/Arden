@@ -97,13 +97,13 @@ function AgentPanelView({ open, source, chat, basket, onClose, onOpenAskArden, o
         <img className="agent-panel-mark" src={ardenMark} alt="" />
         <div className="agent-panel-title">
           <strong>Ask Arden</strong>
-          <span title={noteTitle}>{noteTitle ?? (chat.empty ? "New chat" : chat.threadTitle)}</span>
+          <span data-tooltip={noteTitle}>{noteTitle ?? (chat.empty ? "New chat" : chat.threadTitle)}</span>
         </div>
-        <button type="button" className="agent-panel-action" aria-label="New chat" title="New chat" disabled={chat.empty && !chat.draft}
+        <button type="button" className="agent-panel-action" aria-label="New chat" data-tooltip="New chat" disabled={chat.empty && !chat.draft}
           onClick={() => setResetting(true)}><Icon name="edit" size={15} /></button>
-        {!chat.privateNote && <button type="button" className="agent-panel-action" aria-label="Open Ask Arden" title="Open Ask Arden" onClick={onOpenAskArden}>
+        {!chat.privateNote && <button type="button" className="agent-panel-action" aria-label="Open Ask Arden" data-tooltip="Open Ask Arden" onClick={onOpenAskArden}>
           <Icon name="open-external" size={15} /></button>}
-        <button type="button" className="agent-panel-action" aria-label="Close Ask Arden" title="Close" onClick={close}>
+        <button type="button" className="agent-panel-action" aria-label="Close Ask Arden" data-tooltip="Close" onClick={close}>
           <Icon name="close" size={15} /></button>
       </header>
       <div ref={scrollRef} className="agent-panel-scroll" aria-live="polite">
@@ -111,7 +111,7 @@ function AgentPanelView({ open, source, chat, basket, onClose, onOpenAskArden, o
           <img className="agent-panel-empty-mark" src={ardenMark} alt="" />
           <h2>{chat.privateNote ? "Ask this note" : "Ask about your knowledge"}</h2>
           <p>{source.kind === "private-note"
-            ? "Arden sends your question and passages from this saved note to the configured AI service. Each question stands on its own."
+            ? "Arden sends your question and passages from this saved note to the AI service. Each question stands on its own."
             : source.kind === "private-empty" ? source.hint
             : chat.canAsk ? "Answers use only documents you can read, with sources." : "Open an organization to ask Arden."}</p>
           {chat.canAsk && <div className="agent-panel-starters" aria-label="Starter prompts">

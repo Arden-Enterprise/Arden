@@ -5,6 +5,10 @@ This guide owns the branch-based application release procedure. Read the [approv
 ## Daily flow
 
 The built-image smoke exercises the actual hashed PDF module worker over HTTP.
+The API build and runtime use the same pinned Alpine base so native dependencies
+are installed for `musl`. The same smoke test runs PDF.js text extraction in the
+final API image with networking disabled to verify the native binding used by
+Reviews → Changes.
 It must return200 with a JavaScript MIME type and `nosniff`; a missing worker must
 return404, not the application shell. Nginx's stock MIME table omits `.mjs`, so
 `web.conf` explicitly extends the mapping without changing the default for binary

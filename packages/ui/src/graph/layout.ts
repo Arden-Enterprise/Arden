@@ -35,7 +35,7 @@ const TYPE_DISPLAY_LABELS: Record<GraphTypeCode, string> = {
   GUIDE: "Guide",
   REFERENCE: "Reference",
   LESSONS_LEARNED: "Lessons Learned",
-  UNCATEGORIZED: "Uncategorized (legacy)",
+  UNCATEGORIZED: "Uncategorized",
 };
 
 export type GraphNodeKind =
@@ -440,7 +440,6 @@ function buildCollectionsTree(
       nodeType: "branchNode",
       kind: "shared",
       label: "Shared",
-      subtitle: "Department · Selected · Legacy",
       branchKind: "shared",
       branchId: "SHARED",
       children: docNodes,

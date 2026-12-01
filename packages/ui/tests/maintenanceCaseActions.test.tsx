@@ -22,7 +22,7 @@ const props = { platform: "web" as const, organizationId: "org", organizationNam
   createdDraftId: null, contextOpen: false, onToggleContext: vi.fn() };
 const published: api.PublishedKnowledge = { id: "v1", draftId: "doc", title: "Synthetic policy", classification: "INTERNAL",
   targetReaders: { mode: "ORGANIZATION", departmentId: null }, responsibleDepartmentId: "hr", responsibleDepartmentName: "HR",
-  audienceIds: [], contentHash: "hash", body: "Exact document content", mimeType: "text/plain", publishedAt: "2026-11-19T00:00:00Z",
+  contentHash: "hash", body: "Exact document content", mimeType: "text/plain", publishedAt: "2026-11-19T00:00:00Z",
   validFrom: "2026-11-19T00:00:00Z", validUntil: null, management: null };
 
 function mockWorkspace(drafts: api.KnowledgeDraftSummary[] = []) {
@@ -192,7 +192,8 @@ describe("start review from a document", () => {
   beforeEach(() => { restoreDialogs = installTestDialogs(); });
   afterEach(() => { cleanup(); restoreDialogs(); });
   const openDocument = async () => {
-    render(createElement(ServerKnowledgeFeaturePage, { ...props, view: "knowledge" }));
+    render(createElement(ServerKnowledgeFeaturePage, { ...props, view: "knowledge",
+      routeRequest: { location: { kind: "master-list" }, navigationId: "start-from-master-list" } }));
     fireEvent.click(await screen.findByRole("button", { name: "Read Synthetic policy" }));
   };
 
@@ -205,7 +206,8 @@ describe("start review from a document", () => {
     fireEvent.change(screen.getByLabelText("Review objective"), { target: { value: "Check the escalation steps." } });
     fireEvent.click(screen.getAllByRole("button", { name: "Start review" }).at(-1)!);
     expect((await screen.findByRole("alert")).textContent)
-      .toBe("Only a reviewer whose grant covers this document, and who didn't write it, can start a review.");
+      .toBe("An assigned reviewer who didn’t author this document can start the review.");
+    expect(screen.queryByRole("button", { name: "Retry", exact: true })).toBeNull();
   });
 
   it("does not offer a review of the reader's own document", async () => {

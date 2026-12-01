@@ -92,8 +92,7 @@ function WithdrawPublicationDialog({ target, platform, organizationId, onDone, o
 }) {
   return <ReasonDialog title="Withdraw publication" subtitle={target.title} icon="warning" noticeIcon="warning" danger
     label="Reason" submitLabel="Withdraw" placeholder="Why must this document stop being used?"
-    notice={<p>It leaves the Library, search and Ask Arden at once. Its versions stay in history, the author sees your
-      reason, and publishing it again needs a new review. Copies people already downloaded cannot be recalled.</p>}
+    notice={<p>The document leaves Home, search and Ask Arden. History and downloaded copies remain. The author can see your reason. Republishing requires review.</p>}
     onClose={onClose}
     onSubmit={async (reason) => { await withdrawPublication(platform, organizationId, target.documentId, reason); onDone(); }} />;
 }
@@ -258,7 +257,7 @@ export function GovernanceDocumentsPanel({ platform, organizationId, departmentN
             : status.tone === "is-attention" ? "tone-warning" : status.tone === "is-info" ? "tone-info" : ""}`}>{status.label}</span> : "—"}</IslandCell>
           <IslandCell className="island-row-cell governance-row-actions">
             {state?.canRenew && <button type="button" className="secondary-button" onClick={() => setRenewing(state)}>Renew</button>}
-            {item.readable ? <span className="island-meta">Readable in Library</span>
+            {item.readable ? <span className="island-meta">Readable from Home</span>
               : <button type="button" className="secondary-button" onClick={() => setInspectTarget({ documentId: item.documentId, title: item.title })}>Inspect</button>}
             <button type="button" className="secondary-button governance-danger-text"
               onClick={() => setWithdrawing({ documentId: item.documentId, title: item.title })}>Withdraw</button>
@@ -267,8 +266,7 @@ export function GovernanceDocumentsPanel({ platform, organizationId, departmentN
       </IslandTable> : <div className="island island-empty"><h3>{items.length ? "No matching documents" : "No published documents"}</h3></div>}
     {inspectTarget && <ReasonDialog title="Inspect document" subtitle={inspectTarget.title} icon="shield" noticeIcon="shield"
       label="Reason" submitLabel="Open" placeholder="Why do you need to open this document?"
-      notice={<p>Your reason is recorded before the document opens. You won’t become a reader: it stays out of your
-        Library and Ask Arden.</p>}
+      notice={<p>Your reason is recorded. Inspection opens this document here only.</p>}
       onClose={() => setInspectTarget(null)}
       onSubmit={async (reason) => {
         const id = await openGovernanceInspection(platform, organizationId, inspectTarget.documentId, reason);

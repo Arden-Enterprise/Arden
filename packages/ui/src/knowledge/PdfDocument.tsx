@@ -7,7 +7,10 @@ export function pdfFileName(title: string): string {
 /** Decoded size of a base64 PDF, e.g. "412 KB". */
 export function pdfSizeLabel(base64: string): string {
   const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
-  const bytes = Math.max(0, Math.floor(base64.length * 3 / 4) - padding);
+  return pdfBytesLabel(Math.max(0, Math.floor(base64.length * 3 / 4) - padding));
+}
+
+export function pdfBytesLabel(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
@@ -18,14 +21,32 @@ export function usePdfObjectUrl(base64: string | null | undefined): string | nul
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
     if (!base64) return;
-    const binary = atob(base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
-    const objectUrl = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+    const objectUrl = createPdfObjectUrl(base64);
     setUrl(objectUrl);
     return () => { URL.revokeObjectURL(objectUrl); setUrl(null); };
   }, [base64]);
   return url;
+}
+
+function createPdfObjectUrl(base64: string): string {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+  return URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+}
+
+export function downloadPdf(base64: string, title: string): void {
+  const link = document.createElement("a");
+  const url = createPdfObjectUrl(base64);
+  link.href = url;
+  link.download = pdfFileName(title);
+  document.body.append(link);
+  try { link.click(); }
+  finally {
+    link.remove();
+    // Keep the URL alive while Chromium takes ownership of the download.
+    window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+  }
 }
 
 /** The embedded browser PDF viewer only, for layouts that show the title and download elsewhere. */

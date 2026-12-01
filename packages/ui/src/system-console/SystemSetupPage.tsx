@@ -84,11 +84,11 @@ export function SystemSetupPage({
     } catch (cause) {
       if (cause instanceof ApiError && cause.code === "SYSTEM_SETUP_ALREADY_COMPLETED") {
         setAlreadyCompleted(true);
-        setError("Initial System Admin setup has already been completed. Sign in with your System Admin account.");
+        setError("Root has already been created. Sign in as Root.");
       } else if (cause instanceof ApiError && cause.message) {
         setError(cause.message);
       } else {
-        setError("Initial System Admin setup could not be completed. Please try again.");
+        setError("Root could not be created. Please try again.");
       }
     } finally {
       setBusy(false);
@@ -99,10 +99,9 @@ export function SystemSetupPage({
     <AuthLayout wide>
       <section className="auth-card auth-workspace-card" aria-labelledby="system-setup-title">
         <div className="auth-card-main">
-          <span className="auth-eyebrow">FIRST-TIME INSTALLATION SETUP</span>
-          <h1 id="system-setup-title">Create the first System Admin</h1>
+          <h1 id="system-setup-title">Create Root</h1>
           <p className="auth-helper-text" style={{ textAlign: "center", margin: "8px 0 20px" }}>
-            This dedicated account is stored separately from organization members and manages read-only System Console monitoring. Setup closes permanently once completed.
+            Setup closes permanently after this account is created.
           </p>
 
           {error && (
@@ -146,14 +145,14 @@ export function SystemSetupPage({
                 />
               </label>
               <label>
-                <span>System Admin email</span>
+                <span>Root email</span>
                 <input
                   type="email"
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
                   onBlur={(event) => setEmail(event.target.value.trim())}
                   autoComplete="username"
-                  placeholder="sysadmin@example.com"
+                  placeholder="root@example.com"
                   maxLength={320}
                   required
                 />
@@ -167,7 +166,7 @@ export function SystemSetupPage({
                 placeholder="Re-enter your password"
               />
               <button type="submit" className="auth-primary" disabled={busy}>
-                {busy ? "Creating System Admin…" : "Create System Admin"}
+                {busy ? "Creating Root…" : "Create Root"}
               </button>
               <div className="auth-footer-links" style={{ justifyContent: "center" }}>
                 <button type="button" className="auth-text-link" onClick={onOpenSystemSignIn}>

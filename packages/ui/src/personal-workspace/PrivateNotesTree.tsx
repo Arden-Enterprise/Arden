@@ -181,13 +181,13 @@ export function PrivateNotesNavSection({ controller, navItem, pageVisible, colla
             aria-current={selectedKey === `${item.kind}:${item.id}` ? "page" : undefined} onClick={() => open(item)}>
             <Icon name={itemIcon(item)} size={15} />
             <span className="pn-ellipsis">{item.title}</span>
-            {unsaved && <span className="pn-unsaved" title="Unsaved changes"><span className="sr-only">, unsaved changes</span></span>}
+            {unsaved && <span className="pn-unsaved" data-tooltip="Unsaved changes"><span className="sr-only">, unsaved changes</span></span>}
           </button>
           <span className="pn-row-actions">
             <ItemActionsMenu label={`More actions for ${item.title}`} actions={itemActions(controller, item,
               () => controller.startRename(item), () => latestOnOpen.current())}
               onOpenChange={(isMenuOpen) => setMenuFor(isMenuOpen ? key : null)} />
-            {isCollection && <button type="button" className="pn-icon-button" aria-label={`Add a note to ${item.title}`} title="New note inside"
+            {isCollection && <button type="button" className="pn-icon-button" aria-label={`Add a note to ${item.title}`} data-tooltip="New note inside"
               onClick={() => { void controller.addNote(item.id); onOpen(); }}><Icon name="plus" size={14} /></button>}
           </span>
         </>}
@@ -215,15 +215,15 @@ export function PrivateNotesNavSection({ controller, navItem, pageVisible, colla
       {...dropProps(rootKey, () => ({ key: rootKey, mode: "into", collectionId: null, title: ROOT_LABEL }))}>
       {navItem}
       {!collapsed && <span className="pn-row-actions pn-nav-actions">
-        <button type="button" className="pn-icon-button" aria-label="New collection" title="New collection" disabled={loading}
+        <button type="button" className="pn-icon-button" aria-label="New collection" data-tooltip="New collection" disabled={loading}
           onClick={() => { void controller.createCollection(null); onOpen(); }}><Icon name="folder-add" size={15} /></button>
-        <button type="button" className="pn-icon-button" aria-label="New note" title="New note" disabled={loading}
+        <button type="button" className="pn-icon-button" aria-label="New note" data-tooltip="New note" disabled={loading}
           onClick={() => { void controller.addNote(null); onOpen(); }}><Icon name="plus" size={15} /></button>
       </span>}
-      {!collapsed && <button type="button" className={`pn-icon-button pn-chevron${treeOpen ? " is-open" : ""}`} aria-label="Show or hide private notes"
+      {!collapsed && <button type="button" className={`pn-icon-button pn-chevron${treeOpen ? " is-open" : ""}`} aria-label="Show or hide private items"
           aria-expanded={treeOpen} aria-controls={treeId} onClick={() => controller.setTreeOpen(!treeOpen)}><Icon name="chevron" size={13} /></button>}
     </div>
-    {showTree && <div className="pn-tree" id={treeId} role="group" aria-label="Private notes">
+    {showTree && <div className="pn-tree" id={treeId} role="group" aria-label="Private items">
       {loading && <div className="pn-empty" role="status">Loading…</div>}
       {!loading && error && !state.notes.length && <div className="pn-feedback" role="alert">
         <span>Couldn’t load notes.</span>
@@ -241,7 +241,6 @@ export function PrivateNotesNavSection({ controller, navItem, pageVisible, colla
         <div className="pn-section-label">{collections.length ? "Collections & notes" : "Notes"}</div>
       </>}
       {!loading && rootItems.flatMap((item) => row(item, "tree", 0))}
-      {!loading && !error && !rootItems.length && <div className="pn-empty">No private notes yet</div>}
     </div>}
     <span className="sr-only" role="status" aria-live="polite">{pageVisible ? "" : controller.notice?.message ?? ""}</span>
   </div>;

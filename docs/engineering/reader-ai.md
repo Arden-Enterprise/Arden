@@ -660,15 +660,17 @@ consulted; the earlier RA-04/RA-05 UI notes remain the history of the replaced l
   them). Choosing Summary is the on-request generation;
   switching tabs keeps each task's retained state exactly as the separate panels did.
 - Document information steps aside while the island is open without changing the
-  saved collapse preference; Show document information still works. Below 980px of
-  reader width the island stacks above the document.
+  saved collapse preference; Show document information reopens it without taking a third column. At 900px or less of
+  reader width the island floats on the right and leaves the PDF in place.
 - **Close Arden AI** (and Escape) discards both tasks, ignores late replies and returns
   focus to Arden AI. This replaces the per-panel Close; reopening shows the task
   choice again. Context, version and access changes behave as before.
 - Summary keeps the server's ordered points, kind labels and citation buttons (now
   compact `p. N` / Source chips after the sentence). Ask keeps standalone questions,
-  the fixed insufficient-evidence copy (now a warning notice), plain-text answers and
-  the "Answer to" label; Enter sends and Shift+Enter adds a line.
+  the insufficient-evidence warning and plain-text answers. Enter sends and
+  Shift+Enter adds a line. Retry reuses the submitted question and preserves any
+  text typed since. If opening a source failed during the access check, Retry
+  checks access again and reopens the same source.
 - Unchanged: routes, payloads, exact-version authorization, access rechecks, retries,
   deadlines and the absence of storage, cache or chat history.
 

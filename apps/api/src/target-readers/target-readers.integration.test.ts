@@ -116,8 +116,11 @@ describe.skipIf(!databaseUrl)("Target Readers with real PostgreSQL (migration 00
       [ids.authorM, ids.reviewerM, ids.engineerM, ids.outsiderM, ids.sales, ids.engineering]);
       await client.query(`INSERT INTO access_scope (id, organization_id, scope) VALUES ($1, $2, 'ORGANIZATION')`,
         [ids.scopeA, ids.orgA]);
+      // Decision 0041: an IAM admin is ORG_ADMIN plus one role per permission (migration 0096); this one holds all five.
       await client.query(`INSERT INTO role_assignment (membership_id, role_id, access_scope_id)
-        SELECT $1, id, $2 FROM role WHERE code = 'ORG_ADMIN' AND is_system`, [ids.authorM, ids.scopeA]);
+        SELECT $1, id, $2 FROM role WHERE is_system AND organization_id IS NULL AND code IN ('ORG_ADMIN', 'IAM_MEMBERS', 'IAM_DEPARTMENTS', 'IAM_REVIEWER_GRANTS',
+          'IAM_DOCUMENT_GOVERNANCE', 'IAM_SHARING')`,
+      [ids.authorM, ids.scopeA]);
     });
     fixtureReady = true;
   });
@@ -610,6 +613,22 @@ describe.skipIf(!databaseUrl)("Target Readers with real PostgreSQL (migration 00
   });
 
   describe("T6.1 reader-change and withdrawal requests (migrations 0034–0035)", () => {
+    // Decision 0041 B1: the author is an Organization Admin and cannot decide their own change requests,
+    // so the reviewer holds Department (Sales) and Organization grants for this block.
+    const changeGrants: string[] = [];
+    beforeAll(async () => {
+      for (const [scope, departmentId] of [["DEPARTMENT", ids.sales], ["ORGANIZATION", null]] as const) {
+        const result = await asSuperuser((client) => client.query(`INSERT INTO reviewer_grant (organization_id, reviewer_id,
+            scope, department_id, granted_by_id, classifications, level)
+          VALUES ($1, $2, $3, $4, $5, ARRAY['INTERNAL'], 'STANDARD') RETURNING id AS reviewer_grant_id`,
+        [ids.orgA, ids.reviewerM, scope, departmentId, ids.authorM]));
+        changeGrants.push(result.rows[0]!.reviewer_grant_id as string);
+      }
+    });
+    afterAll(async () => {
+      if (changeGrants.length) await asSuperuser((client) => client.query(
+        "UPDATE reviewer_grant SET status = 'INACTIVE' WHERE id = ANY($1::uuid[])", [changeGrants.splice(0)]));
+    });
     /** Publishes a real approved submission by pointing the current publication at it (no index pipeline). */
     const publish = async (title: string) => {
       const { draftId, submissionId } = await submitSelectedDraft(title);
@@ -668,11 +687,16 @@ describe.skipIf(!databaseUrl)("Target Readers with real PostgreSQL (migration 00
         WHERE id = $1`, [requested.submission.id]));
       expect(stored.rows[0]).toEqual({ target_published_version_id: versionId });
 
-      // The author is an Organization Admin here, so their own request is in their queue.
-      const queue = await repository.listAssignedReviews(ids.author, ids.orgA);
+      // Decision 0041 B1: the author is an Organization Admin, yet their own request stays out of their queue.
+      const ownQueue = await repository.listAssignedReviews(ids.author, ids.orgA);
+      expect(ownQueue?.some((item) => item.submissionId === requested.submission.id)).toBe(false);
+      const queue = await repository.listAssignedReviews(ids.reviewer, ids.orgA);
       expect(queue?.find((item) => item.submissionId === requested.submission.id)).toMatchObject({ requestType: "WITHDRAWAL" });
+      await expect(repository.decideReview(ids.author, ids.orgA, requested.submission.id, "REJECT",
+        requested.submission.snapshotVersionId, requested.submission.contentHash, "My own request", randomUUID(), "self-reject"))
+        .resolves.toEqual({ kind: "denied", reason: "NOT_AUTHORIZED" });
       const submission = requested.submission;
-      await expect(repository.decideReview(ids.author, ids.orgA, submission.id, "REJECT", submission.snapshotVersionId,
+      await expect(repository.decideReview(ids.reviewer, ids.orgA, submission.id, "REJECT", submission.snapshotVersionId,
         submission.contentHash, "Keep it published", randomUUID(), "change-reject"))
         .resolves.toMatchObject({ kind: "decided", submission: { status: "REJECTED", requestType: "WITHDRAWAL" } });
       await expect(currentPointer(draftId)).resolves.toEqual(before);
@@ -706,7 +730,7 @@ describe.skipIf(!databaseUrl)("Target Readers with real PostgreSQL (migration 00
         "SELECT 1 FROM current_publication WHERE document_id = $1", [draftId]))).rowCount;
       expect(await visible(ids.engineer)).toBe(1);
 
-      const approved = await repository.decideReview(ids.author, ids.orgA, requested.submission.id, "APPROVE",
+      const approved = await repository.decideReview(ids.reviewer, ids.orgA, requested.submission.id, "APPROVE",
         requested.submission.snapshotVersionId, requested.submission.contentHash, null, randomUUID(), "withdraw-approve");
       expect(approved).toMatchObject({ kind: "decided", submission: { status: "APPROVED", requestType: "WITHDRAWAL",
         publicationState: "NONE" } });
@@ -751,7 +775,7 @@ describe.skipIf(!databaseUrl)("Target Readers with real PostgreSQL (migration 00
         memberIds: [ids.engineerM, ids.outsiderM, ids.authorM].sort() };
       const requested = await ask(draftId, { type: "READER_CHANGE", reason: "Only the rollout team", targetReaders: readers });
       if (requested.kind !== "requested") throw new Error("Request failed");
-      const decided = await repository.decideReview(ids.author, ids.orgA, requested.submission.id, "APPROVE",
+      const decided = await repository.decideReview(ids.reviewer, ids.orgA, requested.submission.id, "APPROVE",
         requested.submission.snapshotVersionId, requested.submission.contentHash, null, randomUUID(), "readers-approve");
       expect(decided).toMatchObject({ kind: "decided", submission: { approvedTargetReaders: readers } });
       const after = await currentPointer(draftId);
@@ -784,7 +808,7 @@ describe.skipIf(!databaseUrl)("Target Readers with real PostgreSQL (migration 00
       const narrower = await ask(draftId, { type: "READER_CHANGE", reason: "Restrict the rollout",
         targetReaders: { mode: "SELECTED_MEMBERS", memberIds: [ids.outsiderM, ids.authorM] } });
       if (narrower.kind !== "requested") throw new Error("Request failed");
-      await expect(repository.decideReview(ids.author, ids.orgA, narrower.submission.id, "APPROVE",
+      await expect(repository.decideReview(ids.reviewer, ids.orgA, narrower.submission.id, "APPROVE",
         narrower.submission.snapshotVersionId, narrower.submission.contentHash, null, randomUUID(), "readers-narrow"))
         .resolves.toMatchObject({ kind: "decided" });
       const afterNarrowingNotifications = await asSuperuser((client) => client.query<{
@@ -820,7 +844,7 @@ describe.skipIf(!databaseUrl)("Target Readers with real PostgreSQL (migration 00
       const requested = await ask(draftId, { type: "READER_CHANGE", reason: "Share with Sales",
         targetReaders: { mode: "DEPARTMENT", departmentId: ids.sales } });
       if (requested.kind !== "requested") throw new Error("Request failed");
-      await expect(repository.decideReview(ids.author, ids.orgA, requested.submission.id, "APPROVE",
+      await expect(repository.decideReview(ids.reviewer, ids.orgA, requested.submission.id, "APPROVE",
         requested.submission.snapshotVersionId, requested.submission.contentHash, null, randomUUID(), "group-share-approve"))
         .resolves.toMatchObject({ kind: "decided", submission: { approvedTargetReaders: { mode: "DEPARTMENT", departmentId: ids.sales } } });
       const groupNotifications = await asSuperuser((client) => client.query<{
@@ -847,10 +871,10 @@ describe.skipIf(!databaseUrl)("Target Readers with real PostgreSQL (migration 00
         await client.query("SET LOCAL session_replication_role = replica");
         await client.query("DELETE FROM current_publication WHERE document_id = $1", [draftId]);
       });
-      await expect(repository.decideReview(ids.author, ids.orgA, requested.submission.id, "APPROVE",
+      await expect(repository.decideReview(ids.reviewer, ids.orgA, requested.submission.id, "APPROVE",
         requested.submission.snapshotVersionId, requested.submission.contentHash, null, randomUUID(), "stale-approve"))
         .resolves.toEqual({ kind: "denied", reason: "PUBLICATION_CHANGED" });
-      await expect(repository.decideReview(ids.author, ids.orgA, requested.submission.id, "REJECT",
+      await expect(repository.decideReview(ids.reviewer, ids.orgA, requested.submission.id, "REJECT",
         requested.submission.snapshotVersionId, requested.submission.contentHash, "Already gone", randomUUID(), "stale-reject"))
         .resolves.toMatchObject({ kind: "decided", submission: { status: "REJECTED" } });
     });
@@ -1131,7 +1155,7 @@ describe.skipIf(!databaseUrl)("Target Readers with real PostgreSQL (migration 00
       // Both the temporary Admin role and withdrawal are rolled back, even if an assertion fails.
       await asSuperuser(async (client) => {
         await client.query(`INSERT INTO role_assignment (membership_id, role_id, access_scope_id)
-          SELECT $1, id, $2 FROM role WHERE code = 'ORG_ADMIN' AND is_system`, [ids.reviewerM, ids.scopeA]);
+          SELECT $1, id, $2 FROM role WHERE is_system AND organization_id IS NULL AND code IN ('ORG_ADMIN', 'IAM_MEMBERS', 'IAM_DEPARTMENTS', 'IAM_REVIEWER_GRANTS', 'IAM_DOCUMENT_GOVERNANCE', 'IAM_SHARING')`, [ids.reviewerM, ids.scopeA]);
         await client.query("SET LOCAL ROLE arden_runtime");
         await client.query("SELECT set_config('arden.actor_id', $1, true), set_config('arden.organization_id', $2, true)",
           [ids.reviewer, ids.orgA]);
@@ -1374,7 +1398,62 @@ describe.skipIf(!databaseUrl)("Target Readers with real PostgreSQL (migration 00
       expect(await decisionAudit(third.submission.id)).toEqual([expect.objectContaining({ selfApproved: true })]);
     });
 
-    it("applies the 7-day on-behalf window, keeps Admin self-approval and lets reviewers decide at once for an inactive author", async () => {
+    it("refuses an admin's self-decision in PostgreSQL even without Document governance and with a grant (decision 0041 B1)", async () => {
+      if (!repository) throw new Error("Test database is unavailable");
+      const later = await publish("Own renewal of a partial admin", utcDay(20));
+      const own = await renew(ids.author, later.draftId, null);
+      if (own.kind !== "requested") throw new Error(`Renewal fixture failed: ${own.kind}`);
+      const governance = (status: "ACTIVE" | "REVOKED") => asSuperuser((client) => client.query(`UPDATE role_assignment
+          SET status = $2 WHERE membership_id = $1 AND role_id = (SELECT id FROM role WHERE organization_id IS NULL
+            AND code = 'IAM_DOCUMENT_GOVERNANCE')`, [ids.authorM, status]));
+      // The grant comes from another member, as B2 requires, and covers the author's own department.
+      const grant = await asSuperuser((client) => client.query(`INSERT INTO reviewer_grant (organization_id, reviewer_id,
+          scope, department_id, granted_by_id, classifications, level)
+        VALUES ($1, $2, 'DEPARTMENT', $3, $4, ARRAY['INTERNAL'], 'STANDARD') RETURNING id AS reviewer_grant_id`,
+      [ids.orgA, ids.authorM, ids.sales, ids.reviewerM]));
+      await governance("REVOKED");
+      try {
+        await expect(decideAs(ids.author, own.submission, "APPROVE")).resolves.toEqual({ kind: "denied", reason: "NOT_AUTHORIZED" });
+        await expect(asSuperuser(async (client) => {
+          await client.query("SELECT set_config('arden.actor_id', $1, true), set_config('arden.organization_id', $2, true)",
+            [ids.author, ids.orgA]);
+          await client.query(`INSERT INTO review_decision (review_submission_id, reviewer_id,
+              decision, is_snapshot_review, decision_request_id, working_version_id, content_hash)
+            SELECT id, $2, 'APPROVED', true, gen_random_uuid(), working_version_id, content_hash
+              FROM review_submission WHERE id = $1`, [own.submission.id, ids.authorM]);
+        }, false)).rejects.toMatchObject({ code: "23514", message: "An administrator cannot decide their own submission" });
+      } finally {
+        await governance("ACTIVE");
+        await asSuperuser((client) => client.query("UPDATE reviewer_grant SET status = 'INACTIVE' WHERE id = $1",
+          [grant.rows[0]!.reviewer_grant_id]));
+        await repository.withdrawKnowledgeSubmission(ids.author, ids.orgA, own.submission.id, "partial-admin-cleanup");
+      }
+    });
+
+    it("needs Document governance for an admin's renewal on the author's behalf (decision 0041 C1)", async () => {
+      if (!repository) throw new Error("Test database is unavailable");
+      const { draftId } = await publish("Expired for a partial admin", utcDay(-1));
+      const assign = (codes: string[]) => asSuperuser((client) => client.query(`INSERT INTO role_assignment
+          (membership_id, role_id, access_scope_id) SELECT $1, id, $2 FROM role
+        WHERE is_system AND organization_id IS NULL AND code = ANY($3::text[])`, [ids.engineerM, ids.scopeA, codes]));
+      const revoke = () => asSuperuser((client) => client.query(`UPDATE role_assignment SET status = 'REVOKED'
+        WHERE membership_id = $1 AND status = 'ACTIVE' AND role_id IN (SELECT id FROM role WHERE is_system
+          AND organization_id IS NULL AND code IN ('ORG_ADMIN', 'IAM_DOCUMENT_GOVERNANCE'))`, [ids.engineerM]));
+      try {
+        // An admin marker without Document governance and without a reviewer grant cannot renew for the author.
+        await assign(["ORG_ADMIN"]);
+        await expect(renew(ids.engineer, draftId, utcDay(90))).resolves.toEqual({ kind: "not-found" });
+        await expect(count("SELECT count(*) FROM review_submission WHERE document_id = $1 AND request_type = 'RENEWAL'",
+          [draftId])).resolves.toBe(0);
+        await assign(["IAM_DOCUMENT_GOVERNANCE"]);
+        await expect(renew(ids.engineer, draftId, utcDay(90))).resolves.toMatchObject({ kind: "requested",
+          submission: { renewal: { onBehalfOfAuthor: true } } });
+      } finally {
+        await revoke();
+      }
+    });
+
+    it("applies the 7-day on-behalf window, refuses Admin self-approval and lets reviewers decide at once for an inactive author", async () => {
       if (!repository) throw new Error("Test database is unavailable");
       await reviewerGrants();
       const later = await publish("Renew later", utcDay(20));
@@ -1382,10 +1461,20 @@ describe.skipIf(!databaseUrl)("Target Readers with real PostgreSQL (migration 00
       const own = await renew(ids.author, later.draftId, null);
       expect(own).toMatchObject({ kind: "requested", submission: { renewal: { expirationDate: null, onBehalfOfAuthor: false } } });
       if (own.kind !== "requested") return;
-      // The author is an Organization Admin here; Admin authority, including self-approval, is unchanged.
-      await expect(decideAs(ids.author, own.submission, "APPROVE"))
+      // Decision 0041 B1: the author is an Organization Admin, but no admin decides their own renewal.
+      await expect(decideAs(ids.author, own.submission, "APPROVE")).resolves.toEqual({ kind: "denied", reason: "NOT_AUTHORIZED" });
+      // The database refuses it too, even if Core were bypassed.
+      await expect(asSuperuser(async (client) => {
+        await client.query("SELECT set_config('arden.actor_id', $1, true), set_config('arden.organization_id', $2, true)",
+          [ids.author, ids.orgA]);
+        await client.query(`INSERT INTO review_decision (review_submission_id, reviewer_id,
+            decision, is_snapshot_review, decision_request_id, working_version_id, content_hash)
+          SELECT id, $2, 'APPROVED', true, gen_random_uuid(), working_version_id, content_hash
+            FROM review_submission WHERE id = $1`, [own.submission.id, ids.authorM]);
+      }, false)).rejects.toMatchObject({ code: "23514", message: "An administrator cannot decide their own submission" });
+      await expect(decideAs(ids.reviewer, own.submission, "APPROVE"))
         .resolves.toMatchObject({ kind: "decided", submission: { status: "APPROVED" } });
-      expect(await decisionAudit(own.submission.id)).toEqual([expect.objectContaining({ selfApproved: true })]);
+      expect(await decisionAudit(own.submission.id)).toEqual([expect.objectContaining({ selfApproved: false })]);
 
       const inactive = await publish("Author left", utcDay(25));
       await asSuperuser((client) => client.query("UPDATE membership SET status = 'SUSPENDED' WHERE id = $1", [ids.authorM]));

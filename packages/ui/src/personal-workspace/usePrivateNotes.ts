@@ -103,7 +103,7 @@ export function usePrivateNotes(initialNotes: PrivateNote[], initialCollections:
       setTrash(loaded.trash);
       setFocus((focus) => focus.kind === "collection" && !loaded.collections.some((collection) => collection.id === focus.id) ? { kind: "root" } : focus);
     } catch (cause) {
-      if (generation === loadGeneration.current) setActionError(actionMessage(cause, "Private notes could not be refreshed."));
+      if (generation === loadGeneration.current) setActionError(actionMessage(cause, "Couldn’t refresh Private."));
     }
   };
 
@@ -167,7 +167,7 @@ export function usePrivateNotes(initialNotes: PrivateNote[], initialCollections:
     } catch (cause) {
       if (generation === loadGeneration.current) {
         dispatch({ type: "reset", notes: [] });
-        setError(cause instanceof Error ? cause.message : "Private notes could not be loaded.");
+        setError(cause instanceof Error ? cause.message : "Couldn’t load Private.");
       }
     } finally {
       if (generation === loadGeneration.current) setLoading(false);
@@ -381,7 +381,7 @@ export function usePrivateNotes(initialNotes: PrivateNote[], initialCollections:
       setFocus({ kind: "note" });
       setTreeOpen(true);
       if (collectionId) expandPath(collectionId, collectionId);
-      announce(note.textAvailable ? `Added “${note.title}”` : `Added “${note.title}”. It has no text, so AI is unavailable for it`);
+      announce(note.textAvailable ? `Added “${note.title}”` : `Added “${note.title}”. AI needs selectable text`);
     }, "The PDF couldn’t be added.");
   };
 
@@ -632,6 +632,14 @@ export function usePrivateNotes(initialNotes: PrivateNote[], initialCollections:
     }, "This couldn’t be deleted.");
   };
 
+  const editDraft = (field: "title" | "body", value: string) => {
+    setSaveMessage("");
+    const next = { ...draft, [field]: value };
+    if (selectedNote && !isPending(selectedNote) && !conflicted.current.has(selectedNote.id)
+      && next.title === selectedNote.title && next.body === selectedNote.body) setError("");
+    dispatch({ type: "edit", field, value });
+  };
+
   return {
     state, selectedNote, draft, hasUnsavedDrafts, serverBacked, loading, saving, error, saveMessage,
     selectedVersion: selectedNote ? versions.current.get(selectedNote.id) : undefined,
@@ -695,9 +703,15 @@ export function usePrivateNotes(initialNotes: PrivateNote[], initialCollections:
     purge,
     refresh,
     dismissActionError: () => setActionError(""),
-    discardSelected: () => { if (saving) return; setSaveMessage(""); dispatch({ type: "discard" }); },
-    editTitle: (value: string) => { setSaveMessage(""); dispatch({ type: "edit", field: "title", value }); },
-    editBody: (value: string) => { setSaveMessage(""); dispatch({ type: "edit", field: "body", value }); },
+    discardSelected: () => {
+      if (saving) return;
+      setSaveMessage("");
+      // A conflict still needs a retry/reload; an ordinary save error belonged to the discarded edits.
+      if (!selectedNote || !conflicted.current.has(selectedNote.id)) setError("");
+      dispatch({ type: "discard" });
+    },
+    editTitle: (value: string) => editDraft("title", value),
+    editBody: (value: string) => editDraft("body", value),
     save,
     connectServer,
     reset,

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  listKnowledgeDrafts, listKnowledgeReviewBoard, listKnowledgeSubmissions,
+  listKnowledgeDrafts, listKnowledgeReviewBoard, listKnowledgeSubmissions, listUploadedPdfs,
   listPublicationRenewals, loadKnowledgeCatalog, loadKnowledgeOptions,
 } from "../shared/api-client";
 import type { Platform } from "../shared/types";
@@ -10,17 +10,21 @@ type RequestState<T> = { status: "loading" } | { status: "ready"; data: T } | { 
 /** A screen owns its refresh. Late responses from an older refresh or an exited screen are ignored. */
 function useScreenRequest<T>(enabled: boolean, load: () => Promise<T>) {
   const [state, setState] = useState<RequestState<T>>({ status: "loading" });
+  const [refreshing, setRefreshing] = useState(false);
   const latest = useRef(0);
   const active = useRef(false);
   const refresh = useCallback(async () => {
     if (!enabled || !active.current) return;
     const request = ++latest.current;
+    setRefreshing(true);
     setState(current => current.status === "error" ? { status: "loading" } : current);
     try {
       const data = await load();
       if (request === latest.current) setState({ status: "ready", data });
     } catch (error) {
       if (request === latest.current) setState({ status: "error", error });
+    } finally {
+      if (request === latest.current) setRefreshing(false);
     }
   }, [enabled, load]);
   useEffect(() => {
@@ -32,6 +36,7 @@ function useScreenRequest<T>(enabled: boolean, load: () => Promise<T>) {
     data: state.status === "ready" ? state.data : undefined,
     error: state.status === "error" ? state.error : null,
     loading: state.status === "loading",
+    refreshing: enabled && refreshing,
     refresh,
   };
 }
@@ -40,16 +45,20 @@ export function useKnowledgeScreenData(platform: Platform, organizationId: strin
   reviews: boolean;
   contributions: boolean;
   documentOwnership: boolean;
-  contributionList: boolean;
-  home: boolean;
+  submissionHistory: boolean;
+  publicationManagement: boolean;
+  uploadedPdfs: boolean;
+  catalog: boolean;
   metadata: boolean;
 }) {
   const reviewBoard = useScreenRequest(scopes.reviews, useCallback(
     () => listKnowledgeReviewBoard(platform, organizationId), [platform, organizationId],
   ));
+  const uploads = useScreenRequest(scopes.uploadedPdfs, useCallback(
+    () => listUploadedPdfs(platform, organizationId), [platform, organizationId]));
   const drafts = useScreenRequest(scopes.contributions || scopes.documentOwnership,
     useCallback(() => listKnowledgeDrafts(platform, organizationId), [platform, organizationId]));
-  const submissions = useScreenRequest(scopes.contributions, useCallback(
+  const submissions = useScreenRequest(scopes.contributions || scopes.submissionHistory, useCallback(
     () => listKnowledgeSubmissions(platform, organizationId), [platform, organizationId],
   ));
   const refreshContributions = useCallback(async () => {
@@ -61,15 +70,15 @@ export function useKnowledgeScreenData(platform: Platform, organizationId: strin
     loading: (drafts.loading || submissions.loading) && !(drafts.error || submissions.error),
     refresh: refreshContributions,
   };
-  const renewals = useScreenRequest(scopes.contributionList, useCallback(async () => {
+  const renewals = useScreenRequest(scopes.publicationManagement, useCallback(async () => {
     const items = await listPublicationRenewals(platform, organizationId);
     return new Map(items.filter(item => item.isAuthor).map(item => [item.documentId, item]));
   }, [platform, organizationId]));
-  const catalog = useScreenRequest(scopes.home, useCallback(
+  const catalog = useScreenRequest(scopes.catalog, useCallback(
     () => loadKnowledgeCatalog(platform, organizationId), [platform, organizationId],
   ));
   // Department labels can arrive after the board. A slow lookup must not block the review queue.
   const options = useScreenRequest(scopes.metadata || (scopes.reviews && Boolean(reviewBoard.data)),
     useCallback(() => loadKnowledgeOptions(platform, organizationId), [platform, organizationId]));
-  return { reviewBoard, contributions, drafts, renewals, catalog, options };
+  return { reviewBoard, contributions, drafts, submissions, renewals, uploads, catalog, options };
 }

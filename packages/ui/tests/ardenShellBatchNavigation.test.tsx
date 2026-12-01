@@ -57,7 +57,7 @@ describe("System Admin feedback analytics", () => {
     });
     window.history.replaceState(null, "", "/workspaces");
     render(createElement(ArdenShell, { platform: "web" }));
-    await screen.findByRole("heading", { name: "Create your organization" });
+    await screen.findByRole("heading", { name: "Account setup complete" });
     expect(screen.queryByRole("button", { name: "Private AI feedback" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Tổng quan" })).toBeNull();
   });
@@ -121,8 +121,11 @@ describe("ArdenShell invitation batch navigation", () => {
     render(createElement(ArdenShell, { platform: "web" }));
     // A restored session with one organization opens it directly.
     await screen.findByRole("button", { name: /Workspace: Test Org/i });
-    fireEvent.click(screen.getAllByRole("button", { name: "Home", exact: true })[0]);
-    fireEvent.click(await screen.findByRole("button", { name: "Create from PDF" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Release Document", exact: true })[0]);
+    fireEvent.click(await screen.findByRole("button", { name: "New submission" }));
+    fireEvent.change(screen.getByLabelText("Choose PDF file"), {
+      target: { files: [new File(["%PDF-1.7"], "Draft.pdf", { type: "application/pdf" })] },
+    });
     fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Unsaved shared draft" } });
     const workspaceButton = screen.getByRole("button", { name: /Workspace: Test Org.*Switch or create workspace/i });
     fireEvent.click(workspaceButton);
@@ -137,17 +140,17 @@ describe("ArdenShell invitation batch navigation", () => {
     expect(screen.queryByRole("heading", { name: "Discard changes?" })).toBeNull();
   });
 
-  it("lets a member with one workspace open the selector and create another", async () => {
+  it("lets a member with one workspace reopen the selector, which offers no organization creation (decision 0041)", async () => {
     window.history.replaceState(null, "", "/workspaces");
     render(createElement(ArdenShell, { platform: "web" }));
     expect(await screen.findByRole("heading", { name: "Choose your workspace" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /Create another organization/i })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Create another organization/i })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Test Org/i }));
     const workspaceButton = await screen.findByRole("button", { name: /Workspace: Test Org.*Switch or create workspace/i });
     expect((workspaceButton as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(workspaceButton);
     expect(screen.getByRole("heading", { name: "Choose your workspace" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /Create another organization/i })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Create another organization/i })).toBeNull();
   });
 
   it("keeps the administrator on the result page until sending finishes", async () => {

@@ -88,6 +88,8 @@ export type ReaderActor = {
   status: MembershipStatus;
   /** Active department memberships in active departments: the actor's current department(s). */
   departmentIds: readonly string[];
+  /** Decision 0041: server-verified Root (hidden ROOT membership), which reads every publication. */
+  isRoot?: boolean;
 };
 
 export type ReadablePublication = {
@@ -100,6 +102,7 @@ export function canRead(actor: ReaderActor | null, publication: ReadablePublicat
   if (!actor || actor.status !== "ACTIVE" || actor.organizationId !== publication.organizationId) return false;
   const readers = publication.readers;
   if (readers === null) return false;
+  if (actor.isRoot === true) return true;
   switch (readers.mode) {
     case "ORGANIZATION": return true;
     case "DEPARTMENT": return readers.departmentId !== null && actor.departmentIds.includes(readers.departmentId);

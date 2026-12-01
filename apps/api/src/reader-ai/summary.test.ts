@@ -25,7 +25,7 @@ function harness() {
     source: { ...input.request.snapshot, sourceUri: `arden-private-object://${id(9)}`, mimeType: "text/plain" }, manifest: input.manifest };
   const publication: PublishedKnowledge = { id: record.publishedVersionId, draftId: record.documentId, title: "Reader fixture",
     classification: "INTERNAL", responsibleDepartmentId: id(10), responsibleDepartmentName: "Engineering",
-    contentHash: record.source.snapshotContentHash, sourceUri: record.source.sourceUri, audienceRoleIds: [],
+    contentHash: record.source.snapshotContentHash, sourceUri: record.source.sourceUri,
     targetReaders: { mode: "ORGANIZATION", departmentId: null, memberIds: [] }, publishedAt: new Date(0), validFrom: new Date(0), validUntil: null };
   const repository = { getTargetReaderActor: vi.fn(async () => ({ membershipId: id(11), organizationId: org,
     status: "ACTIVE" as const, departmentIds: [] })), getPublishedKnowledge: vi.fn(async () => publication as PublishedKnowledge | null),
@@ -93,6 +93,7 @@ describe("Reader Summary source-bound contract", () => {
 describe("Reader Summary orchestration", () => {
   it.each(["denied", "storage", "stale-source"])("blocks %s before any generation", async mode => {
     const h = harness();
+    if (mode === "earlier") h.publication.earlier = true;
     if (mode === "denied") h.repository.getPublishedKnowledge.mockResolvedValue(null);
     if (mode === "storage") h.storage.read.mockRejectedValue(new Error("hash failure"));
     if (mode === "stale-source") vi.spyOn(h.sources, "revalidate").mockRejectedValue(new ReaderSourceError("SOURCE_UNAVAILABLE"));
@@ -174,8 +175,9 @@ describe("Summary admission cleanup and bounded concurrency", () => {
 });
 
 describe("authenticated Summary HTTP and service adapter", () => {
-  it.each(["ok", "denied", "anonymous", "unavailable", "query", "body"])("revalidates %s without AI or source transfer", async mode => {
+  it.each(["ok", "denied", "earlier", "anonymous", "unavailable", "query", "body"])("revalidates %s without AI or source transfer", async mode => {
     const h = harness(), app = Fastify({ ajv: { customOptions: { removeAdditional: false } } });
+    if (mode === "earlier") h.publication.earlier = true;
     if (mode === "denied") h.repository.getPublishedKnowledge.mockResolvedValue(null);
     if (mode === "unavailable") h.repository.readerSources.resolve.mockResolvedValue(null);
     registerReaderSummaryRoutes(app, h.repository, h.storage, null, async (_request, reply) => {
@@ -184,7 +186,7 @@ describe("authenticated Summary HTTP and service adapter", () => {
     try {
       const response = await app.inject({ method: "GET", url: `/api/v1/organizations/${h.input.response.organizationId}/knowledge/published/${h.input.response.publishedVersionId}/summary/access${mode === "query" ? "?all=1" : ""}`,
         ...(mode === "body" ? { payload: { prompt: "not accepted" } } : {}) });
-      expect(response.statusCode).toBe(mode === "denied" ? 404 : mode === "anonymous" ? 401 : mode === "unavailable" ? 503 : mode === "query" || mode === "body" ? 400 : 200);
+      expect(response.statusCode).toBe(mode === "denied" || mode === "earlier" ? 404 : mode === "anonymous" ? 401 : mode === "unavailable" ? 503 : mode === "query" || mode === "body" ? 400 : 200);
       expect(response.headers["cache-control"]).toBe("no-store");
       if (mode === "ok") {
         const context = { organizationId: h.input.response.organizationId, documentId: h.record.documentId,
@@ -195,8 +197,9 @@ describe("authenticated Summary HTTP and service adapter", () => {
       expect(h.storage.read).not.toHaveBeenCalled(); expect(h.ai.prepareReaderSource).not.toHaveBeenCalled(); expect(h.ai.summarizeReaderSource).not.toHaveBeenCalled();
     } finally { await app.close(); }
   });
-  it.each(["ok", "anonymous", "denied", "missing", "unsupported", "failure", "injection", "bodyless", "invalid-id"])("handles %s without source leakage", async mode => {
+  it.each(["ok", "anonymous", "denied", "earlier", "missing", "unsupported", "failure", "injection", "bodyless", "invalid-id"])("handles %s without source leakage", async mode => {
     const h = harness(), app = Fastify({ ajv: { customOptions: { removeAdditional: false } } });
+    if (mode === "earlier") h.publication.earlier = true;
     if (mode === "denied" || mode === "missing") h.repository.getPublishedKnowledge.mockResolvedValue(null);
     if (mode === "unsupported") h.ai.summarizeReaderSource.mockRejectedValue(new ArdenAiAnswerError("AI_SERVICE_HTTP_422"));
     if (mode === "failure") h.ai.summarizeReaderSource.mockRejectedValue(new Error("private failure"));
@@ -211,7 +214,7 @@ describe("authenticated Summary HTTP and service adapter", () => {
       if (mode === "bodyless") h.ai.summarizeReaderSource.mockImplementation(async input => ({ ...h.result, requestId: input.requestId }));
       const response = await app.inject({ method: "POST", url: `/api/v1/organizations/${h.input.response.organizationId}/knowledge/published/${h.input.response.publishedVersionId}/summary`,
         ...(mode !== "bodyless" ? { payload } : {}) });
-      const status = mode === "anonymous" ? 401 : mode === "denied" || mode === "missing" ? 404 : mode === "unsupported" ? 422
+      const status = mode === "anonymous" ? 401 : mode === "denied" || mode === "earlier" || mode === "missing" ? 404 : mode === "unsupported" ? 422
         : mode === "failure" ? 503 : mode === "injection" || mode === "invalid-id" ? 400 : 200;
       expect(response.statusCode).toBe(status); expect(response.headers["cache-control"]).toBe("no-store");
       expect(response.body).not.toContain("snapshotContent"); expect(response.body).not.toContain("private failure");

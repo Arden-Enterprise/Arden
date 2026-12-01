@@ -15,8 +15,8 @@ const privateNoteQuestionPath = new RegExp(`^/api/v1/organizations/${uuid}/priva
 const privatePdfCreate = new RegExp(`^/api/v1/organizations/${uuid}/private-workspace/drafts/pdf$`);
 const privatePdfFile = new RegExp(`^/api/v1/organizations/${uuid}/private-workspace/drafts/${uuid}/pdf$`);
 /** Decision 0034: direct shares (owner list/share/revoke, recipient reads, organization setting). */
-const directShareCollection = new RegExp(`^/api/v1/organizations/${uuid}/private-workspace/drafts/${uuid}/shares$`);
-const directShareRevoke = new RegExp(`^/api/v1/organizations/${uuid}/private-workspace/drafts/${uuid}/shares/(${uuid}/revoke|revoke-all)$`);
+const directShareCollection = new RegExp(`^/api/v1/organizations/${uuid}/(?:private-workspace/drafts|knowledge/(?:drafts|uploaded-pdfs))/${uuid}/shares$`);
+const directShareRevoke = new RegExp(`^/api/v1/organizations/${uuid}/(?:private-workspace/drafts|knowledge/(?:drafts|uploaded-pdfs))/${uuid}/shares/(${uuid}/revoke|revoke-all)$`);
 const sharedWithMe = new RegExp(`^/api/v1/organizations/${uuid}/shared-with-me(?:/${uuid})?$`);
 const sharedWithMePdf = new RegExp(`^/api/v1/organizations/${uuid}/shared-with-me/${uuid}/pdf$`);
 const directSharingSetting = new RegExp(`^/api/v1/organizations/${uuid}/direct-sharing$`);
@@ -31,10 +31,14 @@ const knowledgeCollection = new RegExp(`^/api/v1/organizations/${uuid}/knowledge
 const reviewerGrantCollection = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/reviewer-grants$`);
 const newKnowledgeDraft = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/new$`);
 const pdfKnowledgeDraft = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/pdf$`);
+const uploadedPdfCollection = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/uploaded-pdfs$`);
+const uploadedPdfItem = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/uploaded-pdfs/${uuid}$`);
+const uploadedPdfDelete = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/uploaded-pdfs/${uuid}/delete$`);
 const knowledgeDraftItem = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}$`);
 const knowledgeDraftVersions = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/versions(?:/${uuid})?$`);
 const knowledgeDraftVersionItem = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/versions/${uuid}$`);
 const knowledgeDraftSubmit = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/submit$`);
+const knowledgeDraftDelete = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/delete$`);
 const knowledgeSubmissionWithdraw = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/submissions/${uuid}/(withdraw|publication-retry)$`);
 const knowledgeChangeRequest = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/documents/${uuid}/change-requests$`);
 const knowledgeRenewals = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/renewals$`);
@@ -42,6 +46,8 @@ const knowledgeRenewalRequest = new RegExp(`^/api/v1/organizations/${uuid}/knowl
 // Decision 0023 governance: reads, and actions that carry a reason or message body.
 const governanceRead = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/(governance/publications|governance/inspections/${uuid}|documents/${uuid}/responsible-view)$`);
 const governanceWithBody = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/(governance/publications/${uuid}/inspections|documents/${uuid}/withdrawal)$`);
+const knowledgeReviewChanges = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/reviews/${uuid}/changes$`);
+const knowledgeVersionHistory = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/(documents/${uuid}/versions|reviews/${uuid}/changes)$`);
 const knowledgeReviewItem = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/reviews/${uuid}$`);
 const knowledgeReviewDecision = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/reviews/${uuid}/decisions$`);
 const knowledgeReviewAi = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/reviews/${uuid}/ai-review$`);
@@ -78,11 +84,13 @@ const adminCreatePath = new RegExp(`^/api/v1/organizations/${uuid}/(departments|
 const adminMemberDepartmentPath = new RegExp(`^/api/v1/organizations/${uuid}/members/${uuid}/department$`);
 const adminInvitationActionPath = new RegExp(`^/api/v1/organizations/${uuid}/invitations/${uuid}/(resend|revoke)$`);
 const adminDepartmentActionPath = new RegExp(`^/api/v1/organizations/${uuid}/departments/${uuid}/delete$`);
-const systemAdministratorCollection = /^\/api\/v1\/system\/administrators$/;
-const systemAdministratorRevoke = new RegExp(`^/api/v1/system/administrators/${uuid}/revoke$`);
-const systemAdministratorCapability = new RegExp(`^/api/v1/system/administrators/${uuid}$`);
 const systemConsoleRead = new RegExp(`^/api/v1/system/(overview|organizations|organizations/${uuid}|reports/(knowledge|ai-usage|contributions|feedback|quality)|analytics/private-feedback|health)$`);
 const systemSetupStatusPath = /^\/api\/v1\/system\/setup\/status$/;
+// Decision 0041: Root's own routes, and Root's forwards of organization routes.
+const rootOrganizationCollection = /^\/api\/v1\/root\/organizations$/;
+const rootIamAdminCollection = new RegExp(`^/api/v1/root/organizations/${uuid}/iam-admins$`);
+const rootIamAdminItem = new RegExp(`^/api/v1/root/organizations/${uuid}/iam-admins/${uuid}$`);
+const rootOrganizationForward = new RegExp(`^/api/v1/root/organizations/${uuid}/.+$`);
 const systemSetupPostPath = /^\/api\/v1\/system\/setup$/;
 const systemAuthMePath = /^\/api\/v1\/system\/auth\/me$/;
 const systemAuthSignInPath = /^\/api\/v1\/system\/auth\/sign-in$/;
@@ -93,16 +101,24 @@ const notificationCollection = new RegExp(`^/api/v1/organizations/${uuid}/notifi
 const notificationRead = new RegExp(`^/api/v1/organizations/${uuid}/notifications/${uuid}/read$`);
 const notificationReadAll = new RegExp(`^/api/v1/organizations/${uuid}/notifications/read-all$`);
 
+/** Decision 0041: a Root forward is governed by the organization route it forwards to. */
+export function normalizeOrganizationPathname(pathname: string): string {
+  return pathname.replace(/^\/api\/v1\/root\/organizations\//, "/api/v1/organizations/");
+}
+
 export function validateDesktopApiRequest(value: unknown): value is DesktopApiRequest {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const request = value as Record<string, unknown>;
   if (Object.keys(request).some((key) => !["path", "method", "body", "ifMatch", "idempotencyKey", "timeoutMs"].includes(key))) return false;
   if (typeof request.path !== "string" || request.path.length > 2048 || !request.path.startsWith("/") || request.path.startsWith("//")) return false;
   if (request.method !== "GET" && request.method !== "POST" && request.method !== "PATCH" && request.method !== "PUT") return false;
-  const pdfUpload = typeof request.path === "string" && (pdfKnowledgeDraft.test(request.path)
-    || (request.method === "PATCH" && knowledgeDraftItem.test(request.path))
-    || (request.method === "POST" && privatePdfCreate.test(request.path))
-    || (request.method === "PUT" && privatePdfFile.test(request.path)));
+  // A Root forward (decision 0041) carries the same body limits as the organization route it forwards to.
+  const policyPath = normalizeOrganizationPathname(request.path);
+  const pdfUpload = pdfKnowledgeDraft.test(policyPath)
+    || (request.method === "POST" && uploadedPdfCollection.test(policyPath))
+    || (request.method === "PATCH" && knowledgeDraftItem.test(policyPath))
+    || (request.method === "POST" && privatePdfCreate.test(policyPath))
+    || (request.method === "PUT" && privatePdfFile.test(policyPath));
   if (request.body !== undefined && (typeof request.body !== "string" || Buffer.byteLength(request.body, "utf8") >
     (pdfUpload ? 7_100_000 : 128 * 1024))) return false;
   if (request.ifMatch !== undefined && (typeof request.ifMatch !== "string" || request.ifMatch.length > 80)) return false;
@@ -115,7 +131,7 @@ export function validateDesktopApiRequest(value: unknown): value is DesktopApiRe
 function parseRequestPathname(path: string): string | null {
   try {
     const url = new URL(path, "https://arden.invalid");
-    return url.origin === "https://arden.invalid" ? url.pathname : null;
+    return url.origin === "https://arden.invalid" ? normalizeOrganizationPathname(url.pathname) : null;
   } catch {
     return null;
   }
@@ -124,13 +140,15 @@ function parseRequestPathname(path: string): string | null {
 export function desktopApiResponseLimit(request: DesktopApiRequest): number {
   const pathname = parseRequestPathname(request.path);
   if (!pathname) return 1024 * 1024;
+  if (request.method === "GET" && knowledgeReviewChanges.test(pathname)) return 24 * 1024 * 1024;
   const pdfCreate = request.method === "POST" && pdfKnowledgeDraft.test(pathname);
   const privatePdfRead = request.method === "GET" && (privatePdfFile.test(pathname) || sharedWithMePdf.test(pathname));
   const knowledgeDetail = ((request.method === "GET" || request.method === "PATCH")
     && (knowledgeDraftItem.test(pathname) || knowledgeDraftVersionItem.test(pathname)))
     || (request.method === "GET" && (knowledgeReviewItem.test(pathname)
       || publishedKnowledgeItem.test(pathname) || maintenanceVersionItem.test(pathname)));
-  if (pdfCreate || knowledgeDetail || privatePdfRead) return 7_100_000;
+  const readUpload = request.method === "GET" && uploadedPdfItem.test(pathname);
+  if (pdfCreate || knowledgeDetail || privatePdfRead || readUpload) return 7_100_000;
   if (request.method === "GET" && aiConversationItemPath.test(pathname)) return 2 * 1024 * 1024;
   return 1024 * 1024;
 }
@@ -139,6 +157,7 @@ export function desktopApiResponseLimit(request: DesktopApiRequest): number {
 export function desktopApiTimeout(request: DesktopApiRequest): number | undefined {
   const pathname = parseRequestPathname(request.path);
   if (!pathname) return request.timeoutMs;
+  if (request.method === "GET" && knowledgeReviewChanges.test(pathname)) return 45_000;
   if (request.method === "POST" && knowledgeReviewAi.test(pathname)) return 85_000;
   if (request.method === "POST" && aiAnswerPath.test(pathname)) return 120_000;
   if (request.method === "POST" && writingActionPath.test(pathname)) return 90_000;
@@ -276,6 +295,21 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
   catch { return false; }
   if (url.origin !== "https://arden.invalid" || url.hash) return false;
 
+  if (url.pathname.startsWith("/api/v1/root/")) {
+    // Only the canonical spelling is accepted; for example a backslash would otherwise parse to the same pathname.
+    if (!request.path.startsWith(`${url.pathname}`) && request.path !== `${url.pathname}${url.search}`) return false;
+    const plain = !url.search && !request.ifMatch && !request.idempotencyKey;
+    if (rootOrganizationCollection.test(url.pathname)) {
+      return plain && ((request.method === "GET" && !request.body) || (request.method === "POST" && Boolean(request.body)));
+    }
+    if (rootIamAdminCollection.test(url.pathname)) return plain && request.method === "GET" && !request.body;
+    if (rootIamAdminItem.test(url.pathname)) return plain && request.method === "PUT" && Boolean(request.body);
+    // A Root forward is allowed exactly when the same organization request would be.
+    // The forwarded path is built from the parsed URL, so it can never re-enter this Root branch.
+    return rootOrganizationForward.test(url.pathname) && isAllowedRequest({ ...request,
+      path: `${normalizeOrganizationPathname(url.pathname)}${url.search}` });
+  }
+
   const isPrivateDraft = privateDraftPath.test(url.pathname);
   const collection = isPrivateDraft && url.pathname.endsWith("/drafts");
   const privateDraftRequest = isPrivateDraft && (
@@ -303,16 +337,24 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
     Boolean(request.body) && Boolean(request.idempotencyKey) && !request.ifMatch && !url.search;
   const knowledgeGet = (knowledgeCollection.test(url.pathname) || knowledgeDraftItem.test(url.pathname)
     || knowledgeDraftVersions.test(url.pathname)
-    || knowledgeReviewItem.test(url.pathname) || publishedKnowledgeItem.test(url.pathname))
+    || knowledgeReviewItem.test(url.pathname) || (knowledgeVersionHistory.test(url.pathname) && request.timeoutMs === undefined) || publishedKnowledgeItem.test(url.pathname))
     && request.method === "GET" && !request.body && !request.ifMatch && !request.idempotencyKey;
   const knowledgeCreate = newKnowledgeDraft.test(url.pathname) && request.method === "POST"
     && Boolean(request.body) && Boolean(request.idempotencyKey) && !request.ifMatch;
   const knowledgePdfCreate = pdfKnowledgeDraft.test(url.pathname) && request.method === "POST"
     && Boolean(request.body) && Boolean(request.idempotencyKey) && !request.ifMatch;
+  const uploadedPdfRequest = !request.ifMatch && !url.search && (
+    ((uploadedPdfCollection.test(url.pathname) || uploadedPdfItem.test(url.pathname))
+      && request.method === "GET" && request.body === undefined && !request.idempotencyKey)
+    || (uploadedPdfCollection.test(url.pathname) && request.method === "POST" && Boolean(request.body) && Boolean(request.idempotencyKey))
+    || (uploadedPdfItem.test(url.pathname) && request.method === "PATCH" && Boolean(request.body) && !request.idempotencyKey)
+    || (uploadedPdfDelete.test(url.pathname) && request.method === "POST" && request.body === undefined && !request.idempotencyKey));
   const knowledgePatch = knowledgeDraftItem.test(url.pathname) && request.method === "PATCH"
     && Boolean(request.body) && Boolean(request.ifMatch) && !request.idempotencyKey;
   const knowledgeSubmit = knowledgeDraftSubmit.test(url.pathname) && request.method === "POST"
     && !request.body && Boolean(request.ifMatch) && Boolean(request.idempotencyKey);
+  const knowledgeDelete = knowledgeDraftDelete.test(url.pathname) && request.method === "POST"
+    && request.body === undefined && Boolean(request.ifMatch) && !request.idempotencyKey && !url.search;
   const knowledgeDecision = knowledgeReviewDecision.test(url.pathname) && request.method === "POST"
     && Boolean(request.body) && Boolean(request.idempotencyKey) && !request.ifMatch;
   // T5.1 withdrawal and T6.3 publication retry: bodyless author actions that are idempotent by state.
@@ -363,14 +405,6 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
     && !request.ifMatch && !request.idempotencyKey && request.timeoutMs === undefined;
   const adminGet = administrationPath.test(url.pathname) && request.method === "GET"
     && !request.body && !request.ifMatch && !request.idempotencyKey;
-  const systemAdministrationGet = systemAdministratorCollection.test(url.pathname) && request.method === "GET"
-    && !url.search && !request.body && !request.ifMatch && !request.idempotencyKey;
-  const systemAdministrationGrant = systemAdministratorCollection.test(url.pathname) && request.method === "POST"
-    && Boolean(request.body) && !request.ifMatch && !request.idempotencyKey;
-  const systemAdministrationRevoke = systemAdministratorRevoke.test(url.pathname) && request.method === "POST"
-    && request.body === "{}" && !request.ifMatch && !request.idempotencyKey;
-  const systemAdministrationCapability = systemAdministratorCapability.test(url.pathname) && request.method === "PATCH"
-    && Boolean(request.body) && !request.ifMatch && !request.idempotencyKey;
   const systemConsoleQueryKeys = new Set(["from", "to", "search", "status", "page", "pageSize", "organizationId"]);
   const systemConsoleGet = systemConsoleRead.test(url.pathname) && request.method === "GET"
     && !request.body && !request.ifMatch && !request.idempotencyKey
@@ -442,11 +476,10 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
     && request.body === "{}";
   const maintenanceWrite = maintenanceCommand.test(url.pathname) && request.method === "POST"
     && Boolean(request.body) && Boolean(request.idempotencyKey) && !request.ifMatch && !url.search;
-  return (privateOrganizationRequest || placementGet || placementPatch || catalogGet || catalogPost || catalogPatch || otherRequest || sharedDraftCreate || knowledgeGet || knowledgeGraphGet || knowledgeDocumentRelationshipCreate || knowledgeDocumentRelationshipRemove || knowledgeCreate || knowledgePdfCreate || knowledgePatch
-    || knowledgeSubmit || knowledgeDecision || knowledgeWithdraw || knowledgeChange || knowledgeRenewalsGet || knowledgeRenewalPost || governanceAllowed || grantCreate || grantDeactivate || aiAnswer || writingAction || reviewAi || aiConversationListGet || aiConversationItemGet || aiFeedback || readerSummary || adminGet
+  return (uploadedPdfRequest || privateOrganizationRequest || placementGet || placementPatch || catalogGet || catalogPost || catalogPatch || otherRequest || sharedDraftCreate || knowledgeGet || knowledgeGraphGet || knowledgeDocumentRelationshipCreate || knowledgeDocumentRelationshipRemove || knowledgeCreate || knowledgePdfCreate || knowledgePatch
+    || knowledgeSubmit || knowledgeDelete || knowledgeDecision || knowledgeWithdraw || knowledgeChange || knowledgeRenewalsGet || knowledgeRenewalPost || governanceAllowed || grantCreate || grantDeactivate || aiAnswer || writingAction || reviewAi || aiConversationListGet || aiConversationItemGet || aiFeedback || readerSummary || adminGet
     || adminPost || adminAction || accountPost || invitationGet
     || maintenanceList || maintenanceCreate || maintenanceRead || maintenanceWrite
-    || systemAdministrationGet || systemAdministrationGrant || systemAdministrationRevoke || systemAdministrationCapability
     || systemConsoleGet || systemAuthRequest || systemAiFeedback
     || notificationsGet || notificationReadRequest || notificationReadAllRequest)
     && (!url.search || queryAllowed || catalogQuery || notificationsGet || publicationScopeQuery || maintenanceList || maintenanceRead

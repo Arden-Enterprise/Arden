@@ -3,14 +3,13 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { accountPasswordMaximumLength, accountPasswordMaximumLengthMessage, accountPasswordRequirementsMessage, meetsAccountPasswordRequirements, parseSemanticDocument, plainTextToSemanticDocument, serializeSemanticDocument, validateSemanticDocument, semanticDocumentHasText, matchesPublicationScope, publicationScopes, type PublicationScope } from "@arden/domain";
 import type { AuthProvider, AuthSessionTokens } from "./auth/provider.js";
 import { SignInThrottle } from "./auth/sign-in-throttle.js";
-import { ReviewerGrantConflictError, type ArdenDataRepository, type DraftCursor, type DraftPatch,
+import { ReviewerGrantConflictError, ReviewerGrantSelfError, type ArdenDataRepository, type DraftCursor, type DraftPatch,
   type DraftWrite, type PrivateDraft, type PublishedKnowledge, type ReviewerGrantInput, type SharedDraftPatch,
   type SharedKnowledgeDraft, type SharedKnowledgeSubmission, type GovernanceDocumentView, type StoredContentFields } from "./db/repository.js";
 import { newSessionExpiry, readSessionExpiry, sealSession } from "./auth/session-timebox.js";
 import type { PrivateContentStorage } from "./private-notes/content-storage.js";
 import type { InvitationMailer } from "./email/smtp-mailer.js";
 import { allKnowledgeClassifications, defaultKnowledgeClassification, type KnowledgeClassification } from "./knowledge/policy.js";
-import { registerSystemAdministrationRoutes } from "./system-administration/routes.js";
 import { registerSystemConsoleRoutes } from "./system-console/routes.js";
 import { createSystemActorResolver, registerSystemAuthRoutes } from "./system-auth/routes.js";
 import { PasswordWorkLimiter } from "./system-auth/password.js";
@@ -23,6 +22,9 @@ import { registerReaderQuestionRoutes } from "./reader-ai/question-routes.js";
 import { registerPrivateNoteQuestion } from "./private-notes/question.js";
 import { privateFeedbackTickets, registerPrivateFeedbackRoute } from "./private-notes/feedback.js";
 import { registerWritingRoutes } from "./writing/routes.js";
+import { compareLines } from "./maintenance/diff.js";
+import { visibleVersionText } from "./maintenance/version-text.js";
+import { extractPdfComparisonText, type ComparableText } from "./knowledge/pdf-text.js";
 import { registerReviewerAiRoutes } from "./knowledge/review-ai-routes.js";
 import type { ReaderAiClient } from "./reader-ai/summary.js";
 import { canRead, readerModes, type ReaderSelection, type TargetReadersInput } from "./target-readers/policy.js";
@@ -33,15 +35,20 @@ import { controlledAnalysisAdapter, httpAnalysisAdapter } from "./maintenance/an
 import { MaintenanceCaseService } from "./maintenance/case-service.js";
 import { registerMaintenanceRoutes } from "./maintenance/routes.js";
 import { registerPrivateOrganizationRoutes, representNoteSummary, representPrivateNote } from "./private-notes/organization-routes.js";
+import { registerUploadedPdfRoutes } from "./knowledge/uploaded-pdf-routes.js";
 import { registerDirectShareRoutes } from "./private-notes/direct-share-routes.js";
 import { isNormalizedEmail } from "./email-address.js";
 import { GraphProjectionService } from "./graph/graph-service.js";
 import { DocumentRelationshipService } from "./graph/relationship-service.js";
 import { registerGraphRoutes } from "./graph/graph-routes.js";
+import { createRootGateway, registerRootRoutes } from "./root/routes.js";
+import { rootAccountEmail } from "./root/store.js";
 
 const maxBodyBytes = 100_000;
 const maxPdfBytes = 5 * 1024 * 1024;
 const maxPdfBase64Length = Math.ceil(maxPdfBytes / 3) * 4;
+/** Private PDF item uploads carry the file, its extracted text and metadata. */
+const pdfItemBodyLimit = maxPdfBase64Length + maxBodyBytes * 6 + 4096;
 const maxTitleCodePoints = 200;
 const defaultListLimit = 50;
 const uuidPattern = "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
@@ -124,9 +131,22 @@ export function buildApp(dependencies: AppDependencies) {
       done(error as Error, undefined);
     }
   });
-  const requestActor = (request: FastifyRequest, reply: FastifyReply) =>
-    requireAuthenticatedActor(request, reply, dependencies.auth, dependencies.secureCookies, sessionKey, dependencies.testActor);
-  registerKnowledgeCatalogRoutes(app, dependencies.repository.knowledgeCatalog, requestActor, uuidPattern);
+  // Decision 0041: an in-process forward from the Root route group carries Root's linked account; no client can
+  // produce the per-process secret, so member sessions and external callers never take this branch.
+  const rootGateway = createRootGateway();
+  const requestActor = async (request: FastifyRequest, reply: FastifyReply): Promise<SessionContext | null> => {
+    const rootActorId = request.headers[rootGateway.actorHeader];
+    if (rootGateway.matches(request.headers[rootGateway.header]) && typeof rootActorId === "string") {
+      return { userId: rootActorId, email: rootAccountEmail(rootActorId), fullName: null, emailVerified: true };
+    }
+    return requireAuthenticatedActor(request, reply, dependencies.auth, dependencies.secureCookies, sessionKey,
+      dependencies.testActor);
+  };
+  registerKnowledgeCatalogRoutes(app, dependencies.repository.knowledgeCatalog, requestActor, uuidPattern,
+    async (userId, organizationId, reviewId) => {
+      const readers = (await dependencies.repository.getAssignedReview(userId, organizationId, reviewId))?.submission.proposedTargetReaders;
+      return readers?.mode === "DEPARTMENT" ? readers.departmentId : null;
+    });
   registerAnswerRoutes(app, dependencies.repository, dependencies.askArden ?? null, requestActor, uuidPattern,
     { useUiSurfaceV3: dependencies.useUiSurfaceV3 });
   registerReaderSummaryRoutes(app, dependencies.repository, dependencies.storage, dependencies.readerAi ?? null, requestActor, uuidPattern);
@@ -143,6 +163,17 @@ export function buildApp(dependencies: AppDependencies) {
     passwordWork,
   });
   const systemActor = createSystemActorResolver(systemServices?.auth, sessionKey, dependencies.secureCookies);
+  registerRootRoutes(app, { store: systemServices?.root, systemActor, gateway: rootGateway,
+    createOrganization: (userId, email, fullName, setup, requestId, options) =>
+      dependencies.repository.createOrganization(userId, email, fullName, setup, requestId, options),
+    // The same limits as the organization upload routes registered below.
+    uploadRoutes: [
+      { method: "POST", path: "knowledge/drafts/pdf", bodyLimit: maxPdfBase64Length + 4096 },
+      { method: "POST", path: "knowledge/uploaded-pdfs", bodyLimit: maxPdfBase64Length + 4096 },
+      { method: "PATCH", path: "knowledge/drafts/:draftId", bodyLimit: maxPdfBase64Length + maxBodyBytes },
+      { method: "POST", path: "private-workspace/drafts/pdf", bodyLimit: pdfItemBodyLimit },
+      { method: "PUT", path: "private-workspace/drafts/:draftId/pdf", bodyLimit: pdfItemBodyLimit },
+    ] });
   const privateAiOrganizations = dependencies.privateNoteAiOrganizations ?? new Set<string>();
   const feedbackTickets = privateFeedbackTickets(sessionKey);
   const ratePrivateAnswer = dependencies.repository.ratePrivateAnswer?.bind(dependencies.repository);
@@ -155,7 +186,6 @@ export function buildApp(dependencies: AppDependencies) {
   const reviewerAiOrganizations = dependencies.reviewerAiOrganizations ?? new Set<string>();
   registerReviewerAiRoutes(app, dependencies.repository, dependencies.storage, dependencies.askArden ?? null,
     requestActor, uuidPattern, reviewerAiOrganizations);
-  registerSystemAdministrationRoutes(app, systemServices?.administration, systemActor, uuidPattern, passwordWork);
   registerSystemConsoleRoutes(app, systemServices?.console, systemActor, uuidPattern,
     dependencies.systemHealthProbe ?? (async () => ({
       auth: { status: "not_configured", latencyMs: null }, ardenAi: { status: "not_configured", latencyMs: null } })));
@@ -163,6 +193,8 @@ export function buildApp(dependencies: AppDependencies) {
     store: dependencies.repository.notifications, requestActor, realtime: dependencies.notificationRealtime ?? null });
   registerPrivateOrganizationRoutes(app, { store: dependencies.repository.privateOrganization,
     storage: dependencies.storage, requestActor, uuidPattern });
+  registerUploadedPdfRoutes(app, { repository: dependencies.repository, storage: dependencies.storage, requestActor,
+    uuidPattern, maxPdfBase64Length, decodePdf: decodePdfBase64 });
   if (dependencies.repository.directShares) {
     registerDirectShareRoutes(app, { store: dependencies.repository.directShares, storage: dependencies.storage, requestActor, uuidPattern });
   }
@@ -724,6 +756,12 @@ export function buildApp(dependencies: AppDependencies) {
   }, async (request, reply) => {
     const context = await requestActor(request, reply);
     if (!context) return;
+    // Decision 0041: only Root creates organizations (POST /api/v1/root/organizations). The loopback-only local
+    // test actor (decision 0006) keeps this path so manual local testing can still seed an organization.
+    if (!dependencies.testActor) {
+      return reply.code(403).send(safeError("ROOT_ONLY",
+        "Only the installation Root can create organizations. Ask Root to create one or to invite you.", request.id));
+    }
     const name = request.body.name.trim();
     const departmentName = request.body.departmentName?.trim();
     if (!isValidLabel(name, 120) || (departmentName && !isValidLabel(departmentName, 80)) || !context.emailVerified || !isNormalizedEmail(context.email)) {
@@ -1148,7 +1186,7 @@ export function buildApp(dependencies: AppDependencies) {
       }
     });
 
-  app.post<{ Params: { organizationId: string }; Body: { title: string; pdfBase64: string; classification?: KnowledgeClassification } }>(
+  app.post<{ Params: { organizationId: string }; Body: { title: string; pdfBase64?: string; uploadedPdfId?: string; classification?: KnowledgeClassification } }>(
     "/api/v1/organizations/:organizationId/knowledge/drafts/pdf", {
       bodyLimit: maxPdfBase64Length + 4096,
       schema: {
@@ -1156,7 +1194,8 @@ export function buildApp(dependencies: AppDependencies) {
         headers: { type: "object", required: ["idempotency-key"], properties: {
           "idempotency-key": { type: "string", pattern: uuidPattern },
         } },
-        body: { type: "object", additionalProperties: false, required: ["title", "pdfBase64"], properties: {
+        body: { type: "object", additionalProperties: false, required: ["title"], properties: {
+          uploadedPdfId: { type: "string", pattern: uuidPattern },
           title: { type: "string", minLength: 1, maxLength: 800 },
           pdfBase64: { type: "string", minLength: 8, maxLength: maxPdfBase64Length },
           classification: classificationSchema,
@@ -1166,17 +1205,23 @@ export function buildApp(dependencies: AppDependencies) {
       const context = await requestActor(request, reply);
       if (!context) return;
       const title = request.body.title.trim();
-      const encoded = request.body.pdfBase64;
-      if (!title || !isValidText(title, 800, maxTitleCodePoints) || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
-        return reply.code(400).send(safeError("INVALID_PDF", "Choose a valid PDF file.", request.id));
+      const { pdfBase64: encoded, uploadedPdfId } = request.body;
+      if (!title || !isValidText(title, 800, maxTitleCodePoints) || Boolean(encoded) === Boolean(uploadedPdfId)) {
+        return reply.code(400).send(safeError("INVALID_PDF", "Choose one PDF source.", request.id));
       }
-      const bytes = decodePdfBase64(encoded);
-      if (!bytes) return reply.code(400).send(safeError("INVALID_PDF", "Choose a valid PDF file up to 5 MB.", request.id));
+      const uploadedBytes = encoded ? decodePdfBase64(encoded) : null;
+      if (encoded && !uploadedBytes) return reply.code(400).send(safeError("INVALID_PDF", "Choose a valid PDF file up to 5 MB.", request.id));
       let stored: Awaited<ReturnType<PrivateContentStorage["writePdf"]>> | null = null;
       let creationAttempted = false;
       try {
         const actor = await dependencies.repository.requireActiveMembership(context.userId, request.params.organizationId);
         if (!actor) return reply.code(404).send(resourceNotAvailable(request.id));
+        const bytes = uploadedPdfId
+          ? await dependencies.repository.uploadedPdfs?.read(context.userId, request.params.organizationId, uploadedPdfId,
+            (_file, uri, hash) => dependencies.storage.readPdf(uri, hash))
+          : uploadedBytes;
+        if (!bytes) return reply.code(404).send(resourceNotAvailable(request.id));
+        // The working version owns a separate object from the original upload.
         stored = await dependencies.storage.writePdf(bytes);
         creationAttempted = true;
         const result = await dependencies.repository.createNewKnowledgeDraft(context.userId, request.params.organizationId, {
@@ -1189,7 +1234,7 @@ export function buildApp(dependencies: AppDependencies) {
             : reply.code(409).send(safeError("IDEMPOTENCY_CONFLICT", "Use a new idempotency key for a different request.", request.id));
         }
         if (result.kind === "replayed") await dependencies.storage.remove(stored.sourceUri);
-        const pdfBase64 = result.kind === "created" ? encoded
+        const pdfBase64 = result.kind === "created" ? bytes.toString("base64")
           : (await dependencies.storage.readPdf(result.draft.sourceUri, result.draft.contentHash)).toString("base64");
         reply.header("Cache-Control", "no-store");
         reply.header("ETag", etag(result.draft.currentVersion));
@@ -1248,13 +1293,17 @@ export function buildApp(dependencies: AppDependencies) {
     const context = await requestActor(request, reply);
     if (!context) return;
     try {
-      const draft = await dependencies.repository.getKnowledgeDraft(context.userId, request.params.organizationId, request.params.draftId);
+      const load = () => dependencies.repository.getKnowledgeDraft(context.userId, request.params.organizationId, request.params.draftId);
+      const draft = await load();
       if (!draft) return reply.code(404).send(resourceNotAvailable(request.id));
-      const content = await readKnowledgeContent(dependencies.storage, draft.sourceUri, draft.contentHash, draft.mimeType);
-      const stillAuthorized = await dependencies.repository.getKnowledgeDraft(context.userId, request.params.organizationId, request.params.draftId);
-      if (!stillAuthorized || stillAuthorized.versionId !== draft.versionId || stillAuthorized.contentHash !== draft.contentHash) {
-        return reply.code(404).send(resourceNotAvailable(request.id));
+      const content = await readKnowledgeContent(dependencies.storage, draft.sourceUri, draft.contentHash, draft.mimeType)
+        .catch(ignoreMissingContent);
+      const stillAuthorized = await load();
+      if (!stillAuthorized) return reply.code(404).send(resourceNotAvailable(request.id));
+      if (stillAuthorized.currentVersion !== draft.currentVersion) {
+        return reply.code(412).send(safeError("VERSION_CONFLICT", "This draft changed. Open it again.", request.id));
       }
+      if (!content) throw new Error("Shared draft content missing at its current revision");
       reply.header("Cache-Control", "no-store");
       reply.header("ETag", etag(draft.currentVersion));
       return { ...representSharedDraft(draft, content.body), ...(content.pdfBase64 ? { pdfBase64: content.pdfBase64 } : {}) };
@@ -1301,13 +1350,14 @@ export function buildApp(dependencies: AppDependencies) {
           organizationId, draftId, versionId);
         if (!version) return reply.code(404).send(resourceNotAvailable(request.id));
         const content = await readKnowledgeContent(dependencies.storage, version.sourceUri,
-          version.contentHash, version.mimeType);
+          version.contentHash, version.mimeType).catch(ignoreMissingContent);
         const stillAuthorized = await dependencies.repository.getKnowledgeDraftVersion(context.userId,
           organizationId, draftId, versionId);
         if (!stillAuthorized || stillAuthorized.contentHash !== version.contentHash
           || stillAuthorized.sourceUri !== version.sourceUri) {
           return reply.code(404).send(resourceNotAvailable(request.id));
         }
+        if (!content) throw new Error("Shared draft version content missing");
         reply.header("Cache-Control", "no-store");
         return { id: version.id, version: version.version, mimeType: version.mimeType,
           createdAt: version.createdAt.toISOString(), body: content.body,
@@ -1318,7 +1368,35 @@ export function buildApp(dependencies: AppDependencies) {
       }
     });
 
-  app.patch<{ Params: { organizationId: string; draftId: string }; Body: Omit<SharedDraftPatch, "audienceRoleIds"> & { audienceIds?: string[]; pdfBase64?: string } }>(
+  app.post<{ Params: { organizationId: string; draftId: string } }>(
+    "/api/v1/organizations/:organizationId/knowledge/drafts/:draftId/delete", {
+      schema: {
+        params: { type: "object", required: ["organizationId", "draftId"], properties: {
+          organizationId: { type: "string", pattern: uuidPattern }, draftId: { type: "string", pattern: uuidPattern },
+        } },
+        headers: { type: "object", properties: { "if-match": { type: "string", maxLength: 64 } } },
+      },
+    }, async (request, reply) => {
+      const context = await requestActor(request, reply);
+      if (!context) return;
+      const expectedVersion = parseEtag(request.headers["if-match"]);
+      if (expectedVersion === "missing") return reply.code(428).send(safeError("PRECONDITION_REQUIRED", "Reload the draft before deleting.", request.id));
+      if (expectedVersion === null) return reply.code(400).send(safeError("INVALID_REQUEST", "The version precondition is invalid.", request.id));
+      try {
+        const result = await dependencies.repository.deleteKnowledgeDraft(context.userId,
+          request.params.organizationId, request.params.draftId, expectedVersion, request.id);
+        if (result.kind === "not-found") return reply.code(404).send(resourceNotAvailable(request.id));
+        if (result.kind === "conflict") return reply.code(412).send(safeError("VERSION_CONFLICT", "This draft changed. Refresh My Documents before deleting it.", request.id));
+        if (result.kind === "not-deletable") return reply.code(409).send(safeError("DRAFT_NOT_DELETABLE", "Only unfinished drafts can be deleted. Withdraw a pending request first; approved documents use the publication workflow.", request.id));
+        reply.header("Cache-Control", "no-store");
+        return { deleted: true };
+      } catch (error) {
+        request.log.error({ errorType: safeErrorType(error), requestId: request.id }, "Shared draft deletion failed");
+        return reply.code(500).send(safeError("INTERNAL_ERROR", "The request could not be completed.", request.id));
+      }
+    });
+
+  app.patch<{ Params: { organizationId: string; draftId: string }; Body: SharedDraftPatch & { pdfBase64?: string } }>(
     "/api/v1/organizations/:organizationId/knowledge/drafts/:draftId", {
       bodyLimit: maxPdfBase64Length + maxBodyBytes,
       schema: {
@@ -1333,9 +1411,6 @@ export function buildApp(dependencies: AppDependencies) {
           classification: classificationSchema,
           responsibleDepartmentId: { anyOf: [{ type: "string", pattern: uuidPattern }, { type: "null" }] },
           targetScopeType: { enum: ["ORGANIZATION", "DEPARTMENT", null] },
-          teamTag: { type: "null" },
-          projectTag: { type: "null" },
-          audienceIds: { type: "array", maxItems: 100, uniqueItems: true, items: { type: "string", pattern: uuidPattern } },
           // Shape only; counts, duplicates and membership/department state are TargetReaderPolicy field errors.
           targetReaders: targetReadersSchema,
           management: managementSchema,
@@ -1347,11 +1422,9 @@ export function buildApp(dependencies: AppDependencies) {
       const expectedVersion = parseEtag(request.headers["if-match"]);
       if (expectedVersion === "missing") return reply.code(428).send(safeError("PRECONDITION_REQUIRED", "Reload the draft before saving.", request.id));
       if (expectedVersion === null) return reply.code(400).send(safeError("INVALID_REQUEST", "The version precondition is invalid.", request.id));
-      const { audienceIds, pdfBase64, ...patch } = request.body;
+      const { pdfBase64, ...patch } = request.body;
       if ((patch.title !== undefined && (!patch.title.trim() || !isValidText(patch.title, 800, maxTitleCodePoints)))
-        || (patch.body !== undefined && !isValidText(patch.body, maxBodyBytes, maxBodyBytes))
-        || (patch.teamTag !== undefined && patch.teamTag !== null && !patch.teamTag.trim())
-        || (patch.projectTag !== undefined && patch.projectTag !== null && !patch.projectTag.trim())) {
+        || (patch.body !== undefined && !isValidText(patch.body, maxBodyBytes, maxBodyBytes))) {
         return reply.code(400).send(safeError("INVALID_REQUEST", "The draft is invalid.", request.id));
       }
       const { organizationId, draftId } = request.params;
@@ -1369,21 +1442,34 @@ export function buildApp(dependencies: AppDependencies) {
         if (pdfBase64 !== undefined && (existing.mimeType !== "application/pdf" || patch.body !== undefined)) {
           return reply.code(400).send(safeError("INVALID_REQUEST", "Replace a PDF with another PDF.", request.id));
         }
+        let replacement: Buffer | null = null;
         if (pdfBase64 !== undefined) {
           const bytes = decodePdfBase64(pdfBase64);
           if (!bytes) return reply.code(400).send(safeError("INVALID_PDF", "Choose a valid PDF file up to 5 MB.", request.id));
-          stored = await dependencies.storage.writePdf(bytes);
+          replacement = bytes;
         }
         const semanticBody = patch.body === undefined ? undefined : normalizeSharedDraftBody(patch.body);
         if (semanticBody === null) {
           return reply.code(400).send(safeError("INVALID_DOCUMENT", "The Semantic Document is invalid.", request.id));
         }
-        if (typeof semanticBody === "string") stored = await dependencies.storage.write(semanticBody);
+        // Capture the response bytes before committing: another save may immediately replace the open version.
+        const content = replacement ? { body: "", pdfBase64: replacement.toString("base64") }
+          : typeof semanticBody === "string" ? { body: semanticBody, pdfBase64: undefined }
+          : await readKnowledgeContent(dependencies.storage, existing.sourceUri, existing.contentHash, existing.mimeType)
+            .catch(ignoreMissingContent);
+        if (!content) {
+          const fresh = await dependencies.repository.getKnowledgeDraft(context.userId, organizationId, draftId);
+          if (!fresh) return reply.code(404).send(resourceNotAvailable(request.id));
+          if (fresh.currentVersion !== expectedVersion) {
+            return reply.code(412).send(safeError("VERSION_CONFLICT", "This draft changed. Reload it before saving again.", request.id));
+          }
+          throw new Error("Shared draft content missing at its current revision");
+        }
+        if (replacement) stored = await dependencies.storage.writePdf(replacement);
+        else if (typeof semanticBody === "string") stored = await dependencies.storage.write(semanticBody);
         updateAttempted = true;
         const result = await dependencies.repository.updateKnowledgeDraft(context.userId, organizationId, draftId,
-          expectedVersion, { ...patch, audienceRoleIds: audienceIds, title: patch.title?.trim(),
-            teamTag: patch.teamTag === null ? null : patch.teamTag?.trim(),
-            projectTag: patch.projectTag === null ? null : patch.projectTag?.trim() },
+          expectedVersion, { ...patch, title: patch.title?.trim() },
           stored, request.id);
         if (result.kind !== "updated") {
           if (stored) await dependencies.storage.remove(stored.sourceUri);
@@ -1395,8 +1481,7 @@ export function buildApp(dependencies: AppDependencies) {
           }
           return reply.code(404).send(resourceNotAvailable(request.id));
         }
-        const content: { body: string; pdfBase64?: string } = typeof semanticBody === "string" ? { body: semanticBody }
-          : await readKnowledgeContent(dependencies.storage, result.draft.sourceUri, result.draft.contentHash, result.draft.mimeType);
+        await eraseReplaced(result.replacedSourceUris, request);
         reply.header("Cache-Control", "no-store");
         reply.header("ETag", etag(result.draft.currentVersion));
         return { ...representSharedDraft(result.draft, content.body), ...(content.pdfBase64 ? { pdfBase64: content.pdfBase64 } : {}) };
@@ -1433,7 +1518,16 @@ export function buildApp(dependencies: AppDependencies) {
         const currentDraft = await dependencies.repository.getKnowledgeDraft(context.userId,
           request.params.organizationId, request.params.draftId);
         if (currentDraft && currentDraft.currentVersion === expectedVersion) {
-          const content = await readKnowledgeContent(dependencies.storage, currentDraft.sourceUri, currentDraft.contentHash, currentDraft.mimeType);
+          const content = await readKnowledgeContent(dependencies.storage, currentDraft.sourceUri, currentDraft.contentHash, currentDraft.mimeType)
+            .catch(ignoreMissingContent);
+          if (!content) {
+            const fresh = await dependencies.repository.getKnowledgeDraft(context.userId, request.params.organizationId, request.params.draftId);
+            if (!fresh) return reply.code(404).send(resourceNotAvailable(request.id));
+            if (fresh.currentVersion !== expectedVersion) {
+              return reply.code(409).send(safeError("SUBMISSION_CONFLICT", "Reload this draft and its review status.", request.id));
+            }
+            throw new Error("Shared draft content missing before submission");
+          }
           if (currentDraft.mimeType === "text/plain") {
             const parsed = parseSemanticDocument(content.body);
             if (parsed.ok ? !semanticDocumentHasText(parsed.document) : !content.body.trim()) {
@@ -1628,7 +1722,7 @@ export function buildApp(dependencies: AppDependencies) {
           "Describe the problem in 1 to 1000 characters.", request.id));
         const actor = await dependencies.repository.getTargetReaderActor(context.userId, organizationId);
         const publication = actor ? await dependencies.repository.getPublishedKnowledge(context.userId, organizationId, publishedVersionId) : null;
-        if (!actor || !publication || publication.expired
+        if (!actor || !publication || publication.expired || publication.earlier
           || !canRead(actor, { organizationId, readers: publication.targetReaders })) {
           return reply.code(404).send(resourceNotAvailable(request.id));
         }
@@ -1787,7 +1881,7 @@ export function buildApp(dependencies: AppDependencies) {
         if (result.kind === "invalid-reason") return reply.code(400).send(safeError("INVALID_REASON",
           "Give a reason of 1 to 1000 characters.", request.id));
         if (result.kind === "invalid-date") return reply.code(400).send(safeError("INVALID_EXPIRATION_DATE",
-          "Choose a Valid until date after today, or no expiry.", request.id));
+          "Choose an expiration date after today, or leave it empty.", request.id));
         if (result.kind === "not-renewable") return reply.code(409).send(safeError("NOT_RENEWABLE",
           "This document has no expiry to renew.", request.id));
         if (result.kind === "not-yet") return reply.code(409).send(safeError("RENEWAL_NOT_YET_AVAILABLE",
@@ -1870,7 +1964,7 @@ export function buildApp(dependencies: AppDependencies) {
   app.post<{ Params: { organizationId: string }; Body: {
     reviewerMembershipId: string; scope?: ReviewerGrantInput["scope"]; departmentId?: string | null;
     classifications?: ReviewerGrantInput["classifications"]; level?: ReviewerGrantInput["level"];
-    teamTag?: string | null; projectTag?: string | null; validUntil: string | null;
+    validUntil?: string | null;
   } }>(
     "/api/v1/organizations/:organizationId/knowledge/reviewer-grants", {
       schema: {
@@ -1883,8 +1977,6 @@ export function buildApp(dependencies: AppDependencies) {
             classifications: { type: "array", minItems: 1, maxItems: 3, uniqueItems: true,
               items: classificationSchema },
             level: { type: "string", enum: ["STANDARD", "SPECIALIST", "SENIOR"] },
-            teamTag: { type: "null" },
-            projectTag: { type: "null" },
             validUntil: { anyOf: [{ type: "string", maxLength: 40 }, { type: "null" }] },
           } },
       },
@@ -1897,18 +1989,16 @@ export function buildApp(dependencies: AppDependencies) {
       const expiry = validUntil ? new Date(validUntil) : null;
       if ((expiry && (!Number.isFinite(expiry.getTime()) || expiry <= new Date()))
         || (scope === "DEPARTMENT" && departmentId === null)
-        || (scope === "ORGANIZATION" && departmentId !== null)
-        || (rest.teamTag !== undefined && rest.teamTag !== null && !rest.teamTag.trim())
-        || (rest.projectTag !== undefined && rest.projectTag !== null && !rest.projectTag.trim())) {
+        || (scope === "ORGANIZATION" && departmentId !== null)) {
         return reply.code(400).send(safeError("INVALID_REQUEST", "The reviewer grant is invalid.", request.id));
       }
       try {
         const grant = await dependencies.repository.createReviewerGrant(context.userId, request.params.organizationId, {
           reviewerMembershipId: rest.reviewerMembershipId, scope, departmentId,
-          level: rest.level, teamTag: rest.teamTag?.trim() ?? null,
+          level: rest.level,
           // Decision 0013: a grant no longer narrows by classification; legacy pending submissions still match a level.
           classifications: rest.classifications ?? [...allKnowledgeClassifications],
-          projectTag: rest.projectTag?.trim() ?? null, validUntil: expiry,
+          validUntil: expiry,
         }, request.id);
         if (!grant) return reply.code(404).send(resourceNotAvailable(request.id));
         reply.header("Cache-Control", "no-store");
@@ -1917,7 +2007,11 @@ export function buildApp(dependencies: AppDependencies) {
       } catch (error) {
         if (error instanceof ReviewerGrantConflictError) {
           return reply.code(409).send(safeError("REVIEWER_GRANT_EXISTS",
-            "Review permission already assigned for this scope and tags.", request.id));
+            "Review permission already assigned for this scope.", request.id));
+        }
+        if (error instanceof ReviewerGrantSelfError) {
+          return reply.code(403).send(safeError("REVIEWER_GRANT_SELF",
+            "Ask another administrator to grant you review permission.", request.id));
         }
         request.log.error({ errorType: safeErrorType(error), requestId: request.id }, "Reviewer grant creation failed");
         return reply.code(500).send(safeError("INTERNAL_ERROR", "The request could not be completed.", request.id));
@@ -1987,9 +2081,59 @@ export function buildApp(dependencies: AppDependencies) {
           reviewAiAvailable: detail.submission.requestType === "CONTENT" && Boolean(dependencies.askArden?.reviewSubmission)
             && reviewerAiOrganizations.has(organizationId),
           submittedByMembershipId: detail.submittedByMembershipId,
-          teamTag: detail.teamTag, projectTag: detail.projectTag, proposedReaders: detail.proposedReaders };
+          proposedReaders: detail.proposedReaders };
       } catch (error) {
         request.log.error({ errorType: safeErrorType(error), requestId: request.id }, "Review detail failed");
+        return reply.code(500).send(safeError("INTERNAL_ERROR", "The request could not be completed.", request.id));
+      }
+    });
+
+  app.get<{ Params: { organizationId: string; submissionId: string } }>(
+    "/api/v1/organizations/:organizationId/knowledge/reviews/:submissionId/changes", {
+      schema: { params: { type: "object", required: ["organizationId", "submissionId"], properties: {
+        organizationId: { type: "string", pattern: uuidPattern }, submissionId: { type: "string", pattern: uuidPattern },
+      } } },
+    }, async (request, reply) => {
+      reply.header("Cache-Control", "no-store");
+      const context = await requestActor(request, reply);
+      if (!context) return;
+      try {
+        const { organizationId, submissionId } = request.params;
+        const detail = await dependencies.repository.getAssignedReview(context.userId, organizationId, submissionId);
+        if (!detail) return reply.code(404).send(resourceNotAvailable(request.id));
+        if (detail.submission.requestType !== "CONTENT" || !detail.basePublishedVersionRecorded) return { status: "NOT_RECORDED" };
+        if (!detail.basePublishedVersionId) return { status: "FIRST_PUBLICATION" };
+        const base = await dependencies.repository.getReviewBaseVersion(context.userId, organizationId, submissionId);
+        if (!base || base.publishedVersionId !== detail.basePublishedVersionId) return reply.code(404).send(resourceNotAvailable(request.id));
+        const [before, after] = await Promise.all([
+          readKnowledgeContent(dependencies.storage, base.sourceUri, base.contentHash, base.mimeType),
+          readKnowledgeContent(dependencies.storage, detail.sourceUri, detail.submission.contentHash, detail.mimeType),
+        ]);
+        const comparable = async (content: { body: string; pdfBase64?: string }, mime: string): Promise<ComparableText> => {
+          if (mime === "application/pdf") return extractPdfComparisonText(Buffer.from(content.pdfBase64 ?? "", "base64"));
+          const text = visibleVersionText(content.body, mime);
+          return text !== null ? { text } : { reason: content.body.length > 200_000 ? "TOO_LARGE" : "NO_TEXT" };
+        };
+        const [left, right] = await Promise.all([comparable(before, base.mimeType), comparable(after, detail.mimeType)]);
+        const rows = "text" in left && "text" in right ? compareLines(left.text, right.text) : null;
+        // Storage and PDF parsing can outlive a grant or pending review. Recheck both exact sources before release.
+        const latest = await dependencies.repository.getAssignedReview(context.userId, organizationId, submissionId);
+        const latestBase = await dependencies.repository.getReviewBaseVersion(context.userId, organizationId, submissionId);
+        if (!latest || !latestBase || latest.submission.snapshotVersionId !== detail.submission.snapshotVersionId
+          || latest.submission.contentHash !== detail.submission.contentHash || latest.basePublishedVersionId !== base.publishedVersionId
+          || latestBase.publishedVersionId !== base.publishedVersionId || latestBase.contentHash !== base.contentHash) {
+          return reply.code(404).send(resourceNotAvailable(request.id));
+        }
+        const baseMetadata = { publishedVersionId: base.publishedVersionId, label: base.label, publishedAt: base.publishedAt.toISOString() };
+        const originals = { base: { ...baseMetadata, mimeType: base.mimeType, ...before },
+          proposed: { snapshotVersionId: detail.submission.snapshotVersionId, mimeType: detail.mimeType, ...after } };
+        if (rows === null) return { status: "UNAVAILABLE", reason:
+          ("reason" in left && left.reason === "TOO_LARGE") || ("reason" in right && right.reason === "TOO_LARGE")
+            || ("text" in left && "text" in right) ? "TOO_LARGE" : "NO_TEXT", ...originals };
+        return { status: "AVAILABLE", rows,
+          ...(base.mimeType === "application/pdf" || detail.mimeType === "application/pdf" ? originals : { base: baseMetadata }) };
+      } catch (error) {
+        request.log.error({ errorType: safeErrorType(error), requestId: request.id }, "Review changes failed");
         return reply.code(500).send(safeError("INTERNAL_ERROR", "The request could not be completed.", request.id));
       }
     });
@@ -2090,9 +2234,10 @@ export function buildApp(dependencies: AppDependencies) {
       // T1.3: the API applies TargetReaderPolicy itself; publication RLS is defence in depth.
       const scope = request.query.scope ?? "ALL_READABLE";
       const readable = items.filter((item) => canRead(actor, { organizationId, readers: item.targetReaders })
-        && matchesPublicationScope(item.targetReaders?.mode, scope));
-      return { items: readable.map(({ sourceUri: _sourceUri, audienceRoleIds, targetReaders, ...item }) => ({ ...item,
-        audienceIds: audienceRoleIds ?? [], targetReaders: representReaderMode(targetReaders),
+        && matchesPublicationScope(item.targetReaders?.mode, scope)
+        && (scope !== "SHARED" || !item.authoredByActor));
+      return { items: readable.map(({ sourceUri: _sourceUri, authoredByActor: _authoredByActor, targetReaders, ...item }) => ({ ...item,
+        targetReaders: representReaderMode(targetReaders),
         publishedAt: item.publishedAt.toISOString(), validFrom: item.validFrom.toISOString(),
         validUntil: item.validUntil?.toISOString() ?? null })) };
     } catch (error) {
@@ -2102,22 +2247,51 @@ export function buildApp(dependencies: AppDependencies) {
   });
 
 
+  app.get<{ Params: { organizationId: string; documentId: string } }>(
+    "/api/v1/organizations/:organizationId/knowledge/documents/:documentId/versions", {
+      schema: { params: { type: "object", required: ["organizationId", "documentId"], properties: {
+        organizationId: { type: "string", pattern: uuidPattern }, documentId: { type: "string", pattern: uuidPattern },
+      } } },
+    }, async (request, reply) => {
+      reply.header("Cache-Control", "no-store");
+      const context = await requestActor(request, reply);
+      if (!context) return;
+      try {
+        const { organizationId, documentId } = request.params;
+        const items = await dependencies.repository.listReadableDocumentVersions(context.userId, organizationId, documentId);
+        if (!items) return reply.code(404).send(resourceNotAvailable(request.id));
+        return { items: items.map(item => ({ ...item, publishedAt: item.publishedAt.toISOString() })) };
+      } catch (error) {
+        request.log.error({ errorType: safeErrorType(error), requestId: request.id }, "Publication versions failed");
+        return reply.code(500).send(safeError("INTERNAL_ERROR", "The request could not be completed.", request.id));
+      }
+    });
+
   app.get<{ Params: { organizationId: string; publishedVersionId: string } }>(
     "/api/v1/organizations/:organizationId/knowledge/published/:publishedVersionId", {
       schema: { params: { type: "object", required: ["organizationId", "publishedVersionId"], properties: {
         organizationId: { type: "string", pattern: uuidPattern }, publishedVersionId: { type: "string", pattern: uuidPattern },
       } } },
     }, async (request, reply) => {
+      reply.header("Cache-Control", "no-store");
       const context = await requestActor(request, reply);
       if (!context) return;
       try {
         const { organizationId, publishedVersionId } = request.params;
         // T1.3: unreadable and missing publications return the same 404 RESOURCE_NOT_AVAILABLE.
+        let readByRoot = false;
         const readablePublication = async () => {
           const actor = await dependencies.repository.getTargetReaderActor(context.userId, organizationId);
           if (!actor) return null;
+          readByRoot = actor.isRoot === true;
           const found = await dependencies.repository.getPublishedKnowledge(context.userId, organizationId, publishedVersionId);
-          return found && canRead(actor, { organizationId, readers: found.targetReaders }) ? found : null;
+          if (!found || !canRead(actor, { organizationId, readers: found.targetReaders })) return null;
+          if (found.earlier) {
+            if (!found.currentPublishedVersionId) return null;
+            const current = await dependencies.repository.getPublishedKnowledge(context.userId, organizationId, found.currentPublishedVersionId);
+            if (!current || current.earlier || !canRead(actor, { organizationId, readers: current.targetReaders })) return null;
+          }
+          return found;
         };
         // Decision 0032 A3: an old link to an expired publication explains instead of showing the content.
         const expiredPublication = (publication: PublishedKnowledge) => {
@@ -2135,23 +2309,28 @@ export function buildApp(dependencies: AppDependencies) {
         if (publication.expired) return expiredPublication(publication);
         const mimeType = publication.sourceUri.endsWith(".pdf") ? "application/pdf" : "text/plain";
         const content = await readKnowledgeContent(dependencies.storage, publication.sourceUri, publication.contentHash, mimeType);
-        const canEditRelationships = await graphRelationshipService?.canManageLinks(
+        const canEditRelationships = !publication.earlier && (await graphRelationshipService?.canManageLinks(
           context.userId, organizationId, publication.draftId,
-        ) ?? false;
+        ) ?? false);
         const stillAuthorized = await readablePublication();
-        if (!stillAuthorized || stillAuthorized.contentHash !== publication.contentHash) {
+        if (!stillAuthorized || stillAuthorized.contentHash !== publication.contentHash
+          || stillAuthorized.earlier !== publication.earlier
+          || stillAuthorized.currentPublishedVersionId !== publication.currentPublishedVersionId) {
           return reply.code(404).send(resourceNotAvailable(request.id));
         }
         if (stillAuthorized.expired) return expiredPublication(stillAuthorized);
+        // Decision 0041 B4: the author learns that Root opened the content; without the record, nothing is shown.
+        if (readByRoot) await dependencies.repository.recordRootDocumentView(context.userId, organizationId, publication.id);
         reply.header("Cache-Control", "no-store");
         return { id: publication.id, draftId: publication.draftId, title: publication.title,
+          isAuthor: stillAuthorized.authoredByActor ?? false,
+          earlier: publication.earlier ?? false, currentPublishedVersionId: publication.currentPublishedVersionId ?? publication.id,
           management: publication.management,
           canEditRelationships,
           classification: publication.classification,
           responsibleDepartmentId: publication.responsibleDepartmentId,
           responsibleDepartmentName: publication.responsibleDepartmentName,
           ...content, mimeType, contentHash: publication.contentHash,
-          audienceIds: publication.audienceRoleIds,
           targetReaders: representReaderMode(publication.targetReaders),
           publishedAt: publication.publishedAt.toISOString(), validFrom: publication.validFrom.toISOString(),
           validUntil: publication.validUntil?.toISOString() ?? null };
@@ -2317,7 +2496,6 @@ export function buildApp(dependencies: AppDependencies) {
       collectionId: { anyOf: [{ type: "string", pattern: uuidPattern }, { type: "null" }] },
     },
   } as const;
-  const pdfItemBodyLimit = maxPdfBase64Length + maxBodyBytes * 6 + 4096;
   type PdfItemBody = { title?: string; pdfBase64: string; text?: string; collectionId?: string | null };
   /** Validates the upload and stores the file and its text; returns null for an invalid request. */
   const storePdfItem = async (body: PdfItemBody): Promise<StoredContentFields | "invalid"> => {
@@ -2644,6 +2822,11 @@ function isValidText(value: string, maxBytes: number, maxCodePoints: number): bo
   return !value.includes("\u0000") && Buffer.byteLength(value, "utf8") <= maxBytes && Array.from(value).length <= maxCodePoints;
 }
 
+function ignoreMissingContent(error: unknown): null {
+  if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+  throw error;
+}
+
 async function readKnowledgeContent(storage: PrivateContentStorage, sourceUri: string, contentHash: string, mimeType: string): Promise<{ body: string; pdfBase64?: string }> {
   if (mimeType === "application/pdf") {
     return { body: "", pdfBase64: (await storage.readPdf(sourceUri, contentHash)).toString("base64") };
@@ -2664,9 +2847,6 @@ function representSharedDraft(draft: SharedKnowledgeDraft, body: string) {
     body,
     responsibleDepartmentId: draft.responsibleDepartmentId,
     targetScopeType: draft.targetScopeType,
-    teamTag: draft.teamTag,
-    projectTag: draft.projectTag,
-    audienceIds: draft.audienceRoleIds,
     targetReaders: representTargetReaders(draft.targetReaders),
     currentVersion: {
       id: draft.versionId,
@@ -2681,6 +2861,7 @@ function representSharedDraft(draft: SharedKnowledgeDraft, body: string) {
 
 function representSharedDraftSummary(draft: SharedKnowledgeDraft) {
   return {
+    canDelete: draft.canDelete ?? false,
     management: draft.management, hasPublishedVersion: draft.hasPublishedVersion,
     id: draft.id,
     organizationId: draft.organizationId,
@@ -2689,14 +2870,11 @@ function representSharedDraftSummary(draft: SharedKnowledgeDraft) {
     status: "ACTIVE" as const,
     responsibleDepartmentId: draft.responsibleDepartmentId,
     targetScopeType: draft.targetScopeType,
-    teamTag: draft.teamTag,
-    projectTag: draft.projectTag,
     hasPendingSubmission: draft.hasPendingSubmission,
     versionId: draft.versionId,
     mimeType: draft.mimeType,
     contentHash: draft.contentHash,
     currentVersion: draft.currentVersion,
-    audienceIds: draft.audienceRoleIds ?? [],
     targetReaders: representTargetReaders(draft.targetReaders),
     createdAt: draft.createdAt.toISOString(),
     updatedAt: draft.updatedAt.toISOString(),
@@ -2714,7 +2892,6 @@ function representSubmission(submission: SharedKnowledgeSubmission) {
     responsibleDepartmentId: submission.responsibleDepartmentId,
     targetScopeType: submission.targetScopeType,
     targetDepartmentId: submission.targetDepartmentId,
-    audienceIds: submission.audienceRoleIds,
     proposedTargetReaders: representTargetReaders(submission.proposedTargetReaders),
     approvedTargetReaders: representTargetReaders(submission.approvedTargetReaders),
     contentHash: submission.contentHash,

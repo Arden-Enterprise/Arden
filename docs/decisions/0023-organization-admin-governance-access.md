@@ -1,6 +1,7 @@
 # 0023: Organization Admin governance catalog, audited inspection, direct withdrawal and problem reports
 
 Status: accepted; direct-withdrawal authority partially superseded by [0024](0024-admin-only-direct-withdrawal.md). The original reviewer-direct-withdrawal decision below is historical for that capability.
+Superseded in part by: [0041](0041-root-and-iam-administration.md) — governance becomes a toggleable IAM admin permission, Root reads every publication, and opening document detail notifies the author.
 Date: 2026-11-16
 Decision owner/approval: project maintainer. In an agent session on 2026-11-16 the maintainer was shown option C below, the comparison and its consequences, refined it, and answered "theo đề xuất" ("as proposed") to the explicit choice to approve this replacement, keep decision 0010 unchanged, or consult the team first.
 Brainstorm originator / record author: the project maintainer raised and refined the questions; record drafted by the coding agent. The original owner of decision 0010 is recorded there only as "task owner"; that person was not consulted, and the maintainer chose to proceed.

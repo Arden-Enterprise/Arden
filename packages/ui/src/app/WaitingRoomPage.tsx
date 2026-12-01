@@ -8,7 +8,7 @@ type WaitingRoomPageProps = ContextControlProps & {
   canSwitchWorkspace: boolean;
   onSwitchWorkspace: () => void;
   onRefresh: () => void;
-  onOpenLibrary?: () => void;
+  onOpenHome?: () => void;
   onSignOut?: () => void;
 };
 
@@ -18,7 +18,7 @@ export function WaitingRoomPage({
   canSwitchWorkspace,
   onSwitchWorkspace,
   onRefresh,
-  onOpenLibrary,
+  onOpenHome,
   onSignOut,
   contextOpen,
   onToggleContext,
@@ -27,7 +27,6 @@ export function WaitingRoomPage({
     <main id="arden-main" className="workspace-page waiting-room-page" aria-labelledby="waiting-room-title" tabIndex={-1}>
       <WorkspaceTopbar
         breadcrumb={`${organizationName} / Waiting Room`}
-        previewLabel="AWAITING ASSIGNMENT"
         contextOpen={contextOpen}
         onToggleContext={onToggleContext}
       />
@@ -36,7 +35,6 @@ export function WaitingRoomPage({
         header={
           <WorkspacePageHeader
             className="waiting-room-heading"
-            eyebrow="ORGANIZATION ACCESS"
             title={`Welcome to ${organizationName}`}
             titleId="waiting-room-title"
           />
@@ -50,9 +48,6 @@ export function WaitingRoomPage({
               </span>
               <div>
                 <h2 id="waiting-status-title" style={{ margin: 0, fontSize: "18px" }}>Awaiting department assignment</h2>
-                <p style={{ margin: "4px 0 0", color: "var(--arden-text-secondary)", fontSize: "13px" }}>
-                  <span className="island-chip has-dot tone-info">Not assigned</span>
-                </p>
               </div>
             </div>
 
@@ -62,8 +57,6 @@ export function WaitingRoomPage({
                 <strong>{organizationName}</strong>
                 <span style={{ color: "var(--arden-text-secondary)" }}>Account</span>
                 <span>{memberEmail}</span>
-                <span style={{ color: "var(--arden-text-secondary)" }}>Department</span>
-                <span style={{ color: "var(--arden-text-secondary)", fontStyle: "italic" }}>Not yet assigned</span>
               </div>
             </div>
 
@@ -75,9 +68,9 @@ export function WaitingRoomPage({
               <button type="button" className="primary-button" onClick={onRefresh}>
                 Check status
               </button>
-              {onOpenLibrary && (
-                <button type="button" className="secondary-button" onClick={onOpenLibrary}>
-                  View organization library
+              {onOpenHome && (
+                <button type="button" className="secondary-button" onClick={onOpenHome}>
+                  Open Home
                 </button>
               )}
               {canSwitchWorkspace && (

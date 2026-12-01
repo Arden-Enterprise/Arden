@@ -5,17 +5,23 @@ import type { NotificationStore } from "./store.js";
 import { signNotificationReaderToken, type NotificationRealtimeConfiguration } from "./realtime.js";
 
 const uuidPattern = "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
+const unavailableItem = "This item is no longer available.";
 const messages: Record<Exclude<NotificationType, "DOCUMENT_SHARED_PERSONAL" | "DOCUMENT_SHARED_GROUP"
-  | "PUBLICATION_EXPIRING" | "PUBLICATION_RENEWAL_ON_BEHALF" | "DOCUMENT_SHARED_DIRECT" | "MAINTENANCE_CASE_UPDATED">, string> = {
-  REVIEW_REQUESTED: "A knowledge item is waiting for your review.",
-  REVIEW_APPROVED: "Your knowledge request was approved.",
-  REVIEW_REJECTED: "Your knowledge request was rejected.",
-  PUBLICATION_ACTIVE: "Your approved knowledge is now published.",
-  PUBLICATION_FAILED: "Your approved knowledge could not be published yet.",
-  PRIMARY_DEPARTMENT_CHANGED: "Your primary department was updated.",
-  REVIEWER_GRANT_CREATED: "You received a reviewer grant.",
-  REVIEWER_GRANT_REVOKED: "A reviewer grant was removed.",
+  | "PUBLICATION_EXPIRING" | "PUBLICATION_RENEWAL_ON_BEHALF" | "DOCUMENT_SHARED_DIRECT" | "MAINTENANCE_CASE_UPDATED"
+  | "DOCUMENT_INSPECTED" | "PUBLICATION_WITHDRAWN" | "ADMIN_DEPARTMENT_CHANGED">, string> = {
+  REVIEW_REQUESTED: "A submission needs your review.",
+  REVIEW_APPROVED: "Your request was approved.",
+  REVIEW_REJECTED: "Your request was rejected.",
+  PUBLICATION_ACTIVE: "Your document was published.",
+  PUBLICATION_FAILED: "Your document couldn’t be published.",
+  PRIMARY_DEPARTMENT_CHANGED: "Your primary department changed.",
+  REVIEWER_GRANT_CREATED: "You received review access.",
+  REVIEWER_GRANT_REVOKED: "A review permission was removed.",
 };
+
+function shareMessage(name: string | undefined, title: string | undefined, fallback: string) {
+  return `${name ?? "A colleague"} shared ${title ? `“${title}”` : fallback} with you.`;
+}
 
 export function registerNotificationRoutes(app: FastifyInstance, input: {
   repository: ArdenDataRepository;
@@ -85,15 +91,14 @@ export function registerNotificationRoutes(app: FastifyInstance, input: {
           if (item.type === "REVIEW_APPROVED" || item.type === "REVIEW_REJECTED"
             || item.type === "PUBLICATION_ACTIVE" || item.type === "PUBLICATION_FAILED") {
             const visible = ownedIds.has(item.resourceId);
-            return { id: item.id, type: item.type, message: visible ? messages[item.type] : "This notification's item is no longer available.",
+            return { id: item.id, type: item.type, message: visible ? messages[item.type] : unavailableItem,
               createdAt: item.createdAt, readAt: item.readAt, ...(visible ? { target: { view: "knowledge" } } : {}) };
           }
           if (item.type === "DOCUMENT_SHARED_PERSONAL" || item.type === "DOCUMENT_SHARED_GROUP") {
             const visible = readablePublications.has(item.resourceId);
-            const targetLabel = item.type === "DOCUMENT_SHARED_PERSONAL" ? "you" : "your group";
             const message = visible
-              ? `${item.sharedByName ?? "A colleague"} shared “${item.publicationTitle ?? "a document"}” with ${targetLabel}.`
-              : "This notification's item is no longer available.";
+              ? shareMessage(item.sharedByName, item.publicationTitle, "a document")
+              : unavailableItem;
             return { id: item.id, type: item.type, message,
               createdAt: item.createdAt, readAt: item.readAt,
               ...(visible ? { target: { view: "knowledge", publicationId: item.resourceId } } : {}) };
@@ -101,8 +106,8 @@ export function registerNotificationRoutes(app: FastifyInstance, input: {
           if (item.type === "DOCUMENT_SHARED_DIRECT") {
             const visible = readableSharedItems.has(item.resourceId);
             const message = visible
-              ? `${item.sharedByName ?? "A colleague"} shared “${item.publicationTitle ?? "a private item"}” with you. It has not been reviewed.`
-              : "This notification's item is no longer available.";
+              ? `${shareMessage(item.sharedByName, item.publicationTitle, "a private item")} Not reviewed.`
+              : unavailableItem;
             return { id: item.id, type: item.type, message, createdAt: item.createdAt, readAt: item.readAt,
               ...(visible ? { target: { view: "shared-item", itemId: item.resourceId } } : {}) };
           }
@@ -110,18 +115,32 @@ export function registerNotificationRoutes(app: FastifyInstance, input: {
             const state = responsibleStates.get(item.resourceId);
             const visible = state !== undefined;
             const title = item.publicationTitle ?? "a document";
-            const message = !visible ? "This notification's item is no longer available."
+            const message = !visible ? unavailableItem
               : item.type === "PUBLICATION_EXPIRING"
-                ? `“${title}” expires on ${item.expiresOn ?? "its Valid until date"}. Renew it to keep it visible to readers.`
-                : `${item.sharedByName ?? "A colleague"} asked to renew “${title}” on your behalf: ${item.requestReason ?? ""}`.trim();
+                ? `${title} ${item.expiresOn ? `expires on ${item.expiresOn}` : "is expiring soon"}.`
+                : `${item.sharedByName ?? "A colleague"} requested a renewal for ${title}.${item.requestReason ? ` Reason: ${item.requestReason}` : ""}`;
             // The author goes to My Contributions, where they renew or approve/reject an on-behalf renewal (0032).
             const target = state?.isAuthor ? { view: "contribution", documentId: item.resourceId } : { view: "knowledge" };
             return { id: item.id, type: item.type, message, createdAt: item.createdAt, readAt: item.readAt,
               ...(visible ? { target } : {}) };
           }
+          // Decision 0041 B3/B4: the recipient is the author (or Root), so the stored title and reason stay theirs to see.
+          if (item.type === "DOCUMENT_INSPECTED" || item.type === "PUBLICATION_WITHDRAWN") {
+            const name = item.sharedByName ?? "An administrator";
+            const title = item.publicationTitle ? `“${item.publicationTitle}”` : "your document";
+            const reason = item.requestReason ? ` Reason: ${item.requestReason}` : "";
+            const message = item.type === "DOCUMENT_INSPECTED" ? `${name} opened ${title}.${reason}`
+              : `${name} withdrew ${title}.${reason}`;
+            return { id: item.id, type: item.type, message, createdAt: item.createdAt, readAt: item.readAt,
+              target: { view: "contribution", documentId: item.resourceId } };
+          }
+          if (item.type === "ADMIN_DEPARTMENT_CHANGED") {
+            return { id: item.id, type: item.type, createdAt: item.createdAt, readAt: item.readAt,
+              message: `${item.sharedByName ?? "An administrator"} changed their own primary department.` };
+          }
           if (item.type === "MAINTENANCE_CASE_UPDATED") {
             return { id: item.id, type: item.type, createdAt: item.createdAt, readAt: item.readAt,
-              message: item.maintenance?.message ?? "This notification's item is no longer available.",
+              message: item.maintenance?.message ?? unavailableItem,
               ...(item.maintenance ? { target: {
                 view: item.maintenance.reporter ? "reported-case" : "maintenance-case", caseId: item.resourceId,
               } } : {}) };

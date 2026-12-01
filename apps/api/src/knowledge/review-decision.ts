@@ -72,7 +72,7 @@ export function planReviewDecision(facts: ReviewDecisionFacts, request: ReviewDe
     now: facts.now,
     effectivePolicyVersion: facts.effectivePolicyVersion,
   });
-  const authorized = facts.actor?.isOrganizationAdmin === true
+  const authorized = facts.actor?.isRoot === true
     ? authorize(null)
     : facts.reviewerGrants.some(authorize);
   if (!authorized) return { kind: "DENIED", reason: "NOT_AUTHORIZED" };
@@ -97,7 +97,7 @@ export function planReviewDecision(facts: ReviewDecisionFacts, request: ReviewDe
     effectivePolicyVersion: facts.effectivePolicyVersion,
     readersEnforceable: facts.readersEnforceable,
   });
-  const canApprove = facts.actor?.isOrganizationAdmin === true
+  const canApprove = facts.actor?.isRoot === true
     ? approveWith(null)
     : facts.reviewerGrants.some(approveWith);
   if (!canApprove) return { kind: "DENIED", reason: "NOT_AUTHORIZED" };

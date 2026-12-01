@@ -50,13 +50,11 @@ export function MaintenanceQueue({ items, loading, error, onOpen, onRetry, focus
     <div className="review-board-groups">
       {loading && <p role="status" aria-busy="true">Loading cases…</p>}
       {error && <div className="island-empty" role="alert">
-        <h3>The queue could not be loaded</h3>
         <p className="field-error">{error}</p>
         <button type="button" className="secondary-button" onClick={onRetry}>Retry</button>
       </div>}
       {!loading && !error && visible.length === 0 && <div className="island-empty">
         <h3>{empty}</h3>
-        <p>Refresh after a new report arrives, or switch the queue filter.</p>
         <button type="button" className="secondary-button" onClick={onRetry}>Refresh</button>
       </div>}
       {visible.length > 0 && <ul className="maintenance-queue-list">
@@ -67,7 +65,7 @@ export function MaintenanceQueue({ items, loading, error, onOpen, onRetry, focus
               aria-label={`Open ${title}, ${item.reporterStatus}${item.unread ? ", unread" : ""}`}>
               <span className="maintenance-row-icon" aria-hidden="true"><Icon name="document" size={14} /></span>
               <span className="maintenance-queue-title">
-                <strong title={title}>{title}</strong>
+                <strong data-tooltip={title}>{title}</strong>
                 {item.unread && <span className="maintenance-unread"><span className="sr-only">Unread</span></span>}
               </span>
               <span className="maintenance-queue-flags">

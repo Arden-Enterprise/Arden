@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ReportIssueDialog } from "../src/maintenance/ReportIssueDialog";
 
-beforeAll(() => {
-  HTMLDialogElement.prototype.showModal = () => undefined;
-  HTMLDialogElement.prototype.close = () => undefined;
-});
-afterEach(() => cleanup());
+import { installTestDialogs } from "./dialogTestSupport";
+
+let restoreDialogs: () => void;
+beforeEach(() => { restoreDialogs = installTestDialogs(); });
+afterEach(() => { cleanup(); restoreDialogs(); });
 
 describe("report an issue dialog", () => {
   it("keeps one request key across a failed submit and explains an empty report", async () => {
@@ -25,10 +25,32 @@ describe("report an issue dialog", () => {
     expect(onSubmit).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText("What needs attention?", hidden), { target: { value: "Step 3 is wrong." } });
     fireEvent.click(screen.getByRole("button", { name: "Submit report", ...hidden }));
-    expect((await screen.findByRole("alert", hidden)).textContent).toContain("Couldn’t confirm this action.");
-    fireEvent.click(screen.getByRole("button", { name: "Submit report", ...hidden }));
+    expect((await screen.findByRole("alert", hidden)).textContent).toBe("Couldn’t send the report.");
+    expect((screen.getByLabelText("What needs attention?") as HTMLTextAreaElement).value).toBe("Step 3 is wrong.");
+    fireEvent.click(screen.getByRole("button", { name: "Retry", ...hidden }));
     expect((await screen.findByRole("status", hidden)).textContent).toContain("case-1");
     expect(keys).toEqual([keys[0], keys[0]]);
+  });
+
+  it("points to the page field without marking or clearing the report text", async () => {
+    const onSubmit = vi.fn(async () => "case");
+    render(<ReportIssueDialog title="IT Support Guide" versionLabel="v3" busy={false}
+      onClose={() => undefined} onSubmit={onSubmit} onViewReports={() => undefined} />);
+    const description = screen.getByLabelText("What needs attention?") as HTMLTextAreaElement;
+    const page = screen.getByLabelText("Page") as HTMLInputElement;
+    fireEvent.change(description, { target: { value: "Step 3 is wrong." } });
+    fireEvent.change(page, { target: { value: "0" } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit report", hidden: true }));
+    expect(page.getAttribute("aria-invalid")).toBe("true");
+    expect(description.getAttribute("aria-invalid")).toBeNull();
+    expect(document.activeElement).toBe(page);
+    expect(description.value).toBe("Step 3 is wrong.");
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.change(page, { target: { value: "3" } });
+    expect(screen.queryByRole("alert", { hidden: true })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Submit report", hidden: true }));
+    await screen.findByRole("status", { hidden: true });
+    expect(onSubmit).toHaveBeenCalledWith("Step 3 is wrong.", expect.any(String), { page: 3, passage: undefined });
   });
 
   it("sends an optional page and passage with a reviewer objective", async () => {

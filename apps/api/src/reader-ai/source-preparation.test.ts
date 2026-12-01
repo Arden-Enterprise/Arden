@@ -21,7 +21,7 @@ function harness() {
   const publication: PublishedKnowledge = { id: record.publishedVersionId, draftId: record.documentId,
     title: "Source fixture", classification: "INTERNAL", responsibleDepartmentId: id(10),
     responsibleDepartmentName: "Engineering", contentHash: record.source.snapshotContentHash,
-    sourceUri: record.source.sourceUri, audienceRoleIds: [], targetReaders: { mode: "ORGANIZATION", departmentId: null, memberIds: [] },
+    sourceUri: record.source.sourceUri, targetReaders: { mode: "ORGANIZATION", departmentId: null, memberIds: [] },
     publishedAt: new Date(), validFrom: new Date(), validUntil: null };
   let actor: ReaderActor | null = { membershipId: id(11), organizationId: organization, status: "ACTIVE", departmentIds: [] };
   const repository = { getTargetReaderActor: vi.fn(async () => actor),
@@ -63,8 +63,9 @@ describe("Reader exact-version source gate", () => {
     await expect(h.run()).rejects.toMatchObject({ code: "INVALID_SOURCE" });
   });
 
-  it.each(["missing", "suspended", "other-org", "no-readership", "unavailable"])("blocks %s before storage/AI", async mode => {
+  it.each(["missing", "suspended", "other-org", "no-readership", "earlier", "unavailable"])("blocks %s before storage/AI", async mode => {
     const h = harness();
+    if (mode === "earlier") h.publication.earlier = true;
     if (mode === "missing") h.repository.getPublishedKnowledge.mockResolvedValue(null);
     if (mode === "suspended") h.setActor({ membershipId: id(11), organizationId: h.input.request.snapshot.organizationId, status: "SUSPENDED", departmentIds: [] });
     if (mode === "other-org") h.setActor({ membershipId: id(11), organizationId: id(30), status: "ACTIVE", departmentIds: [] });

@@ -22,7 +22,7 @@ import { ancestorsOf, childrenOf, collectionItem, noteItem, ROOT_LABEL, type Tre
 function FavoriteToggle({ item, controller, disabled }: { item: TreeItem; controller: PrivateNotesController; disabled: boolean }) {
   const favorite = Boolean(item.favoritedAt);
   return <button type="button" className={`pn-icon-button pn-header-button pn-star${favorite ? " is-on" : ""}`} aria-label={favorite ? "Remove from favorites" : "Add to favorites"}
-    title={favorite ? "Remove from favorites" : "Add to favorites"} disabled={disabled}
+    data-tooltip={favorite ? "Remove from favorites" : "Add to favorites"} disabled={disabled}
     onClick={() => void controller.toggleFavorite({ kind: item.kind, id: item.id })}><Icon name="star" size={16} /></button>;
 }
 
@@ -88,9 +88,16 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, co
       .catch(() => { if (present) setDirectSharing({ enabled: false, recipientLimit: 0 }); });
     return () => { present = false; };
   }, [shareOpen, controller.serverBacked, platform, organizationId]);
-  const [discarding, setDiscarding] = useState(false);
+  const [discardingId, setDiscardingId] = useState<string | null>(null);
   const [dismissedNotice, setDismissedNotice] = useState(0);
   const { state, selectedNote, draft, isDirty, serverBacked, loading, saving, error, saveMessage, focus, collections, actionError, busyAction } = controller;
+  const canDiscard = Boolean(error && isDirty && !saving);
+  useEffect(() => {
+    if (discardingId && (discardingId !== selectedId || !canDiscard)) {
+      setDiscardingId(null);
+      focusNoteTitle();
+    }
+  }, [discardingId, selectedId, canDiscard]);
   const sourceVersionId = selectedNote?.sourceVersionId;
   const matchingAttempt = contributionAttempt?.sourceVersionId === sourceVersionId ? contributionAttempt : null;
   const collection = focus.kind === "collection" ? collections.find((entry) => entry.id === focus.id) ?? null : null;
@@ -155,12 +162,11 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, co
   return (
     <main id="arden-main" className="workspace-page" aria-labelledby="personal-workspace-title" tabIndex={-1}>
       <WorkspaceTopbar breadcrumb={breadcrumb} crumbs={crumbs} contextOpen={contextOpen} onToggleContext={onToggleContext} panel={sharePanel} />
-      <WorkspacePageContent className="personal-content is-single is-editing-note" header={<WorkspacePageHeader className="personal-title-row"
-        eyebrow="WORK"
-        title="Private"
+      <WorkspacePageContent className="personal-content is-single is-editing-note" header={view !== "root" && <WorkspacePageHeader className="personal-title-row"
+        title={ROOT_LABEL}
         titleId="personal-workspace-title"
       />}>
-        {loading && <p className="island-meta pn-page-status" role="status">Loading your private notes…</p>}
+        {loading && <p className="island-meta pn-page-status" role="status">Loading private items…</p>}
         {busyAction === "import-pdf" && <p className="island-meta pn-page-status" role="status">Reading the PDF…</p>}
         {error && <p className="admin-feedback is-error personal-feedback pn-page-status" role="alert">{error}</p>}
         {actionError && <p className="admin-feedback is-error personal-feedback pn-page-status" role="alert">{actionError}
@@ -176,14 +182,13 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, co
                   if (value === null) controller.cancelRename();
                   else void controller.commitRename({ kind: "note", id: current.id }, value);
                 }} />
-                : <h2><button type="button" className="pn-title-button" title="Click to rename"
+                : <h2><button type="button" className="pn-title-button" data-tooltip="Click to rename"
                   onClick={() => controller.startRename({ kind: "note", id: current.id }, "page")}>{current.title}</button></h2>}
             </>}
             notice={selectedNote.textAvailable ? undefined
-              : <p className="pn-page-meta">No text found in this PDF, so AI is unavailable for it.</p>}
+              : <p className="pn-page-meta">AI needs selectable text in this PDF.</p>}
             toolbar={<>
               <FavoriteToggle item={current} controller={controller} disabled={busyAction === "favorite"} />
-              <span className="island-chip"><Icon name="lock" size={12} />Only you</span>
               <span className="note-toolbar-spacer" />
               <button type="button" className="secondary-button" disabled={busyAction === "replace-pdf"}
                 onClick={() => void controller.replacePdf(current.id)}>{busyAction === "replace-pdf" ? "Replacing…" : "Replace file"}</button>
@@ -195,10 +200,9 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, co
             savedMessage={saveMessage || state.savedMessage}
             toolbar={<>
               <FavoriteToggle item={current} controller={controller} disabled={pending || busyAction === "favorite"} />
-              <span className="island-chip"><Icon name="lock" size={12} />Only you</span>
               <span className="private-state" aria-live="polite">{controller.autosaving ? "Saving…" : isDirty ? "Unsaved changes" : "Saved"}</span>
               <span className="note-toolbar-spacer" />
-              {isDirty && <button type="button" className="secondary-button" disabled={saving} onClick={() => setDiscarding(true)}>Discard changes</button>}
+              {canDiscard && <button type="button" className="secondary-button" onClick={() => setDiscardingId(current.id)}>Discard changes</button>}
               {shareButton}
               {headerMenu(current)}
               {/* Notes save themselves (decision 0030); a manual save is offered only to retry one that failed. */}
@@ -226,7 +230,7 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, co
                   }} />
                   : <>
                     <h2 id="private-collection-title">
-                      <button type="button" className="pn-title-button" aria-describedby="pn-title-hint" title="Click to rename"
+                      <button type="button" className="pn-title-button" aria-describedby="pn-title-hint" data-tooltip="Click to rename"
                         onClick={() => controller.startRename({ kind: "collection", id: collection.id }, "page")}>{current.title}</button>
                     </h2>
                     <span id="pn-title-hint" className="sr-only">Select to rename this collection</span>
@@ -235,7 +239,7 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, co
               {(() => {
                 const children = childrenOf(collections, state.notes, collection.id, titleOf);
                 return <>
-                  <p className="pn-page-meta">Collection · {children.length === 1 ? "1 item" : `${children.length} items`} · Only you</p>
+                  <p className="pn-page-meta">{children.length === 1 ? "1 item" : `${children.length} items`}</p>
                   {children.length ? <ItemListing items={children} onOpen={open} /> : <p className="pn-empty-page">This collection is empty.</p>}
                 </>;
               })()}
@@ -248,19 +252,16 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, co
             </div>
           </section>}
 
-          {view === "root" && <section className="pn-page" aria-labelledby="private-root-title">
-            <div className="pn-page-toolbar">
-              <span className="island-chip"><Icon name="lock" size={12} />Only you</span>
-            </div>
+          {view === "root" && <div className="pn-page">
             <div className="pn-page-body">
               <div className="pn-page-heading">
                 <span className="pn-page-icon" aria-hidden="true"><Icon name="lock" size={22} /></span>
-                <h2 id="private-root-title">{ROOT_LABEL}</h2>
+                <h1 id="personal-workspace-title">{ROOT_LABEL}</h1>
               </div>
               {(() => {
                 const children = childrenOf(collections, state.notes, null, titleOf);
                 return children.length ? <ItemListing items={children} onOpen={open} />
-                  : !loading && <p className="pn-empty-page">No private notes yet.</p>;
+                  : !loading && <p className="pn-empty-page">No private items yet.</p>;
               })()}
               <div className="pn-page-actions">
                 <button type="button" className="primary-button pn-root-new-note" disabled={loading || busyAction === "create-note"} onClick={() => void controller.addNote(null, "page").then(focusNoteTitle)}>
@@ -273,15 +274,15 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, co
                 {serverBacked && uploadPdfButton(null)}
               </div>
             </div>
-          </section>}
+          </div>}
 
           {view === "trash" && <PrivateNotesTrash controller={controller} />}
           {view === "archive" && <PrivateNotesArchive controller={controller} />}
         </div>
       </WorkspacePageContent>
-      {discarding && <DiscardChangesDialog exiting={false} onCancel={() => setDiscarding(false)} onDiscard={() => {
+      {discardingId === selectedId && canDiscard && <DiscardChangesDialog exiting={false} onCancel={() => setDiscardingId(null)} onDiscard={() => {
         const wasNew = selectedNote ? controller.isPending(selectedNote) : false;
-        controller.discardSelected(); setDiscarding(false);
+        controller.discardSelected(); setDiscardingId(null);
         if (wasNew) {
           controller.openRoot();
           requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(".pn-root-new-note")?.focus());

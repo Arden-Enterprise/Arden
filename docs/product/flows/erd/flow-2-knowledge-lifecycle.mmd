@@ -1,5 +1,5 @@
-%% Flow 2 — Knowledge Lifecycle, Target Readers, Handbooks & Indexing (14 Flow 2 tables + Flow 1 anchors).
-%% Derived visual reference from SQL migrations 0001-0092 (staging 57b09d8, 2026-11-29).
+%% Flow 2 — Knowledge Lifecycle, Target Readers, Handbooks & Indexing (15 Flow 2 tables + Flow 1 anchors).
+%% Derived visual reference from SQL migrations through 0105. Direct share is a Flow 1 anchor.
 %% Specs and SQL migrations are the source of truth; this ERD is a derived view.
 %% Render monochrome PNG/SVG with ../mermaid-erd-style.json.
 erDiagram
@@ -19,7 +19,28 @@ erDiagram
     private_version {
         uuid id PK
     }
+    direct_share {
+        uuid id PK
+        uuid uploaded_pdf_id FK "nullable"
+        uuid company_document_id FK "legacy; nullable"
+        uuid working_version_id FK "nullable"
+        uuid recipient_id FK
+        text shared_title "nullable"
+    }
 
+    uploaded_pdf {
+        uuid id PK
+        uuid organization_id FK
+        uuid owner_id FK
+        text name
+        text file_uri
+        text content_hash
+        integer size_bytes "nullable for imported rows"
+        uuid create_request_id "nullable"
+        text create_request_hash "nullable"
+        timestamptz created_at
+        timestamptz removed_at "nullable"
+    }
     knowledge_base {
         uuid id PK
         uuid organization_id FK
@@ -62,6 +83,7 @@ erDiagram
         text mime_type
         text content_hash
         bigint size_bytes
+        timestamptz sealed_at "nullable; set on submission or PDF share"
     }
     review_submission {
         uuid id PK
@@ -75,6 +97,8 @@ erDiagram
         uuid proposed_reader_policy_id FK "nullable"
         uuid approved_reader_policy_id FK "nullable"
         uuid target_published_version_id FK "nullable"
+        uuid base_published_version_id FK "nullable; recorded at content submit"
+        boolean base_published_version_recorded "false for legacy submissions"
         text request_type
         text status
         text publication_state
@@ -158,11 +182,17 @@ erDiagram
     reader_policy |o--o{ company_document : "draft readers"
     private_version |o--o{ company_document : "contributed from"
     company_document ||--o{ working_version : "versions"
+    organization ||--o{ uploaded_pdf : "hosts"
+    membership ||--o{ uploaded_pdf : "owns"
+    uploaded_pdf |o--o{ direct_share : "shares original"
+    company_document |o--o{ direct_share : "legacy working PDF share"
+    working_version |o--o{ direct_share : "pins exact PDF"
     membership ||--o{ review_submission : "submits"
     reader_policy |o--o{ review_submission : "proposed or approved"
     review_submission ||--o{ review_decision : "decided by"
     membership ||--o{ review_decision : "reviews"
     review_submission |o--o| published_version : "produces"
+    published_version |o--o{ review_submission : "recorded comparison base in same organization"
     knowledge_base ||--o{ published_version : "stores"
     reader_policy |o--o{ published_version : "governs reads"
     company_document ||--o| current_publication : "active pointer"

@@ -21,6 +21,7 @@ export function useReaderOperation<Result, Input>(options: ReaderOperationOption
   const operation = useRef<"generate" | "check" | null>(null);
   const candidate = useRef<{ key: string; result: Result } | null>(null);
   const lastInput = useRef<{ value: Input } | null>(null);
+  const failedCitation = useRef<KnowledgeCitationReference | undefined>(undefined);
   const [stored, setState] = useState<State<Result>>({ key: null, status: "closed" });
   const [clock, setClock] = useState(Date.now);
   const scoped: State<Result> = key && stored.key === key ? stored : { key, status: "closed" };
@@ -29,7 +30,7 @@ export function useReaderOperation<Result, Input>(options: ReaderOperationOption
   const valid = (scope: string, ticket: number) => current.current.key === scope && sequence.current === ticket;
   const invalidate = () => { sequence.current++; controller.current?.abort(); controller.current = null; operation.current = null; };
   const close = () => {
-    invalidate(); candidate.current = null; lastInput.current = null; setState({ key: current.current.key, status: "closed" });
+    invalidate(); candidate.current = null; lastInput.current = null; failedCitation.current = undefined; setState({ key: current.current.key, status: "closed" });
     current.current.options?.onCitation(null);
   };
   const failure = (cause: unknown, scope: string) => {
@@ -44,12 +45,11 @@ export function useReaderOperation<Result, Input>(options: ReaderOperationOption
     setState({ key: scope, status: "error", retry: retryable, retryAt: now + retryAfterSeconds * 1_000,
       message: denied ? "This document is unavailable." : unsupported ? `${config.label} is unavailable for this document.`
         : code === "SUMMARY_IN_PROGRESS" ? "Another summary is still running."
-        : code === "SUMMARY_COOLDOWN" ? "Please wait before creating another summary."
-        : code === "SUMMARY_CAPACITY" || code === "SUMMARY_PROVIDER_BUSY" ? "Arden is busy. Please retry shortly."
-        : code === "SUMMARY_SOURCE_UNAVAILABLE" ? "Summary is unavailable. Please retry shortly."
-        : code === "SUMMARY_TIMEOUT" ? "Summary took too long. Please retry."
+        : code === "SUMMARY_COOLDOWN" ? "You recently generated a summary."
+        : status === 429 ? "Arden is busy."
+        : operation.current === "check" && retryable ? "Couldn’t verify access."
         : !retryable ? `${config.label} is unavailable.`
-        : status === 429 ? "Wait a moment, then retry." : `${config.label} is unavailable. Please retry.` });
+        : config.label === "Summary" ? "Couldn’t prepare the summary." : "Couldn’t get an answer." });
     if (denied || unsupported) current.current.options?.onCitation(null);
     if (denied && current.current.access.deny()) current.current.options?.onAccessLost();
   };
@@ -64,7 +64,7 @@ export function useReaderOperation<Result, Input>(options: ReaderOperationOption
   const open = async (input: Input) => {
     const { key: scope, options: settings, config: operationConfig } = current.current;
     if (!scope || !settings || operation.current) return;
-    invalidate(); candidate.current = null; lastInput.current = { value: input };
+    invalidate(); candidate.current = null; lastInput.current = { value: input }; failedCitation.current = undefined;
     const ticket = sequence.current, abort = new AbortController(); controller.current = abort;
     operation.current = "generate"; setState({ key: scope, status: "loading" });
     try {
@@ -79,6 +79,7 @@ export function useReaderOperation<Result, Input>(options: ReaderOperationOption
     const { key: scope, options: config } = current.current, saved = candidate.current;
     if (!scope || !config || saved?.key !== scope || operation.current) return;
     invalidate(); const ticket = sequence.current;
+    failedCitation.current = undefined;
     operation.current = "check"; setState({ key: scope, status: "checking" });
     try {
       await current.current.access.check(Boolean(citation));
@@ -88,7 +89,7 @@ export function useReaderOperation<Result, Input>(options: ReaderOperationOption
     } catch (cause) {
       if (valid(scope, ticket)) {
         if (cause instanceof ReaderAccessInterrupted) setState({ key: scope, status: "ready", result: saved.result });
-        else failure(cause, scope);
+        else { failedCitation.current = citation; failure(cause, scope); }
       }
     }
     finally { if (valid(scope, ticket)) operation.current = null; }
@@ -98,7 +99,7 @@ export function useReaderOperation<Result, Input>(options: ReaderOperationOption
     // Clear the rendered state as well as refs: A → B → A must not revive A's old result.
     setState({ key, status: "closed" });
     return () => {
-      invalidate(); candidate.current = null; lastInput.current = null;
+      invalidate(); candidate.current = null; lastInput.current = null; failedCitation.current = undefined;
       options?.onCitation(null);
     };
   }, [key]);
@@ -109,6 +110,6 @@ export function useReaderOperation<Result, Input>(options: ReaderOperationOption
   return { state, open, close, navigate: check, retryAfterSeconds: Math.max(0, Math.ceil(((state.retryAt ?? 0) - clock) / 1_000)),
     retry: () => {
       if (state.status !== "error" || !state.retry || (state.retryAt ?? 0) > Date.now()) return;
-      return candidate.current?.key === key ? check() : lastInput.current ? open(lastInput.current.value) : undefined;
+      return candidate.current?.key === key ? check(failedCitation.current) : lastInput.current ? open(lastInput.current.value) : undefined;
     } };
 }

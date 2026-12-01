@@ -12,20 +12,24 @@ export type SharedItemSummary = { id: string; title: string; kind: "note" | "pdf
 export type SharedItem = SharedItemSummary & { version: number; body: string };
 
 const organization = (organizationId: string) => `/api/v1/organizations/${organizationId}`;
-const shares = (organizationId: string, itemId: string) => `${organization(organizationId)}/private-workspace/drafts/${itemId}/shares`;
+export type ShareScope = "private-workspace" | "knowledge" | "uploaded-pdfs";
+const shares = (organizationId: string, itemId: string, scope: ShareScope) =>
+  `${organization(organizationId)}/${scope === "uploaded-pdfs" ? "knowledge/uploaded-pdfs" : scope + "/drafts"}/${itemId}/shares`;
 
-export function listItemShares(platform: Platform, organizationId: string, itemId: string): Promise<ItemShares> {
-  return apiRequest<ItemShares>(platform, shares(organizationId, itemId));
+export function listItemShares(platform: Platform, organizationId: string, itemId: string, scope: ShareScope = "private-workspace"): Promise<ItemShares> {
+  return apiRequest<ItemShares>(platform, shares(organizationId, itemId, scope));
 }
 
-export function shareItem(platform: Platform, organizationId: string, itemId: string, recipientMembershipIds: string[]): Promise<ItemShares> {
-  return apiRequest<ItemShares>(platform, shares(organizationId, itemId),
+export function shareItem(platform: Platform, organizationId: string, itemId: string, recipientMembershipIds: string[],
+  scope: ShareScope = "private-workspace"): Promise<ItemShares> {
+  return apiRequest<ItemShares>(platform, shares(organizationId, itemId, scope),
     { method: "POST", body: JSON.stringify({ recipientMembershipIds }) });
 }
 
 /** Revokes one share, or every share of the item when `shareId` is null. */
-export function revokeItemShare(platform: Platform, organizationId: string, itemId: string, shareId: string | null): Promise<ItemShares> {
-  return apiRequest<ItemShares>(platform, `${shares(organizationId, itemId)}/${shareId ? `${shareId}/revoke` : "revoke-all"}`, { method: "POST" });
+export function revokeItemShare(platform: Platform, organizationId: string, itemId: string, shareId: string | null,
+  scope: ShareScope = "private-workspace"): Promise<ItemShares> {
+  return apiRequest<ItemShares>(platform, `${shares(organizationId, itemId, scope)}/${shareId ? `${shareId}/revoke` : "revoke-all"}`, { method: "POST" });
 }
 
 export async function listSharedWithMe(platform: Platform, organizationId: string): Promise<SharedItemSummary[]> {

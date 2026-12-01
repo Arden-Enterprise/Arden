@@ -40,26 +40,19 @@ interface GraphCanvasActionsContextValue {
   pinnedDocumentIds: ReadonlySet<string>;
   onToggleBranch: (branchId: string, nextCollapsed: boolean) => void;
   onPinBranch?: (branch: { kind: string; id: string; label: string; documentIds: string[] }) => void;
-  /** Tooltip warmup: 300ms delay for first tooltip, then 0ms instant across adjacent cards. */
-  tooltipWarm: boolean;
-  onTooltipShown: () => void;
-  onTooltipLeave: () => void;
 }
 
 const GraphCanvasActionsContext = createContext<GraphCanvasActionsContextValue>({
   selectedNodeId: null,
   pinnedDocumentIds: new Set(),
   onToggleBranch: () => undefined,
-  tooltipWarm: false,
-  onTooltipShown: () => undefined,
-  onTooltipLeave: () => undefined,
 });
 
 const SCOPE_BADGES: Record<GraphReaderScope, { icon: IconName; label: string }> = {
   ORGANIZATION: { icon: "building", label: "Organization" },
   DEPARTMENT: { icon: "people", label: "Department" },
   SELECTED_MEMBERS: { icon: "lock", label: "Selected" },
-  LEGACY_AUDIENCE: { icon: "layers", label: "Legacy" },
+  LEGACY_AUDIENCE: { icon: "layers", label: "Other readers" },
 };
 
 function iconForBranch(kind: GraphNodeData["kind"]): IconName {
@@ -105,7 +98,7 @@ function OrgCardNode({ data }: NodeProps<Node<GraphNodeData>>) {
         <span className="graph-card-icon" aria-hidden="true">
           <Icon name="organization" size={15} />
         </span>
-        <span className="graph-card-title" title={data.label}>{data.label}</span>
+        <span className="graph-card-title" data-tooltip={data.label}>{data.label}</span>
       </div>
       <div className="graph-card-foot">
         <span className="graph-card-subtitle">{data.subtitle ?? "Organization"}</span>
@@ -150,7 +143,7 @@ function BranchCardNode({ data }: NodeProps<Node<GraphNodeData>>) {
         <span className="graph-card-icon" aria-hidden="true">
           <Icon name={iconForBranch(data.kind)} size={14} />
         </span>
-        <span className="graph-card-title" title={data.label}>{data.label}</span>
+        <span className="graph-card-title" data-tooltip={data.label}>{data.label}</span>
       </div>
       <div className="graph-card-foot">
         {data.subtitle && <span className="graph-card-subtitle">{data.subtitle}</span>}
@@ -164,7 +157,7 @@ function BranchCardNode({ data }: NodeProps<Node<GraphNodeData>>) {
             className="graph-card-mini-pin"
             aria-label={`Pin ${data.label} to Ask Arden`}
             disabled={data.documentIds.length === 0}
-            title={data.documentIds.length === 0 ? "No matching documents in this branch to pin" : "Pin branch to Ask Arden"}
+            data-tooltip={data.documentIds.length === 0 ? "No matching documents in this branch to pin" : "Pin branch to Ask Arden"}
             onClick={(event) => {
               event.stopPropagation();
               if (data.documentIds.length === 0) return;
@@ -186,25 +179,8 @@ function BranchCardNode({ data }: NodeProps<Node<GraphNodeData>>) {
 }
 
 function DocumentCardNode({ data }: NodeProps<Node<GraphNodeData>>) {
-  const { selectedNodeId, pinnedDocumentIds, tooltipWarm, onTooltipShown, onTooltipLeave } = useContext(GraphCanvasActionsContext);
+  const { selectedNodeId, pinnedDocumentIds } = useContext(GraphCanvasActionsContext);
   const doc = data.document;
-  const [tooltip, setTooltip] = useState<"animated" | "instant" | null>(null);
-  const tooltipTimer = useRef<number | null>(null);
-  const cancelTooltipDelay = useCallback(() => {
-    if (tooltipTimer.current !== null) window.clearTimeout(tooltipTimer.current);
-    tooltipTimer.current = null;
-  }, []);
-
-  useEffect(() => cancelTooltipDelay, [cancelTooltipDelay]);
-  useEffect(() => {
-    if (!tooltip) return;
-    const dismissOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setTooltip(null);
-    };
-    window.addEventListener("keydown", dismissOnEscape);
-    return () => window.removeEventListener("keydown", dismissOnEscape);
-  }, [tooltip]);
-
   if (!doc) return null;
 
   const selected = selectedNodeId === data.id;
@@ -216,42 +192,15 @@ function DocumentCardNode({ data }: NodeProps<Node<GraphNodeData>>) {
     <div
       className={`graph-card graph-card-document${selected ? " is-selected" : ""}${pinned ? " is-pinned" : ""}${data.dimmed ? " is-dimmed" : ""}`}
       style={{ opacity: data.opacity }}
-      onMouseEnter={() => {
-        if (tooltipWarm || prefersReducedMotion()) {
-          setTooltip("instant");
-          onTooltipShown();
-        } else {
-          tooltipTimer.current = window.setTimeout(() => {
-            tooltipTimer.current = null;
-            setTooltip("animated");
-            onTooltipShown();
-          }, 300);
-        }
-      }}
-      onMouseLeave={() => {
-        cancelTooltipDelay();
-        setTooltip(null);
-        onTooltipLeave();
-      }}
     >
       <Handle type="target" position={Position.Left} className="graph-handle" isConnectable={false} />
       <div className="graph-card-head">
         <span className="graph-card-icon" aria-hidden="true">
           <Icon name="document" size={14} />
         </span>
-        <span className="graph-card-title" title={doc.title}>{doc.title}</span>
-        {pinned && <span className="graph-pinned-dot" role="img" aria-label="Pinned to Ask Arden" title="Pinned" />}
+        <span className="graph-card-title">{doc.title}</span>
+        {pinned && <span className="graph-pinned-dot" role="img" aria-label="Pinned to Ask Arden" data-tooltip="Pinned" />}
       </div>
-
-      {tooltip && (
-        <div
-          className="graph-node-tooltip"
-          role="tooltip"
-          data-instant={tooltip === "instant" ? "true" : undefined}
-        >
-          {doc.title}
-        </div>
-      )}
 
       <div className="graph-card-meta">
         <span className="graph-type-badge">{doc.type ?? "Uncategorized"}</span>
@@ -324,8 +273,6 @@ function GraphCanvasInner({
   onReportIssue,
 }: GraphCanvasProps) {
   const reactFlow = useReactFlow();
-  const [tooltipWarm, setTooltipWarm] = useState(false);
-  const coolTimer = useRef<number | null>(null);
   const glideActiveRef = useRef(false);
   const glideTimerRef = useRef<number | null>(null);
   const initialFitDone = useRef(false);
@@ -359,7 +306,6 @@ function GraphCanvasInner({
   }, []);
 
   useEffect(() => () => {
-    if (coolTimer.current !== null) window.clearTimeout(coolTimer.current);
     if (glideTimerRef.current !== null) window.clearTimeout(glideTimerRef.current);
   }, []);
 
@@ -416,6 +362,8 @@ function GraphCanvasInner({
       height: node.height,
       selected: node.id === selectedNodeId,
       data: node.data,
+      domAttributes: { "data-tooltip": node.data.document?.title } as NonNullable<Node<GraphNodeData>["domAttributes"]>
+        & { "data-tooltip"?: string },
     })),
     [nodes, selectedNodeId],
   );
@@ -489,23 +437,8 @@ function GraphCanvasInner({
       pinnedDocumentIds,
       onToggleBranch,
       onPinBranch,
-      tooltipWarm,
-      onTooltipShown: () => {
-        if (coolTimer.current !== null) {
-          window.clearTimeout(coolTimer.current);
-          coolTimer.current = null;
-        }
-        setTooltipWarm(true);
-      },
-      onTooltipLeave: () => {
-        if (coolTimer.current !== null) window.clearTimeout(coolTimer.current);
-        coolTimer.current = window.setTimeout(() => {
-          setTooltipWarm(false);
-          coolTimer.current = null;
-        }, 420);
-      },
     }),
-    [selectedNodeId, pinnedDocumentIds, onToggleBranch, onPinBranch, tooltipWarm],
+    [selectedNodeId, pinnedDocumentIds, onToggleBranch, onPinBranch],
   );
 
   return (
@@ -548,7 +481,7 @@ function GraphCanvasInner({
             aria-label={toolbarExiting ? undefined : `Actions for ${toolbarDocument.title}`}
             aria-hidden={toolbarExiting ? "true" : undefined}
           >
-            <div className="graph-floating-toolbar-title" title={toolbarDocument.title}>
+            <div className="graph-floating-toolbar-title" data-tooltip={toolbarDocument.title}>
               <strong>{toolbarDocument.title}</strong>
               <small>
                 {toolbarDocument.type ?? "Uncategorized"} · v{toolbarDocument.version} · {toolbarDocument.ownerDepartmentName}

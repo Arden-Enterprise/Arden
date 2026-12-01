@@ -40,11 +40,6 @@
 .arden-app-shell .context-toggle { background: var(--arden-surface); }
 .arden-app-shell .secondary-button:hover:not(:disabled),
 .arden-app-shell .context-toggle:hover { background: var(--arden-elevated); }
-.arden-app-shell .knowledge-row { border: 1px solid var(--arden-line); border-radius: 8px; background: var(--arden-surface); }
-.arden-app-shell button.knowledge-row:hover:not(:disabled) { background: var(--arden-elevated); border-color: var(--arden-line-strong); }
-.arden-app-shell .knowledge-row > svg { box-sizing: content-box; flex: none; padding: 10px; border-radius: 9px; background: var(--arden-elevated); }
-.arden-app-shell .knowledge-badge { background: var(--arden-surface); border-radius: 5px; }
-.arden-app-shell .knowledge-filter[aria-pressed="true"] .knowledge-badge { color: var(--arden-info); border-color: var(--arden-info); background: #293846; }
 .arden-app-shell .knowledge-section-heading h2 { font-size: 22px; letter-spacing: -.025em; }
 .arden-app-shell .knowledge-notice { border-radius: 6px; }
 .arden-app-shell .note-list > button.is-selected { background: #283139; border-color: var(--arden-info); }
@@ -56,8 +51,6 @@
 .arden-app-shell .organization-surface { background: var(--arden-surface); }
 @container workspace (max-width: 500px) {
   .arden-app-shell .preview-state { display: block; max-width: 140px; font-size: 9px; }
-  .arden-app-shell .knowledge-row { gap: 10px; }
-  .arden-app-shell .knowledge-row > svg { padding: 7px; }
   .arden-app-shell .workspace-page-header-row { flex-wrap: wrap; gap: 14px; }
   .arden-app-shell .workspace-page-header h1 { font-size: 28px; }
 }

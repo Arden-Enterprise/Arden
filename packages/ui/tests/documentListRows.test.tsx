@@ -9,22 +9,22 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 const base: api.PublishedKnowledge = { id: "v1", draftId: "d1", title: "Employee Lifecycle Responsibilities Reference for every department",
   classification: "INTERNAL", targetReaders: { mode: "ORGANIZATION", departmentId: null }, responsibleDepartmentId: "hr",
-  responsibleDepartmentName: "HR", audienceIds: [], contentHash: "hash", body: "", mimeType: "text/plain",
+  responsibleDepartmentName: "HR", contentHash: "hash", body: "", mimeType: "text/plain",
   publishedAt: "2026-11-12T00:00:00Z", validFrom: "2026-11-12T00:00:00Z", validUntil: null,
   management: { type: "Reference", version: "1.0", expirationDate: null, changeNote: "" } };
 const item = (id: string, management: Partial<NonNullable<api.PublishedKnowledge["management"]>>): api.PublishedKnowledge =>
   ({ ...base, id, draftId: `d-${id}`, title: `Document ${id}`, management: { ...base.management!, ...management } });
 
 function renderRegister(items: api.PublishedKnowledge[], showReaders = false) {
-  render(createElement(KnowledgeLibraryBrowse, { items, catalog: null, catalogError: "", query: "", filters: emptyLibraryFilters(),
-    onFilters: vi.fn(), discover: false, onBrowse: vi.fn(), onOpen: vi.fn(), onManage: vi.fn(), allowCollections: false, showReaders }));
+  render(createElement(KnowledgeLibraryBrowse, { items, query: "", filters: emptyLibraryFilters(),
+    onFilters: vi.fn(), onOpen: vi.fn(), showReaders }));
 }
 
 describe("document list rows", () => {
   it("shows the full title on hover and adds no empty meta line", () => {
     renderRegister([base]);
     const name = screen.getByRole("button", { name: `Read ${base.title}` });
-    expect(name.getAttribute("title")).toBe(base.title);
+    expect(name.getAttribute("data-tooltip")).toBe(base.title);
     expect(name.querySelector(".library-row-meta")).toBeNull();
   });
 
@@ -57,7 +57,7 @@ describe("document list rows", () => {
     renderRegister([{ ...item("a", {}), title: "Alpha", publishedAt: "2026-10-01T00:00:00Z", authorName: "Zed" },
       { ...item("b", {}), title: "Bravo", publishedAt: "2026-11-20T00:00:00Z", authorName: null },
       { ...item("c", {}), title: "Charlie", publishedAt: "2026-11-01T00:00:00Z", authorName: "Amy" }]);
-    const titles = () => screen.getAllByRole("button", { name: /^Read / }).map((button) => button.getAttribute("title"));
+    const titles = () => screen.getAllByRole("button", { name: /^Read / }).map((button) => button.getAttribute("data-tooltip"));
     expect(titles()).toEqual(["Bravo", "Charlie", "Alpha"]);
     expect(screen.getAllByRole("columnheader")[4]!.getAttribute("aria-sort")).toBe("descending");
     fireEvent.click(screen.getByRole("button", { name: "Sort by updated" }));

@@ -54,7 +54,7 @@ export function SubmissionReviewAi({ platform, organizationId, review, disabled,
       const additionalExcerpts = source.page === null ? [] : citations.slice(index + 1)
         .filter(citation => citation.page === source.page).map(citation => citation.excerpt);
       const pageLabel = source.page === null ? (citations.length === 1 ? "Source" : `Source ${index + 1}`) : `Page ${source.page}`;
-      return <button key={index} type="button" className="review-ai-source" title="Jump to the cited text"
+      return <button key={index} type="button" className="review-ai-source" data-tooltip="Jump to the cited text"
         aria-label={`Open ${label} ${source.page === null ? pageLabel.toLowerCase() : `source on page ${source.page}`}`}
         aria-current={activeSource === source ? "location" : undefined}
         disabled={disabled} onClick={() => onOpenSource(source, additionalExcerpts)}>
@@ -65,16 +65,14 @@ export function SubmissionReviewAi({ platform, organizationId, review, disabled,
 
   const canRun = !result && !unavailable;
   return <section className="review-ai" aria-labelledby={title}>
-    {/* One row: what it is, what it gives, and the action, each said once. */}
     <div className="review-ai-head">
       <span className="review-ai-mark" aria-hidden="true"><Icon name="review" size={15} /></span>
       <div className="review-ai-heading">
         <h3 id={title} className="review-ai-title">AI review</h3>
-        <p className="review-ai-hint">Summary and checks with sources</p>
       </div>
       {canRun && <button type="button" className="secondary-button review-ai-run" disabled={disabled || pending}
         aria-label={pending ? undefined : error ? "Retry AI review" : "Review with AI"} onClick={() => void run()}>
-        {pending ? "Reviewing…" : error ? "Retry" : "Run"}
+        {pending ? "Reviewing…" : error ? "Retry" : "Review with AI"}
       </button>}
     </div>
     {result ? <div role="region" aria-label="AI review results">
@@ -87,10 +85,10 @@ export function SubmissionReviewAi({ platform, organizationId, review, disabled,
       {result.checks.length ? <ul className="review-ai-checks">{result.checks.map((check, i) => <li key={i}>
         <strong>{categoryLabels[check.category]}</strong>
         <p>{check.text}</p><div className="review-ai-sources">{sourceButtons(check, `check ${i + 1}`)}</div>
-      </li>)}</ul> : <p className="review-ai-hint">AI found no specific checks to flag.</p>}
+      </li>)}</ul> : <p className="review-ai-hint">No issues flagged.</p>}
       {sourceMessage && <p className="review-ai-hint review-ai-source-message" role="status">{sourceMessage}</p>}
     </div> : <>
-      {pending && <p role="status" className="review-ai-hint">Analyzing the submitted version…</p>}
+      {pending && <span role="status" className="sr-only">Reviewing submission</span>}
       {error && <p role="alert" className="field-error">{error}</p>}
     </>}
   </section>;

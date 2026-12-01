@@ -61,10 +61,9 @@ export function SystemSignInPage({
     <AuthLayout>
       <section className="auth-card" aria-labelledby="system-signin-title">
         <div className="auth-card-main">
-          <span className="auth-eyebrow">ARDEN SYSTEM CONSOLE</span>
-          <h1 id="system-signin-title">System Admin sign in</h1>
+          <h1 id="system-signin-title">Root sign in</h1>
           <p className="auth-helper-text" style={{ margin: "6px 0 18px" }}>
-            Sign in with a dedicated System Admin account. Organization member accounts cannot open the System Console.
+            Use the installation's Root account.
           </p>
 
           {noticeMessage && !error && (
@@ -81,7 +80,7 @@ export function SystemSignInPage({
 
           {needsInitialSetup && (
             <div className="auth-message" role="status">
-              No System Admin has been initialized yet.{" "}
+              No Root has been created yet.{" "}
               <button type="button" className="auth-text-link" onClick={onOpenSetup}>
                 Run first-time setup
               </button>
@@ -90,7 +89,7 @@ export function SystemSignInPage({
 
           <form noValidate onSubmit={handleSubmit}>
             <label>
-              <span>System Admin email</span>
+              <span>Root email</span>
               <input
                 type="email"
                 value={email}

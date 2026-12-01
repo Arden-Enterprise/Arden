@@ -1,4 +1,7 @@
-FROM node:24.22.1-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205 AS build
+# Install native dependencies for the same libc used by the API runtime.
+FROM node:24.22.1-alpine3.23@sha256:0468540aa58203ff9e40c2aab3907c52644ab818af6176b1c70a026137dc92a2 AS node-base
+
+FROM node-base AS build
 RUN npm install --global --ignore-scripts pnpm@11.19.0
 WORKDIR /source
 ENV CI=true
@@ -7,7 +10,7 @@ RUN pnpm install --frozen-lockfile --filter arden --filter @arden/api... --filte
 RUN pnpm --filter @arden/api build && pnpm --filter @arden/web build
 RUN pnpm --filter @arden/api deploy --prod --legacy /release/api
 
-FROM node:24.22.1-alpine3.23@sha256:0468540aa58203ff9e40c2aab3907c52644ab818af6176b1c70a026137dc92a2 AS api
+FROM node-base AS api
 ARG REVISION
 ARG SOURCE_TREE
 ARG MIGRATIONS

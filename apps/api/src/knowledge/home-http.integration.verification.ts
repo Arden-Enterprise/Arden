@@ -15,7 +15,7 @@ import type { AskArdenClient } from "../answers/ai-client.js";
 import type { TargetReadersInput } from "../target-readers/policy.js";
 
 type Context = { pool: Pool; repository: ArdenRepository; organization: string;
-  owner: string; member: string; memberId: string; colleague: string; colleagueId: string; department: string };
+  owner: string; member: string; memberId: string; colleague: string; colleagueId: string; approver: string; department: string };
 type Json = Record<string, unknown>;
 const text = "Confirm access with your own account before requesting changes.";
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -77,7 +77,8 @@ export function registerHomeHttpVerification(context: () => Context) {
       return { id, saved, submission: submission.body };
     }
     async function approve(submission: Json) {
-      return request(context().owner, `${knowledge()}/reviews/${string(submission, "id")}/decisions`, 201, "POST", {
+      // Decision 0041 B1: the owner is an admin, so a separate reviewer approves the owner's submissions.
+      return request(context().approver, `${knowledge()}/reviews/${string(submission, "id")}/decisions`, 201, "POST", {
         action: "APPROVE", expectedSnapshotVersionId: string(submission, "snapshotVersionId"),
         expectedContentHash: string(submission, "contentHash"),
       }, { "idempotency-key": randomUUID() });
@@ -110,7 +111,7 @@ export function registerHomeHttpVerification(context: () => Context) {
       if (!identity.rows[0]?.name.startsWith("arden_test_")) throw new Error("Disposable test DB required");
       contentRoot = await mkdtemp(join(tmpdir(), "arden-km2-http-"));
       storage = new LocalPrivateContentStorage(contentRoot);
-      const users = [ctx.owner, ctx.member, ctx.colleague];
+      const users = [ctx.owner, ctx.member, ctx.colleague, ctx.approver];
       const auth: AuthProvider = {
         async signIn(input) {
           const user = users.find(id => input.email === `${id}@example.test`);
@@ -248,7 +249,44 @@ export function registerHomeHttpVerification(context: () => Context) {
       const restricted = await publish({ mode: "DEPARTMENT", departmentId: department });
       await request(owner, published(restricted.publication));
       await request(colleague, published(restricted.publication), 404);
-      expect(rows((await request(owner, `${knowledge()}/published?scope=SHARED`)).body).some(row => row.id === restricted.publication)).toBe(true);
+      expect(rows((await request(owner, `${knowledge()}/published?scope=SHARED`)).body).some(row => row.id === restricted.publication)).toBe(false);
+      const setDepartmentMembership = async (present: boolean) => {
+        const client = await pool.connect();
+        try {
+          await client.query("BEGIN");
+          await client.query("SET LOCAL search_path TO arden, public");
+          await client.query(present
+            ? "INSERT INTO department_membership (membership_id,department_id,is_primary) VALUES ($1,$2,true)"
+            : "DELETE FROM department_membership WHERE membership_id=$1 AND department_id=$2", [context().memberId, department]);
+          await client.query("COMMIT");
+        } catch (error) { await client.query("ROLLBACK"); throw error; }
+        finally { client.release(); }
+      };
+      await setDepartmentMembership(true);
+      try {
+        expect(rows((await request(member, `${knowledge()}/published?scope=SHARED`)).body).some(row => row.id === restricted.publication)).toBe(true);
+        expect((await request(owner, published(restricted.publication))).body.isAuthor).toBe(true);
+        expect((await request(member, published(restricted.publication))).body.isAuthor).toBe(false);
+      } finally {
+        await setDepartmentMembership(false);
+      }
+    }, 30_000);
+
+    it("keeps authored Organization publications and readable Selected originals while excluding authors from Shared", async () => {
+      const { owner, member, repository, organization, memberId } = context();
+      const authorId = (await repository.requireActiveMembership(owner, organization))!.membershipId;
+      const common = await publish({ mode: "ORGANIZATION" });
+      const selected = await publish({ mode: "SELECTED_MEMBERS", memberIds: [authorId, memberId] });
+      const shared = rows((await request(owner, `${knowledge()}/published?scope=SHARED`)).body);
+      expect(shared.some(row => row.id === selected.publication)).toBe(false);
+      expect(rows((await request(member, `${knowledge()}/published?scope=SHARED`)).body).some(row => row.id === selected.publication)).toBe(true);
+      const organizationItems = rows((await request(owner, `${knowledge()}/published?scope=ORGANIZATION`)).body);
+      expect(organizationItems.some(row => row.id === common.publication)).toBe(true);
+      const all = rows((await request(owner, `${knowledge()}/published?scope=ALL_READABLE`)).body);
+      expect(all.some(row => row.id === selected.publication)).toBe(true);
+      expect(all.every(row => !("authoredByActor" in row) && !("authorMembershipId" in row))).toBe(true);
+      expect((await request(owner, published(selected.publication))).body.isAuthor).toBe(true);
+      expect((await request(owner, `${knowledge()}/drafts`)).body.items).toEqual(expect.arrayContaining([expect.objectContaining({ id: selected.id })]));
     }, 30_000);
 
     it("uses exact-version Summary/Q&A then denies subsequent and in-flight disclosure after real revocation", async () => {

@@ -23,16 +23,17 @@ export function homeSourceItems(items: PublishedKnowledge[], source: HomeSource)
 
 export function useHomePublications(platform: Platform, organizationId: string) {
   const [views, setViews] = useState(empty);
-  const generation = useRef(0), live = useRef(true);
-  useEffect(() => { live.current = true; return () => { live.current = false; generation.current++; }; }, []);
-  const refresh = useCallback(async () => {
-    const request = ++generation.current;
-    const current = () => live.current && request === generation.current;
+  const generation = useRef({ organization: 0, shared: 0, other: 0 });
+  useEffect(() => () => { for (const source of sources) generation.current[source]++; }, []);
+  const refresh = useCallback(async (onlySource?: HomeSource) => {
+    const requested = onlySource ? [onlySource] : sources;
     // A background refresh keeps a ready list on screen until its replacement arrives; only a view
     // with nothing to show yet waits as "loading". A failed refresh still clears it (below).
-    setViews(previous => Object.fromEntries(sources.map(source => [source, previous[source].status === "ready"
+    setViews(previous => Object.fromEntries(sources.map(source => [source, !requested.includes(source) || previous[source].status === "ready"
       ? previous[source] : { ...previous[source], status: "loading" }])) as Record<HomeSource, HomeSourceState>);
-    await Promise.all(sources.map(async source => {
+    await Promise.all(requested.map(async source => {
+      const request = ++generation.current[source];
+      const current = () => request === generation.current[source];
       try {
         const items = homeSourceItems(await listPublishedKnowledge(platform, organizationId, scopes[source]), source);
         if (current()) setViews(previous => ({ ...previous, [source]: { items, status: "ready" } }));

@@ -1,9 +1,11 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ArdenRepository, ReviewerGrantConflictError } from "./repository.js";
+import { ArdenRepository, ReviewerGrantConflictError, ReviewerGrantSelfError } from "./repository.js";
 import { registerKnowledgeCatalogVerification } from "../knowledge/catalog.integration.verification.js";
 import { registerGovernedAnsweringVerification } from "../answers/governed.integration.verification.js";
+import { registerPublicationHistoryVerification } from "./publication-history.integration.verification.js";
+import { registerDraftDeletionVerification } from "./draft-deletion.integration.verification.js";
 import { PgIndexGenerationStore } from "../indexing/store.js";
 import type { IndexGenerationManifest } from "../indexing/contracts.js";
 import { canRead, type TargetReadersInput } from "../target-readers/policy.js";
@@ -42,6 +44,8 @@ const notificationLogin = `arden_test_notifier_${ids.owner.replaceAll("-", "")}`
 const notificationPassword = randomUUID();
 
 describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => {
+  registerDraftDeletionVerification(pool, repository, ids);
+
   beforeAll(async () => {
     if (!pool) throw new Error("ARDEN_TEST_DATABASE_URL was not provided");
     const identity = await pool.query<{ database_name: string; is_superuser: boolean }>(`
@@ -96,8 +100,11 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
       [ids.ownerMembership, ids.department, ids.managerMembership]);
       await client.query(`INSERT INTO access_scope (id, organization_id, scope) VALUES ($1, $2, 'ORGANIZATION')`, [ids.organizationScope, ids.organization]);
       await client.query(`INSERT INTO role_assignment (membership_id, role_id, access_scope_id) VALUES ($1, $2, $3), ($4, $5, $3)`, [ids.ownerMembership, ids.ownerRole, ids.organizationScope, ids.managerMembership, ids.managerRole]);
+      // Decision 0041: an IAM admin is ORG_ADMIN plus one role per permission (migration 0096); this one holds all five.
       await client.query(`INSERT INTO role_assignment (membership_id, role_id, access_scope_id)
-        SELECT $1, id, $2 FROM role WHERE code = 'ORG_ADMIN' AND is_system`, [ids.ownerMembership, ids.organizationScope]);
+        SELECT $1, id, $2 FROM role WHERE is_system AND organization_id IS NULL AND code IN ('ORG_ADMIN', 'IAM_MEMBERS', 'IAM_DEPARTMENTS', 'IAM_REVIEWER_GRANTS',
+          'IAM_DOCUMENT_GOVERNANCE', 'IAM_SHARING')`,
+      [ids.ownerMembership, ids.organizationScope]);
       await client.query(`INSERT INTO role_permission (role_id, permission_id)
         SELECT $1, id FROM permission
          WHERE code IN ('PRIVATE_WORKSPACE_READ', 'PRIVATE_WORKSPACE_WRITE', 'PUBLISHED_CONTENT_VIEW')`, [ids.ownerRole]);
@@ -151,6 +158,8 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
           await client.query("DELETE FROM audit_event WHERE organization_id = $1", [ids.organization]);
           await client.query("DELETE FROM handbook WHERE organization_id = $1", [ids.organization]);
           await client.query("DELETE FROM current_publication WHERE organization_id = $1", [ids.organization]);
+          // Fixture-only cycle: submissions now reference earlier publications. User triggers are disabled above.
+          await client.query("UPDATE review_submission SET base_published_version_id = NULL WHERE organization_id = $1", [ids.organization]);
           await client.query(`DELETE FROM published_version
             WHERE review_submission_id IN (SELECT id AS submission_id FROM review_submission WHERE organization_id = $1)`, [ids.organization]);
           await client.query("DELETE FROM index_generation WHERE organization_id = $1", [ids.organization]);
@@ -159,12 +168,13 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
           await client.query("DELETE FROM review_submission WHERE organization_id = $1", [ids.organization]);
           await client.query("DELETE FROM knowledge_base WHERE organization_id = $1", [ids.organization]);
           await client.query("DELETE FROM reviewer_grant WHERE organization_id = $1", [ids.organization]);
+          await client.query("DELETE FROM direct_share WHERE organization_id = $1", [ids.organization]);
+          await client.query("DELETE FROM uploaded_pdf WHERE organization_id = $1", [ids.organization]);
           const draftAuthors = [ids.ownerMembership, ids.managerMembership, ids.organizationReviewerMembership];
           await client.query("DELETE FROM working_version WHERE document_id IN (SELECT id AS shared_draft_id FROM company_document WHERE author_id = ANY($1::uuid[]))", [draftAuthors]);
           await client.query("DELETE FROM company_document WHERE author_id = ANY($1::uuid[])", [draftAuthors]);
           await client.query("DELETE FROM policy_reader WHERE organization_id = $1", [ids.organization]);
           await client.query("DELETE FROM reader_policy WHERE organization_id = $1", [ids.organization]);
-          await client.query("DELETE FROM direct_share WHERE organization_id = $1", [ids.organization]);
           await client.query(`UPDATE organization SET direct_share_enabled = true, direct_share_recipient_limit = 10,
             direct_share_updated_by_id = NULL, direct_share_updated_at = NULL WHERE id = $1`, [ids.organization]);
           await client.query("DELETE FROM private_version WHERE document_id IN (SELECT d.id AS draft_id FROM private_document d JOIN private_workspace w ON w.id = d.workspace_id WHERE w.membership_id = ANY($1::uuid[]))", [[ids.ownerMembership, ids.managerMembership]]);
@@ -345,11 +355,13 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
       created.draft.id, created.draft.versionId)).resolves.toBeNull();
     const revisedDraft = await repository.updateKnowledgeDraft(ids.owner, ids.organization,
       created.draft.id, 1, { title: "Revised review notes" }, null, "integration-version-history-update");
-    expect(revisedDraft.kind).toBe("updated");
+    // Decision 0040: a save overwrites the open version instead of adding history.
+    expect(revisedDraft).toMatchObject({ kind: "updated", draft: { currentVersion: 2, versionId: created.draft.versionId },
+      replacedSourceUris: [] });
     const versions = await repository.listKnowledgeDraftVersions(ids.owner, ids.organization, created.draft.id);
-    expect(versions?.map((version) => version.version)).toEqual([2, 1]);
+    expect(versions?.map((version) => version.version)).toEqual([2]);
     expect(await repository.getKnowledgeDraftVersion(ids.owner, ids.organization,
-      created.draft.id, created.draft.versionId)).toMatchObject({ version: 1, contentHash: created.draft.contentHash });
+      created.draft.id, created.draft.versionId)).toMatchObject({ version: 2, contentHash: created.draft.contentHash });
     expect(await repository.createKnowledgeDraft(ids.owner, ids.organization, {
       ...input, copiedContent: { ...input.copiedContent, sourceUri: `arden-private-object://${randomUUID()}` },
     })).toMatchObject({ kind: "replayed", draft: { id: created.draft.id } });
@@ -374,8 +386,93 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
       await client.query("ROLLBACK");
       client.release();
     }
-    const audit = await pool.query<{ count: string }>("SELECT count(*)::text AS count FROM arden.audit_event WHERE organization_id = $1 AND event_type = 'SHARED_DRAFT_CREATED'", [ids.organization]);
+    const audit = await pool.query<{ count: string }>("SELECT count(*)::text AS count FROM arden.audit_event WHERE organization_id = $1 AND event_type = 'SHARED_DRAFT_CREATED' AND details->>'draftId' = $2", [ids.organization, created.draft.id]);
     expect(audit.rows[0]?.count).toBe("1");
+  });
+
+  it("limits each IAM admin area to its permission while keeping the overview (decision 0041 C1)", async () => {
+    if (!repository || !pool) throw new Error("Test database is unavailable");
+    const toggle = (code: string, status: "ACTIVE" | "REVOKED") => pool.query(`UPDATE arden.role_assignment SET status = $3
+      WHERE membership_id = $1 AND role_id = (SELECT id FROM arden.role WHERE organization_id IS NULL AND code = $2)`,
+    [ids.ownerMembership, code, status]);
+    const areas: Array<[string, () => Promise<unknown>, unknown]> = [
+      ["IAM_REVIEWER_GRANTS", () => repository.listReviewerGrants(ids.owner, ids.organization), null],
+      ["IAM_DEPARTMENTS", () => repository.createDepartment(ids.owner, ids.organization, `Denied ${randomUUID()}`, "iam-dept"), false],
+      ["IAM_MEMBERS", () => repository.changePrimaryDepartment(ids.owner, ids.organization, ids.managerMembership,
+        ids.secondDepartment, "iam-members"), false],
+      ["IAM_DOCUMENT_GOVERNANCE", () => repository.listGovernancePublications(ids.owner, ids.organization), null],
+      ["IAM_SHARING", () => repository.directShares.updateSettings(ids.owner, ids.organization,
+        { enabled: true, recipientLimit: 10 }, "iam-sharing"), null],
+    ];
+    for (const [code, call, denied] of areas) {
+      await toggle(code, "REVOKED");
+      try {
+        await expect(call(), code).resolves.toEqual(denied);
+        if (code === "IAM_DOCUMENT_GOVERNANCE") {
+          // The Library offers no collection editor that would then fail to save.
+          await expect(repository.knowledgeCatalog.list(ids.owner, ids.organization)).resolves.toMatchObject({ canManage: false });
+        }
+        // The overview stays available to any IAM admin, whatever permissions it holds.
+        await expect(repository.getOrganizationAdministration(ids.owner, ids.organization)).resolves.not.toBeNull();
+      } finally {
+        await toggle(code, "ACTIVE");
+      }
+    }
+    await expect(repository.listReviewerGrants(ids.owner, ids.organization)).resolves.not.toBeNull();
+    await expect(repository.listGovernancePublications(ids.owner, ids.organization)).resolves.not.toBeNull();
+    await expect(repository.knowledgeCatalog.list(ids.owner, ids.organization)).resolves.toMatchObject({ canManage: true });
+  });
+
+  it("refuses admin-mode writes and governance in PostgreSQL without the permission (decision 0041 C2)", async () => {
+    if (!pool) throw new Error("Test database is unavailable");
+    const toggle = (code: string, status: "ACTIVE" | "REVOKED") => pool.query(`UPDATE arden.role_assignment SET status = $3
+      WHERE membership_id = $1 AND role_id = (SELECT id FROM arden.role WHERE organization_id IS NULL AND code = $2)`,
+    [ids.ownerMembership, code, status]);
+    // Runs `sql` as the runtime role in admin mode, as Core does after its own check, and reports the SQLSTATE.
+    const asAdmin = async (sql: string, values: unknown[]) => {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query("SET LOCAL ROLE arden_runtime");
+        await client.query("SET LOCAL search_path TO arden, public");
+        await client.query(`SELECT set_config('arden.actor_id', $1, true), set_config('arden.organization_id', $2, true),
+          set_config('arden.org_admin', 'true', true)`, [ids.owner, ids.organization]);
+        const result = await client.query(sql, values);
+        return { ok: true as const, rows: result.rows };
+      } catch (error) {
+        return { ok: false as const, code: (error as { code?: string }).code };
+      } finally {
+        await client.query("ROLLBACK");
+        client.release();
+      }
+    };
+    const insertDepartment = () => asAdmin(`INSERT INTO department (id, organization_id, code, name, default_role_id)
+      VALUES ($1, $2, $3, 'Denied department', $4)`,
+    [randomUUID(), ids.organization, `IAM${randomUUID().replaceAll("-", "").slice(0, 8).toUpperCase()}`, ids.managerRole]);
+    const insertGrant = () => asAdmin(`INSERT INTO reviewer_grant (organization_id, reviewer_id, scope, department_id,
+      granted_by_id, classifications, level) VALUES ($1, $2, 'DEPARTMENT', $3, $4, ARRAY['INTERNAL'], 'STANDARD')`,
+    [ids.organization, ids.managerMembership, ids.department, ids.ownerMembership]);
+    const governance = () => asAdmin("SELECT count(*) FROM list_governance_publications()", []);
+    const sharing = () => asAdmin("SELECT update_organization_direct_share_settings($1, true, 10, 'iam-db') AS updated",
+      [ids.organization]);
+
+    await expect(insertDepartment()).resolves.toMatchObject({ ok: true });
+    await expect(insertGrant()).resolves.toMatchObject({ ok: true });
+    await expect(governance()).resolves.toMatchObject({ ok: true });
+    await expect(sharing()).resolves.toMatchObject({ ok: true, rows: [{ updated: true }] });
+    for (const [code, check, denied] of [
+      ["IAM_DEPARTMENTS", insertDepartment, { ok: false, code: "42501" }],
+      ["IAM_REVIEWER_GRANTS", insertGrant, { ok: false, code: "42501" }],
+      ["IAM_DOCUMENT_GOVERNANCE", governance, { ok: false, code: "42501" }],
+      ["IAM_SHARING", sharing, { ok: true, rows: [{ updated: false }] }],
+    ] as const) {
+      await toggle(code, "REVOKED");
+      try {
+        await expect(check(), code).resolves.toMatchObject(denied);
+      } finally {
+        await toggle(code, "ACTIVE");
+      }
+    }
   });
 
   it("shows invited members to their Org Admin and permits a reviewer grant without exposing profiles to other actors", async () => {
@@ -395,20 +492,31 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
       departmentId: ids.department,
       classifications: ["INTERNAL"],
       level: "STANDARD",
-      teamTag: null,
-      projectTag: null,
       validUntil: null,
     }, "integration-reviewer-grant");
     expect(grant).toMatchObject({ reviewerMembershipId: ids.managerMembership, status: "ACTIVE" });
     const grantInput = {
       reviewerMembershipId: ids.managerMembership, scope: "DEPARTMENT" as const,
       departmentId: ids.department, classifications: ["INTERNAL" as const],
-      level: "STANDARD" as const, teamTag: null, projectTag: null, validUntil: null,
+      level: "STANDARD" as const, validUntil: null,
     };
     await expect(repository.createReviewerGrant(ids.owner, ids.organization, grantInput,
       "integration-duplicate-grant")).rejects.toBeInstanceOf(ReviewerGrantConflictError);
+    // Decision 0041 B2: the admin cannot grant themselves review authority, in Core or directly in the database.
     await expect(repository.createReviewerGrant(ids.owner, ids.organization,
-      { ...grantInput, teamTag: "operations" }, "integration-retired-tag")).resolves.toBeNull();
+      { ...grantInput, reviewerMembershipId: ids.ownerMembership }, "integration-self-grant"))
+      .rejects.toBeInstanceOf(ReviewerGrantSelfError);
+    const selfInsert = await pool!.connect();
+    try {
+      await selfInsert.query("BEGIN");
+      await expect(selfInsert.query(`INSERT INTO arden.reviewer_grant (organization_id, reviewer_id, scope, department_id,
+          granted_by_id, classifications, level) VALUES ($1, $2, 'DEPARTMENT', $3, $2, ARRAY['INTERNAL'], 'STANDARD')`,
+        [ids.organization, ids.ownerMembership, ids.department]))
+        .rejects.toMatchObject({ code: "23514", message: "An administrator cannot grant review permission to themselves" });
+    } finally {
+      await selfInsert.query("ROLLBACK");
+      selfInsert.release();
+    }
     const confidentialGrant = { ...grantInput, classifications: ["CONFIDENTIAL" as const] };
     const concurrent = await Promise.allSettled([
       repository.createReviewerGrant(ids.owner, ids.organization, confidentialGrant, "integration-confidential-a"),
@@ -452,8 +560,6 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
       scope: "ORGANIZATION",
       departmentId: null,
       classifications: ["INTERNAL", "CONFIDENTIAL", "RESTRICTED"],
-      teamTag: null,
-      projectTag: null,
       validUntil: null,
     }, "integration-organization-reviewer-grant");
     expect(grant).toMatchObject({
@@ -655,8 +761,6 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
       departmentId: ids.department,
       classifications: ["INTERNAL"],
       level: "SPECIALIST",
-      teamTag: null,
-      projectTag: null,
       validUntil: null,
     }, "integration-legacy-specialist-grant");
     expect(specialist).toMatchObject({ scope: "DEPARTMENT", level: "SPECIALIST" });
@@ -671,6 +775,79 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
     await expect(pool.query<{ review_rule: string }>(
       "SELECT review_rule FROM arden.review_submission WHERE id = $1", [legacy.id]))
       .resolves.toMatchObject({ rows: [{ review_rule: "LEGACY" }] });
+  });
+
+  it("overwrites the open draft version and seals it on submit (decision 0040)", async () => {
+    if (!repository || !pool) throw new Error("Test database is unavailable");
+    const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+    const created = await repository.createNewKnowledgeDraft(ids.owner, ids.organization, {
+      actorMembershipId: ids.ownerMembership, title: "Live version", classification: "INTERNAL", idempotencyKey: randomUUID(),
+      content: { sourceUri: `arden-private-object://${randomUUID()}`, mimeType: "text/plain", contentHash: hash("one") },
+      requestId: "live-create",
+    });
+    if (created.kind !== "created") throw new Error(`Create failed: ${created.kind}`);
+    const openId = created.draft.versionId;
+
+    // Repeated saves keep one open row; a replaced, unused object is reported for erasure.
+    const secondUri = `arden-private-object://${randomUUID()}`;
+    const saved = await repository.updateKnowledgeDraft(ids.owner, ids.organization, created.draft.id, 1, {
+      management: { type: "Guide", version: "1.0", expirationDate: null, changeNote: "" },
+      targetReaders: { mode: "ORGANIZATION" },
+    }, { sourceUri: secondUri, mimeType: "text/plain", contentHash: hash("two") }, "live-save");
+    expect(saved).toMatchObject({ kind: "updated", draft: { currentVersion: 2, versionId: openId, sourceUri: secondUri },
+      replacedSourceUris: [created.draft.sourceUri] });
+    expect(await repository.updateKnowledgeDraft(ids.owner, ids.organization, created.draft.id, 1, { title: "Stale" },
+      null, "live-stale")).toEqual({ kind: "conflict", currentVersion: 2 });
+    expect((await repository.listKnowledgeDraftVersions(ids.owner, ids.organization, created.draft.id))
+      ?.map(version => version.id)).toEqual([openId]);
+
+    // Submit seals exactly that row; the database refuses any later change or delete.
+    const submitted = await repository.submitKnowledgeDraft(ids.owner, ids.organization, created.draft.id, 2,
+      randomUUID(), "live-submit");
+    if (submitted.kind !== "submitted") throw new Error(`Submit failed: ${submitted.kind}`);
+    expect(submitted.submission.snapshotVersionId).toBe(openId);
+    await expect(pool.query("SELECT sealed_at IS NOT NULL AS sealed FROM arden.working_version WHERE id = $1",
+      [openId])).resolves.toMatchObject({ rows: [{ sealed: true }] });
+    await expect(pool.query("UPDATE arden.working_version SET content_hash = $2 WHERE id = $1",
+      [openId, hash("tamper")])).rejects.toThrow(/sealed working version is immutable/);
+    await expect(pool.query("DELETE FROM arden.working_version WHERE id = $1", [openId]))
+      .rejects.toThrow(/DELETE is not allowed/);
+
+    // After the request ends, the next save opens a new version and keeps the sealed object.
+    const withdrawn = await repository.withdrawKnowledgeSubmission(ids.owner, ids.organization, submitted.submission.id, "live-withdraw");
+    expect(withdrawn.kind).toBe("withdrawn");
+    const reopened = await repository.updateKnowledgeDraft(ids.owner, ids.organization, created.draft.id, 2,
+      { title: "Live version, revised" }, null, "live-reopen");
+    if (reopened.kind !== "updated") throw new Error(`Reopen failed: ${reopened.kind}`);
+    expect(reopened.draft.versionId).not.toBe(openId);
+    expect(reopened).toMatchObject({ draft: { currentVersion: 3, sourceUri: secondUri }, replacedSourceUris: [] });
+    const replaced = await repository.updateKnowledgeDraft(ids.owner, ids.organization, created.draft.id, 3, {},
+      { sourceUri: `arden-private-object://${randomUUID()}`, mimeType: "text/plain", contentHash: hash("three") }, "live-replace");
+    // The sealed snapshot still uses the previous object, so nothing is erased.
+    expect(replaced).toMatchObject({ kind: "updated", draft: { currentVersion: 4, versionId: reopened.draft.versionId },
+      replacedSourceUris: [] });
+    expect((await repository.listKnowledgeDraftVersions(ids.owner, ids.organization, created.draft.id))
+      ?.map(version => version.version)).toEqual([4, 2]);
+
+    const overlapping = await Promise.all([
+      repository.updateKnowledgeDraft(ids.owner, ids.organization, created.draft.id, 4, { title: "Concurrent A" }, null, "live-overlap-a"),
+      repository.updateKnowledgeDraft(ids.owner, ids.organization, created.draft.id, 4, { title: "Concurrent B" }, null, "live-overlap-b"),
+    ]);
+    expect(overlapping.map(result => result.kind).sort()).toEqual(["conflict", "updated"]);
+    expect((await repository.getKnowledgeDraft(ids.owner, ids.organization, created.draft.id))?.currentVersion).toBe(5);
+
+    // Another member can neither read nor overwrite the open version.
+    const intruder = await pool.connect();
+    try {
+      await intruder.query("BEGIN");
+      await intruder.query("SET LOCAL ROLE arden_runtime");
+      await intruder.query("SELECT set_config('arden.actor_id', $1, true), set_config('arden.organization_id', $2, true)",
+        [ids.manager, ids.organization]);
+      const changed = await intruder.query("UPDATE arden.working_version SET content_hash = $2 WHERE id = $1",
+        [reopened.draft.versionId, hash("intruder")]);
+      expect(changed.rowCount).toBe(0);
+      await intruder.query("ROLLBACK");
+    } finally { intruder.release(); }
   });
 
   it("durably enqueues and atomically activates a different member's approved snapshot", async () => {
@@ -705,11 +882,6 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
     });
     expect(withoutDepartment).toMatchObject({ kind: "created", draft: { responsibleDepartmentId: null } });
 
-    const attached = await repository.updateKnowledgeDraft(ids.owner, ids.organization, created.draft.id, 1, {
-      audienceRoleIds: [randomUUID()],
-    }, null, "integration-flow2-removed-audience");
-    expect(attached.kind).toBe("invalid-metadata");
-
     const configured = await repository.updateKnowledgeDraft(ids.owner, ids.organization, created.draft.id, 1, {
       targetReaders: { mode: "SELECTED_MEMBERS", memberIds: [ids.ownerMembership, ids.organizationReviewerMembership] },
       management: { type: "Guide", version: "1.0", expirationDate: null, changeNote: "" },
@@ -728,14 +900,12 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
       departmentId: ids.department,
       classifications: ["INTERNAL" as const],
       level: "STANDARD" as const,
-      teamTag: null,
-      projectTag: null,
       validUntil: null,
     };
     const existingGrant = (await repository.listReviewerGrants(ids.owner, ids.organization))?.find((item) =>
       item.reviewerMembershipId === ids.managerMembership && item.scope === "DEPARTMENT"
       && item.departmentId === ids.department && item.level === "STANDARD" && item.status === "ACTIVE"
-      && item.teamTag === null && item.projectTag === null && item.validUntil === null
+      && item.validUntil === null
       && item.classifications.length === 1 && item.classifications[0] === "INTERNAL");
     const grant = existingGrant ?? await repository.createReviewerGrant(ids.owner, ids.organization,
       grantInput, "integration-flow2-reviewer-grant");
@@ -754,6 +924,9 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
       kind: "decided",
       submission: { status: "APPROVED", publicationState: "PREPARING", publishedVersionId: null },
     });
+    expect(await repository.deleteKnowledgeDraft(ids.owner, ids.organization, created.draft.id,
+      configured.draft.currentVersion, "delete-approved")).toEqual({ kind: "not-deletable" });
+    expect((await repository.getKnowledgeDraft(ids.owner, ids.organization, created.draft.id))?.canDelete).toBe(false);
 
     const beforeActivation = await repository.listPublishedKnowledge(ids.owner, ids.organization);
     expect(beforeActivation).toEqual([]);
@@ -850,9 +1023,11 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
     expect(stillPublished?.[0]).toMatchObject({ title: "Cross-actor publication regression" });
 
     let draftVersion = revised.draft.currentVersion;
-    const candidate = async (title: string) => {
+    const candidate = async (title: string, version: string) => {
       const update = await repository.updateKnowledgeDraft(ids.owner, ids.organization,
-        created.draft.id, draftVersion, { title }, null, "ordering-update");
+        created.draft.id, draftVersion, { title,
+          management: { type: "Guide", version, expirationDate: null, changeNote: "Publication ordering test" },
+        }, null, "ordering-update");
       if (update.kind !== "updated") throw new Error("Expected candidate edit");
       draftVersion = update.draft.currentVersion;
       const submission = await repository.submitKnowledgeDraft(ids.owner, ids.organization,
@@ -866,8 +1041,14 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
       if (!claimed || claimed.submissionId !== submission.submission.id) throw new Error("Expected exact candidate job");
       return claimed;
     };
-    const older = await candidate("Older approved candidate");
-    const newer = await candidate("Newest active publication");
+    const older = await candidate("Older approved candidate", "2.1");
+    const duplicateLabel = await repository.updateKnowledgeDraft(ids.owner, ids.organization,
+      created.draft.id, draftVersion, { title: "Duplicate label while preparing" }, null, "ordering-duplicate-save");
+    if (duplicateLabel.kind !== "updated") throw new Error("Expected another draft revision");
+    draftVersion = duplicateLabel.draft.currentVersion;
+    expect(await repository.submitKnowledgeDraft(ids.owner, ids.organization,
+      created.draft.id, draftVersion, randomUUID(), "ordering-submit-duplicate")).toEqual({ kind: "not-ready" });
+    const newer = await candidate("Newest active publication", "2.2");
     const completedManifest = (job: typeof older): IndexGenerationManifest => ({ ...manifest,
       jobId: job.jobId, generationId: job.generationId, snapshotVersionId: job.snapshotVersionId,
       snapshotContentHash: job.snapshotContentHash });
@@ -936,11 +1117,11 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
     const readers = readerFixtures.map((reader) => reader.membershipId);
     expect(await repository.createReviewerGrant(ids.owner, ids.organization, {
       reviewerMembershipId: ids.organizationReviewerMembership, scope: "ORGANIZATION", departmentId: null,
-      classifications: ["INTERNAL"], teamTag: null, projectTag: null, validUntil: null,
+      classifications: ["INTERNAL"], validUntil: null,
     }, "t21-organization-grant")).not.toBeNull();
     expect(await repository.createReviewerGrant(ids.owner, ids.organization, {
       reviewerMembershipId: ids.managerMembership, scope: "DEPARTMENT", departmentId: ids.department,
-      classifications: ["INTERNAL"], level: "SENIOR", teamTag: null, projectTag: null, validUntil: null,
+      classifications: ["INTERNAL"], level: "SENIOR", validUntil: null,
     }, "t21-department-grant")).not.toBeNull();
 
     const submit = async (title: string, targetReaders: TargetReadersInput) => {
@@ -1474,6 +1655,62 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
     expect(purged).toEqual([{ draftId: item!.id, sourceUris: [second.sourceUri, second.text!.sourceUri].sort() }]);
   }, 30_000);
 
+  it("pins each direct Release Document share to the saved PDF and honors revocation and disposal (F07-AC10)", async () => {
+    if (!repository || !pool) throw new Error("Test database is unavailable");
+    const original = { sourceUri: `arden-private-object://${randomUUID()}`, mimeType: "application/pdf" as const,
+      contentHash: "a".repeat(64), contentSizeBytes: 4096 };
+    const created = await repository.createNewKnowledgeDraft(ids.owner, ids.organization, {
+      actorMembershipId: ids.ownerMembership, title: "PDF before edits", classification: "INTERNAL",
+      idempotencyKey: randomUUID(), content: original, requestId: "release-share-create",
+    });
+    if (created.kind !== "created") throw new Error(`PDF fixture failed: ${created.kind}`);
+    const draft = created.draft;
+    const shares = repository.directShares;
+    const grant = (recipient: string, actor = ids.owner) =>
+      shares.share(actor, ids.organization, draft.id, [recipient], "release-share", "company");
+    await expect(grant(ids.organizationReviewerMembership, ids.manager)).resolves.toEqual({ kind: "not-found" });
+    await expect(grant(ids.ownerMembership)).resolves.toEqual({ kind: "invalid-recipients" });
+    await expect(grant(randomUUID())).resolves.toEqual({ kind: "invalid-recipients" });
+    const first = await grant(ids.managerMembership);
+    if (first.kind !== "shared") throw new Error(`Share fixture failed: ${first.kind}`);
+    const firstId = first.shares.recipients[0]!.shareId;
+    const read = (actor: string, id = firstId) => shares.getSharedItem(actor, ids.organization, id);
+    await expect(read(ids.manager)).resolves.toMatchObject({ title: "PDF before edits", kind: "pdf", version: 1,
+      sourceUri: original.sourceUri, contentHash: original.contentHash });
+    await expect(read(ids.owner)).resolves.toBeNull();
+    await expect(read(ids.organizationReviewer)).resolves.toBeNull();
+    await expect(read(ids.manager, draft.id)).resolves.toBeNull();
+    await expect(repository.getKnowledgeDraft(ids.manager, ids.organization, draft.id)).resolves.toBeNull();
+    await expect(repository.getKnowledgeDraftVersion(ids.manager, ids.organization, draft.id, draft.versionId)).resolves.toBeNull();
+
+    const replacement = { ...original, sourceUri: `arden-private-object://${randomUUID()}`, contentHash: "b".repeat(64) };
+    const updated = await repository.updateKnowledgeDraft(ids.owner, ids.organization, draft.id, draft.currentVersion,
+      { title: "New PDF" }, replacement, "release-share-replacement");
+    if (updated.kind !== "updated") throw new Error(`Replacement failed: ${updated.kind}`);
+    expect(updated.replacedSourceUris).not.toContain(original.sourceUri);
+    expect(updated.draft.versionId).not.toBe(draft.versionId);
+    await expect(grant(ids.managerMembership)).resolves.toMatchObject({ kind: "shared", added: 0 });
+    await expect(read(ids.manager)).resolves.toMatchObject({ title: "PDF before edits", version: 1, sourceUri: original.sourceUri });
+    const second = await grant(ids.organizationReviewerMembership);
+    if (second.kind !== "shared") throw new Error(`New-version share failed: ${second.kind}`);
+    const secondId = second.shares.recipients.find(recipient => recipient.membershipId === ids.organizationReviewerMembership)!.shareId;
+    await expect(read(ids.organizationReviewer, secondId)).resolves.toMatchObject({ title: "New PDF", sourceUri: replacement.sourceUri });
+    await expect(shares.listSharedWithMe(ids.manager, ids.organization)).resolves.toMatchObject([{ id: firstId }]);
+    expect((await pool.query("SELECT 1 FROM arden.current_publication WHERE document_id = $1", [draft.id])).rowCount).toBe(0);
+    expect((await pool.query("SELECT 1 FROM arden.index_generation WHERE document_id = $1", [draft.id])).rowCount).toBe(0);
+
+    await pool.query("UPDATE arden.membership SET status = 'SUSPENDED' WHERE id = $1", [ids.managerMembership]);
+    try { await expect(read(ids.manager)).resolves.toBeNull(); }
+    finally { await pool.query("UPDATE arden.membership SET status = 'ACTIVE' WHERE id = $1", [ids.managerMembership]); }
+    await expect(shares.revoke(ids.manager, ids.organization, draft.id, firstId, "not-owner", "company")).resolves.toBeNull();
+    await expect(shares.revoke(ids.owner, ids.organization, draft.id, firstId, "release-revoke", "company"))
+      .resolves.toMatchObject({ recipients: [{ shareId: secondId }] });
+    await expect(read(ids.manager)).resolves.toBeNull();
+    await expect(repository.deleteKnowledgeDraft(ids.owner, ids.organization, draft.id, updated.draft.currentVersion, "release-delete"))
+      .resolves.toEqual({ kind: "deleted" });
+    await expect(read(ids.organizationReviewer, secondId)).resolves.toBeNull();
+  }, 30_000);
+
   it("shares a private item with named members only, without review, and ends access on revoke, trash and leaving (decision 0034)", async () => {
     if (!repository || !pool) throw new Error("Test database is unavailable");
     const shares = repository.directShares;
@@ -1599,7 +1836,42 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
         direct_share_updated_by_id = NULL, direct_share_updated_at = NULL WHERE id = $1`, [ids.organization]);
     }
   }, 60_000);
+
+  it("F07-AC9/10 isolates originals and ends direct grants without deleting working copies", async () => {
+    const repo = repository!;
+    const source = { sourceUri: `arden-private-object://${randomUUID()}.pdf`, contentHash: "e".repeat(64),
+      mimeType: "application/pdf" as const, contentSizeBytes: 1234 };
+    const key = randomUUID();
+    const add = (name: string) => repo.uploadedPdfs.create(ids.owner, ids.organization, ids.ownerMembership, name, source, key);
+    const result = await add("Original PDF");
+    if (result.kind !== "created") throw new Error("Upload did not commit");
+    const id = result.file.id;
+    expect(await add("Original PDF")).toMatchObject({ kind: "replayed", file: { id } });
+    expect(await add("Changed input")).toEqual({ kind: "conflict" });
+    expect(await repo.uploadedPdfs.rename(ids.manager, ids.organization, id, "Foreign")).toBeNull();
+    expect(await repo.uploadedPdfs.remove(ids.manager, ids.organization, id, "foreign")).toBeNull();
+    expect(await repo.uploadedPdfs.read(ids.owner, randomUUID(), id, async file => file)).toBeNull();
+
+    const copySource = { ...source, sourceUri: `arden-private-object://${randomUUID()}.pdf` };
+    const copy = await repo.createNewKnowledgeDraft(ids.owner, ids.organization, {
+      actorMembershipId: ids.ownerMembership, title: "Independent working copy", classification: "INTERNAL",
+      idempotencyKey: randomUUID(), requestId: "original-copy", content: copySource,
+    });
+    if (copy.kind !== "created") throw new Error("Copy did not commit");
+    const share = await repo.directShares.share(ids.owner, ids.organization, id, [ids.managerMembership], "share-original", "upload");
+    if (share.kind !== "shared") throw new Error("Share did not commit");
+    const shareId = share.shares.recipients[0]!.shareId;
+    expect(await repo.uploadedPdfs.rename(ids.owner, ids.organization, id, "Renamed")).toMatchObject({ name: "Renamed" });
+    expect(await repo.directShares.getSharedItem(ids.manager, ids.organization, shareId))
+      .toMatchObject({ title: "Original PDF", sourceUri: source.sourceUri });
+    expect(await repo.uploadedPdfs.remove(ids.owner, ids.organization, id, "remove-original")).toEqual({ eraseUri: source.sourceUri });
+    expect(await repo.uploadedPdfs.remove(ids.owner, ids.organization, id, "remove-retry")).toEqual({ eraseUri: source.sourceUri });
+    expect(await add("Original PDF")).toEqual({ kind: "unavailable" });
+    expect(await repo.directShares.getSharedItem(ids.manager, ids.organization, shareId)).toBeNull();
+    expect(await repo.getKnowledgeDraft(ids.owner, ids.organization, copy.draft.id)).toMatchObject({ sourceUri: copySource.sourceUri });
+  });
 });
 
 registerKnowledgeCatalogVerification();
 registerGovernedAnsweringVerification();
+registerPublicationHistoryVerification();

@@ -93,6 +93,11 @@ export class PgNotificationStore implements NotificationStore {
           publicationTitle: row.publication_title ?? undefined, sharedByName: row.shared_by_name ?? undefined,
           requestReason: row.request_reason ?? undefined,
         } : {}),
+        ...(row.event_type === "DOCUMENT_INSPECTED" || row.event_type === "PUBLICATION_WITHDRAWN" ? {
+          publicationTitle: row.publication_title ?? undefined, sharedByName: row.shared_by_name ?? undefined,
+          requestReason: row.request_reason ?? undefined,
+        } : {}),
+        ...(row.event_type === "ADMIN_DEPARTMENT_CHANGED" ? { sharedByName: row.shared_by_name ?? undefined } : {}),
         ...(row.event_type === "MAINTENANCE_CASE_UPDATED" && row.case_message !== null
           ? { maintenance: { message: row.case_message, reporter: row.case_reporter } } : {}),
       }));

@@ -23,6 +23,8 @@ import { GovernanceDocumentsPanel } from "../knowledge/PublicationGovernance";
 import { MAX_INVITATIONS_PER_BATCH, planInvitationBatch, sendInvitationBatch, type InvitationBatchPlan, type InvitationSendResult } from "./invitationBatch";
 
 type Props = { platform: Platform; organizationId: string; organizationName: string; initialTab?: AdminTab;
+  /** Inside the Root workspace: no own landmark or topbar (the workspace owns both). */
+  embedded?: boolean;
   /** Shell unsaved-change guard. No Administration form reports unsaved state since reader groups were removed (decision 0039). */
   onDirtyChange?: (dirty: boolean) => void;
   requestedInspection?: { documentId: string; title: string } | null; onInspectionRequestHandled?: () => void;
@@ -51,7 +53,7 @@ function invitationResultLabel(result: InvitationSendResult): string {
 }
 
 export function OrganizationAdminPage({ platform, organizationId, organizationName, initialTab, contextOpen, onToggleContext,
-  requestedInspection, onInspectionRequestHandled, onSendingInvitationsChange }: Props) {
+  requestedInspection, onInspectionRequestHandled, onSendingInvitationsChange, embedded = false }: Props) {
   const [data, setData] = useState<OrganizationAdministration | null>(null);
   const [reviewerGrants, setReviewerGrants] = useState<ReviewerGrant[]>([]);
   const [tab, setTab] = useState<AdminTab>(initialTab ?? "members");
@@ -244,16 +246,17 @@ export function OrganizationAdminPage({ platform, organizationId, organizationNa
     : tab === "departments" ? <button type="button" className="primary-button" disabled={busy || loading} onClick={() => focusTabForm("departments", "#admin-department-name")}><Icon name="plus" size={14} />New department</button>
       : undefined;
 
-  return <main id="arden-main" className="workspace-page organization-live-admin" aria-labelledby="organization-live-admin-title" tabIndex={-1}>
-    <WorkspaceTopbar breadcrumb={`${organizationName} / Administration / ${tabNames[tab]}`} contextOpen={contextOpen} onToggleContext={onToggleContext} />
+  const Wrapper: "div" | "main" = embedded ? "div" : "main";
+  return <Wrapper id={embedded ? undefined : "arden-main"} className="workspace-page organization-live-admin" aria-labelledby="organization-live-admin-title" tabIndex={-1}>
+    {!embedded && <WorkspaceTopbar breadcrumb={`${organizationName} / Administration / ${tabNames[tab]}`} contextOpen={contextOpen} onToggleContext={onToggleContext} />}
     <WorkspacePageContent className="organization-access-content" header={<div className="admin-page-header">
-      <WorkspacePageHeader className="organization-access-heading" eyebrow="MANAGE ORGANIZATION" title={tabNames[tab]}
+      <WorkspacePageHeader className="organization-access-heading" title={tabNames[tab]}
         titleId="organization-live-admin-title" action={headerAction} />
       <div className="island-seg admin-tabs" role="tablist" aria-label="Administration sections">{(Object.keys(tabNames) as AdminTab[]).map((name) => <button key={name}
         type="button" role="tab" aria-selected={tab === name} disabled={Boolean(inviteProgress)} onClick={() => selectTab(name)}>{tabNames[name]}
         {name !== "documents" && name !== "sharing" && <span className="island-badge">{tabCount[name]}</span>}</button>)}</div>
     </div>}>
-      {loading ? <div role="status" className="admin-loading island"><span className="sr-only">Loading organization data…</span>{[0, 1, 2].map((index) => <div key={index} className="admin-skeleton-row" aria-hidden="true"><span /><div><span /><span /></div></div>)}</div> : error && !data ? <div className="organization-notice is-danger" role="alert"><strong>Couldn’t load members.</strong><span>Try again.</span><button type="button" className="secondary-button" onClick={() => { setLoading(true); setError(""); void reload().catch(() => setError("Organization data could not be refreshed.")).finally(() => setLoading(false)); }}>Try again</button></div> : data && <>
+      {loading ? <div role="status" className="admin-loading island"><span className="sr-only">Loading organization data…</span>{[0, 1, 2].map((index) => <div key={index} className="admin-skeleton-row" aria-hidden="true"><span /><div><span /><span /></div></div>)}</div> : error && !data ? <div className="organization-notice is-danger" role="alert"><strong>Couldn’t load administration.</strong><button type="button" className="secondary-button" onClick={() => { setLoading(true); setError(""); void reload().catch(() => setError("Organization data could not be refreshed.")).finally(() => setLoading(false)); }}>Try again</button></div> : data && <>
         {error && !selectedMember && <p className="admin-feedback is-error" role="alert">{error}</p>}
         {tab === "members" && <div role="tabpanel" aria-label="Members" className="admin-tabpanel">
           <div className="admin-filters">
@@ -277,14 +280,14 @@ export function OrganizationAdminPage({ platform, organizationId, organizationNa
                     <span className="island-avatar" aria-hidden="true">{memberInitials(member.name)}</span><span><strong>{member.name}</strong><small>{member.email}</small></span></button></IslandCell>
                   <IslandCell><span>{departmentName(member.departmentId)}</span>{otherDepartments.length > 0 && <small>also {otherDepartments.map(departmentName).join(", ")}</small>}</IslandCell>
                   <IslandCell className="island-row-cell is-chips"><span className="island-chip tone-strong">{isOrgAdmin(member) ? "Org Admin" : "Member"}</span>
-                    {grants.length > 0 && <span className="island-chip" title={`Reviewer grant: ${grants.map((grant) => grant.scope === "ORGANIZATION" ? "Whole organization" : departmentName(grant.departmentId)).join(", ")}`}><Icon name="shield" size={12} />Reviewer</span>}</IslandCell>
+                    {grants.length > 0 && <span className="island-chip" data-tooltip={`Reviewer grant: ${grants.map((grant) => grant.scope === "ORGANIZATION" ? "Whole organization" : departmentName(grant.departmentId)).join(", ")}`}><Icon name="shield" size={12} />Reviewer</span>}</IslandCell>
                   <IslandCell><span className={`island-chip has-dot ${status.tone}`}>{status.label}</span></IslandCell>
                   <IslandCell className="island-row-actions"><button type="button" className="secondary-button" onClick={() => setSelectedMemberId(member.id)} aria-label={`Manage ${member.name}`}>Manage</button></IslandCell>
                 </IslandRow>;
               })}
-            </IslandTable> : <div className="island island-empty"><h3>{members.length ? "No matching members" : "No members yet"}</h3><p>{members.length ? "Try a different search or clear the filters." : "Invite a member to start building your organization."}</p><button type="button" className="secondary-button" onClick={() => { setMemberQuery(""); setMemberStatus("ALL"); setMemberDepartment("ALL"); }}>{members.length ? "Clear filters" : "Reset"}</button></div>}
+            </IslandTable> : <div className="island island-empty"><h3>{members.length ? "No matching members" : "No members yet"}</h3>{members.length > 0 && <button type="button" className="secondary-button" onClick={() => { setMemberQuery(""); setMemberStatus("ALL"); setMemberDepartment("ALL"); }}>Clear filters</button>}</div>}
           </div>
-          {selectedMember && <MemberDetailIsland key={selectedMember.id} member={selectedMember} organizationName={organizationName} isAdmin={isOrgAdmin(selectedMember)}
+          {selectedMember && <MemberDetailIsland key={selectedMember.id} member={selectedMember} isAdmin={isOrgAdmin(selectedMember)}
             departmentName={departmentName} departments={data.departments}
             feedback={message} feedbackError={error} busy={busy}
             grants={reviewerGrants.filter((grant) => grant.reviewerMembershipId === selectedMember.id && grant.status === "ACTIVE")}
@@ -298,8 +301,8 @@ export function OrganizationAdminPage({ platform, organizationId, organizationNa
                   ? `Move ${selectedMember.name} to ${deptName}?`
                   : `Assign ${selectedMember.name} to ${deptName}?`,
                 description: isMoving
-                  ? `${selectedMember.name} will move from ${departmentName(selectedMember.departmentId)} to ${deptName}. Role assignments tied to the previous department will be removed.`
-                  : `${selectedMember.name} will be assigned to ${deptName} as their primary department.`,
+                  ? `Department access will move from ${departmentName(selectedMember.departmentId)} to ${deptName}.`
+                  : `This gives them department access in ${deptName}.`,
                 action: isMoving ? "Move department" : "Assign department",
                 run: () => changePrimaryDepartment(platform, organizationId, selectedMember.id, targetDepartmentId),
               });
@@ -318,7 +321,7 @@ export function OrganizationAdminPage({ platform, organizationId, organizationNa
                 const inDepartment = membersInDepartment(members, department.id);
                 return <IslandRow key={department.id} selected={selectedDepartmentId === department.id} className="is-clickable" onClick={() => setSelectedDepartmentId(department.id)}>
                   <IslandCell className="island-row-cell is-name"><button type="button" className="island-row-name" onClick={() => setSelectedDepartmentId(department.id)} aria-label={`Open ${department.name}`}>
-                    <span><strong>{department.name}</strong><small>Everyone in {department.name}</small></span></button></IslandCell>
+                    <strong>{department.name}</strong></button></IslandCell>
                   <IslandCell className="island-row-cell is-number">{inDepartment.length}</IslandCell>
                   <IslandCell className="island-row-cell is-number">{members.filter((member) => member.departmentId === department.id).length}</IslandCell>
                   <IslandCell className="island-row-cell is-number">{new Set(reviewerGrants.filter((grant) => grant.status === "ACTIVE" && grant.departmentId === department.id).map((grant) => grant.reviewerMembershipId)).size}</IslandCell>
@@ -345,36 +348,36 @@ export function OrganizationAdminPage({ platform, organizationId, organizationNa
               {shownInvitations.map((invitation) => {
                 const state = invitationState(invitation, now);
                 return <IslandRow key={invitation.id}>
-                  <IslandCell className="island-row-cell is-name"><strong className="island-row-title" title={invitation.email}>{invitation.email}</strong></IslandCell>
+                  <IslandCell className="island-row-cell is-name"><strong className="island-row-title" data-tooltip={invitation.email}>{invitation.email}</strong></IslandCell>
                   <IslandCell>{departmentName(invitation.departmentId)}</IslandCell>
                   <IslandCell className="island-row-cell is-number">{state === "PENDING" || state === "EXPIRED" ? libraryDateLabel(invitation.expiresAt) : "—"}</IslandCell>
                   <IslandCell><span className={`island-chip has-dot ${invitationTone[state]}`}>{titleCase(state)}</span></IslandCell>
                   <IslandCell className="island-row-actions">{state === "PENDING" ? <><button type="button" className="secondary-button" disabled={busy} onClick={() => void perform(async () => {
                     const result = await resendOrganizationInvitation(platform, organizationId, invitation.id);
                     return result.deliveryMode === "local-test-no-email" ? `Invitation for ${invitation.email} updated locally. No email was sent.` : `Invitation for ${invitation.email} accepted by the mail server. Delivery is pending.`;
-                  }, `Invitation for ${invitation.email} accepted by the mail server. Delivery is pending.`)}>Resend</button><button type="button" className="island-icon-button is-danger" disabled={busy} title="Revoke"
+                  }, `Invitation for ${invitation.email} accepted by the mail server. Delivery is pending.`)}>Resend</button><button type="button" className="island-icon-button is-danger" disabled={busy} data-tooltip="Revoke"
                     aria-label={`Revoke invitation for ${invitation.email}`} onClick={() => setConfirmation({
                     title: `Revoke invitation to ${invitation.email}?`, description: "This invitation link will no longer work.", action: "Revoke",
                     run: () => revokeOrganizationInvitation(platform, organizationId, invitation.id),
                   })}><Icon name="close" size={14} /></button></> : <span className="island-action-slot" aria-hidden="true" />}</IslandCell>
                 </IslandRow>;
               })}
-            </IslandTable> : <div className="island island-empty"><h3>{data.invitations.length ? "No invitations with this status" : "No invitations yet"}</h3><p>{data.invitations.length ? "Choose another status." : "Send an invitation to add your first member."}</p></div>}
+            </IslandTable> : <div className="island island-empty"><h3>{data.invitations.length ? "No invitations with this status" : "No invitations yet"}</h3></div>}
           </div>
           <aside className="island island-panel island-side admin-form-island" aria-labelledby="admin-invite-title">
             <h2 id="admin-invite-title">Invite people</h2>
             <form className="admin-side-form" noValidate onSubmit={submitInvite}>
-              <label className="organization-field"><span id="admin-invite-label">Work emails</span><textarea id="admin-invite-email" rows={4} inputMode="email" spellCheck={false} placeholder={"name@company.com\ncolleague@company.com"} value={inviteEmail} disabled={busy} aria-invalid={Boolean(inviteError || invitePlan?.overLimit)} aria-labelledby="admin-invite-label" aria-describedby="admin-invite-help" onChange={(event) => { setInviteEmail(event.target.value); setInviteError(""); setInviteReport(null); }} /><small id="admin-invite-help" className={inviteError || invitePlan?.overLimit ? "field-error" : ""}>{inviteError || (invitePlan?.overLimit ? `Enter no more than ${MAX_INVITATIONS_PER_BATCH} unique email addresses at a time.` : `Enter up to ${MAX_INVITATIONS_PER_BATCH} emails, separated by commas, semicolons, spaces or new lines. Results show which invitations the mail server accepted for ${organizationName}.`)}</small></label>
+              <label className="organization-field"><span id="admin-invite-label">Work emails</span><textarea id="admin-invite-email" rows={4} inputMode="email" spellCheck={false} placeholder={"name@company.com\ncolleague@company.com"} value={inviteEmail} disabled={busy} aria-invalid={Boolean(inviteError || invitePlan?.overLimit)} aria-labelledby="admin-invite-label" aria-describedby="admin-invite-help" onChange={(event) => { setInviteEmail(event.target.value); setInviteError(""); setInviteReport(null); }} /><small id="admin-invite-help" className={inviteError || invitePlan?.overLimit ? "field-error" : ""}>{inviteError || (invitePlan?.overLimit ? `Enter no more than ${MAX_INVITATIONS_PER_BATCH} unique email addresses at a time.` : `Up to ${MAX_INVITATIONS_PER_BATCH} addresses. Separate them with commas or new lines.`)}</small></label>
               {invitePlan && invitePlan.candidates.length > 0 && <div className="admin-invite-preview">
                 <p aria-live="polite">{readyInviteCount} ready · {skippedInviteCount} skipped{invitePlan.duplicateCount > 0 ? ` (${invitePlan.duplicateCount} duplicate${invitePlan.duplicateCount === 1 ? "" : "s"} ignored)` : ""}</p>
                 <ul aria-label="Email addresses to review">{invitePlan.candidates.slice(0, MAX_INVITATIONS_PER_BATCH).map((candidate) => <li key={candidate.email}><span>{candidate.email}</span><small className={candidate.status === "ready" ? "is-ready" : "is-skipped"}>{invitationCandidateLabels[candidate.status]}</small></li>)}</ul>
-                {invitePlan.overLimit && <small>Showing the first {MAX_INVITATIONS_PER_BATCH} addresses. Remove extras before sending.</small>}
+                {invitePlan.overLimit && <small>Previewing the first {MAX_INVITATIONS_PER_BATCH} addresses.</small>}
               </div>}
               <button className="primary-button" type="submit" disabled={busy}>{inviteProgress ? `Sending ${inviteProgress.current} of ${inviteProgress.total}…` : busy ? "Please wait…" : invitePlan?.overLimit ? `Reduce to ${MAX_INVITATIONS_PER_BATCH} emails` : readyInviteCount <= 1 ? "Send invitation" : `Send ${readyInviteCount} invitations`}</button>
               <p className="sr-only" role="status">{inviteProgress ? `Sending invitation ${inviteProgress.current} of ${inviteProgress.total}.` : ""}</p>
               {(inviteEmail || inviteError) && <button type="button" className="secondary-button" disabled={busy} onClick={() => { setInviteEmail(""); setInviteError(""); setInviteReport(null); }}>Cancel</button>}
               {inviteReport && <div className="admin-invite-report">
-                <p role="status">Batch finished: {sentInviteCount} email{sentInviteCount === 1 ? "" : "s"} accepted by the mail server, {localInviteCount} saved locally, {reportAttentionCount} to review.</p>
+                <p role="status">{sentInviteCount} accepted by mail server · {localInviteCount} saved locally · {reportAttentionCount} need attention</p>
                 <ul aria-label="Invitation results">{inviteReport.plan.candidates.map((candidate) => {
                   const result = inviteReport.results.find((item) => item.email === candidate.email);
                   const label = result ? invitationResultLabel(result) : invitationCandidateLabels[candidate.status];
@@ -422,7 +425,7 @@ export function OrganizationAdminPage({ platform, organizationId, organizationNa
               <button type="button" aria-pressed={reviewScope === "DEPARTMENT"} disabled={busy} onClick={() => setReviewScope("DEPARTMENT")}>One department</button>
               <button type="button" aria-pressed={reviewScope === "ORGANIZATION"} disabled={busy} onClick={() => setReviewScope("ORGANIZATION")}>Whole organization</button>
             </div></div>
-            {reviewScope === "ORGANIZATION" && <p className="island-meta">Company-wide documents only. Assign department reviews separately.</p>}
+            {reviewScope === "ORGANIZATION" && <p className="island-meta">Covers documents shared with the whole organization.</p>}
             {reviewScope === "DEPARTMENT" && <label className="organization-field"><span>Department</span><select id="admin-review-department" disabled={busy} value={reviewDepartmentId} aria-invalid={grantSubmitted && !reviewDepartmentId} aria-describedby="admin-review-department-help" onChange={(event) => setReviewDepartmentId(event.target.value)}><option value="">Choose department</option>{data.departments.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><small id="admin-review-department-help" className={grantSubmitted && !reviewDepartmentId ? "field-error" : ""}>{grantSubmitted && !reviewDepartmentId ? "Choose a department." : ""}</small></label>}
             {overlappingGrant && <p className="admin-feedback is-warning" role="status">Review permission already assigned for this scope.</p>}
             <div className="admin-grant-actions"><button type="submit" className="primary-button" disabled={busy || overlappingGrant}>{busy ? "Saving…" : "Assign reviewer"}</button><button type="button" className="secondary-button" disabled={busy} onClick={() => { setReviewerId(""); setReviewScope("DEPARTMENT"); setReviewDepartmentId(""); setGrantSubmitted(false); setError(""); }}>Cancel</button></div>
@@ -434,5 +437,5 @@ export function OrganizationAdminPage({ platform, organizationId, organizationNa
     {confirmation && <IslandConfirm title={confirmation.title} description={confirmation.description} actionLabel={confirmation.action}
       busy={busy} error={error} onCancel={() => setConfirmation(null)} onConfirm={confirmAction} />}
     <ActionToast message={message} onDismiss={() => setMessage("")} />
-  </main>;
+  </Wrapper>;
 }

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { chmod, mkdir, open, readFile, rename, rm } from "node:fs/promises";
+import { chmod, link, mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 
 const objectUriPattern = /^arden-private-object:\/\/([0-9a-f-]{36})(\.pdf)?$/i;
@@ -48,27 +48,42 @@ export class LocalPrivateContentStorage implements PrivateContentStorage {
     };
   }
 
-  async writePdf(bytes: Buffer): Promise<StoredContent> {
-    const objectId = randomUUID();
+  async writePdf(bytes: Buffer, reservedObjectId?: string): Promise<StoredContent> {
+    const objectId = reservedObjectId ?? randomUUID();
     const sourceUri = `arden-private-object://${objectId}.pdf`;
-    const destination = this.objectPath(objectId, ".pdf");
-    const temporary = `${destination}.pending`;
+    const contentHash = createHash("sha256").update(bytes).digest("hex");
+    const destination = this.objectPathFromUri(sourceUri);
+    const temporary = `${destination}.${randomUUID()}.pending`;
     await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
     if (process.platform !== "win32") await chmod(this.root, 0o700);
-    const handle = await open(temporary, "wx", 0o600);
     try {
-      await handle.writeFile(bytes);
-      await handle.sync();
+      const handle = await open(temporary, "wx", 0o600);
+      try {
+        await handle.writeFile(bytes);
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      if (reservedObjectId === undefined) {
+        await rename(temporary, destination);
+      } else {
+        // A migration retry may find the previously staged object. Never overwrite it.
+        try {
+          await link(temporary, destination);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+          await this.readPdf(sourceUri, contentHash);
+        }
+      }
     } finally {
-      await handle.close();
+      await rm(temporary, { force: true });
     }
-    await rename(temporary, destination);
     if (process.platform !== "win32") {
       const directory = await open(dirname(destination), "r");
       try { await directory.sync(); }
       finally { await directory.close(); }
     }
-    return { sourceUri, contentHash: createHash("sha256").update(bytes).digest("hex"), mimeType: "application/pdf",
+    return { sourceUri, contentHash, mimeType: "application/pdf",
       contentSizeBytes: bytes.byteLength };
   }
 

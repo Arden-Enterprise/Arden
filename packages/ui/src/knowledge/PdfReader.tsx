@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../shared/Icon";
+import { KnowledgeLoading } from "./KnowledgeLoading";
 import { clearMarks, markQuotes } from "./citationHighlight";
 import { findQuoteInSegments } from "./citationTextMatch";
 import type { PDFDocumentProxy } from "./pdfRuntime";
@@ -48,7 +49,11 @@ async function locateQuote(document: PDFDocumentProxy, focus: PdfReaderFocus): P
  * Renders a PDF with pdf.js so a cited passage can be highlighted in place. The browser's built-in viewer
  * cannot mark text, and reloading it for each citation briefly blanked the reader.
  */
-export function PdfReader({ base64, title, focus }: { base64: string; title: string; focus?: PdfReaderFocus | null }) {
+type PdfInput = { base64: string; file?: never } | { file: File; base64?: never };
+
+export function PdfReader({ base64, file, title, focus, unavailableMessage }: PdfInput & {
+  title: string; focus?: PdfReaderFocus | null; unavailableMessage?: string;
+}) {
   const scroller = useRef<HTMLDivElement>(null);
   const [runtime, setRuntime] = useState<PdfRuntime | null>(null);
   const [document, setDocument] = useState<PDFDocumentProxy | null>(null);
@@ -69,7 +74,9 @@ export function PdfReader({ base64, title, focus }: { base64: string; title: str
       const pdf = await import("./pdfRuntime");
       if (!present) return;
       // pdf.js transfers the buffer to its worker, so each load gets its own copy.
-      task = pdf.getDocument({ data: decode(base64), isEvalSupported: false });
+      const data = file ? new Uint8Array(await file.arrayBuffer()) : decode(base64);
+      if (!present) return;
+      task = pdf.getDocument({ data, isEvalSupported: false });
       const loaded = await task.promise;
       if (!present) return;
       const pages: PageSize[] = [];
@@ -82,7 +89,7 @@ export function PdfReader({ base64, title, focus }: { base64: string; title: str
       setRuntime(pdf); setSizes(pages); setDocument(loaded);
     })().catch(() => { if (present) setFailed(true); destroy(); });
     return () => { present = false; destroy(); };
-  }, [base64]);
+  }, [base64, file]);
 
   useEffect(() => {
     const element = scroller.current;
@@ -138,11 +145,13 @@ export function PdfReader({ base64, title, focus }: { base64: string; title: str
     container.scrollTo?.({ top: container.scrollTop + offset - container.clientHeight / 3, behavior: prefersReducedMotion() ? "auto" : "smooth" });
   };
 
-  if (failed) return <p className="pdf-reader-unavailable" role="status">PDF preview is unavailable here. Use Download to open the original file.</p>;
+  if (failed) return <p className="pdf-reader-unavailable" role="status">
+    {unavailableMessage ?? "PDF preview is unavailable here. Use Download to open the original file."}
+  </p>;
 
   return <div className="pdf-reader">
     <div className="pdf-reader-toolbar">
-      <span className="island-meta">{document ? `${sizes.length} ${sizes.length === 1 ? "page" : "pages"}` : "Loading PDF…"}
+      <span className="island-meta">{document ? `${sizes.length} ${sizes.length === 1 ? "page" : "pages"}` : null}
         {focus?.samePage && match?.request === focus && <span role="status" className={match.found && match.complete ? "sr-only" : ""}>
           {match.complete ? `Cited text highlighted on page ${visibleTarget?.page}.`
             : match.found ? ` · Part of the cited text could not be highlighted on page ${visibleTarget?.page}.`
@@ -152,27 +161,30 @@ export function PdfReader({ base64, title, focus }: { base64: string; title: str
       <div className="pdf-reader-zoom" role="group" aria-label="Zoom">
         <button type="button" className="island-icon-button" aria-label="Zoom out" disabled={!document || zoomIndex <= 0}
           onClick={() => setZoom(zoomSteps[Math.max(0, zoomIndex - 1)]!)}><Icon name="minus" size={13} /></button>
-        <button type="button" className="pdf-reader-zoom-value" aria-label="Fit to width" title="Fit to width" disabled={!document || zoom === 1}
+        <button type="button" className="pdf-reader-zoom-value" aria-label="Fit to width" data-tooltip="Fit to width" disabled={!document || zoom === 1}
           onClick={() => setZoom(1)}>{Math.round(zoom * 100)}%</button>
         <button type="button" className="island-icon-button" aria-label="Zoom in" disabled={!document || zoomIndex >= zoomSteps.length - 1}
           onClick={() => setZoom(zoomSteps[Math.min(zoomSteps.length - 1, zoomIndex + 1)]!)}><Icon name="plus" size={13} /></button>
       </div>
     </div>
-    <div ref={scroller} className="pdf-reader-pages" tabIndex={0} role="document" aria-label={`PDF: ${title}`} aria-busy={!document}>
+    <div ref={scroller} className="pdf-reader-pages" tabIndex={0} role="document" aria-label={`PDF: ${title}`}>
+      {!document && <KnowledgeLoading label="Loading PDF…" className="knowledge-loading-surface" />}
       {document && runtime && width > 0 && sizes.map((size, index) => <PdfPage key={index + 1} runtime={runtime} document={document}
         pageNumber={index + 1} size={size} scale={scale} root={scroller.current}
+        hasDownloadAction={!unavailableMessage}
         highlight={visibleTarget?.page === index + 1 ? visibleTarget : null} onHighlight={revealMark} />)}
     </div>
   </div>;
 }
 
-function PdfPage({ runtime, document, pageNumber, size, scale, root, highlight, onHighlight }: {
+function PdfPage({ runtime, document, pageNumber, size, scale, root, highlight, onHighlight, hasDownloadAction }: {
   runtime: PdfRuntime;
   document: PDFDocumentProxy;
   pageNumber: number;
   size: PageSize;
   scale: number;
   root: HTMLElement | null;
+  hasDownloadAction: boolean;
   highlight: Target | null;
   onHighlight: (mark: HTMLElement | null, citation: Target, complete: boolean) => void;
 }) {
@@ -230,10 +242,13 @@ function PdfPage({ runtime, document, pageNumber, size, scale, root, highlight, 
     // Re-run only for a finished render or a new citation request, not for a new callback identity.
   }, [rendered, highlight]);
 
-  return <div ref={element} className="pdf-reader-page" data-page-number={pageNumber}
+  return <div ref={element} className="pdf-reader-page" data-page-number={pageNumber} data-rendered={rendered > 0}
     style={{ width: size.width * scale, height: size.height * scale, ["--total-scale-factor" as string]: scale }}>
     <canvas ref={canvas} aria-hidden="true" style={{ width: size.width * scale, height: size.height * scale }} />
     <div ref={text} className="textLayer" />
-    {failed && <p className="pdf-reader-unavailable" role="status">Page {pageNumber} could not be displayed. Use Download to open the original file.</p>}
+    {near && rendered === 0 && !failed && <KnowledgeLoading label="Rendering page…" className="pdf-reader-rendering" />}
+    {failed && <p className="pdf-reader-unavailable" role="status">
+      Page {pageNumber} could not be displayed.{hasDownloadAction && " Use Download to open the original file."}
+    </p>}
   </div>;
 }

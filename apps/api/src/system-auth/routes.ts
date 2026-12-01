@@ -206,8 +206,18 @@ export function registerSystemAuthRoutes(app: FastifyInstance, options: SystemAu
       await store.recordThrottleFailure("sign-in", email);
       return reply.code(401).send(safeError("INVALID_CREDENTIALS", "Email or password is incorrect.", request.id));
     }
+    const session = await store.startSession(
+      found.account.id,
+      found.passwordHash,
+      request.id,
+      new Date(newSystemSessionExpiry() * 1000),
+    );
+    if (!session) {
+      await store.recordFailedSignIn(found.account.id, request.id);
+      await store.recordThrottleFailure("sign-in", email);
+      return reply.code(401).send(safeError("INVALID_CREDENTIALS", "Email or password is incorrect.", request.id));
+    }
     await store.clearThrottle("sign-in", email);
-    const session = await store.startSession(found.account.id, request.id, new Date(newSystemSessionExpiry() * 1000));
     reply.header("set-cookie", sessionCookie(session, sessionKey, secureCookies));
     return {
       administrator: publicAdmin(found.account),

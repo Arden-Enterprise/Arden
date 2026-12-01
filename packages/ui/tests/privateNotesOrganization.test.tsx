@@ -60,7 +60,7 @@ const textOf = (element: Element) => {
   copy.querySelectorAll(".arden-icon").forEach((icon) => icon.remove());
   return copy.textContent ?? "";
 };
-const tree = () => screen.getByRole("group", { name: "Private notes" });
+const tree = () => screen.getByRole("group", { name: "Private items" });
 const rowTitles = () => [...tree().querySelectorAll<HTMLElement>(".pn-row-main, .pn-section-label")].map(textOf);
 const openRowMenu = (title: string, index = 0) =>
   fireEvent.click(within(tree()).getAllByRole("button", { name: `More actions for ${title}` })[index]!);
@@ -108,8 +108,8 @@ describe("Private tree in demo mode", () => {
     expect(rowTitles()).toEqual(["Capstone", "Sprints", "Sprint plan", "Dashboard", "Reading", "Loose idea"]);
     fireEvent.click(within(tree()).getByRole("button", { name: "Expand Reading" }));
     expect(within(tree()).getByText("No notes inside")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Show or hide private notes" }));
-    expect(screen.queryByRole("group", { name: "Private notes" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show or hide private items" }));
+    expect(screen.queryByRole("group", { name: "Private items" })).toBeNull();
   });
 
   it("adds to favorites from the row menu, keeps the item in place and toggles from the note header", async () => {
@@ -206,7 +206,7 @@ describe("Private tree in demo mode", () => {
     fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Trash" }));
     expect(screen.getByRole("heading", { name: "Trash" })).toBeTruthy();
-    expect(screen.getByText("Items in trash are permanently deleted after 30 days. Only you can see them.")).toBeTruthy();
+    expect(screen.getByText("Trash is permanently deleted after 30 days.")).toBeTruthy();
     expect(screen.getByText("From Private · 4 items · Deletes in 30 days")).toBeTruthy();
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Restore" })));
     expect(rowTitles()).toEqual(["Capstone", "Reading", "Loose idea"]);
@@ -245,13 +245,14 @@ describe("Private tree in demo mode", () => {
     expect(within(toolbar).getByText("Unsaved changes")).toBeTruthy();
     expect(within(toolbar).queryByRole("button", { name: "Save" })).toBeNull();
     expect(within(toolbar).queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(within(toolbar).queryByRole("button", { name: "Discard changes" })).toBeNull();
   });
 
   it("opens a collection page listing its children with a New note in this collection action", async () => {
     render(createElement(Workspace));
     fireEvent.click(within(tree()).getByRole("button", { name: "Capstone" }));
     const page = screen.getByRole("region", { name: "Capstone" });
-    expect(within(page).getByText("Collection · 2 items · Only you")).toBeTruthy();
+    expect(within(page).getByText("2 items")).toBeTruthy();
     expect(within(page).getAllByRole("button").map(textOf)).toEqual(
       expect.arrayContaining(["SprintsCollection", "DashboardNote", "New note in this collection"]));
     await act(async () => fireEvent.click(within(page).getByRole("button", { name: "New note in this collection" })));

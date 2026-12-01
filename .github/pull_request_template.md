@@ -24,14 +24,13 @@ List exact checks run and results. Identify checks not run and why. Add sanitize
 
 - Intended base:
 - Commits introduced against intended base:
-- Total changed files / authored files:
-- Added + deleted non-generated source lines:
+- Total changed files / authored files (limit: ≤ 100 total changed files; no per-PR LOC limit):
 - Generated/lockfile changes and moved documentation:
 - Review-triggering push batches / completed AI runs per reviewer (or unknown):
 - Enabled reviewers and verified size/context limits; review-eligible versus excluded files per tool:
 - Diff bytes / applicable single-file or token/instruction limits (or unknown):
 - Approved capacity status and any wait/alternative coverage; keep private balances and billing details out:
-- Explanation above normal targets; named maintainer exception and coverage plan above routine ceilings, if applicable:
+- Named maintainer exception and coverage plan above the 100-file ceiling, if applicable:
 
 Apply the canonical PR size policy in `docs/engineering/rules/git-workflow.md`. Recompute counts after review fixes.
 

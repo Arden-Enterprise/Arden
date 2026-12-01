@@ -21,7 +21,7 @@ vi.mock("../src/knowledge/ArdenRichTextEditor", () => ({
 const grant: api.ReviewerGrant = {
   id: "grant", reviewerMembershipId: "reviewer", scope: "DEPARTMENT", departmentId: "department",
   classifications: ["INTERNAL", "CONFIDENTIAL", "RESTRICTED"], level: "STANDARD",
-  teamTag: null, projectTag: null, validFrom: "2026-11-01T00:00:00.000Z", validUntil: null, status: "ACTIVE",
+  validFrom: "2026-11-01T00:00:00.000Z", validUntil: null, status: "ACTIVE",
 };
 let restoreDialogs: () => void;
 let previousScroll: PropertyDescriptor | undefined;
@@ -73,32 +73,41 @@ describe("organization administration fixes", () => {
 });
 
 describe("contribution version history", () => {
-  it("opens a saved version as read-only content", async () => {
+  it("opens the exact submitted version read-only by the author's label", async () => {
     vi.mocked(api.listKnowledgeDrafts).mockResolvedValue([{
       id: "draft", organizationId: "org", title: "Runbook", classification: "INTERNAL",
-      responsibleDepartmentId: "department", targetScopeType: "DEPARTMENT", teamTag: null, projectTag: null,
-      audienceIds: [], versionId: "v2", mimeType: "text/plain", contentHash: "hash", currentVersion: 2,
+      responsibleDepartmentId: "department", targetScopeType: "DEPARTMENT",
+      versionId: "v3", mimeType: "text/plain", contentHash: "hash", currentVersion: 3,
       hasPendingSubmission: false, createdAt: "2026-11-01T00:00:00.000Z", updatedAt: "2026-11-02T00:00:00.000Z",
     }]);
-    vi.mocked(api.listKnowledgeSubmissions).mockResolvedValue([]);
+    const submission = (id: string, snapshotVersionId: string, version: string, status: api.KnowledgeSubmission["status"],
+      publicationState: api.KnowledgeSubmission["publicationState"], submittedAt: string): api.KnowledgeSubmission => ({
+      id, draftId: "draft", snapshotVersionId, title: "Runbook", classification: "INTERNAL", responsibleDepartmentId: "department",
+      targetScopeType: "DEPARTMENT", targetDepartmentId: "department", audienceIds: [], contentHash: "hash", status, publicationState,
+      submittedAt, publishedVersionId: null, decisionComment: null,
+      management: { type: "Guide", version, expirationDate: null, changeNote: "" },
+    });
+    vi.mocked(api.listKnowledgeSubmissions).mockResolvedValue([
+      submission("first", "v1", "1.0", "APPROVED", "ACTIVE", "2026-11-01T00:00:00.000Z"),
+      submission("rejected", "v2", "1.1", "REJECTED", "NONE", "2026-11-02T00:00:00.000Z"),
+    ]);
     vi.mocked(api.listPublishedKnowledge).mockResolvedValue([]);
     vi.mocked(api.listKnowledgeReviewBoard).mockResolvedValue({ items: [], decided: [] });
     vi.mocked(api.loadKnowledgeOptions).mockResolvedValue({ departments: [{ id: "department", name: "General" }],
       audiences: [], primaryDepartmentId: "department" });
-    vi.mocked(api.listKnowledgeDraftVersions).mockResolvedValue([
-      { id: "v2", version: 2, mimeType: "text/plain", createdAt: "2026-11-02T00:00:00.000Z" },
-      { id: "v1", version: 1, mimeType: "text/plain", createdAt: "2026-11-01T00:00:00.000Z" },
-    ]);
     vi.mocked(api.loadKnowledgeDraftVersion).mockResolvedValue({ id: "v1", version: 1,
       mimeType: "text/plain", createdAt: "2026-11-01T00:00:00.000Z", body: "Previous content" });
     render(createElement(ServerKnowledgeFeaturePage, { platform: "web", organizationId: "org",
       organizationName: "Example", view: "knowledge", active: true, createdDraftId: null,
-      contextOpen: false, onToggleContext: vi.fn() }));
-    fireEvent.click(await screen.findByRole("tab", { name: /My Contributions/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "Open details for Runbook" }));
-    fireEvent.click(await screen.findByRole("button", { name: "View version 1" }));
-    expect(await screen.findByRole("dialog", { name: "Version v1" })).toBeTruthy();
+      contextOpen: false, onToggleContext: vi.fn(),
+      routeRequest: { location: { kind: "my-contributions" }, navigationId: "contributions" } }));
+    const publishedRow = (await screen.findAllByRole("row")).find(row => row.textContent?.includes("Published"));
+    expect(publishedRow).toBeTruthy();
+    fireEvent.click(publishedRow!.querySelector("button")!);
+    fireEvent.click(screen.getByRole("button", { name: "View submitted version" }));
+    expect(await screen.findByRole("dialog", { name: "Version 1.0" })).toBeTruthy();
     expect(await screen.findByText("Previous content")).toBeTruthy();
     expect(api.loadKnowledgeDraftVersion).toHaveBeenCalledWith("web", "org", "draft", "v1");
+    expect(api.listKnowledgeDraftVersions).not.toHaveBeenCalled();
   });
 });

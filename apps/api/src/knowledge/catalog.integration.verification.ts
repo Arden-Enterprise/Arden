@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Pool, type PoolClient } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ArdenRepository } from "../db/repository.js";
+import { addFixtureApprover } from "../db/fixture-approver.integration-support.js";
 import { PgIndexGenerationStore } from "../indexing/store.js";
 import { CatalogError } from "./catalog-store.js";
 import type { TargetReadersInput } from "../target-readers/policy.js";
@@ -13,6 +14,8 @@ const pool = url ? new Pool({ connectionString: url, max: 4 }) : null;
 const repository = pool ? new ArdenRepository(pool) : null;
 const owner = randomUUID(), member = randomUUID(), memberId = randomUUID(), foreign = randomUUID();
 const colleague = randomUUID(), colleagueId = randomUUID();
+// Decision 0041 B1: the owner is an admin and cannot approve their own submissions; see addFixtureApprover.
+let approver = "";
 let org = "", department = "", ownerMembership = "", draftId = "";
 
 // Exercise the real worker claim/atomic activation contract with a synthetic
@@ -40,7 +43,7 @@ async function publishCollectionFixture(readers: TargetReadersInput) {
   if (saved.kind !== "updated") throw new Error("Collection save fixture failed");
   const submitted = await repo.submitKnowledgeDraft(owner, org, draft.draft.id, 2, randomUUID(), "collection-submit");
   if (submitted.kind !== "submitted") throw new Error("Collection submit fixture failed");
-  const decision = await repo.decideReview(owner, org, submitted.submission.id, "APPROVE", submitted.submission.snapshotVersionId,
+  const decision = await repo.decideReview(approver, org, submitted.submission.id, "APPROVE", submitted.submission.snapshotVersionId,
     submitted.submission.contentHash, null, randomUUID(), "collection-approve");
   if (decision.kind !== "decided") throw new Error("Collection approval fixture failed");
   return { id: await activateFixture(), draftId: draft.draft.id };
@@ -79,6 +82,7 @@ describe.skipIf(!pool)("KM catalog and immutable metadata with real runtime RLS"
     await pool!.query("INSERT INTO arden.membership (id, organization_id, account_id) VALUES ($1, $2, $3)", [memberId, org, member]);
     await pool!.query("INSERT INTO arden.account (id, email, full_name) VALUES ($1, $2, 'Other reader')", [colleague, `${colleague}@example.test`]);
     await pool!.query("INSERT INTO arden.membership (id, organization_id, account_id) VALUES ($1, $2, $3)", [colleagueId, org, colleague]);
+    approver = (await addFixtureApprover(pool!, repository!, owner, org, department)).userId;
   });
   afterAll(async () => {
     if (!pool) return;
@@ -106,7 +110,7 @@ describe.skipIf(!pool)("KM catalog and immutable metadata with real runtime RLS"
         for (const table of ["membership", "department", "role", "access_scope"])
           await client.query(`DELETE FROM ${table} WHERE organization_id = $1`, [org]);
         await client.query("DELETE FROM organization WHERE id = $1", [org]);
-        await client.query("DELETE FROM account WHERE id = ANY($1::uuid[])", [[owner, member, colleague]]);
+        await client.query("DELETE FROM account WHERE id = ANY($1::uuid[])", [[owner, member, colleague, ...(approver ? [approver] : [])]]);
         await client.query("COMMIT");
       } catch (error) { await client.query("ROLLBACK"); throw error; }
       finally { client.release(); }
@@ -114,9 +118,51 @@ describe.skipIf(!pool)("KM catalog and immutable metadata with real runtime RLS"
     await pool.end();
   });
 
+  it("lets the creator assign IAM roles only while creating the organization (decision 0041)", async () => {
+    const assign = (code: string) => runtimeCatalog(owner, true, (client) => client.query(`INSERT INTO arden.role_assignment
+        (membership_id, role_id, access_scope_id)
+      SELECT $1, r.id, s.id FROM arden.role r CROSS JOIN arden.access_scope s
+       WHERE r.organization_id IS NULL AND r.is_system AND r.code = $2
+         AND s.organization_id = $3 AND s.scope = 'ORGANIZATION' AND s.department_id IS NULL`, [memberId, code, org]));
+    for (const code of ["IAM_SHARING", "ORG_ADMIN"]) {
+      await expect(assign(code), code).rejects.toMatchObject({ code: "42501" });
+    }
+  });
+
   registerHomeHttpVerification(() => ({ pool: pool!, repository: repository!, organization: org,
-    owner, member, memberId, colleague, colleagueId, department }));
+    owner, member, memberId, colleague, colleagueId, approver, department }));
   registerLegacyMetadataVerification(() => ({ pool: pool!, publish: () => publishCollectionFixture({ mode: "ORGANIZATION" }) }));
+
+  it("includes active secondary department members in the review reader directory", async () => {
+    const catalog = repository!.knowledgeCatalog;
+    const secondary = randomUUID();
+    const fixture = await pool!.connect();
+    try {
+      await fixture.query("BEGIN");
+      await fixture.query("SET LOCAL search_path TO arden, public");
+      await fixture.query(`INSERT INTO arden.department (id, organization_id, code, name, default_role_id)
+        SELECT $1, organization_id, 'SECONDARY_QA', 'Secondary QA', default_role_id FROM arden.department WHERE id = $2`, [secondary, department]);
+      await fixture.query(`INSERT INTO arden.department_membership (department_id, membership_id, is_primary)
+        VALUES ($1, $2, false)`, [secondary, ownerMembership]);
+      await fixture.query("COMMIT");
+    } catch (error) {
+      await fixture.query("ROLLBACK");
+      throw error;
+    } finally {
+      fixture.release();
+    }
+    try {
+      const email = `${owner}@example.test`;
+      expect(await catalog.readers(member, org, email, [], secondary)).toEqual([
+        expect.objectContaining({ id: ownerMembership, department: "Engineering" }),
+      ]);
+      expect(await catalog.readers(member, org, `${colleague}@example.test`, [], secondary)).toEqual([]);
+      expect(await catalog.readers(foreign, org, email, [], secondary)).toEqual([]);
+    } finally {
+      await pool!.query("DELETE FROM arden.department_membership WHERE department_id = $1", [secondary]);
+      await pool!.query("DELETE FROM arden.department WHERE id = $1", [secondary]);
+    }
+  });
 
   it("enforces catalog ownership, stale writes, submit fields, frozen snapshots and reader-only curation", async () => {
     const repo = repository!, catalog = repo.knowledgeCatalog;
@@ -153,13 +199,9 @@ describe.skipIf(!pool)("KM catalog and immutable metadata with real runtime RLS"
     const metadata = { type: "Guide" as const, version: "1.0", expirationDate: null, changeNote: "" };
     await expect(repo.updateKnowledgeDraft(owner, org, draftId, 1, { management: { ...metadata, expirationDate: "2026-02-29" } }, null, "invalid-date"))
       .resolves.toEqual({ kind: "invalid-metadata" });
-    const saved = await repo.updateKnowledgeDraft(owner, org, draftId, 1, { management: metadata, targetReaders: { mode: "ORGANIZATION" } }, null, "save");
-    expect(saved.kind).toBe("updated");
-    expect(saved).toMatchObject({ draft: { management: metadata } });
-    const legacyDowngrade = await repo.updateKnowledgeDraft(owner, org, draftId, 2, {
-      targetScopeType: "DEPARTMENT", audienceRoleIds: [], teamTag: "misroute-review",
-    }, null, "legacy-downgrade");
-    expect(legacyDowngrade).toEqual({ kind: "invalid-metadata" });
+    const saved = await repo.updateKnowledgeDraft(owner, org, draftId, 1,
+      { management: metadata, targetScopeType: "DEPARTMENT", targetReaders: { mode: "ORGANIZATION" } }, null, "save");
+    expect(saved).toMatchObject({ kind: "updated", draft: { management: metadata, targetScopeType: "ORGANIZATION" } });
     expect(await repo.getKnowledgeDraft(owner, org, draftId)).toMatchObject({ targetScopeType: "ORGANIZATION" });
     const submitted = await repo.submitKnowledgeDraft(owner, org, draftId, 2, randomUUID(), "submit");
     if (submitted.kind !== "submitted") throw new Error("Submission fixture failed");
@@ -171,7 +213,7 @@ describe.skipIf(!pool)("KM catalog and immutable metadata with real runtime RLS"
     const locked = await pool!.connect();
     try { await locked.query("BEGIN"); await expect(locked.query("UPDATE arden.review_submission SET metadata = '{}' WHERE id = $1", [submitted.submission.id])).rejects.toMatchObject({ code: "55000" }); }
     finally { await locked.query("ROLLBACK"); locked.release(); }
-    const decision = await repo.decideReview(owner, org, submitted.submission.id, "APPROVE", submitted.submission.snapshotVersionId,
+    const decision = await repo.decideReview(approver, org, submitted.submission.id, "APPROVE", submitted.submission.snapshotVersionId,
       submitted.submission.contentHash, null, randomUUID(), "approve");
     expect(decision.kind).toBe("decided");
     const publicationId = await activateFixture();
@@ -200,7 +242,7 @@ describe.skipIf(!pool)("KM catalog and immutable metadata with real runtime RLS"
     expect(replacement.kind).toBe("updated");
     const second = await repo.submitKnowledgeDraft(owner, org, draftId, 4, randomUUID(), "restricted-submit");
     if (second.kind !== "submitted") throw new Error("Replacement fixture failed");
-    await repo.decideReview(owner, org, second.submission.id, "APPROVE", second.submission.snapshotVersionId,
+    await repo.decideReview(approver, org, second.submission.id, "APPROVE", second.submission.snapshotVersionId,
       second.submission.contentHash, null, randomUUID(), "restricted-approve");
     const restrictedId = await activateFixture();
     expect(await repo.getPublishedKnowledge(owner, org, restrictedId)).toBeNull();
@@ -228,7 +270,7 @@ describe.skipIf(!pool)("KM catalog and immutable metadata with real runtime RLS"
       if (submitted.kind !== "submitted") throw new Error("Topic-free submission failed");
       expect(submitted.submission.management).toMatchObject(management);
       expect(submitted.submission.management).not.toHaveProperty("topicId");
-      expect(await repo.decideReview(owner, org, submitted.submission.id, "APPROVE", submitted.submission.snapshotVersionId,
+      expect(await repo.decideReview(approver, org, submitted.submission.id, "APPROVE", submitted.submission.snapshotVersionId,
         submitted.submission.contentHash, null, randomUUID(), "approve-topic-free")).toMatchObject({ kind: "decided" });
       expect((await repo.listKnowledgeSubmissions(owner, org))!.find(item => item.id === submitted.submission.id)?.publicationState).toBe("PREPARING");
       const publicationId = await activateFixture();
@@ -281,7 +323,7 @@ describe.skipIf(!pool)("KM catalog and immutable metadata with real runtime RLS"
     const request = await repo.requestPublicationChange(owner, org, common.draftId, { type: "READER_CHANGE", reason: "Limit working guidance",
       idempotencyKey: randomUUID(), targetReaders: { mode: "DEPARTMENT", departmentId: department } }, "narrow-common");
     if (request.kind !== "requested") throw new Error(`Reader-change fixture failed: ${request.kind}`);
-    const decision = await repo.decideReview(owner, org, request.submission.id, "APPROVE", request.submission.snapshotVersionId,
+    const decision = await repo.decideReview(approver, org, request.submission.id, "APPROVE", request.submission.snapshotVersionId,
       request.submission.contentHash, null, randomUUID(), "approve-narrow-common");
     expect(decision.kind).toBe("decided");
     expect(await repo.getPublishedKnowledge(owner, org, common.id)).not.toBeNull();
@@ -493,7 +535,7 @@ describe.skipIf(!pool)("KM catalog and immutable metadata with real runtime RLS"
         if (saved.kind !== "updated") throw new Error("Replacement save failed");
         const submitted = await repo.submitKnowledgeDraft(owner, org, source.draftId, revision + 1, randomUUID(), "folder-version-submit");
         if (submitted.kind !== "submitted") throw new Error("Replacement submit failed");
-        await repo.decideReview(owner, org, submitted.submission.id, "APPROVE", submitted.submission.snapshotVersionId,
+        await repo.decideReview(approver, org, submitted.submission.id, "APPROVE", submitted.submission.snapshotVersionId,
           submitted.submission.contentHash, null, randomUUID(), "folder-version-approve");
         const id = await activateFixture();
         expect(await repo.getPublishedKnowledge(member, org, id)).not.toBeNull();

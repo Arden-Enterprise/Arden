@@ -75,13 +75,40 @@ describe("notification routes", () => {
     const response = await app.inject(`/api/v1/organizations/${organizationId}/notifications`);
     expect(response.statusCode).toBe(200);
     expect(response.json().items).toEqual([
-      expect.objectContaining({ message: "“Travel policy” expires on 2026-12-01. Renew it to keep it visible to readers.",
+      expect.objectContaining({ message: "Travel policy expires on 2026-12-01.",
         target: { view: "contribution", documentId } }),
-      expect.objectContaining({ message: "Blake Reviewer asked to renew “Travel policy” on your behalf: Still valid",
+      expect.objectContaining({ message: "Blake Reviewer requested a renewal for Travel policy. Reason: Still valid",
         target: { view: "contribution", documentId } }),
-      expect.objectContaining({ message: "This notification's item is no longer available." }),
+      expect.objectContaining({ message: "This item is no longer available." }),
     ]);
     expect(JSON.stringify(response.json())).not.toContain("Secret plan");
+  });
+
+  it("tells the author who opened or withdrew their document and why, and tells Root about admin moves (0041)", async () => {
+    const documentId = "c4c4c4c4-c4c4-4c4c-8c4c-c4c4c4c4c4c4", departmentId = "c5c5c5c5-c5c5-4c5c-8c5c-c5c5c5c5c5c5";
+    const { app } = makeApp({ list: async () => ({ unreadCount: 4, nextCursor: null, items: [
+      { id: "51515151-5151-4515-8515-515151515151", type: "DOCUMENT_INSPECTED", resourceType: "DOCUMENT", resourceId: documentId,
+        publicationTitle: "Pay bands", sharedByName: "Ivy Admin", requestReason: "Quarterly audit",
+        createdAt: "2026-11-24T10:00:00.000Z", readAt: null },
+      { id: "61616161-6161-4616-8616-616161616161", type: "DOCUMENT_INSPECTED", resourceType: "DOCUMENT", resourceId: documentId,
+        publicationTitle: "Pay bands", sharedByName: "Root", createdAt: "2026-11-24T09:00:00.000Z", readAt: null },
+      { id: "71717171-7171-4717-8717-717171717171", type: "PUBLICATION_WITHDRAWN", resourceType: "DOCUMENT", resourceId: documentId,
+        publicationTitle: "Pay bands", sharedByName: "Ivy Admin", requestReason: "Out of date",
+        createdAt: "2026-11-24T08:00:00.000Z", readAt: null },
+      { id: "81818181-8181-4818-8818-818181818181", type: "ADMIN_DEPARTMENT_CHANGED", resourceType: "DEPARTMENT",
+        resourceId: departmentId, sharedByName: "Ivy Admin", createdAt: "2026-11-24T07:00:00.000Z", readAt: null },
+    ] }) });
+    const response = await app.inject(`/api/v1/organizations/${organizationId}/notifications`);
+    expect(response.statusCode).toBe(200);
+    expect(response.json().items).toEqual([
+      expect.objectContaining({ message: "Ivy Admin opened “Pay bands”. Reason: Quarterly audit",
+        target: { view: "contribution", documentId } }),
+      expect.objectContaining({ message: "Root opened “Pay bands”.", target: { view: "contribution", documentId } }),
+      expect.objectContaining({ message: "Ivy Admin withdrew “Pay bands”. Reason: Out of date",
+        target: { view: "contribution", documentId } }),
+      expect.objectContaining({ type: "ADMIN_DEPARTMENT_CHANGED",
+        message: "Ivy Admin changed their own primary department." }),
+    ]);
   });
 
   it("returns generic messages and links only items currently visible to the actor", async () => {
@@ -90,9 +117,9 @@ describe("notification routes", () => {
     expect(response.statusCode).toBe(200);
     expect(response.headers["cache-control"]).toBe("no-store");
     expect(response.json()).toMatchObject({ unreadCount: 2, items: [
-      { id: notificationId, message: "A knowledge item is waiting for your review.",
+      { id: notificationId, message: "A submission needs your review.",
         target: { view: "review-queue", id: reviewId } },
-      { message: "Your knowledge request was approved.", target: { view: "knowledge" } },
+      { message: "Your request was approved.", target: { view: "knowledge" } },
     ] });
     expect(JSON.stringify(response.json())).not.toContain("resourceId");
     expect(repository.listAssignedReviewsForSubmissions).toHaveBeenCalledWith(userId, organizationId, [reviewId]);
@@ -111,7 +138,7 @@ describe("notification routes", () => {
     expect(repository.listKnowledgeSubmissions).not.toHaveBeenCalled();
     expect(repository.listOwnedKnowledgeSubmissionIds).toHaveBeenCalledWith(userId, organizationId, [ownedSubmissionId]);
     expect(response.json().items).toContainEqual(expect.objectContaining({
-      type: "REVIEW_APPROVED", message: "Your knowledge request was approved.", target: { view: "knowledge" },
+      type: "REVIEW_APPROVED", message: "Your request was approved.", target: { view: "knowledge" },
     }));
   });
 
@@ -144,7 +171,7 @@ describe("notification routes", () => {
     const response = await app.inject(`/api/v1/organizations/${organizationId}/notifications`);
     expect(response.statusCode).toBe(200);
     expect(response.json().items).toContainEqual(expect.objectContaining({
-      type: "REVIEW_APPROVED", message: "This notification's item is no longer available.",
+      type: "REVIEW_APPROVED", message: "This item is no longer available.",
     }));
     expect(response.json().items.find((item: { type: string }) => item.type === "REVIEW_APPROVED")).not.toHaveProperty("target");
     expect(JSON.stringify(response.json())).not.toContain(ownedSubmissionId);
@@ -164,7 +191,7 @@ describe("notification routes", () => {
       expect.objectContaining({ type: "DOCUMENT_SHARED_PERSONAL",
         message: "Ava Patel shared “Contract review procedure” with you.", target: { view: "knowledge", publicationId: sharedPublicationId } }),
       expect.objectContaining({ type: "DOCUMENT_SHARED_GROUP",
-        message: "Ava Patel shared “Contract review procedure” with your group.", target: { view: "knowledge", publicationId: sharedPublicationId } }),
+        message: "Ava Patel shared “Contract review procedure” with you.", target: { view: "knowledge", publicationId: sharedPublicationId } }),
     ]);
     expect(allowed.repository.listReadableCurrentPublicationIds).toHaveBeenCalledWith(userId, organizationId, [sharedPublicationId]);
 
@@ -173,7 +200,7 @@ describe("notification routes", () => {
     expect(hiddenResponse.statusCode).toBe(200);
     expect(hiddenResponse.json().items).toHaveLength(2);
     for (const item of hiddenResponse.json().items) {
-      expect(item.message).toBe("This notification's item is no longer available.");
+      expect(item.message).toBe("This item is no longer available.");
       expect(item).not.toHaveProperty("target");
     }
     expect(JSON.stringify(hiddenResponse.json())).not.toContain(sharedPublicationId);
@@ -189,9 +216,9 @@ describe("notification routes", () => {
     const list = vi.fn(async () => ({ items: [direct], unreadCount: 1, nextCursor: null }));
     const shared = await makeApp({ list, sharedItemIds: [itemId] }).app.inject(`/api/v1/organizations/${organizationId}/notifications`);
     expect(shared.json().items).toEqual([expect.objectContaining({ type: "DOCUMENT_SHARED_DIRECT",
-      message: "Ava Patel shared “Onboarding plan” with you. It has not been reviewed.", target: { view: "shared-item", itemId } })]);
+      message: "Ava Patel shared “Onboarding plan” with you. Not reviewed.", target: { view: "shared-item", itemId } })]);
     const revoked = await makeApp({ list, sharedItemIds: [] }).app.inject(`/api/v1/organizations/${organizationId}/notifications`);
-    expect(revoked.json().items[0]).toEqual(expect.objectContaining({ message: "This notification's item is no longer available." }));
+    expect(revoked.json().items[0]).toEqual(expect.objectContaining({ message: "This item is no longer available." }));
     expect(revoked.json().items[0]).not.toHaveProperty("target");
     expect(JSON.stringify(revoked.json())).not.toMatch(/Onboarding plan|Ava Patel/);
   });

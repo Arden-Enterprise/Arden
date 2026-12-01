@@ -8,3 +8,9 @@ export function ownerDepartment(primaryDepartmentId: string | null | undefined, 
     ? { derived: false, departmentId: storedResponsibleDepartmentId }
     : { derived: true, departmentId: primaryDepartmentId };
 }
+
+/** The primary department that derives a draft's owner; Root chooses its own, so nothing is derived (decision 0041). */
+export function ownerPrimaryDepartment(options: { primaryDepartmentId?: string | null } | undefined | null,
+  chooseResponsibleDepartment: boolean): string | null | undefined {
+  return chooseResponsibleDepartment ? undefined : options?.primaryDepartmentId;
+}

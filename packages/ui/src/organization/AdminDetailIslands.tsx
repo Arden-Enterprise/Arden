@@ -40,9 +40,9 @@ function useDetailFocus() {
   return heading;
 }
 
-export function MemberDetailIsland({ member, organizationName, isAdmin, departmentName, departments, grants,
+export function MemberDetailIsland({ member, isAdmin, departmentName, departments, grants,
   busy, feedback, feedbackError, onClose, onDepartmentChange, onGrant }: {
-  member: Member; organizationName: string; isAdmin: boolean; departmentName: (id: string | null) => string; departments: Department[];
+  member: Member; isAdmin: boolean; departmentName: (id: string | null) => string; departments: Department[];
   grants: ReviewerGrant[]; busy: boolean; feedback: string; feedbackError: string;
   onClose: () => void; onDepartmentChange: (id: string) => void; onGrant: () => void;
 }) {
@@ -55,7 +55,7 @@ export function MemberDetailIsland({ member, organizationName, isAdmin, departme
     onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } }}>
     <div className="island-side-header">
       <span className="island-avatar is-large" aria-hidden="true">{memberInitials(member.name)}</span>
-      <div><h2 id={titleId} ref={heading} tabIndex={-1}>{member.name}</h2><p className="island-truncate" title={member.email}>{member.email}</p></div>
+      <div><h2 id={titleId} ref={heading} tabIndex={-1}>{member.name}</h2><p className="island-truncate" data-tooltip={member.email}>{member.email}</p></div>
       <button type="button" className="island-icon-button" onClick={onClose} aria-label="Close member details"><Icon name="close" size={16} /></button>
     </div>
     <div className="island-chip-row"><span className={`island-chip has-dot ${status.tone}`}>{status.label}</span>
@@ -63,9 +63,6 @@ export function MemberDetailIsland({ member, organizationName, isAdmin, departme
     {feedbackError && <p className="admin-feedback is-error" role="alert">{feedbackError}</p>}
     {feedback && <p className="admin-feedback" role="status">{feedback}</p>}
     <div className="island-property-box">
-      {/* Changing Org Admin access has no server route yet, so the action is shown but unavailable. */}
-      <div className="island-property"><span><small>Access</small><strong>{isAdmin ? "Organization Admin" : "Member"}</strong></span>
-        <button type="button" className="island-link-button" disabled title="Changing access is not available yet">{isAdmin ? "Make Member" : "Make Org Admin"}</button></div>
       {moving ? <label className="island-property"><span><small>Department</small>
         <select value={member.departmentId ?? ""} disabled={busy} autoFocus onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setMoving(false); } }}
           onChange={(event) => { onDepartmentChange(event.target.value); setMoving(false); }}>
@@ -73,30 +70,14 @@ export function MemberDetailIsland({ member, organizationName, isAdmin, departme
           {departments.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></span>
         <button type="button" className="island-link-button" onClick={() => setMoving(false)}>Cancel</button></label>
         : <div className="island-property"><span><small>Department</small><strong>{departmentName(member.departmentId)}</strong></span>
-          <span className="island-property-actions"><small className="island-property-hint" aria-live="polite">{busy ? "Saving…" : feedback === "Department updated." ? "Saved" : ""}</small>
+          <span className="island-property-actions"><small className="island-property-hint" aria-live="polite">{busy ? "Saving…" : ""}</small>
             <button type="button" className="island-link-button" disabled={busy || !departments.length} onClick={() => setMoving(true)}>Move</button></span></div>}
-      <div className="island-property"><span><small>Review permission</small>
+      <div className="island-property"><span><small>Review permissions</small>
         <strong>{grants.length ? grants.map((grant) => grant.scope === "ORGANIZATION"
           ? "Whole organization" : departmentName(grant.departmentId)).join(", ") : "None"}</strong></span>
         <button type="button" className="island-link-button" onClick={onGrant} disabled={member.status !== "ACTIVE"}>Manage</button></div>
     </div>
     {otherDepartments.length > 0 && <p className="island-meta">Also in {otherDepartments.map(departmentName).join(", ")}</p>}
-    {grants.length > 0 && <ul className="island-grant-summary">{grants.map((grant) => <li key={grant.id}>
-      <strong>{grant.scope === "ORGANIZATION" ? "Whole organization" : departmentName(grant.departmentId)}</strong>
-      <span>{grantCoverageLabel(grant.scope)}</span></li>)}</ul>}
-    <section className="island-detail-section" aria-label="Readers">
-      <h3>Readers</h3>
-      <div className="island-chip-row">
-        {member.status === "ACTIVE" ? <>
-          <span className="island-chip">Everyone in {organizationName}</span>
-          {member.departmentId && <span className="island-chip">Everyone in {departmentName(member.departmentId)}</span>}
-        </> : <span className="island-meta">Not a reader until active</span>}
-      </div>
-    </section>
-    <div className="island-detail-section">
-      <button type="button" className="secondary-button is-danger" disabled>Remove from organization</button>
-      <small className="island-meta">Removing members is not available yet.</small>
-    </div>
   </aside>;
 }
 
@@ -112,8 +93,7 @@ export function DepartmentDetailIsland({ department, members, grants, busy, dele
     onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } }}>
     <div className="island-side-header">
       <span className="island-tile" aria-hidden="true"><Icon name="building" size={18} /></span>
-      <div><h2 id={titleId} ref={heading} tabIndex={-1}>{department.name}</h2><p>Department</p></div>
-      <button type="button" className="island-icon-button" disabled aria-label="Rename department (not available yet)" title="Renaming is not available yet"><Icon name="edit" size={16} /></button>
+      <div><h2 id={titleId} ref={heading} tabIndex={-1}>{department.name}</h2></div>
       <button type="button" className="island-icon-button" onClick={onClose} aria-label="Close department details"><Icon name="close" size={16} /></button>
     </div>
     {deleteError && <p className="admin-feedback is-error" role="alert">{deleteError}</p>}
@@ -121,13 +101,10 @@ export function DepartmentDetailIsland({ department, members, grants, busy, dele
       <dt>Members</dt><dd>{inDepartment.length}</dd>
       <dt>Reviewers</dt><dd>{reviewers.size} assigned</dd>
     </dl>
-    <div className="island-box">
-      <div className="island-box-title"><Icon name="people" size={15} /><strong>Everyone in {department.name}</strong><span className="island-chip">Automatic</span></div>
-    </div>
     <section className="island-detail-section" aria-label="People">
       <h3>People</h3>
       {inDepartment.length ? <div className="island-avatar-row">
-        {inDepartment.slice(0, 8).map((member) => <span key={member.id} className="island-avatar is-small" title={member.name}>
+        {inDepartment.slice(0, 8).map((member) => <span key={member.id} className="island-avatar is-small" data-tooltip={member.name}>
           <span aria-hidden="true">{memberInitials(member.name)}</span><span className="sr-only">{member.name}</span></span>)}
         {inDepartment.length > 8 && <span className="island-meta">+{inDepartment.length - 8}</span>}
       </div> : <p className="island-meta">No members yet.</p>}

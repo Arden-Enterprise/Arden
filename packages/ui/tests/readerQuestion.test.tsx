@@ -90,7 +90,17 @@ describe("Ask this document reader", () => {
     expect(screen.queryByRole("button", { name: /^Retry/ }) !== null).toBe(status === 429 || status === 503);
     if (status === 429) expect(screen.getByRole("button", { name: "Retry in 10s" }).hasAttribute("disabled")).toBe(true);
     expect(h.options.onAccessLost).toHaveBeenCalledTimes(status === 404 ? 1 : 0);
-    if (status === 503) { h.ask.mockResolvedValue(answer()); fireEvent.click(screen.getByRole("button", { name: "Retry" })); await screen.findByText("Approved readers only."); }
+    if (status === 503) {
+      h.ask.mockResolvedValue(answer());
+      const input = screen.getByRole("textbox", { name: "Your question" }) as HTMLTextAreaElement;
+      expect(input.value).toBe("Who may read?");
+      fireEvent.change(input, { target: { value: "A new question" } });
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await screen.findByText("Approved readers only.");
+      expect(h.ask.mock.calls[1]?.slice(0, 3)).toEqual(h.ask.mock.calls[0]?.slice(0, 3));
+      expect(input.value).toBe("A new question");
+      expect(screen.getAllByText("Who may read?")).toHaveLength(1);
+    }
   });
   it("withholds a ready answer on hidden-tab return after access is revoked", async () => {
     const h = fixture(); h.submit(); await screen.findByText("Approved readers only.");

@@ -51,6 +51,7 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
   const [hydratedDocuments, setHydratedDocuments] = useState<Record<string, HydratedDocumentSummary>>({});
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [questionFailure, setQuestionFailure] = useState<{ id: string; query: string; message: string; retryable: boolean } | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [history, setHistory] = useState<AiConversationSummary[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -62,7 +63,7 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
   const [sources, setSources] = useState<{ messageId: string; citation: AnswerCitation | null } | null>(null);
   const sourcesOpener = useRef<HTMLElement | null>(null);
   const conversation = useRef<{ id: string; revision: number }>({ id: crypto.randomUUID(), revision: 0 });
-  const retryRequest = useRef<{ query: string; id: string; conversationId: string; revision: number; scopeKey: string } | null>(null);
+  const retryRequest = useRef<{ query: string; id: string; conversationId: string; revision: number; documentIds: string[] } | null>(null);
   const pendingQuestion = useRef<{ id: string; query: string } | null>(null);
   const requestGeneration = useRef(0);
 
@@ -71,7 +72,8 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
     earlierRequest.current = null;
     conversation.current = { id: crypto.randomUUID(), revision: 0 };
     retryRequest.current = null;
-    setMessages([]); setHydratedDocuments({}); setDraft(""); setError(null); setPending(false);
+    pendingQuestion.current = null;
+    setMessages([]); setHydratedDocuments({}); setDraft(""); setError(null); setQuestionFailure(null); setPending(false);
     setHistoryOpen(false); setHistoryLoading(false); setHistory([]); setHistoryError(null); setOpeningId(null);
     setSources(null); setSavedTitle(null); setEarlier(null);
     return () => { requestGeneration.current++; earlierRequest.current = null; };
@@ -125,7 +127,7 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
     try {
       const saved = await loadAiConversation(platform, organizationId, id);
       if (generation !== requestGeneration.current) return false;
-      showConversation(saved); if (!sameChat) setDraft(""); setError(null); retryRequest.current = null; setHistoryOpen(false);
+      showConversation(saved); if (!sameChat) setDraft(""); setError(null); setQuestionFailure(null); retryRequest.current = null; setHistoryOpen(false);
       return true;
     } catch (cause) {
       if (generation !== requestGeneration.current) return false;
@@ -181,9 +183,8 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
     setMessages((current) => current.map((entry) => entry.id === message.id ? { ...entry, feedback: result.feedback } : entry));
   };
 
-  const submit = async () => {
-    const query = draft.trim();
-    if (!query || pending || !organizationId || source.kind === "private-empty") return;
+  const send = async (query: string, retrying = false) => {
+    if (!query || pending || pendingQuestion.current || !organizationId || source.kind === "private-empty") return;
     const generation = ++requestGeneration.current;
     setHistoryLoading(false);
     const last = messages.at(-1);
@@ -195,27 +196,29 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
         .map((message) => message.id === questionId ? { ...message, unsent: false } : message);
       return kept.some((message) => message.id === questionId) ? kept : [...kept, { id: questionId, role: "member", body: query }];
     });
-    setDraft("");
+    setDraft(current => !retrying || current.trim() === query ? "" : current);
     setError(null);
+    setQuestionFailure(null);
     setPending(true);
     try {
+      const previous = retryRequest.current;
+      const conversationId = conversation.current.id;
+      const documentIds = retrying && previous?.query === query
+        ? previous.documentIds : [...(scopeDocumentIds ?? [])].sort();
+      // An explicit Retry replays the original request, including any selected sources.
+      const retry = previous?.query === query && previous.conversationId === conversationId
+        && previous.documentIds.join(",") === documentIds.join(",") ? previous : null;
+      const requestId = retry?.id ?? crypto.randomUUID();
+      const expectedRevision = retry?.revision ?? conversation.current.revision;
+      retryRequest.current = { query, id: requestId, conversationId, revision: expectedRevision, documentIds };
       if (source.kind === "private-note") {
-        const answer = await askPrivateNote(platform, organizationId, source.id, source.version, query, crypto.randomUUID());
+        const answer = await askPrivateNote(platform, organizationId, source.id, source.version, query, requestId);
         if (generation === requestGeneration.current) {
+          retryRequest.current = null;
           setMessages((current) => [...current, answerMessage(answer, crypto.randomUUID())]);
         }
         return;
       }
-      const previous = retryRequest.current;
-      const conversationId = conversation.current.id;
-      const documentIds = [...(scopeDocumentIds ?? [])].sort();
-      const scopeKey = documentIds.join(",");
-      // A retry replays the original turn, so it keeps the revision it was first sent with.
-      const retry = previous?.query === query && previous.conversationId === conversationId && previous.scopeKey === scopeKey
-        ? previous : null;
-      const requestId = retry?.id ?? crypto.randomUUID();
-      const expectedRevision = retry?.revision ?? conversation.current.revision;
-      retryRequest.current = { query, id: requestId, conversationId, revision: expectedRevision, scopeKey };
       const answer = await askArden(platform, organizationId, query, {
         conversationId, expectedRevision, requestId,
         ...(documentIds.length > 0 ? { scopeFilter: { documentIds } } : {}),
@@ -238,8 +241,16 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
       setMessages((current) => [...current, answerMessage(answer, answerId)]);
     } catch (cause) {
       if (generation === requestGeneration.current) {
-        setError(cause instanceof ApiError ? cause.message : "Ask Arden could not prepare an answer.");
-        // Not answered: mark the prompt unsent and offer it again without overwriting newer text.
+        const status = cause instanceof ApiError ? cause.status : 0;
+        const privateDisabled = cause instanceof ApiError && cause.code === "PRIVATE_NOTE_AI_DISABLED";
+        const retryable = !privateDisabled && (status === 0 || status === 408 || status === 429 || status >= 500)
+          && (!(cause instanceof ApiError) || cause.retryable !== false);
+        const message = privateDisabled ? "Private AI is turned off for this organization."
+          : status === 401 ? "Sign in again to continue."
+          : status === 403 || status === 404 ? "This source is unavailable."
+          : status === 409 && source.kind === "company" ? "Reload the chat or start a new one."
+          : status === 429 ? "Arden is busy." : "Couldn’t get an answer.";
+        setQuestionFailure({ id: questionId, query, message, retryable });
         setMessages((current) => current.map((message) => message.id === questionId ? { ...message, unsent: true } : message));
         setDraft((current) => current || query);
       }
@@ -257,6 +268,7 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
     setMessages([]);
     setHydratedDocuments({});
     setError(null);
+    setQuestionFailure(null);
     setSources(null);
     setSavedTitle(null);
     setEarlier(null);
@@ -268,7 +280,7 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
     // This dismisses the local wait, not the provider's already-started work or cost.
     const question = pendingQuestion.current;
     requestGeneration.current++; pendingQuestion.current = null;
-    setPending(false); setError(null);
+    setPending(false); setError(null); setQuestionFailure(null);
     if (question) {
       setMessages((current) => current.filter((message) => message.id !== question.id));
       setDraft((current) => current ? `${question.query}\n\n${current}` : question.query);
@@ -277,12 +289,14 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
 
   return {
     draft, setDraft, messages, hydratedDocuments, pending, error, history, historyOpen, historyLoading,
-    historyError, openingId, sourcePanel, earlier, loadEarlier,
+    historyError, openingId, sourcePanel, earlier, loadEarlier, questionFailure,
     empty: messages.length === 0,
     currentId: messages.length ? conversation.current.id : null,
     threadTitle: savedTitle ?? messages.find((message) => message.role === "member")?.body ?? "New conversation",
     canAsk, privateNote: source.kind !== "company",
-    submit, reset, stopWaiting, openHistory, closeHistory, openConversation, loadHistory, showSources, closeSources, rateAnswer,
+    submit: () => send(draft.trim()),
+    retryQuestion: () => { if (questionFailure?.retryable) return send(questionFailure.query, true); },
+    reset, stopWaiting, openHistory, closeHistory, openConversation, loadHistory, showSources, closeSources, rateAnswer,
     toggleHistory: () => { if (historyOpen) closeHistory(); else openHistory(); },
     reloadConversation: () => openConversation(conversation.current.id),
   };

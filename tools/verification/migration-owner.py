@@ -10,13 +10,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "deploy" / "release
 from management import migration_role_name, migration_role_probe_sql, valid_migration_role_probe
 
 
-REVIEWED_FULL_SCHEMA_MIGRATION_COUNT = 92
-REVIEWED_BASELINE_DEFINER_COUNT = 42
+REVIEWED_FULL_SCHEMA_MIGRATION_COUNT = 108
+REVIEWED_BASELINE_DEFINER_COUNT = 48
 # Isolated System Admin executors (0072/0074). They stay superuser-owned and outside the transfer.
 REVIEWED_SYSTEM_DEFINERS = {
     "console_report(uuid, text, uuid, timestamp with time zone, timestamp with time zone, text, text, integer, integer)",
     "installation_setup_status()",
     "protect_last_administrator()",
+    # Decision 0041 Root routines (0099), executable only by arden_system_auth.
+    "provision_root_membership(uuid, uuid)",
+    "list_root_organizations(uuid)",
+    "list_iam_admins(uuid, uuid)",
+    "set_iam_admin_permissions(uuid, uuid, uuid, text[], text)",
+    "record_root_action(uuid, uuid, text, text, integer, text)",
+    # Decision 0041 slice F (0105): the server recovery command resets Root.
+    "recover_root(text, text, text, text)",
 }
 REVIEWED_GRAPH_DEFINERS = {
     "current_readable_document_ids()",
@@ -72,6 +80,10 @@ def verify_full_schema(container):
                         "WHERE n.nspname='arden' AND p.prosecdef AND "
                         "p.proowner='postgres'::regrole").splitlines())
     reviewed = REVIEWED_MAINTENANCE_DEFINERS | REVIEWED_GRAPH_DEFINERS | {
+        "capture_review_submission_base()",
+        "list_shared_company_files(uuid)",
+        "publication_history_access_ids(uuid)",
+        "review_submission_base_version(uuid)",
         "update_organization_direct_share_settings(uuid, boolean, integer, text)",
     }
     if (len(preserved) != REVIEWED_BASELINE_DEFINER_COUNT + len(REVIEWED_MAINTENANCE_DEFINERS)

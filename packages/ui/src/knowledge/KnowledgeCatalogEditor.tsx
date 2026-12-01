@@ -5,10 +5,6 @@ import type { Platform } from "../shared/types";
 import { Icon } from "../shared/Icon";
 import { CollectionForm } from "./CollectionForm";
 import { CollectionPlacementEditor } from "./CollectionPlacementEditor";
-import handbookCover from "../assets/knowledge/employee-handbook.png";
-import productionCover from "../assets/knowledge/production-handbook.png";
-
-export const knowledgeCovers = { handbook: handbookCover, production: productionCover };
 type Props = { platform: Platform; organizationId: string; catalog: KnowledgeCatalog; publications: PublishedKnowledge[];
   publicationsUnavailable?: boolean; onSaved: () => Promise<void>; onClose: () => void };
 
@@ -49,26 +45,26 @@ function CollectionManager({ platform, organizationId, catalog: suppliedCatalog,
     // A list refresh failure does not turn a confirmed write into a failed save.
     try { await onSaved(); } catch { if (live.current) setMessage("Updated. Reopen Home to refresh documents."); }
   };
-  if (!catalog.canManage || !suppliedCatalog.canManage) return <p role="status">Collection management is unavailable.</p>;
+  if (!catalog.canManage || !suppliedCatalog.canManage) return <p role="status">Handbook management is unavailable.</p>;
   return <section className="island km-catalog" aria-labelledby="km-catalog-title">
-    <header className="km-section-heading"><div><h2 id="km-catalog-title" ref={heading} tabIndex={-1}>Manage collections</h2></div>
+    <header className="km-section-heading"><div><h2 id="km-catalog-title" ref={heading} tabIndex={-1}>Manage handbooks</h2></div>
       <button type="button" className="secondary-button" disabled={busy || editing || !!moving} onClick={onClose}>Back</button></header>
     {message && <p role="status" className="island-note">{message}</p>}
     <div className="km-catalog-layout">
-      <nav className="km-catalog-nav" aria-label="Collections"><section>
+      <nav className="km-catalog-nav" aria-label="Handbooks"><section>
         <button type="button" aria-current={!selected && !editing ? "page" : undefined} disabled={busy || editing || !!moving} onClick={() => { setSelected(""); setSearch(""); }}>Unassigned</button>
         {catalog.collections.map(item => <button type="button" key={item.id} aria-current={selected === item.id ? "page" : undefined}
           disabled={busy || editing || !!moving} onClick={() => { setSelected(item.id); setSearch(""); }}>
           <span>{item.name}</span>{item.status === "INACTIVE" ? <small>Archived</small> : !item.allowedTypes?.length ? <small>Setup needed</small> : null}</button>)}
-        <button type="button" ref={newButton} disabled={busy || editing || !!moving} onClick={() => { restoreFocus.current = "new"; setSelected(""); setEditing(true); setMessage(""); }}><Icon name="plus" size={14} />New collection</button>
+        <button type="button" ref={newButton} disabled={busy || editing || !!moving} onClick={() => { restoreFocus.current = "new"; setSelected(""); setEditing(true); setMessage(""); }}><Icon name="plus" size={14} />New handbook</button>
       </section></nav>
       <div className="km-folder-content">
         {editing ? <CollectionForm platform={platform} organizationId={organizationId} entry={folder} onBusy={setBusy}
           onSaved={refresh} onCancel={closeEdit} /> : moving ? <CollectionPlacementEditor key={moving.draftId} platform={platform}
           organizationId={organizationId} publication={moving} collections={catalog.collections} onBusy={setBusy} onSaved={refresh} onClose={closeMove} /> : <>
           <header className="km-section-heading"><div><h3>{folder?.name ?? "Unassigned"}</h3><p>{folder?.status === "INACTIVE" ? "Archived · documents returned to Unassigned."
-            : folder ? folder.allowedTypes?.length ? folder.allowedTypes.join(" · ") : "Set allowed types before adding documents." : "Organization documents without a collection."}</p></div>
-            {folder && <button type="button" ref={editButton} className="secondary-button" onClick={() => { restoreFocus.current = "edit"; setEditing(true); setMessage(""); }}>{folder.status === "INACTIVE" ? "View details" : "Edit collection"}</button>}</header>
+            : folder ? folder.allowedTypes?.length ? folder.allowedTypes.join(" · ") : "Set allowed types before adding documents." : "Organization documents without a handbook."}</p></div>
+            {folder && <button type="button" ref={editButton} className="secondary-button" onClick={() => { restoreFocus.current = "edit"; setEditing(true); setMessage(""); }}>{folder.status === "INACTIVE" ? "View details" : "Edit handbook"}</button>}</header>
           <label className="island-field"><span className="sr-only">Find organization documents</span><input type="search" value={search} placeholder="Find a document…" onChange={event => setSearch(event.target.value)} /></label>
           {publicationsUnavailable && <p role="alert" className="island-note is-warning">Documents unavailable. Reopen Home and refresh before moving documents.</p>}
           <ul className="km-folder-documents">{!publicationsUnavailable && visible.map(item => <li key={item.id}><span><strong>{item.title}</strong><small>{item.management?.type ?? "Type not recorded"} · {item.management?.version || "Version not recorded"}</small></span>

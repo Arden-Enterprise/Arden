@@ -23,7 +23,7 @@ All routes below are under `/api/v1/organizations/:organizationId/knowledge` and
 | **Author** | Owns their working drafts and their submission history. Cannot read another author's draft. |
 | **Department reviewer** | Holds an active `DEPARTMENT` reviewer grant for one department. Decides department- and group-only snapshots owned by that department, including their own (decision 0033; audited `selfApproved: true`, not shown in the UI). |
 | **Organization reviewer** | Holds an active `ORGANIZATION` reviewer grant. Decides snapshots readable by the whole organization, from any department, including their own (decision 0033). |
-| **Organization Admin** | Creates and deactivates grants. May inspect and decide every pending submission, including their own; a self-approval is audited with `selfApproved: true` (0011). Admin status grants no published-content readership by itself. |
+| **Organization Admin (IAM admin) and Root** | IAM admins create and deactivate grants for other members (Reviewer grants permission), never for themselves (0041 B2, `403 REVIEWER_GRANT_SELF`). Under [decision 0041](../decisions/0041-root-and-iam-administration.md) an IAM admin decides submissions only with a matching grant, like any reviewer; only the installation Root decides without a grant, in every department. No admin, Root included, decides their own submission of any request type (B1); their own submissions are absent from their queue. Admin status grants no published-content readership by itself; Root reads every publication. |
 | **Reader** | Any member whose current audience membership admits them to the active publication. |
 
 ## 2. Lifecycle
@@ -59,34 +59,39 @@ There are three ways to create a draft. Each requires a UUID `Idempotency-Key` h
 ### Editing and sharing settings
 
 - `GET /drafts` lists only the actor's drafts. `GET /drafts/:id` reopens one.
-- `GET /drafts/:id/versions` lists the author's saved content-version IDs, numbers, MIME types and save times. `GET /drafts/:id/versions/:versionId` reads one immutable saved body or PDF for a read-only History preview. Both routes return 404 for another member or organization and `Cache-Control: no-store`; content URI/hash remain server-side. These version records do not snapshot the draft's mutable title or classification.
+- **My Documents** manages independent PDF originals. **My Contributions** manages working drafts and submitted requests by submission ID and opens the exact submitted version.
+
+Under `/api/v1/organizations/:organizationId/knowledge`, `GET /uploaded-pdfs` lists originals owned by the active member. `POST /uploaded-pdfs` stores a PDF with an idempotency key. `GET /uploaded-pdfs/:pdfId` returns the PDF, `PATCH /uploaded-pdfs/:pdfId` renames it, and `POST /uploaded-pdfs/:pdfId/delete` removes it and revokes direct grants. The shares subresource follows the existing direct-share contract. `POST /drafts/pdf` accepts exactly one of `pdfBase64` and `uploadedPdfId`. Selecting an original copies the bytes into a new working object. Owner capabilities are scoped by organization and membership.
+
+The `uploaded_pdf` table is the owner-scoped store and deletion marker for each original. A `working_version` starts from a mutable review draft and can later be sealed for review. Treating either as the original would couple deletion and replacement to review retention. Reuse `direct_share` for grants and the existing private object storage for bytes.
+
+Migration `0106` removes the older partial unique index on `(company_document_id, recipient_id)`. The 0103 expression index on `(COALESCE(uploaded_pdf_id, company_document_id), recipient_id)` enforces a single active grant across both PDF sources. The legacy draft-sharing route still serves older Electron builds. Apply 0106 through the operator migration path with a bounded lock wait.
+
+`0103_uploaded_pdf_library.sql` is operator-class. Rehearse the backfill on a restore before release. It requires the database superuser to backfill every tenant and replace the existing recipient-only function. Verify ownership of the new table against the environment's migration role and preserve the existing SECURITY DEFINER owner. Old shares retain their grant IDs and frozen PDFs. New original files are erased after the removal transaction, with the tombstone supporting a retry if erasure fails. The backfill keeps sealed legacy objects used by working versions.
+
+`0107_detach_uploaded_pdf_files.sql` removes the original's temporary working-version reference. Rehearse against a paired restore of the database and private storage first. Before applying SQL, run `pnpm --filter @arden/api db:detach-uploaded-pdfs --local <expected-db>` on a disposable target, or `node dist/db/detach-uploaded-pdfs.js --shared <expected-db>` as the authorized operator using the built API image. Supply the verified `ARDEN_MIGRATION_DATABASE_URL` and mounted `ARDEN_PRIVATE_STORAGE_ROOT`. The shared command requires production-mode connection validation and a database superuser. Each row is locked while its copy is written, read back and linked, and retries reuse the reserved filename. Removed originals are repointed to absent files so a repeated Delete can finish safely. The operator requires a storage volume that supports creating a hard link within the volume.
+
+Finish the file detachment before activating the new API. Coordinate the 0107 schema change and deployment so the previous API's Delete path is paused while its column is absent. Keep the paired recovery backup through verification of the draft, submitted version, publication and both sharing routes. Restoring the previous image's Delete path also requires restoring the compatible schema.
+- `GET/POST /drafts/:id/shares` lists or grants direct viewing of an owned PDF to active members of the organization. `POST /drafts/:id/shares/:shareId/revoke` and `POST /drafts/:id/shares/revoke-all` remove access. The grant pins the sealed working version and saved title. Recipients use `/api/v1/organizations/:organizationId/shared-with-me`. Direct shares use the organization's sharing rules and do not create a review request, a reader policy or an indexing run.
+- `POST /drafts/:id/delete` requires the draft's current `If-Match` revision. It archives eligible drafts and ends access through their direct share links. Pending or approved submissions block deletion. The author can still open the exact snapshot attached to a retained submission.
+- `GET /drafts/:id/versions` lists the author's saved content-version IDs, numbers, MIME types and save times. `GET /drafts/:id/versions/:versionId` reads one immutable saved body or PDF for a read-only History preview. Both routes return 404 for another member or organization and `Cache-Control: no-store`; content URI/hash remain server-side. These version records do not snapshot the draft's mutable title or classification. Under [decision 0040](../decisions/0040-published-version-history-and-update-review-diff.md) (migration `0093`), a save overwrites the document's one open `working_version` (`version_no` and the ETag still advance) instead of adding a row; submitting seals that version, and the next save after the request ends opens a new one. A content object a save replaced is erased after commit unless a sealed version or submission still uses it. The web and desktop editor saves automatically about a second after the author stops editing and has no Save button; Submit saves pending changes first, and Back saves before leaving.
 - `PATCH /drafts/:id` saves a new immutable version.
   - It requires `If-Match: "<current version>"`: missing → 428 `PRECONDITION_REQUIRED`; stale → 412 `VERSION_CONFLICT`.
   - A PDF draft's body cannot be edited (400).
   - Invalid metadata returns 400 `INVALID_METADATA`.
-- The author chooses **who can read it**: the organization audience, their department's audience, and/or audience groups. Per-person audiences and "deny" entries do not exist (0010). Historical: Target Readers replaced this choice, and [decision 0039](../decisions/0039-remove-reader-group-management.md) removed reader group management.
-- The UI derives the **target scope** from those readers and sends it with the draft; the server validates the scope/audience pairing:
-
-  | Readers | Scope |
-  |---|---|
-  | Organization audience | Organization |
-  | Department audience | Department |
-  | Groups only | Organization, unless the author ticks "only members who are also in my department" (then Department) |
-
-  The organization audience is valid only at Organization scope, and a department audience only at Department scope.
+- The author chooses **Target Readers**: everyone in the organization, one department, or selected members. Core validates the reader selection and determines the review scope. [Decision 0039](../decisions/0039-remove-reader-group-management.md) retired audience groups.
 - **Ownership (0014):** the author owns the draft. Its responsible department is the author's active **primary department**, set by the server on every save.
   - A client may omit the field or repeat that value. Any other department is rejected.
   - The UI shows "Owned by you · reviewed by {department}" instead of a department picker.
-- Optional team/project tags (Advanced) narrow which reviewer grants apply.
 - `GET /options` returns:
-  - the active departments and audiences;
+  - the available departments;
   - `primaryDepartmentId`;
   - `organizationReviewerAvailable` — only whether an active organization reviewer exists, never who.
 - The working draft stays editable while a submission is pending. The frozen submission does not change.
 
-### Target Readers (Flow 2 T1.1/T1.3/T1.4 — additive, in progress)
+### Target Readers rollout (historical notes)
 
-Target Readers are the per-document reader model planned to replace audience groups. This slice adds them **alongside** audiences; nothing is removed.
+These notes record the transitional API and database used before the schema cutover. Current authoring, review, and publication use Target Readers as described in the [product contract](../product/knowledge-lifecycle.md).
 
 - **Provenance:** Flow 2 task list (team planning artifact, exported 2026-11-10; BM04 RF-03/RF-04), tasks T1.1, T1.3 and T1.4, requested by the maintainer for implementation. Accountable decision owner: unknown; confirmation needed. Decision state: proposed for the audience replacement (T1.2/T1.6 still need an informed decision against [0010](../decisions/0010-audiences-and-system-administration.md)); the additive slice below is implemented.
 - **Modes:** `ORGANIZATION` (every active member), `DEPARTMENT` (active members whose current department — an active department membership in an active department — matches), `SELECTED_MEMBERS` (2–100 distinct active members of the same organization).
@@ -118,15 +123,15 @@ Target Readers are the per-document reader model planned to replace audience gro
 
 - `POST /drafts/:id/submit` requires `If-Match` and an `Idempotency-Key`. It freezes the exact current version:
   - content URI and hash, MIME type and title;
-  - responsible department, scope, team/project tags and audience IDs;
+  - responsible department, review scope, and proposed Target Readers;
   - the legacy classification value;
   - `review_rule = GRANT_SCOPE`.
 - Submission is ready only when:
   - the author has an active primary department, and it equals the stored responsible department;
   - a target scope is set;
-  - at least one valid, enforceable audience is chosen.
+  - a valid, enforceable Target Readers selection is set.
 - A draft that is not ready returns 409 `DRAFT_NOT_READY`. Another open submission, or an already-submitted version, returns 409 `SUBMISSION_CONFLICT`.
-- `GET /submissions` lists the actor's own submissions. My Contributions uses it for status and history.
+- `GET /submissions` lists the actor's own submissions. Release Document → My Contributions uses it for status and history.
 - **Withdraw (T5.1, FR-DOC-06, migration 0029):** `POST /submissions/:id/withdraw` lets the author withdraw their own `PENDING_REVIEW` submission. It becomes `WITHDRAWN`, leaves every review queue and frees the document for a new submission; the draft is kept. Another member's or an unknown submission → 404 `RESOURCE_NOT_AVAILABLE`; a decided one → 409 `SUBMISSION_NOT_PENDING`; repeating a completed withdrawal returns it again (200). A trigger makes `WITHDRAWN` reachable only from `PENDING_REVIEW` and final; an RLS policy lets only the submitting author make that change.
 
 ### Reader-change and withdrawal requests (T6.1/T6.2, migrations 0034–0035)
@@ -137,7 +142,7 @@ Target Readers are the per-document reader model planned to replace audience gro
 - **Share notifications (F21-AC10, migration 0043):** after approval changes the reader selection on an existing publication, PostgreSQL writes one notification and outbox row per active recipient allowed by both the frozen audience and approved Target Readers, excluding the requester. `SELECTED_MEMBERS` produces `DOCUMENT_SHARED_PERSONAL`; `DEPARTMENT` or `ORGANIZATION` produces `DOCUMENT_SHARED_GROUP`. The notice names the requester and publication title, and contains no document body/excerpt. Publication activation keeps its separate `PUBLICATION_ACTIVE` event. A future Share button should submit the corresponding reviewer-approved reader selection; the button itself is not part of this notification change.
 - Provenance: Flow 2 task list T6.1/T6.2 and SDD S-16, requested by the maintainer on 2026-11-12 and 2026-11-14. Only the author can request in this slice; the SDD also names the responsible reviewer, and the Org Admin and responsible-reviewer path is T6.3 (decision 0023 and the author retry, §7). Screens: T2.2 and T6.4 below.
 
-- **Reviewer narrowing screen (T2.2):** the review decision island shows **Approve for** under Submitted details whenever the snapshot has proposed Target Readers and the request is not a withdrawal. **Proposed readers** (default) approves them as they are and sends no `approvedReaders`. **Fewer readers** offers only narrowing: Everyone → one department or selected members (name/email search); a department → selected members of that department (search results limited to that primary department); selected members → a checklist of the proposed members, keeping at least two (hidden when only two were proposed). Approve stays disabled until the narrowed selection is complete, and the in-place confirmation names the approved readers. A retry reuses the decision's idempotency key only for the same action and the same readers. The server still decides every rule; `READERS_WIDENED`/`INVALID_READERS` messages appear in the confirmation. Legacy audience submissions show no reader choice.
+- **Read access in Reviews (T2.2).** The decision island shows the proposed readers below Submitted details. Approving them sends no `approvedReaders`. **Edit** opens the eligible choices. An organization proposal can be limited to one department or selected members. A department proposal can be limited to its active members, including secondary memberships, via a directory lookup tied to the assigned review. A selected-member proposal can be limited to a subset of at least two, with no edit control when only two were submitted. **Apply** uses the edited readers for the pending approval. **Cancel** or Escape keeps the previous selection. **Reset** appears after a change has been applied and restores the proposed readers on Apply. Approve is disabled while the editor is open. Confirmation highlights who can read after publication or after a reader change. It shows the original request only when the reviewer has applied a narrower scope. Open a selected-member summary to see the names in a centered modal. Hover or focus a tag to see the email. Remove members from the approved list with the control next to each name, then Apply. Cancel keeps the previous selection. The original request stays read-only. The server enforces the subset and reuses the decision's idempotency key only for the same action and readers. Withdrawal requests have no reader controls. Legacy submissions show a read-only scope when available.
 - **Author request screen (T6.4):** in My Contributions, a document with a current publication (`publicationState: ACTIVE`) and no open request offers **Change readers** and **Withdraw document**. Each opens a dialog that states the effect (nothing changes until a reviewer approves; an approved withdrawal removes the document from Library and AI answers, versions stay in history), requires a reason (≤ 1000 characters) and, for a reader change, new Target Readers. It sends `POST /documents/:documentId/change-requests` with one idempotency key per unchanged input, so a retry after an uncertain response does not create a second request. While the request is pending the detail island shows "Request: Reader change/Withdrawal · awaiting review", and **Withdraw request** (T5.1) cancels it with request-specific copy. The desktop main process allowlists this route only as POST with a body and an idempotency key.
 - Evidence: `packages/ui/tests/flow2ReaderChanges.test.tsx` (narrowing, incomplete selections, server refusal, withdrawal and legacy cases; request validation, idempotent retry, cancel and hidden states), `apiClient.test.ts` (request bodies/headers) and `apps/desktop/src/main/apiRequestPolicy.test.ts`. Not yet exercised against a running API and PostgreSQL or in Electron.
 
@@ -148,15 +153,22 @@ no decision. This corrects presentation of existing approved T6.2 behavior; it a
 request-management capability or permission. `reviewRequest.test.tsx` exercises the real page
 with synthetic API boundaries for all three request types.
 
+### Retired Audience and Team/Project API fields
+
+Draft, submission, review, publication, and reviewer-grant responses omit `audienceIds`, `teamTag`, and `projectTag`. Draft updates (including PDF replacement) and reviewer-grant creation reject these keys with `400 INVALID_REQUEST` even when the value is null or an empty array. Validation happens before the write. A draft update without `targetReaders` preserves the saved selection.
+
+Release the updated Web and Core together. Before enabling the strict contract, verify that supported installed Electron versions and other consumers send the current payloads. The fields were already removed from PostgreSQL in the 54-table cutover.
+
 ## 5. Reviewer grants (Organization Admin)
 
-- `GET /reviewer-grants` lists the organization's grants (Organization Admin only).
+- `GET /reviewer-grants` lists the organization's grants (Organization Admin holding the Reviewer grants IAM permission, decision 0041 C1; the same permission gates creation and deactivation).
 - `POST /reviewer-grants` creates one:
   - `scope` is `DEPARTMENT` (default) or `ORGANIZATION`.
   - `departmentId` is required for Department scope and forbidden for Organization scope (400 otherwise).
-  - Optional team/project tags and `validUntil`.
+  - `validUntil` is optional.
   - `classifications` and `level` are optional legacy fields: new grants store all classifications and `STANDARD`, and the product no longer shows levels.
-  - A second effective grant with the same reviewer, scope, department, team/project tags and legacy classification/level coverage returns 409 `REVIEWER_GRANT_EXISTS`. Different tags are allowed. Migration `0031` deactivates earlier exact duplicates, keeps the oldest grant, and records an audit event; distinct legacy classification/level coverage remains available for frozen pending submissions. Apply it only through the reviewed migration path after a disposable database rehearsal.
+  - A grant for the requesting admin's own membership returns 403 `REVIEWER_GRANT_SELF` (decision 0041 B2); migration `0095` refuses such an insert in the database too. Existing grants are unchanged.
+  - A second effective grant with the same reviewer, scope, department and legacy classification/level coverage returns 409 `REVIEWER_GRANT_EXISTS`. Migration `0031` deactivates earlier exact duplicates, keeps the oldest grant, and records an audit event; distinct legacy classification/level coverage remains available for frozen pending submissions. Apply it only through the reviewed migration path after a disposable database rehearsal.
 - `POST /reviewer-grants/:grantId/deactivate` deactivates a grant (204).
 - Every queue, detail and decision request rechecks the reviewer's current membership and grant.
 
@@ -166,15 +178,15 @@ with synthetic API boundaries for all three request types.
 |---|---|
 | Department audience, or groups only (including groups spanning several departments) | An active `DEPARTMENT` grant for the responsible department |
 | Includes the organization audience | An active `ORGANIZATION` grant |
-| Any snapshot | Organization Admin |
+| Any snapshot except their own | Root (decision 0041). An IAM admin (Organization Admin) needs the matching grant above, like any reviewer. |
 
 - Scopes are disjoint (0015). An organization grant does not decide department or group snapshots, and a department grant does not decide new organization-wide snapshots.
 - Group composition never changes who reviews.
-- Grant tags and the validity window must match. Since decision 0033 a reviewer whose current grant matches may decide their own submission of any type; a wrong-scope grant is still refused. Renewals asked on behalf of an active author are decided by that author alone for 3 days or until expiry (decision 0032), then by matching reviewers and Admins.
+- The grant must match the review scope and be within its validity window. Since decision 0033 a reviewer whose current grant matches may decide their own submission of any type; a wrong-scope grant is still refused. Renewals asked on behalf of an active author are decided by that author alone for 3 days or until expiry (decision 0032), then by matching reviewers and Root; an IAM admin decides only with a matching grant. Under decision 0041 no admin, Root included, decides their own submission, and PostgreSQL checks this authority for every decision, with or without a snapshot (migration `0100`).
 - **Transition:** submissions that existed before migration 0022 carry `review_rule = LEGACY`.
   - A legacy organization-wide submission may also be decided by a Department grant for the responsible department with level `SPECIALIST` or `SENIOR`.
   - Legacy `CONFIDENTIAL` and `RESTRICTED` values keep their classification checks; `RESTRICTED` still needs `SPECIALIST` or `SENIOR`.
-- `GET /reviews` returns metadata (not protected text) for pending submissions the actor may decide. Organization Admin sees every pending submission in the organization.
+- `GET /reviews` returns metadata (not protected text) for pending submissions the actor may decide. Root sees every pending submission in the organization except its own (the Root workspace groups them by department); an IAM admin sees only those its grants cover (decision 0041).
   - `items` also carry `versionNo` and `authorName`; `decided` lists the submissions this reviewer approved or rejected (newest first, up to 100, read-only) for the REV-02 Reviews list.
   - If the frozen audiences are no longer enforceable, the item is `approvalBlocked`: rejection remains possible, approval does not.
   - The Reviews client shows the board when this request completes. It loads department labels separately and refreshes the queue after a decision. Home publications/catalog and the author's contribution history load on their own screens, outside the review board's loading path.
@@ -234,16 +246,11 @@ Approval hands the exact snapshot to the Mainflow 3 indexing pipeline (migration
 
 ## 8. Reading published knowledge
 
-- `GET /published` and `GET /published/:id` return only the current active publication. The detail route rechecks authorization after reading protected content.
-- **Readership follows the publication's audiences (0010):**
-  - The organization audience admits every active member.
-  - A department audience admits active members of that department.
-  - A group audience admits its active, currently valid members, from any department.
-  - A Department-scope publication additionally requires active membership in its target department.
-- Approving a snapshot does not make the reviewer or Organization Admin a reader. They need an audience rule like anyone else.
-- **Database bridge:** publication RLS (`actor_in_publication_audience`, migration 0012) still evaluates audiences through the legacy role projection kept by migration 0017. Audience IDs equal the legacy role IDs, and role-backed shadow data keeps those checks working. This bridge remains until the Phase 5 contraction in the [audience/system-admin implementation plan](audience-system-admin-implementation.md); it is not part of the product or API contract.
+- `GET /published` returns only current active publications. Under ADR 0040, `GET /documents/:documentId/versions` lists published versions newest first, excluding withdrawn publications and requiring readership of both each listed version and the current publication. `GET /published/:id` can also return a superseded version under those two reader checks, with `earlier: true` and `currentPublishedVersionId`; it rechecks authorization after protected content loading. All responses remain `Cache-Control: no-store`. Historical reading does not grant AI, citation, report, Graph or download eligibility.
+- `GET /reviews/:submissionId/changes` uses the pending-review authorization contract and the base publication recorded atomically at content submission. `FIRST_PUBLICATION`, `NOT_RECORDED`, `AVAILABLE` and `UNAVAILABLE` are distinct results; `UNAVAILABLE` identifies `NO_TEXT` or `TOO_LARGE` and offers the originals without implying there are no changes. The matching reviewer may inspect the recorded base only within this review, even without ordinary reader access. PDFs compare extracted text in Core and display both originals; no OCR or AI processing is introduced.
+- **Readership follows the publication's approved Target Readers (0039).** Core and PostgreSQL policies check the reader selection and current membership. Any reviewer or Organization Admin using the normal reading routes must also qualify under that selection.
 - Only current active publications are eligible for Search and Ask Arden (Mainflow 3).
-- **Target Readers in the API (T1.3, closes BM02 R-01):** the library list, the document detail and the Ask Arden allow-list call `TargetReaderPolicy.canRead` in the route, not only RLS. A publication's readers are `published_knowledge_version.reader_selection_id` (copied from the submission's approved readers on activation, and onto the current pointer); a publication without one keeps the audience behaviour above. From 0025 a restrictive RLS policy on the current pointer applies the same rule (`actor_in_reader_selection`), so the published version, Ask Arden generations and citations are narrowed in the database too; an approver or author outside A cannot read the publication. Unreadable and missing documents return the same 404 `RESOURCE_NOT_AVAILABLE`; Ask Arden rechecks after generation, so an unreadable document is never cited. Library responses expose only `targetReaders.mode`/`departmentId`, never the member list.
+- Unreadable and missing documents return the same 404 `RESOURCE_NOT_AVAILABLE`. Ask Arden also rechecks sources after generation. Publication responses expose the reader mode and department ID, with selected member identities kept private.
 
 ## 9. Error responses (current codes)
 
@@ -271,7 +278,7 @@ The [Mainflow 3 error taxonomy](mainflow-3-phase-0-contract.md#error-taxonomy) i
 ## 10. Audit events
 
 - **Drafts:** `SHARED_DRAFT_CREATED`, `SHARED_DRAFT_UPDATED`.
-- **Submissions and decisions:** `KNOWLEDGE_SUBMITTED`, `KNOWLEDGE_SUBMISSION_WITHDRAWN`, `KNOWLEDGE_CHANGE_REQUESTED` (with `requestType`), `KNOWLEDGE_REVIEW_DECIDED` (with `requestType` for change requests) (with `selfApproved` when an Organization Admin decides their own submission).
+- **Submissions and decisions:** `KNOWLEDGE_SUBMITTED`, `KNOWLEDGE_SUBMISSION_WITHDRAWN`, `KNOWLEDGE_CHANGE_REQUESTED` (with `requestType`), `KNOWLEDGE_REVIEW_DECIDED` (with `requestType` for change requests) (with `selfApproved` when a reviewer decides their own submission under 0033; rows written before 0041 B1 may also record an Organization Admin self-decision).
 - **Grants:** `REVIEWER_GRANT_CREATED` (including scope), `REVIEWER_GRANT_DEACTIVATED`.
 - **Activation:** `KNOWLEDGE_INDEX_ACTIVATED`, written by the indexing pipeline.
 
@@ -287,14 +294,15 @@ The [Mainflow 3 error taxonomy](mainflow-3-phase-0-contract.md#error-taxonomy) i
 
 | Screen | Purpose |
 |---|---|
-| **Library → New shared draft** | Choose the content source (PDF or Arden editor) and the title. |
-| **Private Notes → Contribute a copy** | Copy one saved note version into a shared draft. It opens in the status island. |
-| **Draft editor → Before you submit** | Owner line, "Who can read it" picker, derived scope and reviewer, Advanced tags, readiness, Save version, Submit. |
-| **Library → My Contributions** | The author's drafts with status, reviewer note and history; "Withdraw request" with an in-place confirmation while a submission awaits review; "Change readers" / "Withdraw document" request dialogs for a document with a current publication (T6.4); "Not published" with the failure kind and "Try again" for a temporary failure (T6.3 retry). |
-| **Reviews** | Reported problems for documents in the reviewer's scope (view, withdraw with a reason, dismiss; hidden when there are none), then the queue, frozen document and decision island with Approve for (proposed or fewer readers, T2.2) and a pinned Approve/Reject footer. Confirmation happens in place. |
-| **Library → document reader** | "Report a problem" with a required description (decision 0023). |
+| **Release Document → New submission** | Choose a PDF or write in Arden, fill in the document details, then save a draft or submit for review. |
+| **Private Notes → Contribute a copy** | Copy one saved note version into a shared draft and open its editor. |
+| **Draft editor** | Edit the content and document details, including Read access. Edits autosave. On submit, review receives the exact saved revision. |
+| **Release Document → My Contributions** | Open the author's drafts and see status, reviewer notes, and history. Pending submissions can be withdrawn. Current publications have reader-change and withdrawal request actions. Temporary publication failures offer Retry. |
+| **Reviews** | Reported problems for documents in the reviewer's scope (view, withdraw with a reason, dismiss; hidden when there are none), then the queue, frozen document and decision island with an editable Read access section (T2.2) and a pinned Approve/Reject footer. Confirmation happens in place. |
+| **Document reader** | "Report a problem" with a required description (decision 0023). |
 | **Administration → Documents** | Organization Admin catalog (metadata only), reported problems, Inspect with a reason, Withdraw with a reason (decision 0023). |
-| **Library** | Current publications the member may read, and the document reader. |
+| **Home** | Browse document types and Handbooks, open Newly published, or find publications under Shared with me and Other documents. |
+| **Master List** | Search and filter current Organization publications, then open them in the reader. |
 | **Administration → Reviewer access** | Create a "One department" or "Whole organization" grant, list grants, revoke. |
 
 Web and desktop share these screens. The desktop main process allowlists these routes and keeps session tokens outside the renderer.
@@ -329,6 +337,9 @@ The migration ledger is `apps/api/migrations`. Flow 2 relies on:
 | `0072_system_admin_isolated_identity.sql` | F06-AC8: isolated `arden_system` schema and `arden_system_auth` non-bypass role for System Admin first-time setup and sign-in, completely separate from Supabase Auth and `arden.user_account`; operator-class. |
 | `0073_grant_draft_version_size_update.sql` | Column `UPDATE` grant on `draft_version.content_size_bytes` for the runtime role so referenced storage bytes are recorded on save; operator-class. |
 | `0074_system_admin_isolated_lifecycle.sql` | Decision 0010 (2026-11-27): setup closes on the first isolated administrator only; server-side System Admin sessions and shared attempt throttling; administrator lifecycle on `arden_system`; drops runtime-callable `arden.system_console_report` for the `arden_system_auth`-only `arden_system.console_report` (paged contributions/quality, literal search, Private Notes feedback, one source per rating); wall-clock lease check for index usage. 44 baseline/share routines plus 13 Flow 4 signatures (57 total) in the 0001–0074 `arden` owner inventory; three superuser-owned `arden_system` routines; operator-class. |
+| `0093_working_version_live_draft.sql` | Decision 0040 rule 1: `working_version.sealed_at`; existing history is sealed; `protect_working_version()` (invoker) replaces the blanket immutability function behind `trg_shared_draft_version_immutable` and policy `flow2_working_version_author_update` lets only the active author overwrite an open, unsubmitted version or seal it; column `UPDATE` grants and a `file_uri` index. No `SECURITY DEFINER` change; operator-class. |
+| `0094` | Decision 0040 rules 4–6: a same-organization frozen `base_published_version_id` and a recorded marker distinguish update bases, first publications and legacy submissions. Narrow history reading requires both frozen reader checks; review-scoped base access requires the submission's matching reviewer authority. Operator-class; full-chain and post-ownership runtime verification are release gates. |
+| `0095` | Decision 0041 B1/B2: `validate_review_decision` refuses an Organization Admin deciding their own submission of any request type (`23514`); a new insert trigger refuses a reviewer grant whose reviewer is its granter. Replaces one reviewed definer body, adds no definer and no table; existing grants and decisions are unchanged. Operator-class. |
 
 Run migrations before starting an API build that depends on them. The 0022 code reads `reviewer_grant.scope` and `shared_submission.review_rule`. The 0024 code reads `shared_draft.draft_selection_id`, the submission selection columns and `publication_reader_selection_id()`.
 

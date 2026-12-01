@@ -48,7 +48,6 @@
 .secondary-button,
 .context-toggle,
 .sidebar-nav-item,
-.knowledge-row,
 .note-list > button,
 .organization-tabs button,
 .knowledge-scope-options label,
@@ -75,7 +74,6 @@ button:is(.primary-button, .secondary-button, .context-toggle, .sidebar-nav-item
   transform: scale(.985);
 }
 
-.knowledge-row:focus-visible,
 .note-list > button:focus-visible {
   border-color: var(--arden-accent);
   background: var(--arden-elevated);
@@ -102,6 +100,10 @@ button:is(.primary-button, .secondary-button, .context-toggle, .sidebar-nav-item
   .organization-dialog[open],
   .knowledge-dialog[open] {
     animation: arden-dialog-in 220ms var(--arden-motion-ease) both;
+  }
+
+  .knowledge-dialog[open]::backdrop {
+    animation: arden-fade-in var(--arden-motion-quick) ease both;
   }
 }
 

@@ -1,5 +1,81 @@
 # Implementation status and rollout boundaries
 
+## Root user and IAM admins (ADR 0041) — slices B–F, 30 November–1 December 2026
+
+[ADR 0041](../decisions/0041-root-and-iam-administration.md) replaces the read-only, no-membership System Admin with one
+installation **Root** and turns Organization Admins into permission-scoped **IAM admins**. This supersedes the System
+Admin description in the historical inventory below.
+
+| Slice | State | Migrations | Evidence and limits |
+| --- | --- | --- | --- |
+| B: no admin self-approval or self-granted reviewer grant | Merged (PR #135) | `0095` | Core and PostgreSQL refusals with mutation-checked real-database tests |
+| C1/C2: five IAM permissions in Core and PostgreSQL | Merged (PR #138, #139) | `0096`–`0098` | Per-permission refusals in Core and in admin-mode database writes |
+| D: Root user, Root route group, console organization and IAM management | Merged (PR #142) | `0099`, `0100` | Real PostgreSQL with a dedicated `arden_system_auth` login |
+| E: author and Root notices (B3, B4), Root renewal on behalf | PR #145, merged (`b75215a`) | `0104` | Mutation-checked real-database tests; Root reads its notices in the console |
+| F: one Root, setup into existing organizations, recovery command | PR #145, merged (`b75215a`) | `0105` | Mutation-checked real-database tests; the built command was run on a disposable database |
+| Root workspace screens ([spec](../features/root-workspace/SPEC.md)) | PR #150, in review | `0108` | Component tests for RW-AC1 to RW-AC11 and G1 to G15; real PostgreSQL in CI for the organization summary, renewal guard and hint, Root names, department options, version history, review queue and Ask Arden recheck |
+
+Root keeps the isolated `arden_system` sign-in. Its hidden, department-less membership in each organization holds the
+`ROOT`, `ORG_ADMIN` and five IAM roles and is provisioned only by `arden_system` routines that `arden_system_auth` alone
+may execute. Root requests use `/api/v1/root/organizations/...` and are forwarded in-process to the unchanged
+organization routes under a per-process secret; each is audited before it runs. Only Root creates organizations. The
+Root workspace screens are on PR #150. Not yet done: browser and desktop walkthroughs, shared target rehearsal and
+deployment.
+
+## Shared excludes authored publications — local refinement, 29 November 2026
+
+On `fix/shared-excludes-authored`, based on staging `56dbf5b` (inspected main
+`2b796c9`), Core excludes the caller's authored Department/Selected publications
+only from `scope=SHARED`. The repository derives an internal boolean from draft
+author membership; list responses strip it. Authorized detail exposes `isAuthor`
+without an author membership ID, so notification/citation entry returns own
+documents to My Contributions. Organization and default readable lists retain
+their scope. No schema, RLS, indexing or reader-permission change is needed.
+The [accepted refinement](knowledge-organization-phases.md#authored-publications-refinement--29-november-2026)
+records the requesting maintainer's decision and pending Linear tracking.
+
+| Acceptance | Implementation and local evidence |
+| --- | --- |
+| KM2-P1-AUTH-1 | Real HTTP/PostgreSQL tests exclude the author from Department and explicitly selected-self Shared lists while keeping the permitted colleague. |
+| KM2-P1-AUTH-2 | Real HTTP tests retain own Organization publications, ALL_READABLE access and own drafts; API scope regression covers all four publication fixtures. |
+| KM2-P1-AUTH-3 | HTTP tests verify actor-relative detail and absence of internal flags/author IDs in lists. Home tests cover counts and notification/citation return on web/desktop configurations. Synthetic Chromium checks confirm counts, same-department colleague visibility, both return paths, keyboard focus and 390 px navigation. |
+| KM2-P1-AUTH-4 | API and Home regressions use identical display names for different authors; classification uses only the Core projection. |
+
+Verification used pinned pnpm 11.19.0: workspace `typecheck` and `build`; domain
+**55**, desktop policy/session **47**, and remote workflow **16** tests passed.
+The complete API run (`--filter @arden/api exec vitest run src --maxWorkers=2`)
+reported **790 passed, 11 timed out, 1 skipped** during concurrent build/UI load;
+the sole affected file, `src/db/repository.integration.test.ts`, then passed all
+**54** tests alone with `--maxWorkers=1`, including the four complete Home HTTP
+paths. UI (`--filter @arden/ui exec vitest run --maxWorkers=2`) reported **706
+passed, 4 timed out**; the four affected files then passed all **37** tests with
+one worker. Existing timeout limits and assertions were retained. This is evidence
+across the full runs and targeted reruns, not a claim of one uninterrupted green
+full run. The disposable PostgreSQL 17/pgvector database ran migrations `0001`–
+`0094` and full-schema production ownership verification before runtime tests.
+
+The initial new department-membership fixture lacked the trigger search path;
+it was corrected using a transaction with `SET LOCAL search_path` and verified
+in the final database rerun. Temporary browser fixtures and the ID-verified owned
+disposable database container were removed. Browser
+checks used real shared components with synthetic HTTP responses, not an
+authenticated live deployment. Native Electron, hosted CI, staging rollout and
+real-data checks remain unverified. At this local verification checkpoint, no
+commit, push, PR, merge or deployment was claimed. The maintainer subsequently
+authorized committing, pushing and opening a PR into staging; the PR records the
+published revision. Merge and deployment remain separate. Linear updates await an
+available connector.
+
+## Published version history and review Changes (ADR 0040) — local implementation, 29 November 2026
+
+Branch `feat/published-version-history` starts from staging `443fa31` (PR #122, rules 1–3). It implements rules 4–6: permission-filtered publication history, read-only earlier publications, and reviewer Changes against the base frozen at submission. Migration `0094_publication_history_and_review_base.sql` adds two columns to `review_submission`; the schema remains 54 tables. A trusted insert trigger records actual provenance, the existing immutability trigger freezes it, and legacy rows retain unknown provenance rather than an inferred base. Reader history requires both frozen reader policies. A separate narrowly granted review function admits the recorded base only for an authorized pending review. Current-only AI eligibility is unchanged.
+
+The maintainer approved deterministic PDF extraction in Core and explicit unavailable comparison for legacy submissions. Core uses pinned `pdfjs-dist` in bounded child processes; extracted text reuses the Flow 4 line diff, and the shared UI renders both originals. Missing text, invalid PDFs, resource limits and extraction failure are explicit unavailable states. See the [technology constraints](technology-guide.md#core-pdf-comparison-extraction-approved-29-november-2026), [acceptance matrix](../product/knowledge-lifecycle.md#published-version-history-and-update-comparison), and [ADR 0040](../decisions/0040-published-version-history-and-update-review-diff.md).
+
+Verified locally on synthetic data: the fresh PostgreSQL 17 migration chain `0001`–`0094`, a repeated no-op, full-schema ownership verification and runtime FORCE RLS checks; integrated API suite **799 passed, 1 skipped**; domain **55 passed**; shared UI **703 passed**; desktop policy/session tests **47 passed**; remote workflow **16 passed**; migration inventory and schema-recovery unit checks passed. The historical graph timeout did not reproduce on clean staging or the integrated database. Fresh code reviews covered schema provenance, dual readership, narrow reviewer grants, PDF resource admission and UI response/navigation boundaries. Workspace typecheck and production builds passed with pinned pnpm 11.19.0; the compiled API PDF extractor returned the expected text from a real synthetic PDF. Chromium component checks verified keyboard version selection, hidden actions on earlier versions, a readable 390 px reader, and two actual PDF originals side by side at 1440 px and stacked at 390 px without page overflow. Temporary component fixtures and the three implementer worktrees were removed; both owned disposable database containers were removed.
+
+Remaining release evidence: genuine authenticated web and native Electron walkthroughs, installed desktop PDF worker/CSP behavior, hosted Linux CI/recovery rehearsals, shared-target migration rehearsal, rollout and real-data checks. Synthetic Chromium component checks and desktop IPC tests do not establish native or hosted acceptance. No push, PR, staging merge or deployment is claimed. Linear tracking remains pending because its connector is unavailable in this session.
+
 ## AI monorepo consolidation (ADR 0037) — Phase 1 merged (`9ca26ac2`), Phase 2 pipeline prepared, 27 November 2026
 
 Phase 1 ([PR #106](https://github.com/Arden-Enterprise/Arden/pull/106), merged via explicit merge commit into `staging` at `9ca26ac2`, post-merge Core staging release verified live in [CI run `46035369485`](https://github.com/Arden-Enterprise/Arden/actions/runs/46035369485)) imported `Arden-Enterprise/Arden-AI` (`d534c7f`) into `services/ai/` with preserved Git history, hardened Debian 13 (`trixie`) non-root container packaging, contract/Chroma-pin parity checks, and unprivileged Python CI + Trivy fixable `HIGH,CRITICAL`/secret scan + offline/HTTP smoke. Phase 2 (`feat/ai-isolated-release-pipeline`) adds the sibling isolated AI release receiver (`deploy/release-ai/` + unit/privilege tests), dedicated Coolify AI bridge (`coolify-ai-operation.php`, `mint-ai-token.php`), AI OIDC/release CLI (`tools/releases/ai-{identity,release}.mjs` + tests + archive roundtrip check), reusable `.github/workflows/release-ai.yml` (`job_workflow_ref` pinned, distinct `/releases-ai/` audience, shared host lock, `vars.ARDEN_AI_RELEASE_ENABLED` fail-closed gate), and `ci.yml` wiring that skips `release-ai` on Core-only pushes. **Pending:** Phase 2 operator server installation (`/opt/arden-release-ai/`, `/var/lib/arden-release-ai-bridge/operation.php`, staging AI JSON compose cutover, flipping `vars.ARDEN_AI_RELEASE_ENABLED=true` on `staging`) and Phase 3 isolated production `chromadb` + `arden-ai` + Core `arden_indexer` provisioning, `staging -> main` promotion, and read-only archival of `Arden-Enterprise/Arden-AI`. [ADR 0037](../decisions/0037-monorepo-ai-service-and-release-pipeline.md) · [Release guide](release-pipeline.md#isolated-ai-service-release-pipeline-adr-0037) · [Spec](../features/ai-monorepo-cicd/SPEC.md) · [Plan](../features/ai-monorepo-cicd/PLAN.md)
@@ -249,6 +325,7 @@ The repository has the shared React frontend for web/Electron: the Island worksp
 - The API implements shared-draft list/read/edit/submit, Reviewer Grant review, publication and Arden System Admin lifecycle routes. Audience Group administration was removed by [decision 0039](../decisions/0039-remove-reader-group-management.md). Synthetic API/UI/desktop checks cover the application contracts. Migration 0017 and the complete RLS path still require clean-install and populated-upgrade rehearsal on a disposable PostgreSQL database before deployment.
 - Google OAuth supports a separately validated public Auth origin for browser authorization while token exchange stays on the private gateway. Adapter tests cover the origin boundary, verifier payload and rejected configuration. Every production-mode API needs `SUPABASE_AUTH_PUBLIC_URL` before rollout; Google provider credentials and a real sign-in remain separate unverified requirements. See [operations](operations.md).
 - The `feat/identity-invitation-review` bundle includes the invitation email logo, batch invitations, account password guidance and link-only recovery, 24-hour sessions, reviewer-grant deduplication/history, and shared-draft version history. Source branches report focused checks for their individual changes; tests and builds have not been rerun on the combined branch. Live SMTP/mail-client rendering, Supabase acceptance, Electron interaction, and deployment remain unverified.
+- Branch `feat/draft-details-form` (29 November 2026, on staging `cfe944f`) implements decision 0040 rule 1 and the draft details form: migration `0093_working_version_live_draft.sql` (save overwrites the open `working_version`, submit seals it), autosave with no Save button, the forward-only author version label with a stepper, Valid until after today, and the Versions list. Checked locally: full migration chain `0001`–`0093` and a repeated no-op on disposable PostgreSQL 17, the API suite on that database, the domain and UI suites, and typecheck. Not run locally: the CI-only schema-recovery and ownership rehearsals (`schema-recovery.py`, `migration-owner.py`). Merged into staging in PR #122 (`443fa31`); deployment is not established by that merge. Rules 4–6 are implemented locally on `feat/published-version-history`; see the dated publication-history entry above for migration `0094`, PDF comparison and verification boundaries.
 - Current tooling: Node.js 24 in CI, pnpm 11.19.0, strict TypeScript, React/Vite, Electron/electron-vite, Fastify with `pg`, PostgreSQL 17 via a pgvector image, and Vitest. Exact versions come from manifests and lockfile.
 - Manual local Mainflow 1 browser testing before Supabase setup may use the fenced auth/mail-sink mode documented in `docs/engineering/operations.md`; it requires an isolated loopback `arden_test_*` database and synthetic accounts. It must never use a tunnel or Coolify target. The historical Kiet hosted no-login adapter requires its exact earlier PostgreSQL host/database, development mode, absent Supabase configuration, and SSH-only API exposure; it is inactive in the current four Supabase-authenticated slots. Do not remove Auth settings or change database targets to enable it. Neither test mode may run in production or staging. Treat historical rehearsals as evidence only for their recorded targets; consult the current hosted layout before onboarding or operating a slot.
 - Planned: React Router, TanStack Query, `@xyflow/react` + `d3-hierarchy` / lazy `elkjs` (superseding Sigma.js/Graphology per [ADR 0036](../decisions/0036-knowledge-graph-and-modular-typed-ui-blocks.md)), Drizzle migrations for future schema authoring, pg-boss worker, an Ollama/private-endpoint model gateway, live Realtime authorization and Playwright coverage.

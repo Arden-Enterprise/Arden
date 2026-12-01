@@ -35,14 +35,14 @@ const TYPE_OPTIONS: ReadonlyArray<{ code: GraphTypeCode; label: string }> = [
   { code: "GUIDE", label: "Guide" },
   { code: "REFERENCE", label: "Reference" },
   { code: "LESSONS_LEARNED", label: "Lessons Learned" },
-  { code: "UNCATEGORIZED", label: "Uncategorized (legacy)" },
+  { code: "UNCATEGORIZED", label: "Uncategorized" },
 ];
 
 const SCOPE_OPTIONS: ReadonlyArray<{ value: GraphReaderScope; label: string }> = [
   { value: "ORGANIZATION", label: "Whole organization" },
   { value: "DEPARTMENT", label: "Department" },
   { value: "SELECTED_MEMBERS", label: "Selected members" },
-  { value: "LEGACY_AUDIENCE", label: "Legacy audience" },
+  { value: "LEGACY_AUDIENCE", label: "Other readers" },
 ];
 
 const RELATIONSHIP_LABELS: Record<DocumentRelationshipType, string> = {
@@ -141,7 +141,7 @@ export function GraphFilterBar({
           type="button"
           className="island-icon-button graph-refresh-btn"
           aria-label="Refresh graph"
-          title="Refresh graph"
+          data-tooltip="Refresh graph"
           disabled={busy}
           onClick={onRefresh}
         >
@@ -298,7 +298,7 @@ export function GraphFilterBar({
                   aria-pressed={state.onlyUnassignedOrg}
                   onClick={() => onChange({ onlyUnassignedOrg: !state.onlyUnassignedOrg })}
                 >
-                  Unassigned Org Doc
+                  No collection
                 </button>
                 {capabilities.canIncludeExpired && (
                   <button

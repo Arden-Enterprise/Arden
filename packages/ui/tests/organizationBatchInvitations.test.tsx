@@ -59,7 +59,7 @@ describe("organization batch invitations", () => {
 
     await waitFor(() => expect(apiClient.inviteOrganizationMember).toHaveBeenCalledTimes(2));
     expect(vi.mocked(apiClient.inviteOrganizationMember).mock.calls.map((call) => call[3])).toEqual(["first@example.com", "second@example.com"]);
-    await waitFor(() => expect(screen.getByText(/Batch finished: 1 email accepted by the mail server, 0 saved locally, 4 to review/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/1 accepted by mail server · 0 saved locally · 4 need attention/)).toBeTruthy());
     expect(screen.getByText("Accepted by mail server · delivery pending")).toBeTruthy();
     expect(screen.getByText("Saved · mail handoff unconfirmed. Check provider status before resending.")).toBeTruthy();
     expect(input.value).toBe("");
@@ -84,7 +84,7 @@ describe("organization batch invitations", () => {
     fireEvent.change(input, { target: { value: "solo@example.com" } });
     fireEvent.click(screen.getByRole("button", { name: "Send invitation" }));
     await waitFor(() => expect(apiClient.inviteOrganizationMember).toHaveBeenCalledWith("web", "org-1", null, "solo@example.com"));
-    await waitFor(() => expect(screen.getByText(/Batch finished: 1 email accepted by the mail server/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/1 accepted by mail server/)).toBeTruthy());
   });
 
   it("keeps the draft locked while recipients are sent one at a time", async () => {
@@ -104,7 +104,7 @@ describe("organization batch invitations", () => {
     expect(apiClient.inviteOrganizationMember).toHaveBeenCalledTimes(1);
     finishFirst({ deliveryMode: "email" });
     await waitFor(() => expect(apiClient.inviteOrganizationMember).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.getByText(/Batch finished: 2 emails accepted by the mail server/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/2 accepted by mail server/)).toBeTruthy());
     await waitFor(() => expect(onSending).toHaveBeenLastCalledWith(false));
   });
 });

@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import { knowledgeTypes, matchesPublicationScope, type KnowledgeType } from "@arden/domain";
 import { canRead, type ReaderSelection } from "../target-readers/policy.js";
+import { iamPermissionHeldSql, iamPermissionRoleCodes } from "../iam/permissions.js";
 
 export type CatalogEntry = { id: string; name: string; description: string; status: "ACTIVE" | "INACTIVE"; version: number };
 export type CollectionEntry = CatalogEntry & { cover: "handbook" | "production"; documentIds: string[]; allowedTypes: KnowledgeType[] | null };
@@ -19,7 +20,7 @@ export type KnowledgeReaderMatch = { id: string; name: string; email: string; de
 
 export interface KnowledgeCatalogStore {
   /** Decision 0021: active members of the caller's organization by name or email, with email and department. */
-  readers(userId: string, organizationId: string, query: string, ids: string[]): Promise<KnowledgeReaderMatch[]>;
+  readers(userId: string, organizationId: string, query: string, ids: string[], departmentId?: string): Promise<KnowledgeReaderMatch[]>;
   list(userId: string, organizationId: string): Promise<KnowledgeCatalog>;
   write(userId: string, organizationId: string, kind: CatalogKind, id: string | null, version: number | null,
     input: CatalogWrite, requestId: string): Promise<CatalogEntry>;
@@ -77,10 +78,16 @@ async function organizationPublications(client: PoolClient, userId: string, orga
 export class PgKnowledgeCatalogStore implements KnowledgeCatalogStore {
   constructor(private readonly withMember: MemberTransaction, private readonly withAdmin: AdminTransaction) {}
 
-  async readers(userId: string, organizationId: string, query: string, ids: string[]) {
+  async readers(userId: string, organizationId: string, query: string, ids: string[], departmentId?: string) {
     return this.withMember(userId, organizationId, async client => (await client.query<KnowledgeReaderMatch>(`
+      WITH candidates AS (SELECT * FROM knowledge_reader_directory($1, $2::uuid[]))
       SELECT membership_id AS id, display_name AS name, email, department_name AS department
-        FROM knowledge_reader_directory($1, $2::uuid[])`, [query, ids])).rows);
+        FROM candidates
+       WHERE $3::uuid IS NULL OR membership_id IN (
+         SELECT membership_id FROM reader_selection_member_facts(ARRAY(SELECT membership_id FROM candidates))
+          WHERE $3::uuid = ANY(department_ids)
+       )
+       ORDER BY display_name, membership_id`, [query, ids, departmentId ?? null])).rows);
   }
 
   async list(userId: string, organizationId: string): Promise<KnowledgeCatalog> {
@@ -91,7 +98,10 @@ export class PgKnowledgeCatalogStore implements KnowledgeCatalogStore {
         WHERE om.account_id = $1 AND om.organization_id = $2 AND om.status = 'ACTIVE'
           AND ra.status = 'ACTIVE' AND ra.valid_from <= now() AND (ra.valid_until IS NULL OR ra.valid_until > now())
           AND r.code = 'ORG_ADMIN' AND r.is_system AND r.status = 'ACTIVE'
-          AND scope.organization_id = $2 AND scope.scope = 'ORGANIZATION' AND scope.status = 'ACTIVE'`, [userId, organizationId]);
+          AND scope.organization_id = $2 AND scope.scope = 'ORGANIZATION' AND scope.status = 'ACTIVE'
+          AND ${iamPermissionHeldSql("om.id", "om.organization_id", "$3::text")}`,
+      [userId, organizationId, iamPermissionRoleCodes.DOCUMENT_GOVERNANCE]);
+      // Decision 0041 C1: curation needs Document governance, the same check as writes.
       const canManage = Boolean(admin.rowCount);
       const collections = await client.query<CollectionEntry>(`SELECT c.id AS id, c.name,
         c.description, c.status, c.revision AS version, c.cover, c.allowed_types AS "allowedTypes",

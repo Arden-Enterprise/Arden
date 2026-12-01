@@ -121,11 +121,20 @@ export async function executeStagingRelease(env, manifest, archive, send, getHea
     await planMigrationsWithRecovery(env, manifest, send, getHead);
   } catch (error) {
     if (error?.code !== "ARDEN_MIGRATION_BLOCKED" || error.status !== "REQUIRES_OPERATOR") throw error;
-    // Physical renames require the old API to stop before migration. Stage the
-    // verified pair for this exact cutover without authorizing its activation.
+    // Approved operator cutovers need the exact verified pair available before
+    // pausing staging writers. Upload does not approve application activation.
     const cutover = manifest.migration_inventory.filter(entry => entry.rollout === "operator"
       && Number(entry.id) >= 78 && Number(entry.id) <= 92).map(entry => entry.filename.slice(0, -4));
-    if (cutover.length !== 15 || error.migrationIds.join("\0") !== cutover.join("\0")) throw error;
+    const schemaCutover = cutover.length === 15 && error.migrationIds.join("\0") === cutover.join("\0");
+    const draftCutover = error.migrationIds.length === 1 && error.migrationIds[0] === "0093_working_version_live_draft"
+      && manifest.migration_inventory.some(entry => entry.id === "0093"
+        && entry.filename === "0093_working_version_live_draft.sql" && entry.rollout === "operator");
+    const pdfDetachmentIds = ["0106_remove_duplicate_pdf_share_index", "0107_detach_uploaded_pdf_files"];
+    const rootAndPdfIds = ["0104_admin_access_notices", "0105_single_root_and_recovery", ...pdfDetachmentIds];
+    const pdfCutover = [pdfDetachmentIds, rootAndPdfIds].some(ids =>
+      ids.join("\0") === error.migrationIds.join("\0") && ids.every(id =>
+        manifest.migration_inventory.some(entry => entry.filename === `${id}.sql` && entry.rollout === "operator")));
+    if (!schemaCutover && !draftCutover && !pdfCutover) throw error;
     operatorBlock = error;
   }
   await assertCurrentHead(env, getHead);

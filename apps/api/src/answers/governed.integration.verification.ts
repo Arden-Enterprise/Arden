@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ArdenRepository } from "../db/repository.js";
+import { addFixtureApprover } from "../db/fixture-approver.integration-support.js";
 import { PgIndexGenerationStore } from "../indexing/store.js";
 import type { IndexGenerationManifest } from "../indexing/contracts.js";
 import type { TargetReadersInput } from "../target-readers/policy.js";
@@ -17,6 +18,8 @@ const repo = pool ? new ArdenRepository(pool) : null;
 const owner = randomUUID(), member = randomUUID(), other = randomUUID();
 const memberId = randomUUID(), otherId = randomUUID();
 let org = "", ownerMembership = "", draftId = "", version = 1;
+// Decision 0041 B1: the owner is an admin and cannot approve their own submissions.
+let approver = "";
 const date = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 
 // All publication tests share the worker queue and are deliberately registered in
@@ -30,6 +33,7 @@ describe.skipIf(!pool)("governed AI published sources and private history with r
       { name: `AI QA ${owner}`, departmentName: "Engineering" }, "ai-fixture");
     org = created.organizationId;
     ownerMembership = (await repo!.requireActiveMembership(owner, org))!.membershipId;
+    approver = (await addFixtureApprover(pool!, repo!, owner, org, created.departmentId!)).userId;
     for (const [user, membership] of [[member, memberId], [other, otherId]]) {
       await pool!.query("INSERT INTO arden.account(id,email,full_name) VALUES ($1,$2,'AI reader')", [user, `${user}@example.test`]);
       await pool!.query("INSERT INTO arden.membership(id,organization_id,account_id) VALUES ($1,$2,$3)", [membership, org, user]);
@@ -65,7 +69,7 @@ describe.skipIf(!pool)("governed AI published sources and private history with r
         for (const table of ["membership", "department", "role", "access_scope"])
           await client.query(`DELETE FROM ${table} WHERE organization_id=$1`, [org]);
         await client.query("DELETE FROM organization WHERE id=$1", [org]);
-        await client.query("DELETE FROM account WHERE id=ANY($1::uuid[])", [[owner, member, other]]);
+        await client.query("DELETE FROM account WHERE id=ANY($1::uuid[])", [[owner, member, other, ...(approver ? [approver] : [])]]);
         await client.query("COMMIT");
       } catch (error) { await client.query("ROLLBACK"); throw error; }
       finally { client.release(); }
@@ -74,15 +78,16 @@ describe.skipIf(!pool)("governed AI published sources and private history with r
   });
 
   async function publish(readers: TargetReadersInput = { mode: "ORGANIZATION" }, expirationDate: string | null = null) {
+    // Submission refuses a Valid until that has already passed, so an expired fixture is backdated after activation.
     const updated = await repo!.updateKnowledgeDraft(owner, org, draftId, version, {
-      management: { type: "Guide", version: `${version}.0`, expirationDate,
+      management: { type: "Guide", version: `${version}.0`, expirationDate: null,
         changeNote: version > 1 ? "Updated guidance." : "" }, targetReaders: readers,
     }, null, "ai-update");
     if (updated.kind !== "updated") throw new Error(`Update fixture failed: ${updated.kind}`);
     version = updated.draft.currentVersion;
     const submission = await repo!.submitKnowledgeDraft(owner, org, draftId, version, randomUUID(), "ai-submit");
     if (submission.kind !== "submitted") throw new Error(`Submit fixture failed: ${submission.kind}`);
-    const decision = await repo!.decideReview(owner, org, submission.submission.id, "APPROVE", submission.submission.snapshotVersionId,
+    const decision = await repo!.decideReview(approver, org, submission.submission.id, "APPROVE", submission.submission.snapshotVersionId,
       submission.submission.contentHash, null, randomUUID(), "ai-approve");
     expect(decision.kind).toBe("decided");
     const indexing = new PgIndexGenerationStore(pool!); const worker = randomUUID();
@@ -99,6 +104,18 @@ describe.skipIf(!pool)("governed AI published sources and private history with r
       markdownContentHash: createHash("sha256").update(text).digest("hex"),
       chunksDigest: createHash("sha256").update(JSON.stringify([chunk], Object.keys(chunk).sort())).digest("hex"), chunks: [chunk] };
     const publishedVersionId = await indexing.complete(job, worker, manifest);
+    if (expirationDate) {
+      const client = await pool!.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query("SET LOCAL session_replication_role = replica");
+        await client.query(`UPDATE arden.published_version
+          SET metadata = metadata || jsonb_build_object('expirationDate', $2::text) WHERE id = $1`,
+        [publishedVersionId, expirationDate]);
+        await client.query("COMMIT");
+      } catch (error) { await client.query("ROLLBACK"); throw error; }
+      finally { client.release(); }
+    }
     const reference: EvidenceReference = { generationId: job.generationId, publishedVersionId,
       snapshotVersionId: job.snapshotVersionId, snapshotContentHash: job.snapshotContentHash, chunkId: chunk.chunkId };
     return reference;
@@ -127,8 +144,8 @@ describe.skipIf(!pool)("governed AI published sources and private history with r
     expect(await repo!.readerSources.resolve(member, randomUUID(), latest.publishedVersionId)).toBeNull();
     expect(await repo!.readerSources.resolve(member, org, randomUUID())).toBeNull();
     expect((await sources(member)).map(s => s.publishedVersionId)).toEqual([latest.publishedVersionId]);
-    // Superseded versions are not revived for citations or file reads.
-    expect(await repo!.getPublishedKnowledge(member, org, baseline.publishedVersionId)).toBeNull();
+    // Reader history is available with both frozen policies; AI still resolves only the current version.
+    expect(await repo!.getPublishedKnowledge(member, org, baseline.publishedVersionId)).toMatchObject({ earlier: true });
     const restricted = await publish({ mode: "SELECTED_MEMBERS", memberIds: [memberId, otherId] });
     expect(await sources(owner)).toEqual([]); // Org Admin is not an automatic reader.
     expect(await repo!.readerSources.resolve(owner, org, restricted.publishedVersionId)).toBeNull();
@@ -144,7 +161,7 @@ describe.skipIf(!pool)("governed AI published sources and private history with r
     expect(await sources(member)).toEqual([]);
     await publish();
     expect(await sources(member)).toHaveLength(1); // a new publication is usable immediately
-    expect(await repo!.getPublishedKnowledge(member, org, baseline.publishedVersionId)).toBeNull();
+    expect(await repo!.getPublishedKnowledge(member, org, baseline.publishedVersionId)).toMatchObject({ earlier: true });
   }, 30_000);
 
   it("persists private turns atomically under runtime RLS, rejects stale evidence and serializes writers", async () => {

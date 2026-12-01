@@ -46,10 +46,10 @@ export function SharePrivateItemPanel({ title, people, contribute, initialStep =
     </div>
     <ul className="share-choices">
       {people && <ShareChoiceButton icon="people" label="Share with people" choice={people} onSelect={() => setStep("people")}
-        consequence="Not reviewed · view only · not an official document" />}
+        consequence="View only · Not reviewed" />}
       <ShareChoiceButton icon="layers" label="Contribute to a department or the organization" choice={contribute}
         onSelect={() => setStep("contribute")}
-        consequence="Creates a copy for review · becomes an official document after approval" />
+        consequence="Creates a separate draft for review" />
     </ul>
     <div className="dialog-actions"><button type="button" className="secondary-button" onClick={onClose}>Close</button></div>
   </div>;

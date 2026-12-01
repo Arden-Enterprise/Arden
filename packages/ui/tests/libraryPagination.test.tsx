@@ -12,13 +12,12 @@ afterEach(cleanup);
 const documents = (count: number): PublishedKnowledge[] => Array.from({ length: count }, (_, index) => ({
   id: `version-${index + 1}`, draftId: `doc-${index + 1}`, title: `Synthetic document ${index + 1}`, classification: "INTERNAL",
   targetReaders: { mode: "ORGANIZATION", departmentId: null }, responsibleDepartmentId: index % 2 ? "finance" : "engineering",
-  responsibleDepartmentName: index % 2 ? "Finance" : "Engineering", audienceIds: [], contentHash: "hash", body: "", mimeType: "text/plain",
+  responsibleDepartmentName: index % 2 ? "Finance" : "Engineering", contentHash: "hash", body: "", mimeType: "text/plain",
   publishedAt: new Date(Date.UTC(2026, 10, 25) - index * 60_000).toISOString(), validFrom: "2026-11-01T00:00:00Z", validUntil: null,
   management: { type: "Guide", version: "1.0", expirationDate: null, changeNote: "" } }));
 
 function browse(items: PublishedKnowledge[], filters: LibraryFilters = emptyLibraryFilters(), query = "") {
-  const props = { items, catalog: null, catalogError: "", query, filters, onFilters: vi.fn(), discover: false,
-    onBrowse: vi.fn(), onOpen: vi.fn(), onManage: vi.fn(), allowCollections: false };
+  const props = { items, query, filters, onFilters: vi.fn(), onOpen: vi.fn() };
   const view = render(createElement(KnowledgeLibraryBrowse, props));
   return { ...view, update: (next: Partial<typeof props>) => view.rerender(createElement(KnowledgeLibraryBrowse, { ...props, ...next })) };
 }

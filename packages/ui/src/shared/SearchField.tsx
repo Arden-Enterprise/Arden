@@ -20,7 +20,7 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(
           ref={ref}
           type="search"
           aria-label={placeholder.replace(/…$/, "")}
-          aria-keyshortcuts="Control+k Meta+k"
+          aria-keyshortcuts={shortcutHint ? "Control+k Meta+k" : undefined}
           value={value}
           onChange={(event) => onChange(event.target.value)}
           placeholder={placeholder}
@@ -36,9 +36,9 @@ export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(
           >
             <Icon name="close" size={14} />
           </button>
-        ) : (
+        ) : shortcutHint ? (
           <kbd aria-hidden="true">{shortcutHint}</kbd>
-        )}
+        ) : null}
       </div>
     );
   },

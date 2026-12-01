@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { Icon } from "../shared/Icon";
 import type { AssignedKnowledgeReview, DecidedKnowledgeReview } from "../shared/api-client";
 import { reviewRequestPresentation } from "./reviewRequest";
@@ -33,13 +33,17 @@ const publicationLabels: Record<DecidedKnowledgeReview["publicationState"], stri
   SUPERSEDED: "Newer version published", WITHDRAWN: "Withdrawn",
 };
 
-export function ReviewList({ pending, decided, departmentName, busy, onOpen, onRefresh }: {
+export function ReviewList({ pending, decided, departmentName, busy, refreshing = false, onOpen, onRefresh,
+  groupByDepartment = false }: {
   pending: readonly AssignedKnowledgeReview[];
   decided: readonly DecidedKnowledgeReview[];
   departmentName: (id: string | null) => string;
   busy: boolean;
+  refreshing?: boolean;
   onOpen: (submissionId: string) => void;
   onRefresh: () => void;
+  /** Root workspace (RW-AC5): pending submissions sit under their department's heading. */
+  groupByDepartment?: boolean;
 }) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<GroupKey>>(new Set());
   const [hidden, setHidden] = useState<ReadonlySet<GroupKey>>(new Set());
@@ -81,15 +85,20 @@ export function ReviewList({ pending, decided, departmentName, busy, onOpen, onR
   const normalized = query.trim().toLocaleLowerCase();
   const matches = (row: Row) => !normalized || [row.title, departmentName(row.departmentId), row.authorName ?? ""]
     .some((value) => value.toLocaleLowerCase().includes(normalized));
-  const groups = (["pending", "approved", "rejected"] as const).map((key) => ({
-    key, rows: rows.filter((row) => row.status === key && matches(row)),
-  })).filter((group) => !hidden.has(group.key) && (group.key === "pending" || group.rows.length > 0));
+  // Names are not unique, so the id keeps each department's rows together under one heading.
+  const byDepartment = (a: Row, b: Row) => departmentName(a.departmentId).localeCompare(departmentName(b.departmentId))
+    || (a.departmentId ?? "").localeCompare(b.departmentId ?? "");
+  const groups = (["pending", "approved", "rejected"] as const).map((key) => {
+    const groupRows = rows.filter((row) => row.status === key && matches(row));
+    // A stable sort keeps the submission order inside each department.
+    return { key, rows: groupByDepartment && key === "pending" ? [...groupRows].sort(byDepartment) : groupRows };
+  }).filter((group) => !hidden.has(group.key) && (group.key === "pending" || group.rows.length > 0));
   const toggle = (set: ReadonlySet<GroupKey>, key: GroupKey) => {
     const next = new Set(set); if (next.has(key)) next.delete(key); else next.add(key); return next;
   };
   const pendingBlocked = pending.some((item) => item.approvalBlocked);
 
-  return <section className="island review-board" aria-labelledby="review-board-title">
+  return <section className="island review-board knowledge-flow-enter" aria-labelledby="review-board-title">
     <header className="review-board-toolbar">
       <h1 id="review-board-title" className="sr-only">Reviews</h1>
       {filterOpen && <label className="review-board-filter">
@@ -99,13 +108,13 @@ export function ReviewList({ pending, decided, departmentName, busy, onOpen, onR
           onKeyDown={(event) => { if (event.key === "Escape") { setQuery(""); setFilterOpen(false); } }} />
       </label>}
       <span className="review-board-spacer" />
-      <button type="button" className="island-link-button review-board-refresh" disabled={busy} onClick={onRefresh}>Refresh</button>
+      <button type="button" className="island-link-button review-board-refresh" disabled={busy || refreshing} onClick={onRefresh}>Refresh</button>
       <button type="button" className={`island-icon-button review-board-tool${filterOpen ? " is-active" : ""}`}
-        aria-label="Filter" aria-pressed={filterOpen} title="Filter"
+        aria-label="Filter" aria-pressed={filterOpen} data-tooltip="Filter"
         onClick={() => { if (filterOpen) setQuery(""); setFilterOpen(!filterOpen); }}><Icon name="filter" size={14} /></button>
       <div className="review-board-options" ref={optionsRef}>
         <button ref={optionsButton} type="button" className={`island-icon-button review-board-tool${optionsOpen ? " is-active" : ""}`}
-          aria-label="Display options" title="Display options" aria-haspopup="true" aria-expanded={optionsOpen}
+          aria-label="Display options" data-tooltip="Display options" aria-haspopup="true" aria-expanded={optionsOpen}
           aria-controls={optionsOpen ? optionsId : undefined} onClick={() => setOptionsOpen(!optionsOpen)}><Icon name="sliders" size={14} /></button>
         {optionsOpen && <div id={optionsId} className="review-board-menu" role="group" aria-label="Show groups">
           <p className="review-board-menu-label">Show groups</p>
@@ -132,7 +141,12 @@ export function ReviewList({ pending, decided, departmentName, busy, onOpen, onR
             </button>
           </h2>
           {open && (group.rows.length ? <ul className="review-rows">
-            {group.rows.map((row) => {
+            {group.rows.map((row, index) => {
+              const department = groupByDepartment && group.key === "pending"
+                && (index === 0 || group.rows[index - 1]!.departmentId !== row.departmentId)
+                ? <li key={`department:${row.departmentId}`} className="review-department">
+                  <h3 className="review-department-heading">{departmentName(row.departmentId)}<span className="review-group-count">
+                    {group.rows.filter((item) => item.departmentId === row.departmentId).length}</span></h3></li> : null;
               const content = <>
                 <span className={`review-status-icon is-${row.status}`} aria-hidden="true"><Icon name={statusIcons[row.status]} size={14} /></span>
                 <span className="review-row-title">
@@ -140,20 +154,20 @@ export function ReviewList({ pending, decided, departmentName, busy, onOpen, onR
                   {row.requestLabel && <span className="island-chip">{row.requestLabel}</span>}
                   {row.versionNo !== null && <span className="review-row-version">v{row.versionNo}</span>}
                   {row.status === "pending" && pending.find((item) => item.submissionId === row.id)?.approvalBlocked
-                    && <span className="review-blocked-dot" title="Approval blocked: the readers can no longer be enforced" />}
+                    && <span className="review-blocked-dot" data-tooltip="Approval blocked: the readers can no longer be enforced" />}
                 </span>
-                <span className="review-row-department" title={departmentName(row.departmentId)}>
+                <span className="review-row-department" data-tooltip={departmentName(row.departmentId)}>
                   <Icon name="layers" size={11} /><span>{departmentName(row.departmentId)}</span></span>
-                <span className="review-row-author" title={row.authorName ?? "Author unavailable"}>
+                <span className="review-row-author" data-tooltip={row.authorName ?? "Author unavailable"}>
                   {row.authorName ? <><span className="review-row-avatar" aria-hidden="true">{initialsOf(row.authorName)}</span>
                     <span>{row.authorName}</span></> : <span className="review-row-muted">—</span>}
                 </span>
                 <time className="review-row-date" dateTime={row.date}>{shortDate(row.date)}</time>
                 <span className="sr-only">, {groupLabels[row.status]}, {row.detail}</span>
               </>;
-              return <li key={row.id}>{row.openable
-                ? <button type="button" className="review-row" title={row.detail} disabled={busy} onClick={() => onOpen(row.id)}>{content}</button>
-                : <div className="review-row is-static" title={row.detail}>{content}</div>}</li>;
+              return <Fragment key={row.id}>{department}<li>{row.openable
+                ? <button type="button" className="review-row" data-tooltip={row.detail} disabled={busy} onClick={() => onOpen(row.id)}>{content}</button>
+                : <div className="review-row is-static" data-tooltip={row.detail}>{content}</div>}</li></Fragment>;
             })}
           </ul> : <p className="review-rows-empty">{normalized ? "No matches." : "Nothing to review. You’re caught up."}</p>)}
         </section>;

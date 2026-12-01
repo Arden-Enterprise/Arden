@@ -53,6 +53,17 @@ copyFileSync(resolve("apps/api/migrations/inventory.mjs"), join(migrationDirecto
 chmodSync(migrationDirectory, 0o755);
 
 try {
+  // Exercise the compiled parser with the final image's native PDF.js dependencies.
+  docker("run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL",
+    "--security-opt", "no-new-privileges:true", apiImage, "node", "--input-type=module", "-e", `
+      import assert from "node:assert/strict";
+      import { extractPdfComparisonText } from "./dist/knowledge/pdf-text.js";
+      import { comparisonPdf } from "./dist/knowledge/pdf-text.test-support.js";
+      const text = "Reviews release smoke PDF";
+      assert.deepEqual(await extractPdfComparisonText(comparisonPdf(text)), { text: "Page 1\\n" + text });
+    `);
+  console.log("API release image PDF comparison extraction passed.");
+
   docker("network", "create", prefix);
   docker("run", "-d", "--name", names.db, "--network", prefix, "--network-alias", "db",
     "-p", "127.0.0.1::5432", "--tmpfs", "/var/lib/postgresql/data:rw,nosuid,nodev",

@@ -30,6 +30,7 @@ describe("persisted Ask Arden history", () => {
     expect(screen.queryByRole("combobox", { name: "Knowledge version scope" })).toBeNull();
     send("What changes next?");
     await screen.findByText("No guidance.");
+    expect(screen.queryByText("Not enough information")).toBeNull();
     expect(ask.mock.calls[0]).toMatchObject(["web", "org", "What changes next?", { conversationId: "saved", expectedRevision: 1 }]);
     expect(ask.mock.calls[0]![3]).not.toHaveProperty("versionScope");
   });
@@ -48,9 +49,15 @@ describe("persisted Ask Arden history", () => {
     const ask = vi.spyOn(api, "askArden").mockRejectedValueOnce(new api.ApiError(503, "Try again."))
       .mockResolvedValueOnce({ status: "ANSWERED", answer: "Saved answer.", citations: [], conversationId: "saved", revision: 1 });
     render(createElement(AskArdenPage, { platform: "web", organizationId: "org" }));
-    send("MFA?"); await screen.findByRole("alert"); send("MFA?");
+    send("MFA?");
+    expect((await screen.findByRole("alert")).textContent).toContain("Couldn’t get an answer.");
+    expect(screen.queryByText("Not sent")).toBeNull();
+    fireEvent.change(prompt(), { target: { value: "An unsent follow-up" } });
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await screen.findByText("Saved answer.");
     expect(ask.mock.calls[0]![3]).toEqual(ask.mock.calls[1]![3]);
+    expect(ask.mock.calls[1]![2]).toBe("MFA?");
+    expect((prompt() as HTMLTextAreaElement).value).toBe("An unsent follow-up");
     expect(document.querySelectorAll(".ask-message.is-member")).toHaveLength(1);
   });
 
