@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { DocumentRegister, readersLabel } from "../knowledge/KnowledgeLibraryBrowse";
-import { listPublishedKnowledge, type PublishedKnowledge, type RootOrganization } from "../shared/api-client";
+import { RenewPublicationDialog } from "../knowledge/RenewPublicationDialog";
+import { listPublicationRenewals, listPublishedKnowledge, type PublicationRenewalState, type PublishedKnowledge,
+  type RootOrganization } from "../shared/api-client";
 import type { Platform } from "../shared/types";
 import { RootDocumentReader } from "./RootDocumentReader";
 
@@ -21,6 +23,9 @@ export function RootLibraryPage({ platform, organization }: Props) {
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [renewals, setRenewals] = useState<PublicationRenewalState[]>([]);
+  const [renewing, setRenewing] = useState<PublicationRenewalState | null>(null);
+  const [renewalsAttempt, setRenewalsAttempt] = useState(0);
   const search = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -32,6 +37,15 @@ export function RootLibraryPage({ platform, organization }: Props) {
       .catch(() => { if (current) { setItems(null); setFailed(true); } });
     return () => { current = false; };
   }, [platform, organization.id, attempt]);
+
+  // RW-AC10: expired publications leave the published list; their renewal state still names them.
+  useEffect(() => {
+    let current = true;
+    listPublicationRenewals(platform, organization.id)
+      .then((result) => { if (current) setRenewals(result); })
+      .catch(() => { if (current) setRenewals([]); });
+    return () => { current = false; };
+  }, [platform, organization.id, renewalsAttempt]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -61,6 +75,10 @@ export function RootLibraryPage({ platform, organization }: Props) {
         .some((value) => value?.toLowerCase().includes(needle))));
   }, [items, department, readers, query]);
   const selected = visible.find((item) => item.id === selectedId) ?? null;
+  const today = new Date().toLocaleDateString("en-CA");
+  const expired = renewals.filter((item) => item.expirationDate !== null && item.expirationDate < today);
+  const departmentNames = new Map(departments.map(([id, entry]) => [id, entry.name]));
+  const departmentName = (id: string | null) => (id && departmentNames.get(id)) || "Unknown department";
 
   if (failed) return <div role="alert" className="system-console-error">Couldn’t load the Library.
     <button type="button" className="system-console-link" onClick={() => setAttempt((value) => value + 1)}>Try again</button></div>;
@@ -93,7 +111,33 @@ export function RootLibraryPage({ platform, organization }: Props) {
             resetKey={`${department}|${readers}|${query}`} />}
         {selected && <DocumentIsland item={selected} onOpen={() => setOpenId(selected.id)} />}
       </div>}
+    {expired.length > 0 && <section className="root-expired" aria-label="Expired publications">
+      <h2>Expired publications</h2>
+      <ul>{expired.map((item) => <ExpiredRow key={item.documentId} item={item} department={departmentName(item.responsibleDepartmentId)}
+        onRenew={() => setRenewing(item)} />)}</ul>
+    </section>}
+    {renewing && <RenewPublicationDialog target={renewing} platform={platform} organizationId={organization.id}
+      departmentName={departmentName} onClose={() => setRenewing(null)}
+      onSent={() => { setRenewing(null); setRenewalsAttempt((value) => value + 1); }} />}
   </section>;
+}
+
+function expiredLabel(date: string): string {
+  const parsed = new Date(`${date}T00:00:00`);
+  return Number.isNaN(parsed.getTime()) ? `Expired ${date}`
+    : `Expired ${new Intl.DateTimeFormat("en-US", { year: "numeric", month: "short", day: "numeric" }).format(parsed)}`;
+}
+
+function ExpiredRow({ item, department, onRenew }: { item: PublicationRenewalState; department: string; onRenew: () => void }) {
+  const titleId = useId();
+  return <li aria-labelledby={titleId} className="root-expired-row">
+    <strong id={titleId}>{item.title}</strong>
+    <span>{department}</span>
+    <span className="root-status-tag tone-danger">{expiredLabel(item.expirationDate!)}</span>
+    {item.renewalPending ? <span className="root-expired-note">Renewal waiting for review.</span>
+      : item.canRenew ? <button type="button" className="system-console-link" onClick={onRenew}>Request renewal</button>
+      : !item.isAuthor && <span className="root-expired-note">An IAM admin with Document governance renews this.</span>}
+  </li>;
 }
 
 function DocumentIsland({ item, onOpen }: { item: PublishedKnowledge; onOpen: () => void }) {

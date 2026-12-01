@@ -4,7 +4,8 @@ import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PublishedKnowledge, RootOrganization } from "../src/shared/api-client";
 
-const api = vi.hoisted(() => ({ listPublishedKnowledge: vi.fn(), loadPublishedKnowledge: vi.fn(), listPublishedVersions: vi.fn() }));
+const api = vi.hoisted(() => ({ listPublishedKnowledge: vi.fn(), loadPublishedKnowledge: vi.fn(), listPublishedVersions: vi.fn(),
+  listPublicationRenewals: vi.fn() }));
 vi.mock("../src/shared/api-client", async () => ({ ...(await vi.importActual("../src/shared/api-client")), ...api }));
 
 const { RootLibraryPage } = await import("../src/root-workspace/RootLibraryPage");
@@ -28,7 +29,7 @@ const items = [
   publication("4", "Legacy VPN Notes", engineering, null),
 ];
 
-beforeEach(() => { api.listPublishedKnowledge.mockResolvedValue(items); });
+beforeEach(() => { api.listPublishedKnowledge.mockResolvedValue(items); api.listPublicationRenewals.mockResolvedValue([]); });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 async function renderLibrary() {
@@ -82,6 +83,22 @@ describe("Root Library (RW-AC3)", () => {
       .getByRole("button", { name: "Open document" }));
     expect(api.loadPublishedKnowledge).toHaveBeenCalledWith("web", organization.id, items[1]!.id);
     expect(screen.getByRole("status").textContent).toContain("Opening the document");
+  });
+
+  it("lists expired publications and offers renewal on behalf only when allowed (RW-AC10)", async () => {
+    const expired = (id: string, title: string, canRenew: boolean) => ({ documentId: `doc-${id}`, publishedVersionId: `pv-${id}`,
+      title, responsibleDepartmentId: "dept-security", expirationDate: "2026-01-31", renewalPending: false, authorActive: true,
+      isAuthor: false, canRenew, authorName: "Minh Tran", pending: null });
+    api.listPublicationRenewals.mockResolvedValue([expired("1", "Old VPN Guide", true), expired("2", "Old Badge Policy", false)]);
+    await renderLibrary();
+    const section = await screen.findByRole("region", { name: "Expired publications" });
+    const vpn = within(section).getByRole("listitem", { name: "Old VPN Guide" });
+    expect(within(vpn).getByText("Expired Jan 31, 2026")).toBeTruthy();
+    expect(within(vpn).getByText("Security")).toBeTruthy();
+    expect(within(vpn).getByRole("button", { name: "Request renewal" })).toBeTruthy();
+    const badge = within(section).getByRole("listitem", { name: "Old Badge Policy" });
+    expect(within(badge).queryByRole("button", { name: "Request renewal" })).toBeNull();
+    expect(within(badge).getByText("An IAM admin with Document governance renews this.")).toBeTruthy();
   });
 
   it("focuses search with the slash key and searches titles, authors and departments (G4)", async () => {

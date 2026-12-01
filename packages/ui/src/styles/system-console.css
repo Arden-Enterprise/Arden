@@ -211,3 +211,10 @@
 .root-iam .root-iam-add { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-top: 16px; }
 .root-iam .root-iam-add label { display: grid; gap: 6px; color: var(--arden-text-secondary); font-size: 12.5px; }
 .root-iam .root-iam-add select { min-width: 260px; padding: 8px 10px; border: 1px solid var(--arden-border-strong); border-radius: var(--arden-radius-sm); color: var(--arden-text-primary); background: var(--arden-bg-sidebar); }
+.root-expired { margin-top: 20px; }
+.root-expired h2 { margin: 0 0 8px; font-size: 14px; }
+.root-expired ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.root-expired-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--arden-border); border-radius: 10px; background: var(--arden-surface-base); font-size: 13px; }
+.root-expired-row strong { min-width: 0; flex: 1 1 220px; overflow-wrap: anywhere; }
+.root-expired-row > span { color: var(--arden-text-secondary); }
+.root-expired-note { color: var(--arden-text-muted); font-size: 12.5px; }
