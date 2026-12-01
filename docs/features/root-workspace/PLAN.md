@@ -95,13 +95,11 @@ Steps:
   - Counts: two members plus Root, one active and one archived department, one pending submission by a member and one by Root, one unread Root notice, and one IAM admin must give `2, 1, 1, 1, 1`.
   - A runtime login calling `list_root_organizations` gets `42501`.
   - Renewal guard, with Core bypassed: a Root on-behalf `request_publication_renewal` is refused while an active IAM admin holds Document governance, and succeeds after that permission is removed.
-  - The same rule holds on the replay path and in `validate_shared_submission`.
-  - `list_publication_renewal_state` still returns the row to Root, with `can_renew = false`.
-  - A mutation run without the guard fails the tests.
+  - An IAM admin with Document governance can still renew on the author's behalf.
   - A non-Root reviewer sees the author name `Root` for Root's submission.
 - [ ] Write the migration (count definitions are in SPEC "Data rules"):
   - `DROP FUNCTION` and `CREATE FUNCTION arden_system.list_root_organizations(uuid)`, keeping the first four columns, then `REVOKE ALL ... FROM PUBLIC` and `GRANT EXECUTE ... TO arden_system_auth`;
-  - one guard helper, used by `request_publication_renewal`, `validate_shared_submission`, and the `can_renew` value only in `get_publication_renewal_state` / `list_publication_renewal_state`;
+  - one `BEFORE INSERT` trigger on `review_submission` (`guard_root_renewal_on_behalf`) that refuses a Root on-behalf renewal with `42501`, so `request_publication_renewal` and any direct insert are covered (a replay inserts nothing); Core maps that refusal to not-found. The `can_renew` hint for Root is computed in Core with the same predicate (Tasks 5 and 11), so the large renewal-state routines stay untouched;
   - `renewal_member_name`, `review_submission_authors` and `list_publication_author_names` return `Root` for the Root membership.
 - [ ] Map the new columns in the store, the route and the client type.
 - [ ] Update the inventories:

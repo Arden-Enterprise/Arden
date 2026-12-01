@@ -143,10 +143,7 @@ A `RootOrganizationContext` adapter supplies what member screens read from the m
 
   Each count is one correlated subquery, so rows never double count.
 - **Root departments.** `getKnowledgeOptions` returns every active department for Root, with `primaryDepartmentId: null`.
-- **Renewal guard.** One helper predicate mirrors Core `renewalAuthorizedWithoutAdmin`. It is enforced in:
-  - `request_publication_renewal`, including the replayed-request path;
-  - `validate_shared_submission`, so a direct insert cannot bypass it;
-  - the `can_renew` value of `get_publication_renewal_state` and `list_publication_renewal_state`. Row visibility does not change, so Root still sees expired items.
+- **Renewal guard.** A `BEFORE INSERT` trigger on `review_submission` mirrors Core `renewalAuthorizedWithoutAdmin`: a Root on-behalf renewal is refused while another active IAM admin holds Document governance. It covers `request_publication_renewal` and any direct insert; a replay inserts nothing. Core computes the matching `can_renew` hint for Root, so Root still sees expired items.
 - **Root display name.** `renewal_member_name`, `review_submission_authors` and `list_publication_author_names` return `Root` for the Root membership, matching `admin_notice_name`. This replaces the synthetic `.invalid` email.
 - **Root Ask Arden.** `arePublishedVersionsAvailable`, `PgSurfaceHydrator.loadActor` and `computeCanRenewByDocument` honour `isRoot` and F05-AC9. Root's conversations are stored on its hidden membership, like any member's.
 - **Desktop.**
