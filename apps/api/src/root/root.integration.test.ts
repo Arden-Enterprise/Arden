@@ -435,6 +435,18 @@ describe.skipIf(!databaseUrl)("Root user with real PostgreSQL roles (decision 00
     await repository!.withdrawKnowledgeSubmission(author.account, organizationId, memberSubmission.id, "member-queue-withdraw");
   });
 
+  it("offers Root every active department when it contributes, and no primary department (RW-AC6)", async () => {
+    const active = (await admin!.query<{ id: string }>(
+      "SELECT id FROM arden.department WHERE organization_id = $1 AND status = 'ACTIVE' ORDER BY id", [organizationId]))
+      .rows.map((row) => row.id);
+    const options = await repository!.getKnowledgeOptions(rootId, organizationId);
+    expect(options?.departments.map((department) => department.id).sort()).toEqual(active);
+    expect(options?.primaryDepartmentId).toBeNull();
+    // A member still sees only the departments they belong to.
+    const member = await repository!.getKnowledgeOptions(author.account, organizationId);
+    expect(member?.departments.map((department) => department.id)).toEqual([departmentId]);
+  });
+
   it("names Root as Root, not by its synthetic sign-in address (0108)", async () => {
     const rootMembership = (await repository!.requireActiveMembership(rootId, organizationId))!.membershipId;
     const named = await admin!.query<{ name: string }>("SELECT arden.renewal_member_name($1) AS name", [rootMembership]);
