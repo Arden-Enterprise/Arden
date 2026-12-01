@@ -1036,7 +1036,8 @@ export const iamPermissionOptions: ReadonlyArray<{ id: IamPermission; label: str
   { id: "DOCUMENT_GOVERNANCE", label: "Document governance", description: "Catalog, audited inspection, direct withdrawal" },
   { id: "SHARING", label: "Sharing configuration", description: "Direct-share settings" },
 ];
-export type RootOrganization = { id: string; name: string; status: string; createdAt: string };
+export type RootOrganization = { id: string; name: string; status: string; createdAt: string; memberCount: number; departmentCount: number; pendingReviewCount: number;
+  unreadNoticeCount: number; iamAdminCount: number };
 export type IamAdmin = { membershipId: string; fullName: string; email: string; permissions: IamPermission[] };
 
 /** Decision 0041 Root route group; these calls need the isolated Root session. */

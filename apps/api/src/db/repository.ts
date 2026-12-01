@@ -2765,6 +2765,11 @@ export class ArdenRepository implements ArdenDataRepository {
           await client.query("ROLLBACK TO SAVEPOINT publication_renewal");
           return { kind: "pending" };
         }
+        // Migration 0108: PostgreSQL refuses Root's on-behalf renewal while an IAM admin holds Document governance.
+        if (sqlStateOf(error) === "42501") {
+          await client.query("ROLLBACK TO SAVEPOINT publication_renewal");
+          return { kind: "not-found" };
+        }
         throw error;
       }
       const outcome = row?.outcome;
