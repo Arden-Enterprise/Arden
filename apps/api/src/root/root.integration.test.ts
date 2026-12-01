@@ -353,7 +353,8 @@ describe.skipIf(!databaseUrl)("Root user with real PostgreSQL roles (decision 00
     const summary = async () => (await store!.listOrganizations(rootId)).find((item) => item.id === organizationId)!;
     const rootMembership = (await repository!.requireActiveMembership(rootId, organizationId))!.membershipId;
     const before = await summary();
-    expect(before).toMatchObject({ departmentCount: 1 });
+    await expect(repository!.createDepartment(rootId, organizationId, `Summary ${suffix}`, "summary-department"))
+      .resolves.toBe(true);
     const extra = { account: randomUUID(), membership: randomUUID() };
     await admin!.query("INSERT INTO arden.account (id, email, full_name) VALUES ($1, $2, 'Summary Member')",
       [extra.account, `${extra.account}@example.test`]);
@@ -369,7 +370,7 @@ describe.skipIf(!databaseUrl)("Root user with real PostgreSQL roles (decision 00
       [organizationId]);
     await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, ["MEMBERS"], "summary-iam");
     const after = await summary();
-    expect({ members: after.memberCount - before.memberCount, departments: after.departmentCount,
+    expect({ members: after.memberCount - before.memberCount, departments: after.departmentCount - before.departmentCount,
       pending: after.pendingReviewCount - before.pendingReviewCount,
       unread: after.unreadNoticeCount - before.unreadNoticeCount, iamAdmins: after.iamAdminCount })
       .toEqual({ members: 1, departments: 1, pending: 1, unread: 1, iamAdmins: 1 });
