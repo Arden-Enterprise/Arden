@@ -198,7 +198,9 @@ function noticeTag(type: string): { label: string; tone: string } {
   return noticeTags[type] ?? { label: "Notice", tone: "muted" };
 }
 
-export function RootNoticesPanel({ platform, organizationId }: { platform: Platform; organizationId: string }) {
+/** `onOpenTarget` opens a notice's item inside the Root workspace; notices without a supported target show no action. */
+export function RootNoticesPanel({ platform, organizationId, onOpenTarget }: { platform: Platform; organizationId: string;
+  onOpenTarget?: (target: NonNullable<NotificationItem["target"]>) => boolean }) {
   const [items, setItems] = useState<NotificationItem[] | null>(null);
   const [unread, setUnread] = useState(0);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -267,6 +269,8 @@ export function RootNoticesPanel({ platform, organizationId }: { platform: Platf
             <span className={`root-status-tag tone-${noticeTag(item.type).tone}`}>{noticeTag(item.type).label}</span>
             <span>{item.message}</span>
             <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time>
+            {item.target && onOpenTarget && ["review-queue", "knowledge", "contribution"].includes(item.target.view) && <button type="button" className="system-console-link"
+              onClick={() => { if (item.target) onOpenTarget(item.target); }}>Open</button>}
           </li>)}</ul>
           {nextCursor && <div className="root-notices-more">
             <button type="button" disabled={busy || loadingMore} onClick={() => void loadMore()}>

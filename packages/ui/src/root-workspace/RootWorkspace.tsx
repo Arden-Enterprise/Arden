@@ -276,7 +276,15 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
           onBack={() => setAskDocumentId(null)} />
           : <RootAskPage key={organization.id} platform={platform} organization={organization} onOpenDocument={setAskDocumentId} />}
       </div>}
-      {organization && route.view === "notices" && <RootNoticesPanel key={organization.id} platform={platform} organizationId={organization.id} />}
+      {organization && route.view === "notices" && <RootNoticesPanel key={organization.id} platform={platform} organizationId={organization.id}
+        onOpenTarget={(target) => {
+          // RW-AC9: open what the workspace can show; other targets stay as text.
+          const next: RootRoute | null = target.view === "review-queue" ? { view: "reviews", organizationId: organization.id }
+            : target.view === "knowledge" ? { view: "library", organizationId: organization.id }
+            : target.view === "contribution" ? { view: "contribute", organizationId: organization.id, tab: "mine" } : null;
+          if (next) leaveTo(next);
+          return next !== null;
+        }} />}
       {organization && route.view === "iam" && <IamMatrix key={organization.id} platform={platform} organization={organization} />}
       {organization && route.view === "administration" && <div className="arden-app-shell arden-island-embedded">
         <OrganizationAdminPage key={organization.id} platform={platform} embedded

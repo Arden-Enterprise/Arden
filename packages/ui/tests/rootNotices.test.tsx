@@ -26,4 +26,17 @@ describe("Root notices timeline (RW-AC9)", () => {
     expect(rows.map((row) => within(row).getByText(/./, { selector: ".root-status-tag" }).textContent))
       .toEqual(["Department change", "Review request", "Inspection of your document", "Notice"]);
   });
+
+  it("opens supported notice targets inside the workspace", async () => {
+    const onOpenTarget = vi.fn(() => true);
+    api.listNotifications.mockResolvedValue({ items: [
+      { ...notice("1", "REVIEW_REQUESTED", "A submission is waiting."), target: { view: "review-queue", id: "s1" } },
+      { ...notice("2", "MAINTENANCE_CASE_UPDATED", "A case changed."), target: { view: "maintenance-case", caseId: "c1" } },
+    ], unreadCount: 2, nextCursor: null });
+    render(createElement(RootNoticesPanel, { platform: "web", organizationId: "11111111-1111-4111-8111-111111111111", onOpenTarget }));
+    const rows = await screen.findAllByRole("listitem");
+    within(rows[0]!).getByRole("button", { name: "Open" }).click();
+    expect(onOpenTarget).toHaveBeenCalledWith({ view: "review-queue", id: "s1" });
+    expect(within(rows[1]!).queryByRole("button", { name: "Open" })).toBeNull();
+  });
 });
