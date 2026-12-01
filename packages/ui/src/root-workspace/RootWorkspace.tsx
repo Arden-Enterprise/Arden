@@ -87,6 +87,9 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
   // Each Root history entry carries its position, so Back/Forward can be undone without rewriting an entry.
   const historyIndex = useRef(0);
   const ignorePop = useRef(false);
+  // While the browser steps back to the current entry, a Discard waits for that step to finish.
+  const restoring = useRef(false);
+  const afterRestore = useRef<(() => void) | null>(null);
   useEffect(() => {
     try { window.history.replaceState({ rootIndex: 0 }, "", window.location.pathname + window.location.search); } catch { /* */ }
   }, []);
@@ -119,7 +122,16 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
   routeRef.current = route;
   useEffect(() => {
     const onPopState = (event: PopStateEvent) => {
-      if (ignorePop.current) { ignorePop.current = false; return; }
+      if (ignorePop.current) {
+        ignorePop.current = false;
+        if (restoring.current) {
+          restoring.current = false;
+          const next = afterRestore.current;
+          afterRestore.current = null;
+          next?.();
+        }
+        return;
+      }
       if (!isRootPath(window.location.pathname)) return;
       const target = currentRoute();
       const targetIndex = typeof event.state?.rootIndex === "number" ? event.state.rootIndex as number : null;
@@ -136,12 +148,16 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
       // Step back to the entry Root is on, without rewriting the destination; Discard completes the original move.
       const delta = historyIndex.current - targetIndex;
       ignorePop.current = true;
+      restoring.current = true;
       window.history.go(delta);
       unsaved.requestLeave(() => {
-        ignorePop.current = true;
-        window.history.go(-delta);
-        historyIndex.current = targetIndex;
-        setNotice(null); setRoute(target);
+        const complete = () => {
+          ignorePop.current = true;
+          window.history.go(-delta);
+          historyIndex.current = targetIndex;
+          setNotice(null); setRoute(target);
+        };
+        if (restoring.current) afterRestore.current = complete; else complete();
       });
     };
     window.addEventListener("popstate", onPopState);
