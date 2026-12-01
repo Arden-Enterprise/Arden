@@ -2895,8 +2895,10 @@ export class ArdenRepository implements ArdenDataRepository {
     const uniqueIds = [...new Set(publishedVersionIds)];
     if (uniqueIds.length > 500) return false;
     return this.withActorContext(userId, organizationId, async (client) => {
-      const actorResult = await client.query<{ membership_id: string; status: ReaderActor["status"]; department_ids: string[] }>(`
+      const actorResult = await client.query<{ membership_id: string; status: ReaderActor["status"]; department_ids: string[];
+        is_root: boolean }>(`
         SELECT om.id AS membership_id, om.status,
+               ${iamPermissionHeldSql("om.id", "om.organization_id", "'ROOT'")} AS is_root,
                ARRAY(SELECT dm.department_id::text FROM department_membership dm
                        JOIN department d ON d.id = dm.department_id
                                         AND d.organization_id = om.organization_id AND d.status = 'ACTIVE'
@@ -2909,11 +2911,13 @@ export class ArdenRepository implements ArdenDataRepository {
       const actorRow = actorResult.rows[0];
       if (!actorRow || actorRow.status !== "ACTIVE") return false;
       if (uniqueIds.length === 0) return true;
+      // Decision 0041: Root reads every publication, so its cited versions pass the recheck too.
       const actor: ReaderActor = {
         membershipId: actorRow.membership_id,
         organizationId,
         status: actorRow.status,
         departmentIds: actorRow.department_ids,
+        ...(actorRow.is_root ? { isRoot: true } : {}),
       };
       const result = await client.query<{ published_version_id: string } & ReaderSelectionColumns>(`
         SELECT pv.id AS published_version_id,

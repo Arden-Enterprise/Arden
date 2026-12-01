@@ -25,6 +25,7 @@ import {
   type TurnHydration,
 } from "@arden/domain";
 import type { AuthorizedAiSource } from "../db/repository.js";
+import { iamPermissionHeldSql, iamPermissionRoleCodes } from "../iam/permissions.js";
 import { computeCanRenewByDocument } from "../knowledge/renewal-eligibility.js";
 import { canRead, type ReaderActor, type ReaderMode, type ReaderSelection } from "../target-readers/policy.js";
 import type { PublicCitation, SourceCatalogEntry } from "./governed-contracts.js";
@@ -698,6 +699,8 @@ type PgHydratorActorRow = {
   status: ReaderActor["status"];
   department_ids: string[];
   is_org_admin: boolean;
+  is_root: boolean;
+  governance_admin_present: boolean;
   utc_today: string;
 };
 
@@ -870,6 +873,7 @@ export class PgSurfaceHydrator implements UiSurfaceHydrator {
   private async loadActor(client: PoolClient, userId: string, organizationId: string): Promise<{
     readerActor: ReaderActor;
     isOrgAdmin: boolean;
+    rootRenewalBlocked: boolean;
     utcToday: string;
   } | null> {
     const result = await client.query<PgHydratorActorRow>(`
@@ -887,6 +891,12 @@ export class PgSurfaceHydrator implements UiSurfaceHydrator {
                 ORDER BY dm.department_id
              ) AS department_ids,
              maintenance_actor_is_admin($2) AS is_org_admin,
+             ${iamPermissionHeldSql("om.id", "om.organization_id", "'ROOT'")} AS is_root,
+             EXISTS (SELECT 1 FROM membership gm JOIN account ga ON ga.id = gm.account_id AND ga.status = 'ACTIVE'
+                      WHERE gm.organization_id = om.organization_id AND gm.status = 'ACTIVE' AND gm.id <> om.id
+                        AND ${iamPermissionHeldSql("gm.id", "gm.organization_id", "'ORG_ADMIN'")}
+                        AND ${iamPermissionHeldSql("gm.id", "gm.organization_id", `'${iamPermissionRoleCodes.DOCUMENT_GOVERNANCE}'`)})
+               AS governance_admin_present,
              to_char((now() AT TIME ZONE 'UTC')::date, 'YYYY-MM-DD') AS utc_today
         FROM membership om
         JOIN account ua ON ua.id = om.account_id AND ua.status = 'ACTIVE'
@@ -902,8 +912,11 @@ export class PgSurfaceHydrator implements UiSurfaceHydrator {
         organizationId,
         status: row.status,
         departmentIds: row.department_ids,
+        ...(row.is_root ? { isRoot: true } : {}),
       },
       isOrgAdmin: row.is_org_admin,
+      // F05-AC9: Root renews on the author's behalf only while no IAM admin holds Document governance.
+      rootRenewalBlocked: row.is_root && row.governance_admin_present,
       utcToday: row.utc_today,
     };
   }
@@ -912,7 +925,7 @@ export class PgSurfaceHydrator implements UiSurfaceHydrator {
     client: PoolClient,
     organizationId: string,
     publishedVersionIds: readonly string[],
-    actor: { readerActor: ReaderActor; isOrgAdmin: boolean; utcToday: string },
+    actor: { readerActor: ReaderActor; isOrgAdmin: boolean; rootRenewalBlocked: boolean; utcToday: string },
   ): Promise<PgHydratedDocRow[]> {
     const result = await client.query<PgHydratedDocRow>(`
       SELECT pv.id AS published_version_id,
@@ -1009,7 +1022,7 @@ export class PgSurfaceHydrator implements UiSurfaceHydrator {
     client: PoolClient,
     organizationId: string,
     publishedVersionIds: readonly string[],
-    actor: { readerActor: ReaderActor; isOrgAdmin: boolean; utcToday: string },
+    actor: { readerActor: ReaderActor; isOrgAdmin: boolean; rootRenewalBlocked: boolean; utcToday: string },
   ): Promise<Map<string, HydratedDocumentSummary>> {
     const rawRows = await this.queryHydratedDocRows(client, organizationId, publishedVersionIds, actor);
     const readableRows = rawRows.filter((row) =>
@@ -1042,7 +1055,7 @@ export class PgSurfaceHydrator implements UiSurfaceHydrator {
     const canRenewByDocument = await computeCanRenewByDocument(client, {
       organizationId,
       actorMembershipId: actor.readerActor.membershipId,
-      isOrgAdmin: actor.isOrgAdmin,
+      isOrgAdmin: actor.isOrgAdmin && !actor.rootRenewalBlocked,
       utcToday: actor.utcToday,
       candidates: readableRows.map((row) => ({
         documentId: row.document_id,
