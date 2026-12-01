@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import type { PoolClient } from "pg";
 import { setSystemActor, systemAdministratorLifecycleLock, type SystemAuthDatabase } from "./database.js";
 
@@ -48,7 +48,12 @@ export interface SystemAuthStore {
     sessionExpiresAt: Date;
   }): Promise<{ account: SystemAdminAccount; session: SystemAdminSessionRecord }>;
   authenticateByEmail(email: string): Promise<{ account: SystemAdminAccount; passwordHash: string } | null>;
-  startSession(adminId: string, requestId: string, expiresAt: Date): Promise<SystemAdminSessionRecord>;
+  startSession(
+    adminId: string,
+    expectedPasswordHash: string,
+    requestId: string,
+    expiresAt: Date,
+  ): Promise<SystemAdminSessionRecord | null>;
   recordFailedSignIn(adminId: string, requestId: string): Promise<void>;
   getActiveSession(sessionId: string): Promise<{ session: SystemAdminSessionRecord; account: SystemAdminAccount } | null>;
   endSession(sessionId: string, requestId: string): Promise<void>;
@@ -108,6 +113,12 @@ export async function recordSystemAdministrationEvent(client: PoolClient, actorI
      ) VALUES ($1, $2, $3, $4, $5::jsonb)`,
     [actorId, eventType, targetId, requestId, JSON.stringify(details)],
   );
+}
+
+function hashesMatch(storedHash: string, expectedPasswordHash: string): boolean {
+  const actual = Buffer.from(storedHash, "utf8");
+  const expected = Buffer.from(expectedPasswordHash, "utf8");
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
 export class PgSystemAuthStore implements SystemAuthStore {
@@ -187,13 +198,19 @@ export class PgSystemAuthStore implements SystemAuthStore {
     });
   }
 
-  async startSession(adminId: string, requestId: string, expiresAt: Date): Promise<SystemAdminSessionRecord> {
+  async startSession(
+    adminId: string,
+    expectedPasswordHash: string,
+    requestId: string,
+    expiresAt: Date,
+  ): Promise<SystemAdminSessionRecord | null> {
     return this.database.transaction("sign_in", { actorId: adminId }, async (client) => {
-      const active = await client.query(
-        "SELECT 1 FROM arden_system.administrator WHERE id = $1 AND status = 'ACTIVE' FOR SHARE",
+      const active = await client.query<{ password_hash: string }>(
+        "SELECT password_hash FROM arden_system.administrator WHERE id = $1 AND status = 'ACTIVE' FOR SHARE",
         [adminId],
       );
-      if (!active.rowCount) throw new Error("System Admin is no longer active");
+      const storedHash = active.rows[0]?.password_hash;
+      if (!storedHash || !hashesMatch(storedHash, expectedPasswordHash)) return null;
       await recordSystemAdministrationEvent(client, adminId, "SYSTEM_ADMIN_SIGNED_IN", adminId, requestId);
       return insertSession(client, adminId, expiresAt);
     });

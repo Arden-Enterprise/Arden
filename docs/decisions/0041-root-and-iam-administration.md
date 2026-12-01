@@ -78,7 +78,7 @@ Accepted risk: an IAM admin who moves into department X can read X's department-
 - **New installation:** First-Time Setup creates the Root account, then Root creates the first organization. The wizard does not suggest that Root invite a personal account.
 - **Existing installation:** every current Org Admin becomes an IAM admin with **all** permissions. After the upgrade the operator runs First-Time Setup to create Root. No deployment has System Admin rows, so no System Admin migration is needed. Existing admin data is not deleted, because admins remain members.
 - **Foundation:** the isolated System Admin identity (`arden_system.administrator`, migrations 0071–0074) becomes Root rather than being rewritten. Because Root now contributes and reviews, the System Admin no-membership invariant and `MANAGE_SYSTEM_ADMINS` (multiple System Admins) are removed.
-- **Recovery:** a forgotten password uses the normal reset flow. A lost Root account is reset by a server CLI command; access to the server is the proof of owning the installation. The command is audited. An IAM admin cannot promote themselves to Root.
+- **Recovery:** a member or IAM admin forgotten password uses the normal email reset flow. Root uses the isolated `arden_system` identity rather than Supabase Auth and has no email reset, so a forgotten Root password or lost Root account is reset by a server CLI command; access to the server is the proof of owning the installation. The command is audited. An IAM admin cannot promote themselves to Root.
 
 ### Superseded parts
 
@@ -146,12 +146,17 @@ Agent interpretation, to confirm: collection and Handbook curation (`knowledge_c
 
 ## Verification and rollout
 
-Planned evidence, none obtained yet:
+Evidence obtained (recorded per slice in [identity-and-access.md](../product/identity-and-access.md#f02f05f06-root-and-iam-administration-decision-0041) and [implementation-status.md](../engineering/implementation-status.md)):
 
-- Real-PostgreSQL cases: B1 refusal for Root and IAM admins with and without a matching grant (all request types), ordinary reviewer self-approval still allowed, B2 refusal, B3 audit and Root notification, B4 audit-only catalog versus notified detail open and withdrawal, Root reading every publication but not private items or unsubmitted drafts, Root review in every department, Root draft department choice, IAM permission toggles taking effect on the next request, cross-organization denial.
-- Migration rehearsal: Org Admins become IAM admins with all permissions, no admin data deleted, setup creates Root afterwards, and runtime/worker workflows tested after the full ownership handoff.
-- Recovery CLI resets Root with audit; IAM admin cannot become Root.
-- Web and desktop acceptance of the Root organization picker, IAM management and notifications.
+- Real-PostgreSQL cases (disposable PostgreSQL 17 after full DDL ownership handoff): B1 refusal for Root and IAM admins across request types (`0095`, `0099`, `0100`), ordinary reviewer self-approval still allowed, B2 refusal (`0095`), IAM per-permission Core and PostgreSQL write refusals (`0096`–`0098`), Root hidden membership provisioning and all-publication reading without exposing private items or unsubmitted drafts (`0099`), Root review without a grant and Root draft department choice, B3/B4 notices and `record_root_document_view` daily deduplication (`0104`), Root on-behalf renewal guard, single active Root enforcement, retired `manager` RLS mode, existing-Root membership backfill, sign-in vs. recovery concurrency guard, and `recover_root` session invalidation (`0105`).
+- Built recovery CLI (`recover-root`) exercised against a disposable database (refuses before setup, resets Root with `ROOT_RECOVERED` audit after setup).
+- Unit, route, desktop IPC allowlist, and React component tests for Root organization management, IAM permission toggling, and paginated Root notices.
+
+Remaining planned evidence (not yet obtained):
+
+- Shared-target migration rehearsal (confirming existing Org Admins become IAM admins with all permissions, no admin data is deleted, surviving active Root is backfilled across active organizations, and runtime/worker workflows pass after full ownership handoff).
+- Separate Root Library, review queue, drafting, and Ask Arden UI screens (currently API-only beyond the console's organization, IAM admin, Notices, and embedded Administration tabs).
+- Live browser and native Windows desktop walkthroughs, plus operator rehearsal of the recovery CLI on a shared target.
 
 Rollout order and operator steps belong in the implementation plan and [operations](../engineering/operations.md).
 

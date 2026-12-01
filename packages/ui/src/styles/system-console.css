@@ -86,5 +86,8 @@
 .root-notices-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; color: var(--arden-text-muted); font-size: 13px; }
 .root-notices-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .root-notices-list li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; padding: 12px 14px; border: 1px solid var(--arden-border); border-radius: var(--arden-radius-island); background: var(--arden-surface-base); color: var(--arden-text-primary); font-size: 13px; overflow-wrap: anywhere; }
-.root-notices-list li.is-unread { border-color: var(--arden-accent); font-weight: 600; }
+.root-notices-list li.is-unread { border-color: var(--arden-violet); font-weight: 600; }
 .root-notices-list time { color: var(--arden-text-muted); font-weight: 400; white-space: nowrap; }
+.root-notices-more { display: flex; justify-content: center; margin-top: 12px; }
+.root-notices-more button { padding: 8px 14px; border: 1px solid var(--arden-border-strong); border-radius: var(--arden-radius-sm); background: var(--arden-surface-raised); color: var(--arden-text-primary); font-size: 13px; cursor: pointer; }
+.root-notices-more button:disabled { opacity: .45; cursor: default; }

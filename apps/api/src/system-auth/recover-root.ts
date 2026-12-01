@@ -38,7 +38,7 @@ async function main(): Promise<number> {
       console.error(error.message);
       return error.code === "ROOT_NOT_SET_UP" ? 3 : 2;
     }
-    console.error("Root recovery failed; nothing was changed.");
+    console.error("Root recovery failed. The outcome may be unknown if the connection dropped during commit; verify Root sign-in or administration audit logs before retrying.");
     return 1;
   } finally {
     await pool.end();

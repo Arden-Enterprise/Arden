@@ -18,6 +18,21 @@ $$;
 
 CREATE UNIQUE INDEX uq_administrator_single_root ON arden_system.administrator ((true)) WHERE status = 'ACTIVE';
 
+-- Existing installations may already have an active Root that has not yet opened every active
+-- organization; backfill its hidden ROOT memberships now so B3 notices reach it immediately.
+DO $$
+DECLARE
+    root_id uuid;
+BEGIN
+    SELECT id INTO root_id FROM arden_system.administrator WHERE status = 'ACTIVE' LIMIT 1;
+    IF root_id IS NOT NULL THEN
+        PERFORM arden_system.provision_root_membership(root_id, NULL);
+        PERFORM arden_system.provision_root_membership(root_id, o.id)
+          FROM arden.organization o WHERE o.status = 'ACTIVE';
+    END IF;
+END;
+$$;
+
 -- The recovery command acts for the server operator, who has no administrator row.
 ALTER TABLE arden_system.administration_event DROP CONSTRAINT ck_sys_admin_event_actor;
 ALTER TABLE arden_system.administration_event ADD CONSTRAINT ck_sys_admin_event_actor
@@ -71,7 +86,9 @@ BEGIN
         password_hash = p_password_hash, status = 'ACTIVE', revoked_by_id = NULL, revoked_at = NULL, updated_at = now()
      WHERE id = root_id;
     DELETE FROM arden_system.admin_session WHERE admin_id = root_id;
-    UPDATE arden.account SET full_name = btrim(p_full_name), updated_at = now() WHERE id = root_id;
+    PERFORM arden_system.provision_root_membership(root_id, NULL);
+    PERFORM arden_system.provision_root_membership(root_id, o.id)
+      FROM arden.organization o WHERE o.status = 'ACTIVE';
     INSERT INTO arden_system.administration_event (actor_id, event_type, target_id, request_id, details)
     VALUES (NULL, 'ROOT_RECOVERED', root_id, p_request_id,
         jsonb_build_object('emailChanged', previous_email IS DISTINCT FROM p_email));

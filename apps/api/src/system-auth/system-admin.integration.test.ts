@@ -166,7 +166,14 @@ describe.skipIf(!databaseUrl)("Isolated System Admin identity with real PostgreS
       runtime.release();
     }
 
-    const session = await services.auth.startSession(first, "it-before-recovery", new Date(Date.now() + 60 * 60 * 1000));
+    const beforeAuth = await services.auth.authenticateByEmail(`first-${suffix}@arden.test`);
+    expect(beforeAuth).not.toBeNull();
+    const preRecoveryHash = beforeAuth!.passwordHash;
+    const session = await services.auth.startSession(first, preRecoveryHash, "it-before-recovery", new Date(Date.now() + 60 * 60 * 1000));
+    expect(session).not.toBeNull();
+    // An organization created while Root already exists (and that Root has not opened) gets a ROOT membership on recovery.
+    const unvisited = await new ArdenRepository(admin!).createOrganization(randomUUID(), `unvisited-${suffix}@example.test`,
+      "Unvisited Admin", { name: `Unvisited ${suffix.slice(0, 8)}`, departmentName: "Unvisited" }, "it-unvisited-org");
     const database = new SystemAuthDatabase(systemPool!);
     await expect(recoverRoot(database, { email: "not-an-email", fullName: "Root", password: "Recovered!Pass1" }))
       .rejects.toBeInstanceOf(RootRecoveryError);
@@ -174,10 +181,23 @@ describe.skipIf(!databaseUrl)("Isolated System Admin identity with real PostgreS
       password: "Recovered!Pass1" }, "it-recover");
     // Root keeps its identity; the old sign-in and every session are gone; the reset is audited.
     expect(recovered.rootId).toBe(first);
-    expect(await services.auth.getActiveSession(session.sessionId)).toBeNull();
+    expect(await services.auth.getActiveSession(session!.sessionId)).toBeNull();
+    // A sign-in that verified the pre-recovery password before recovery committed cannot create a surviving session.
+    expect(await services.auth.startSession(first, preRecoveryHash, "it-stale-sign-in", new Date(Date.now() + 60 * 60 * 1000)))
+      .toBeNull();
+    const sessionsAfterRace = await admin!.query<{ count: number }>(
+      "SELECT count(*)::int AS count FROM arden_system.admin_session WHERE admin_id = $1", [first]);
+    expect(sessionsAfterRace.rows[0]!.count).toBe(0);
+    // Recovery also ensures Root holds its hidden ROOT membership in active organizations it had not visited yet.
+    const unvisitedRootRoles = await admin!.query<{ code: string }>(`SELECT r.code FROM arden.membership m
+        JOIN arden.role_assignment ra ON ra.membership_id = m.id AND ra.status = 'ACTIVE'
+        JOIN arden.role r ON r.id = ra.role_id
+       WHERE m.organization_id = $1 AND m.account_id = $2 AND r.code = 'ROOT'`,
+    [unvisited.organizationId, first]);
+    expect(unvisitedRootRoles.rows).toEqual([{ code: "ROOT" }]);
     expect(await services.auth.authenticateByEmail(`first-${suffix}@arden.test`)).toBeNull();
-    expect((await services.auth.authenticateByEmail(`recovered-${suffix}@arden.test`))?.account)
-      .toMatchObject({ id: first, fullName: "Recovered Root", status: "ACTIVE" });
+    const afterAuth = await services.auth.authenticateByEmail(`recovered-${suffix}@arden.test`);
+    expect(afterAuth?.account).toMatchObject({ id: first, fullName: "Recovered Root", status: "ACTIVE" });
     const events = await admin!.query<{ event_type: string; actor_id: string | null; details: unknown }>(`SELECT event_type,
         actor_id, details FROM arden_system.administration_event WHERE request_id = 'it-recover'`);
     expect(events.rows).toEqual([{ event_type: "ROOT_RECOVERED", actor_id: null, details: { emailChanged: true } }]);
@@ -187,10 +207,12 @@ describe.skipIf(!databaseUrl)("Isolated System Admin identity with real PostgreS
   });
 
   it("serves paginated aggregate Console reports only through an active isolated session", async () => {
-    const first = (await admin!.query<{ admin_id: string }>("SELECT id AS admin_id FROM arden_system.administrator WHERE email = $1",
-      [`recovered-${suffix}@arden.test`])).rows[0]!.admin_id;
-    const session = await services.auth.startSession(first, "it-console", new Date(Date.now() + 60 * 60 * 1000));
-    const actor = { adminId: first, sessionId: session.sessionId };
+    const afterAuth = await services.auth.authenticateByEmail(`recovered-${suffix}@arden.test`);
+    expect(afterAuth).not.toBeNull();
+    const first = afterAuth!.account.id;
+    const session = await services.auth.startSession(first, afterAuth!.passwordHash, "it-console", new Date(Date.now() + 60 * 60 * 1000));
+    expect(session).not.toBeNull();
+    const actor = { adminId: first, sessionId: session!.sessionId };
     const range = { from: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000), to: new Date() };
     const overview = await services.console.report(actor, { kind: "OVERVIEW", ...range });
     expect(overview).toHaveProperty("organizations");
@@ -209,7 +231,7 @@ describe.skipIf(!databaseUrl)("Isolated System Admin identity with real PostgreS
       .toMatchObject({ total: 0, items: [] });
     await expect(services.console.report(actor, { kind: "ORGANIZATION", organizationId: randomUUID(), ...range }))
       .rejects.toBeInstanceOf(SystemConsoleError);
-    await services.auth.endSession(session.sessionId, "it-console-out");
+    await services.auth.endSession(session!.sessionId, "it-console-out");
     await expect(services.console.report(actor, { kind: "OVERVIEW", ...range })).rejects.toBeInstanceOf(SystemConsoleError);
   });
 

@@ -628,7 +628,7 @@
     {
       "id": "0105",
       "filename": "0105_single_root_and_recovery.sql",
-      "sha256": "ebe4217c36818086a6f977f42032856059687a679a04178f431165e1290b5bf4",
+      "sha256": "41a04cb875c11ee882e18e2bc677daea956a19097d6a899f2ab891505c0667f1",
       "rollout": "operator"
     }
   ]

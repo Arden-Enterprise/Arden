@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { OrganizationAdminPage } from "../organization/OrganizationAdminPage";
 import {
   ApiError, createRootOrganization, iamPermissionOptions, loadOrganizationAdministration, listIamAdmins,
@@ -182,16 +182,53 @@ function IamAdminsPanel({ platform, organizationId }: { platform: Platform; orga
 function RootNoticesPanel({ platform, organizationId }: { platform: Platform; organizationId: string }) {
   const [items, setItems] = useState<NotificationItem[] | null>(null);
   const [unread, setUnread] = useState(0);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const requestRef = useRef(0);
+
   const load = useCallback(async () => {
+    const requestId = ++requestRef.current;
     setError(null);
+    setLoadingMore(false);
     try {
       const page = await listNotifications(platform, organizationId, { limit: 50 });
-      setItems(page.items); setUnread(page.unreadCount);
-    } catch (cause) { setItems([]); setError(rootError(cause, "Couldn’t load notices.")); }
+      if (requestId !== requestRef.current) return;
+      setItems(page.items); setUnread(page.unreadCount); setNextCursor(page.nextCursor);
+    } catch (cause) {
+      if (requestId !== requestRef.current) return;
+      setItems([]); setNextCursor(null); setError(rootError(cause, "Couldn’t load notices."));
+    }
   }, [platform, organizationId]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    setItems(null);
+    setNextCursor(null);
+    void load();
+  }, [load]);
+
+  const loadMore = async () => {
+    if (!nextCursor || loadingMore || busy) return;
+    const cursor = nextCursor;
+    const requestId = ++requestRef.current;
+    setLoadingMore(true); setError(null);
+    try {
+      const page = await listNotifications(platform, organizationId, { limit: 50, cursor });
+      if (requestId !== requestRef.current) return;
+      setItems((current) => {
+        const merged = new Map([...(current ?? []), ...page.items].map((item) => [item.id, item]));
+        return [...merged.values()];
+      });
+      setUnread(page.unreadCount);
+      setNextCursor(page.nextCursor);
+    } catch (cause) {
+      if (requestId !== requestRef.current) return;
+      setError(rootError(cause, "Couldn’t load older notices."));
+    } finally {
+      if (requestId === requestRef.current) setLoadingMore(false);
+    }
+  };
+
   const markAll = async () => {
     setBusy(true); setError(null);
     try { await markAllNotificationsRead(platform, organizationId); await load(); }
@@ -203,13 +240,20 @@ function RootNoticesPanel({ platform, organizationId }: { platform: Platform; or
     {items === null ? <p role="status" className="system-console-loading">Loading notices…</p> : <>
       <div className="root-notices-actions">
         <span>{unread === 0 ? "No unread notices" : `${unread} unread`}</span>
-        <button type="button" disabled={busy || unread === 0} onClick={() => void markAll()}>Mark all as read</button>
+        <button type="button" disabled={busy || loadingMore || unread === 0} onClick={() => void markAll()}>Mark all as read</button>
       </div>
       {items.length === 0 ? <p className="system-console-empty">No notices for this organization.</p>
-        : <ul className="root-notices-list">{items.map((item) => <li key={item.id} className={item.readAt ? "" : "is-unread"}>
-          <span>{item.message}</span>
-          <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time>
-        </li>)}</ul>}
+        : <>
+          <ul className="root-notices-list">{items.map((item) => <li key={item.id} className={item.readAt ? "" : "is-unread"}>
+            <span>{item.message}</span>
+            <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time>
+          </li>)}</ul>
+          {nextCursor && <div className="root-notices-more">
+            <button type="button" disabled={busy || loadingMore} onClick={() => void loadMore()}>
+              {loadingMore ? "Loading…" : "Load older notices"}
+            </button>
+          </div>}
+        </>}
     </>}
   </div>;
 }
