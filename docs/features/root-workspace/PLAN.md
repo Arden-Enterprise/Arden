@@ -114,7 +114,7 @@ Steps:
 
 ### Task 3: Root shell, shared theme, switcher, status island
 
-> Delivered in `6f7d47f`: the shell reuses the System Console token block and sidebar styles, and the organization navigation lists only screens that already exist (Notices, IAM admins, Administration). The move of shared component selectors to `.arden-island-theme` happens in Task 5, together with the first embedded member screen, so it can be checked against that screen.
+> Delivered in `6f7d47f`: the shell reuses the System Console token block and sidebar styles, and the organization navigation lists only screens that already exist (Notices, IAM admins, Administration). Task 5 then embedded the first member screen with a `.arden-app-shell.arden-island-embedded` wrapper and one layout override instead of moving shared selectors (SPEC "Shared styles"); member screens are unchanged.
 **Files:**
 - Create `packages/ui/src/root-workspace/{RootWorkspace,RootSidebar,OrganizationSwitcher,RootStatusIsland}.tsx`, `rootWorkspaceContext.ts` and `packages/ui/src/styles/root-workspace.css`.
 - Modify `SystemConsolePage.tsx`, `system-console.css`, `island-shell.css` and the other island CSS files (selectors move to `.arden-island-theme`), `ArdenShell.tsx` (adds the class), and `OrganizationAdminPage.tsx` (`embedded` prop).

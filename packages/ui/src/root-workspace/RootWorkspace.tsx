@@ -5,6 +5,7 @@ import type { Platform } from "../shared/types";
 import { IamAdminsPanel, RootNoticesPanel } from "../system-console/RootOrganizations";
 import { SystemConsolePage } from "../system-console/SystemConsolePage";
 import { OrganizationsPage } from "./OrganizationsPage";
+import { RootLibraryPage } from "./RootLibraryPage";
 import { isRootPath, parseRootPath, rootPath, type RootRoute } from "./rootRoute";
 import { RootUnsavedProvider, useRootUnsavedChanges } from "./rootUnsaved";
 
@@ -18,7 +19,7 @@ const titles: Record<RootRoute["view"], string> = {
   administration: "Administration",
 };
 // Screens appear here as each one ships (docs/features/root-workspace/PLAN.md).
-const organizationNav: Array<OrganizationRoute["view"]> = ["notices"];
+const organizationNav: Array<OrganizationRoute["view"]> = ["library", "notices"];
 const governNav: Array<OrganizationRoute["view"]> = ["iam", "administration"];
 const installationNav: Array<{ view: "organizations" | "reports" | "health"; label: string }> = [
   { view: "organizations", label: "All organizations" }, { view: "reports", label: "Overview & reports" },
@@ -184,6 +185,9 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
         }} />}
       {route.view === "reports" && <SystemConsolePage platform={platform} embedded="reports" />}
       {route.view === "health" && <SystemConsolePage platform={platform} embedded="health" />}
+      {/* Member screens keep their Island styles inside the Root workspace without the member shell layout. */}
+      {organization && route.view === "library" && <div className="arden-app-shell arden-island-embedded">
+        <RootLibraryPage key={organization.id} platform={platform} organization={organization} /></div>}
       {organization && route.view === "notices" && <RootNoticesPanel platform={platform} organizationId={organization.id} />}
       {organization && route.view === "iam" && <IamAdminsPanel platform={platform} organizationId={organization.id} />}
       {organization && route.view === "administration" && <OrganizationAdminPage platform={platform}

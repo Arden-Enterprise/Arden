@@ -80,7 +80,7 @@ A `RootOrganizationContext` adapter supplies what member screens read from the m
   - Status uses labelled sage/amber/coral/blue tags.
   - Readable text uses the muted token or brighter, never the disabled token.
   - No gradients and no decorative analytics.
-- **Shared styles.** Tokens and shared component descendant selectors move from `.arden-app-shell` to one theme class, `.arden-island-theme`, applied by both `ArdenShell` and `RootWorkspace`. Member grid and sidebar layout rules stay on `.arden-app-shell`.
+- **Shared styles.** Member feature screens inside the Root workspace are wrapped in `.arden-app-shell.arden-island-embedded`, so they keep every Island token and component rule. One override resets the few layout properties set on `.arden-app-shell` itself (grid, minimum height, background, transition). This replaces moving about 650 selectors to a new theme class: the member app is untouched.
 - **One `<main id="arden-main">`.** Embedded member pages render a `<div>`. Embedded `OrganizationAdminPage` omits `WorkspaceTopbar`, and with it the dead Ask toggle and its `Ctrl K` listener.
 
 ## Screens and acceptance
