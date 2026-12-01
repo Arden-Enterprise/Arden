@@ -48,7 +48,7 @@ export function MyContributions({ items, query, selected, busy, departmentName, 
           </IslandCell>
           <IslandCell className="island-row-cell library-row-secondary">{departmentName(item.responsibleDepartmentId)}</IslandCell>
           <IslandCell className="island-row-cell library-row-date"><time dateTime={item.submittedAt}>{libraryDateLabel(item.submittedAt)}</time></IslandCell>
-          <IslandCell><span className={`island-chip has-dot ${chipTone(status.tone)}`}>{status.label}</span></IslandCell>
+          <IslandCell><span className={`island-chip contribution-status has-dot ${chipTone(status.tone)}`}>{status.label}</span></IslandCell>
         </IslandRow>;
       })}
     </IslandTable></div>
@@ -74,7 +74,7 @@ function ContributionDetails({ item, busy, departmentName, onClose, onOpenVersio
   const failure = item.status === "APPROVED" && item.publicationState === "FAILED" ? item.publicationFailure ?? "SYSTEM" : null;
   return <aside className="island island-panel island-side contribution-side" aria-labelledby="submission-detail-title">
     <div className="island-side-header">
-      <div><span className={`island-chip has-dot ${chipTone(status.tone)}`}>{status.label}</span>
+      <div><span className={`island-chip contribution-status has-dot ${chipTone(status.tone)}`}>{status.label}</span>
         <h2 id="submission-detail-title">{item.title}</h2></div>
       <button type="button" className="island-icon-button" onClick={onClose} aria-label="Close contribution details">
         <Icon name="close" size={14} />
