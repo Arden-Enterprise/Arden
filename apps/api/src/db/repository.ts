@@ -1283,6 +1283,8 @@ export class ArdenRepository implements ArdenDataRepository {
         WHERE d.organization_id = $1 AND d.status = 'ACTIVE'
           AND (
             current_setting('arden.org_admin', true) = 'true'
+            -- Decision 0041: Root has no department and chooses any active one as responsible department.
+            OR iam_membership_has_permission($2, $1, 'ROOT')
             OR EXISTS (
               SELECT 1 FROM department_membership dm
                WHERE dm.department_id = d.id
@@ -2731,10 +2733,22 @@ export class ArdenRepository implements ArdenDataRepository {
                 author_window_until, can_decide, author_name FROM ${sourceSql}`,
         params,
       );
+      // F05-AC9: while another active IAM admin holds Document governance, Root renews only its own documents.
+      // The review context sets the org-admin flag that lets an admin see other members' role assignments.
+      const review = await this.activeActorReviewContext(client, userId, organizationId);
+      const rootBlocked = review?.isRoot === true && (await client.query<{ blocked: boolean }>(`
+        SELECT ${iamPermissionHeldSql("om.id", "om.organization_id", "'ROOT'")} AND EXISTS (
+                 SELECT 1 FROM membership gm JOIN account ga ON ga.id = gm.account_id AND ga.status = 'ACTIVE'
+                  WHERE gm.organization_id = om.organization_id AND gm.status = 'ACTIVE' AND gm.id <> om.id
+                    AND ${iamPermissionHeldSql("gm.id", "gm.organization_id", "'ORG_ADMIN'")}
+                    AND ${iamPermissionHeldSql("gm.id", "gm.organization_id", `'${iamPermissionRoleCodes.DOCUMENT_GOVERNANCE}'`)})
+               AS blocked
+          FROM membership om WHERE om.account_id = $1 AND om.organization_id = $2 AND om.status = 'ACTIVE'`,
+      [userId, organizationId])).rows[0]?.blocked === true;
       return result.rows.map((row) => ({ documentId: row.document_id, publishedVersionId: row.published_version_id,
         title: row.title, responsibleDepartmentId: row.responsible_department_id, expirationDate: row.expiration_date,
         renewalPending: row.renewal_pending, authorActive: row.author_active, isAuthor: row.is_author,
-        canRenew: row.can_renew, authorName: row.author_name,
+        canRenew: row.can_renew && !(rootBlocked && !row.is_author), authorName: row.author_name,
         pending: row.pending_submission_id && row.pending_snapshot_version_id && row.pending_content_hash && row.pending_requested_at
           ? { submissionId: row.pending_submission_id, snapshotVersionId: row.pending_snapshot_version_id,
             contentHash: row.pending_content_hash, onBehalfOfAuthor: row.pending_on_behalf === true,
@@ -2764,6 +2778,11 @@ export class ArdenRepository implements ArdenDataRepository {
         if (sqlStateOf(error) === "23505") {
           await client.query("ROLLBACK TO SAVEPOINT publication_renewal");
           return { kind: "pending" };
+        }
+        // Migration 0108: PostgreSQL refuses Root's on-behalf renewal while an IAM admin holds Document governance.
+        if (sqlStateOf(error) === "42501") {
+          await client.query("ROLLBACK TO SAVEPOINT publication_renewal");
+          return { kind: "not-found" };
         }
         throw error;
       }
@@ -2888,8 +2907,10 @@ export class ArdenRepository implements ArdenDataRepository {
     const uniqueIds = [...new Set(publishedVersionIds)];
     if (uniqueIds.length > 500) return false;
     return this.withActorContext(userId, organizationId, async (client) => {
-      const actorResult = await client.query<{ membership_id: string; status: ReaderActor["status"]; department_ids: string[] }>(`
+      const actorResult = await client.query<{ membership_id: string; status: ReaderActor["status"]; department_ids: string[];
+        is_root: boolean }>(`
         SELECT om.id AS membership_id, om.status,
+               ${iamPermissionHeldSql("om.id", "om.organization_id", "'ROOT'")} AS is_root,
                ARRAY(SELECT dm.department_id::text FROM department_membership dm
                        JOIN department d ON d.id = dm.department_id
                                         AND d.organization_id = om.organization_id AND d.status = 'ACTIVE'
@@ -2902,11 +2923,13 @@ export class ArdenRepository implements ArdenDataRepository {
       const actorRow = actorResult.rows[0];
       if (!actorRow || actorRow.status !== "ACTIVE") return false;
       if (uniqueIds.length === 0) return true;
+      // Decision 0041: Root reads every publication, so its cited versions pass the recheck too.
       const actor: ReaderActor = {
         membershipId: actorRow.membership_id,
         organizationId,
         status: actorRow.status,
         departmentIds: actorRow.department_ids,
+        ...(actorRow.is_root ? { isRoot: true } : {}),
       };
       const result = await client.query<{ published_version_id: string } & ReaderSelectionColumns>(`
         SELECT pv.id AS published_version_id,

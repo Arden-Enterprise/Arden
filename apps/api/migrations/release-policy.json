@@ -642,6 +642,12 @@
       "filename": "0107_detach_uploaded_pdf_files.sql",
       "sha256": "bfdde743f803d2600709bfccf97b3f83c28ac4385151ef33d9931382ab49fcff",
       "rollout": "operator"
+    },
+    {
+      "id": "0108",
+      "filename": "0108_root_workspace_summary_and_renewal_guard.sql",
+      "sha256": "d8887c9ce4579f7c809ce94d20235561014e36d7e358431e23c3bf85dcaaa398",
+      "rollout": "operator"
     }
   ]
 }

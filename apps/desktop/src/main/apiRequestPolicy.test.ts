@@ -35,6 +35,20 @@ describe("desktop API request allowlist", () => {
       method: "GET" }), false);
   });
 
+  it("gives Root forwards the response limits and timeouts of the organization route", () => {
+    const root = `/api/v1/root/organizations/${organizationId}`;
+    const id = sourcePrivateVersionId;
+    assert.equal(desktopApiResponseLimit({ path: `${root}/knowledge/reviews/${id}/changes`, method: "GET" }), 24 * 1024 * 1024);
+    assert.equal(desktopApiResponseLimit({ path: `${root}/knowledge/published/${id}`, method: "GET" }), 7_100_000);
+    assert.equal(desktopApiResponseLimit({ path: `${root}/knowledge/drafts/pdf`, method: "POST" }), 7_100_000);
+    assert.equal(desktopApiResponseLimit({ path: `${root}/ai/conversations/${id}`, method: "GET" }), 2 * 1024 * 1024);
+    assert.equal(desktopApiTimeout({ path: `${root}/knowledge/reviews/${id}/changes`, method: "GET" }), 45_000);
+    assert.equal(desktopApiTimeout({ path: `${root}/knowledge/reviews/${id}/ai-review`, method: "POST" }), 85_000);
+    assert.equal(desktopApiTimeout({ path: `${root}/ai/answers`, method: "POST" }), 120_000);
+    // Only the exact Root forward prefix is rewritten.
+    assert.equal(desktopApiTimeout({ path: `/api/v1/rootx/organizations/${organizationId}/ai/answers`, method: "POST" }), undefined);
+  });
+
   it("permits reviewer AI only with a snapshot identity and a main-owned timeout", () => {
     const path = `/api/v1/organizations/${organizationId}/knowledge/reviews/${sourcePrivateVersionId}/ai-review`;
     const input = { snapshotVersionId: sourcePrivateVersionId, snapshotContentHash: "a".repeat(64) };

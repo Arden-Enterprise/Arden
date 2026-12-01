@@ -101,6 +101,11 @@ const notificationCollection = new RegExp(`^/api/v1/organizations/${uuid}/notifi
 const notificationRead = new RegExp(`^/api/v1/organizations/${uuid}/notifications/${uuid}/read$`);
 const notificationReadAll = new RegExp(`^/api/v1/organizations/${uuid}/notifications/read-all$`);
 
+/** Decision 0041: a Root forward is governed by the organization route it forwards to. */
+export function normalizeOrganizationPathname(pathname: string): string {
+  return pathname.replace(/^\/api\/v1\/root\/organizations\//, "/api/v1/organizations/");
+}
+
 export function validateDesktopApiRequest(value: unknown): value is DesktopApiRequest {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const request = value as Record<string, unknown>;
@@ -108,7 +113,7 @@ export function validateDesktopApiRequest(value: unknown): value is DesktopApiRe
   if (typeof request.path !== "string" || request.path.length > 2048 || !request.path.startsWith("/") || request.path.startsWith("//")) return false;
   if (request.method !== "GET" && request.method !== "POST" && request.method !== "PATCH" && request.method !== "PUT") return false;
   // A Root forward (decision 0041) carries the same body limits as the organization route it forwards to.
-  const policyPath = request.path.replace(/^\/api\/v1\/root\/organizations\//, "/api/v1/organizations/");
+  const policyPath = normalizeOrganizationPathname(request.path);
   const pdfUpload = pdfKnowledgeDraft.test(policyPath)
     || (request.method === "POST" && uploadedPdfCollection.test(policyPath))
     || (request.method === "PATCH" && knowledgeDraftItem.test(policyPath))
@@ -126,7 +131,7 @@ export function validateDesktopApiRequest(value: unknown): value is DesktopApiRe
 function parseRequestPathname(path: string): string | null {
   try {
     const url = new URL(path, "https://arden.invalid");
-    return url.origin === "https://arden.invalid" ? url.pathname : null;
+    return url.origin === "https://arden.invalid" ? normalizeOrganizationPathname(url.pathname) : null;
   } catch {
     return null;
   }
@@ -302,7 +307,7 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
     // A Root forward is allowed exactly when the same organization request would be.
     // The forwarded path is built from the parsed URL, so it can never re-enter this Root branch.
     return rootOrganizationForward.test(url.pathname) && isAllowedRequest({ ...request,
-      path: `${url.pathname.replace(/^\/api\/v1\/root\/organizations\//, "/api/v1/organizations/")}${url.search}` });
+      path: `${normalizeOrganizationPathname(url.pathname)}${url.search}` });
   }
 
   const isPrivateDraft = privateDraftPath.test(url.pathname);

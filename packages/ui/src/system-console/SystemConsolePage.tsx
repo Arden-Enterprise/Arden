@@ -3,11 +3,13 @@ import { ApiError, getSystemConsoleOrganization, getSystemConsoleReport, type Sy
   type SystemConsoleReport, type SystemConsoleReportName } from "../shared/api-client";
 import type { Platform } from "../shared/types";
 import { RootOrganizations } from "./RootOrganizations";
+import { moveBetweenTabs } from "../root-workspace/rootUnsaved";
 
 type Section = SystemConsoleReportName | "manage";
 /** Sections whose report returns a bounded page of rows (at most 50). */
 const pagedSections = new Set<Section>(["organizations", "contributions", "quality"]);
-type Props = { platform: Platform; onSignOut: () => void };
+/** `embedded` renders only the reports (or Service health) inside the Root workspace, without the old sidebar. */
+type Props = { platform: Platform; onSignOut?: () => void; embedded?: "reports" | "health" };
 type Row = Record<string, unknown>;
 const nav: Array<{ id: Section; label: string }> = [
   { id: "overview", label: "Overview" },
@@ -89,8 +91,8 @@ function safeError(error: unknown) {
   return error instanceof ApiError && error.status === 404 ? "You don’t have access to the System Console." : "Couldn’t load the report.";
 }
 
-export function SystemConsolePage({ platform, onSignOut }: Props) {
-  const [section, setSection] = useState<Section>("overview");
+export function SystemConsolePage({ platform, onSignOut, embedded }: Props) {
+  const [section, setSection] = useState<Section>(embedded === "health" ? "health" : "overview");
   const [report, setReport] = useState<SystemConsoleReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -143,8 +145,10 @@ export function SystemConsolePage({ platform, onSignOut }: Props) {
   const flatMetrics = report ? metrics(report) : [];
   const listSection = section === "organizations" && !selectedOrganization;
 
-  return <main className="system-console" id="arden-main">
-    <aside className="system-console-sidebar">
+  const Wrapper: "div" | "main" = embedded ? "div" : "main";
+  const reportTabs = nav.filter((item) => item.id !== "manage" && item.id !== "health");
+  return <Wrapper className={embedded ? "system-console is-embedded" : "system-console"} id={embedded ? undefined : "arden-main"}>
+    {!embedded && <aside className="system-console-sidebar">
       <div className="system-console-brand"><span className="system-console-mark">A</span><div><strong>Arden</strong><small>System Console</small></div></div>
       <nav aria-label="System Console">
         {nav.map(item => <button type="button" key={item.id} className={section === item.id ? "is-active" : ""}
@@ -153,8 +157,14 @@ export function SystemConsolePage({ platform, onSignOut }: Props) {
         </button>)}
       </nav>
       <button type="button" className="system-console-signout" onClick={onSignOut}>Sign out</button>
-    </aside>
+    </aside>}
     <div className="system-console-main">
+      {embedded === "reports" && <div role="tablist" aria-label="Reports" className="system-console-report-tabs"
+        onKeyDown={moveBetweenTabs}>
+        {reportTabs.map((item) => <button type="button" role="tab" key={item.id} aria-selected={section === item.id}
+          className={section === item.id ? "is-active" : ""}
+          onClick={() => { setSection(item.id); setSelectedOrganization(null); setPage(1); }}>{item.label}</button>)}
+      </div>}
       <header className="system-console-header">
         <h1>{selectedOrganization ? "Organization details" : sectionInfo.label}</h1>
         {section !== "manage" && <div className="system-console-live"><span /> Read only</div>}
@@ -210,7 +220,7 @@ export function SystemConsolePage({ platform, onSignOut }: Props) {
       </>}
       </>}
     </div>
-  </main>;
+  </Wrapper>;
 }
 
 function Pagination({ total, page, pageSize, unit, onPage }: { total: number; page: number; pageSize: number; unit: string;

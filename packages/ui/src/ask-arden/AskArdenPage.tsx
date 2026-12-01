@@ -34,6 +34,8 @@ type AskArdenPageProps = {
   onConversationChange?: (conversationId: string | null, options: { replace: boolean }) => void;
   /** Called once a route request has been shown, refused or has failed. */
   onRouteSettled?: () => void;
+  /** Inside the Root workspace: no own landmark (the workspace owns it). */
+  embedded?: boolean;
 };
 
 export function AskArdenPage(props: AskArdenPageProps) {
@@ -46,7 +48,7 @@ function StandaloneAskArdenPage(props: Omit<AskArdenPageProps, "chat">) {
   return <AskArdenPageContent {...props} chat={chat} />;
 }
 
-function AskArdenPageContent({ chat, basket, onOpenCitation, onSurfaceAction, active = true, routeRequest, onConversationChange, onRouteSettled }: AskArdenPageProps & { chat: ArdenChat }) {
+function AskArdenPageContent({ chat, basket, onOpenCitation, onSurfaceAction, active = true, routeRequest, onConversationChange, onRouteSettled, embedded = false }: AskArdenPageProps & { chat: ArdenChat }) {
   const [examplesVisible, setExamplesVisible] = useState(true);
   const [resetting, setResetting] = useState(false);
   const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -116,7 +118,8 @@ function AskArdenPageContent({ chat, basket, onOpenCitation, onSurfaceAction, ac
 
   if (!active) return null;
 
-  return <main id="arden-main" className="workspace-page ask-arden-page" aria-labelledby="ask-arden-title" tabIndex={-1}>
+  const Wrapper: "div" | "main" = embedded ? "div" : "main";
+  return <Wrapper id={embedded ? undefined : "arden-main"} className="workspace-page ask-arden-page" aria-labelledby="ask-arden-title" tabIndex={-1}>
     <h1 id="ask-arden-title" className="sr-only">Ask Arden</h1>
     <div className={`ask-arden-stage${chat.empty ? " is-empty" : " is-thread"}${chat.sourcePanel ? " has-sources" : ""}`}
       onFocusCapture={(event) => { composerFocused.current = (event.target as Element) === composerRef.current; }}
@@ -171,5 +174,5 @@ function AskArdenPageContent({ chat, basket, onOpenCitation, onSurfaceAction, ac
         selected={chat.sourcePanel.selected} onOpenDocument={onOpenCitation} onClose={chat.closeSources} />}
     </div>
     {resetting && <NewChatDialog hasDraft={Boolean(chat.draft.trim())} onCancel={() => setResetting(false)} onConfirm={reset} />}
-  </main>;
+  </Wrapper>;
 }

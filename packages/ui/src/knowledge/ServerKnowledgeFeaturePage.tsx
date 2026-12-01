@@ -24,7 +24,8 @@ import { ReviewList, initialsOf } from "./ReviewList";
 import { SubmissionReviewAi } from "./SubmissionReviewAi";
 import { reviewRequestPresentation } from "./reviewRequest";
 import { libraryDateLabel } from "./libraryDisplay";
-import { ownerDepartment } from "./readerSelection";
+import { ownerDepartment, ownerPrimaryDepartment } from "./readerSelection";
+import { ResponsibleDepartmentPicker } from "./ResponsibleDepartmentPicker";
 import { KnowledgeCatalogEditor } from "./KnowledgeCatalogEditor";
 import { emptyLibraryFilters, todayIso } from "./KnowledgeLibraryBrowse";
 import { KnowledgeHomeBrowse } from "./KnowledgeHomeBrowse";
@@ -114,6 +115,14 @@ type Props = ContextControlProps & {
   onDirtyChange?: (dirty: boolean) => void;
   awaitingAssignment?: boolean;
   isAdmin?: boolean;
+  /** Root workspace: no own landmark or topbar (the workspace owns both). */
+  embedded?: boolean;
+  /** Root workspace (RW-AC5): Reviews groups pending submissions by department. */
+  groupReviewsByDepartment?: boolean;
+  /** Root workspace (RW-AC6): Root has no department and names the responsible department of each draft. */
+  chooseResponsibleDepartment?: boolean;
+  departmentMemberCounts?: Readonly<Record<string, number>>;
+  onOpenAdministration?: () => void;
 };
 
 type EditorValues = Pick<KnowledgeDraftRecord, "title" | "body" | "classification" | "responsibleDepartmentId"> & {
@@ -156,7 +165,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   view, active, createdDraftId, citationTarget, requestedReviewId, onReviewTargetHandled,
   routeRequest, onRouteChange, onRouteSettled,
   onAssignedReviewCount, onDirtyChange, awaitingAssignment = false,
-  contextOpen, onToggleContext, onOpenReviews }: Props) {
+  contextOpen, onToggleContext, onOpenReviews, groupReviewsByDepartment = false, chooseResponsibleDepartment = false,
+  departmentMemberCounts, onOpenAdministration, embedded = false }: Props) {
   const shellBridge = useShellBridge();
   const [manageLinksOpen, setManageLinksOpen] = useState(false);
   const home = useHomePublications(platform, organizationId);
@@ -781,7 +791,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     if (!force && !pdf && savedValues.current?.key === `${current.id}:${current.currentVersion.version}`
       && savedValues.current.json === sentJson) return Promise.resolve(current);
     // With a derived owner the client sends no department; the server applies the author's primary department.
-    const outgoing = options?.primaryDepartmentId !== undefined ? { ...sent, responsibleDepartmentId: null } : sent;
+    const outgoing = ownerPrimaryDepartment(options, chooseResponsibleDepartment) !== undefined
+      ? { ...sent, responsibleDepartmentId: null } : sent;
     const { body, targetReaders, ...metadata } = outgoing;
     const patch = { ...metadata, ...(targetReaders ? { targetReaders } : {}),
       ...(current.currentVersion.mimeType === "application/pdf" ? {} : { body }) };
@@ -1021,7 +1032,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const versionFloor = minimumVersion(publishedLabels);
   const publishedVersion = publishedOfDraft.find(item => item.publicationState === "ACTIVE")?.management?.version ?? null;
   // Decision 0014: a server that reports the member's primary department derives the responsible department itself.
-  const { derived: ownerDerived, departmentId: ownerDepartmentId } = ownerDepartment(options?.primaryDepartmentId, editor?.responsibleDepartmentId ?? null);
+  const { derived: ownerDerived, departmentId: ownerDepartmentId } = ownerDepartment(
+    ownerPrimaryDepartment(options, chooseResponsibleDepartment), editor?.responsibleDepartmentId ?? null);
   // Department readers are always the author's department (maintainer rule, 28 November 2026).
   const withVersion = (values: EditorValues): EditorValues => ({ ...values,
     management: { ...values.management, version: effectiveVersion(values.management.version, versionFloor) },
@@ -1135,11 +1147,15 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const canRequestPublicationChange = isCurrentPublication && selectedDocument && !selectedDocument.hasPendingSubmission
     && latestByDraft.get(selectedDocument.id)?.status !== "PENDING_REVIEW";
   const activeReview = review ? reviews.find((item) => item.submissionId === review.id) : undefined;
-  const reviewIndex = review ? reviews.findIndex((item) => item.submissionId === review.id) : -1;
+  // Grouped Reviews (Root workspace) navigate in the order they are shown.
+  const orderedReviews = groupReviewsByDepartment ? [...reviews].sort((a, b) =>
+    departmentName(a.departmentId).localeCompare(departmentName(b.departmentId))
+      || a.departmentId.localeCompare(b.departmentId)) : reviews;
+  const reviewIndex = review ? orderedReviews.findIndex((item) => item.submissionId === review.id) : -1;
   const noteRequired = commentSubmitted && !comment.trim();
   /** Decides, then opens the neighbouring submission once the queue has refreshed. */
   const decideAndAdvance = (action: "APPROVE" | "REJECT") => {
-    const neighbour = reviews[reviewIndex + 1] ?? reviews[reviewIndex - 1];
+    const neighbour = orderedReviews[reviewIndex + 1] ?? orderedReviews[reviewIndex - 1];
     pendingNextReview.current = neighbour?.submissionId ?? null;
     decide(action);
   };
@@ -1311,15 +1327,17 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         : screen === "shared" ? `${organizationName} / Home / Shared with me`
         : `${organizationName} / ${readerBack === "master-list" ? "Master List" : "Home"} / ${document?.title ?? "Publication"}`;
 
-  return <main id={active ? "arden-main" : undefined}
+  const Wrapper: "div" | "main" = embedded ? "div" : "main";
+  return <Wrapper id={active && !embedded ? "arden-main" : undefined}
     className={documentList || submissionHistory ? "workspace-page release-document-register-page" : "workspace-page"} tabIndex={-1}>
-    <WorkspaceTopbar breadcrumb={breadcrumb} contextOpen={contextOpen} onToggleContext={onToggleContext}
+    {!embedded && <WorkspaceTopbar breadcrumb={breadcrumb} contextOpen={contextOpen} onToggleContext={onToggleContext}
       search={librarySearch} searchActive={Boolean(librarySearch && query)} chrome={screen === "document" && document ? "reader" : "full"}
       beforeNotifications={showNewlyPublished && <button type="button" className="secondary-button topbar-newly-published"
         aria-label="Newly published" data-tooltip="Newly published" aria-haspopup="dialog" disabled={busy}
         onClick={() => { setNewlyPublishedOpen(true); void home.refresh("organization"); }}>
         <Icon name="calendar" size={16} /><span>Newly published</span>
-      </button>} />
+      </button>} />}
+    {embedded && librarySearch && <div className="knowledge-embedded-search">{librarySearch}</div>}
     {showNewlyPublished && newlyPublishedOpen && <NewlyPublishedDialog
       state={home.views.organization} onClose={() => setNewlyPublishedOpen(false)}
       onRetry={() => void home.refresh("organization")} onOpen={id => {
@@ -1484,7 +1502,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
           </div> : <>
             <ClosedPublicationReportsPanel key={organizationId} platform={platform} organizationId={organizationId} />
             {reviewBoard.refreshing && <KnowledgeLoading label="Refreshing reviews…" className="knowledge-loading-notice" />}
-            <ReviewList pending={reviews} decided={decidedReviews}
+            <ReviewList pending={orderedReviews} decided={decidedReviews} groupByDepartment={groupReviewsByDepartment}
               departmentName={departmentName} busy={busy} refreshing={reviewBoard.refreshing} onOpen={openReview}
               onRefresh={() => { setError(""); void refreshReviews(); }} />
           </>}</>
@@ -1501,9 +1519,9 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
           {reviewIndex >= 0 && <span className="review-detail-position">{reviewIndex + 1} / {reviews.length}</span>}
           <span className="review-detail-nav">
             <button type="button" className="island-icon-button" aria-label="Next submission" disabled={busy || reviewIndex < 0 || reviewIndex >= reviews.length - 1}
-              onClick={() => { const next = reviews[reviewIndex + 1]; if (next) openReview(next.submissionId); }}><Icon name="arrow-down" size={14} /></button>
+              onClick={() => { const next = orderedReviews[reviewIndex + 1]; if (next) openReview(next.submissionId); }}><Icon name="arrow-down" size={14} /></button>
             <button type="button" className="island-icon-button" aria-label="Previous submission" disabled={busy || reviewIndex <= 0}
-              onClick={() => { const previous = reviews[reviewIndex - 1]; if (previous) openReview(previous.submissionId); }}><Icon name="arrow-up" size={14} /></button>
+              onClick={() => { const previous = orderedReviews[reviewIndex - 1]; if (previous) openReview(previous.submissionId); }}><Icon name="arrow-up" size={14} /></button>
           </span>
         </header>
         {(!review.requestType || review.requestType === "CONTENT") && <div className="review-content-switch" role="group" aria-label="Review content">
@@ -1633,6 +1651,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         </div>
       </section> : screen === "create" ?
         <NewSubmissionForm platform={platform} organizationId={organizationId} authorName={authorName} authorEmail={authorEmail}
+          chooseDepartment={chooseResponsibleDepartment} departmentMemberCounts={departmentMemberCounts}
+          onOpenAdministration={onOpenAdministration}
           options={options} optionsError={Boolean(optionsRequest.error)} onRetryOptions={() => void optionsRequest.refresh()}
           busy={busy} onBusy={setBusy} onDirty={setCreationDirty} onCancel={cancelCreation}
           uploads={uploadRequest} onSaved={finishCreation} onOpenSaved={id => guardDiscard(creationDirty, () => { void openDraft(id); })} />
@@ -1714,6 +1734,10 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             </div></header>
             <DraftAuthorFields name={authorName} email={authorEmail}
               department={ownerDepartmentId ? departmentName(ownerDepartmentId) : undefined} />
+            {chooseResponsibleDepartment && <ResponsibleDepartmentPicker departments={options?.departments ?? []}
+              value={editor.responsibleDepartmentId} memberCounts={departmentMemberCounts} disabled={busy}
+              onChange={(departmentId) => setEditor((value) => value && { ...value, responsibleDepartmentId: departmentId })}
+              onOpenAdministration={() => onOpenAdministration?.()} />}
             <KnowledgeMetadataFields value={editor.management} readers={editor.targetReaders}
               departments={options?.departments ?? []} busy={busy} isUpdate={draft.hasPublishedVersion ?? false}
               platform={platform} organizationId={organizationId} versionFloor={versionFloor} publishedVersion={publishedVersion}
@@ -1971,7 +1995,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     {discardAction && <DiscardChangesDialog exiting={false} onCancel={() => setDiscardAction(null)} onDiscard={() => {
       discardAction(); setDiscardAction(null);
     }} />}
-  </main>;
+  </Wrapper>;
 }
 
 const publicationLabels: Record<KnowledgeSubmission["publicationState"], string> = {

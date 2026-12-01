@@ -15,6 +15,7 @@ const api = vi.hoisted(() => ({
   systemSignIn: vi.fn(),
   systemSignOut: vi.fn(async () => undefined),
   getSystemConsoleReport: vi.fn(),
+  listRootOrganizations: vi.fn(async () => []),
   getSystemConsoleOrganization: vi.fn(),
 }));
 
@@ -106,8 +107,10 @@ describe("System Console", () => {
     api.getSystemConsoleReport.mockResolvedValue({ organizations: { total: 0 } });
 
     render(createElement(ArdenShell, { platform: "web" }));
-    expect(await screen.findByRole("heading", { name: "Overview" })).toBeTruthy();
-    await waitFor(() => expect(api.getSystemConsoleReport).toHaveBeenCalled());
+    // Decision 0041 and G1: Root lands on the Root workspace's organization list.
+    expect(await screen.findByRole("heading", { name: "Organizations" })).toBeTruthy();
+    expect(window.location.pathname).toBe("/root");
+    await waitFor(() => expect(api.listRootOrganizations).toHaveBeenCalled());
   });
 
   it("keeps a member session out of the Console even when a System Admin cookie also exists", async () => {
@@ -206,7 +209,8 @@ describe("System Console", () => {
     fireEvent.change(screen.getByLabelText("Confirm password"), { target: { value: "StrongPassword!1" } });
     fireEvent.click(screen.getByRole("button", { name: "Create Root" }));
 
-    expect(await screen.findByRole("heading", { name: "Overview" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Organizations" })).toBeTruthy();
+    expect(window.location.pathname).toBe("/root");
     expect(api.completeSystemSetup).toHaveBeenCalledWith("web", {
       setupToken: "valid-setup-token-123456",
       email: "sysadmin@arden.local",

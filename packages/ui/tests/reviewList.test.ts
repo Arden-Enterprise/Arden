@@ -76,3 +76,17 @@ describe("REV-02 review list", () => {
       .toMatch(/ · Withdrawn$/);
   });
 });
+
+describe("ReviewList grouped by department (Root workspace, RW-AC5)", () => {
+  it("groups pending submissions under their department with counts", () => {
+    const mixed: AssignedKnowledgeReview[] = [...pending, { submissionId: "s5", snapshotId: "v5", title: "Phishing drill playbook",
+      departmentId: "sec", classification: "INTERNAL", submittedAt: "2026-10-29T09:00:00Z", approvalBlocked: false }];
+    render(createElement(ReviewList, { pending: mixed, decided: [], busy: false, onOpen: vi.fn(), onRefresh: vi.fn(),
+      groupByDepartment: true, departmentName: (id: string | null) => names[id ?? ""] ?? "Unassigned" }));
+    const headings = screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent);
+    expect(headings).toEqual(["Product Engineering2", "Security1"]);
+    const rows = screen.getAllByRole("button", { name: /runbook|guidance|playbook/ }).map((row) =>
+      row.querySelector("strong")?.textContent);
+    expect(rows).toEqual(["FPD-SOP-061 — Incident escalation runbook", "API gateway timeout guidance", "Phishing drill playbook"]);
+  });
+});

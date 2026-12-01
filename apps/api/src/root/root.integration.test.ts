@@ -349,6 +349,150 @@ describe.skipIf(!databaseUrl)("Root user with real PostgreSQL roles (decision 00
     await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, [], "renew-iam-end");
   });
 
+  it("summarises each organization for the Root workspace without counting Root (RW-AC1, 0108)", async () => {
+    const summary = async () => (await store!.listOrganizations(rootId)).find((item) => item.id === organizationId)!;
+    const rootMembership = (await repository!.requireActiveMembership(rootId, organizationId))!.membershipId;
+    const before = await summary();
+    await expect(repository!.createDepartment(rootId, organizationId, `Summary ${suffix}`, "summary-department"))
+      .resolves.toBe(true);
+    const extra = { account: randomUUID(), membership: randomUUID() };
+    await admin!.query("INSERT INTO arden.account (id, email, full_name) VALUES ($1, $2, 'Summary Member')",
+      [extra.account, `${extra.account}@example.test`]);
+    await admin!.query("INSERT INTO arden.membership (id, organization_id, account_id) VALUES ($1, $2, $3)",
+      [extra.membership, organizationId, extra.account]);
+    const pending = await submitAsAuthor("Summary pending");
+    // The submission also sends Root a review request; count only the notices this test adds next.
+    const submitted = await summary();
+    for (const [recipient, key] of [[rootMembership, "summary-unread"], [rootMembership, "summary-read"],
+      [author.membership, "summary-member"]] as const) {
+      await admin!.query(`SELECT arden.insert_admin_notice($1, $2, $3, 'ADMIN_DEPARTMENT_CHANGED', 'DEPARTMENT', $4,
+        NULL, 'Ivy Admin', NULL)`, [organizationId, recipient, key, departmentId]);
+    }
+    await admin!.query("UPDATE arden.notification SET read_at = now() WHERE organization_id = $1 AND event_key = 'summary-read'",
+      [organizationId]);
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, ["MEMBERS"], "summary-iam");
+    const after = await summary();
+    expect({ members: after.memberCount - before.memberCount, departments: after.departmentCount - before.departmentCount,
+      pending: after.pendingReviewCount - before.pendingReviewCount,
+      unread: after.unreadNoticeCount - submitted.unreadNoticeCount, iamAdmins: after.iamAdminCount })
+      .toEqual({ members: 1, departments: 1, pending: 1, unread: 1, iamAdmins: 1 });
+    await repository!.withdrawKnowledgeSubmission(author.account, organizationId, pending.id, "summary-withdraw");
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, [], "summary-iam-end");
+    await admin!.query("DELETE FROM arden.notification WHERE organization_id = $1 AND event_key LIKE 'summary-%'", [organizationId]);
+    await admin!.query("DELETE FROM arden.membership WHERE id = $1", [extra.membership]);
+    await admin!.query("DELETE FROM arden.account WHERE id = $1", [extra.account]);
+    // Only arden_system_auth may run the summary.
+    await expect(asRuntime(author.account, (client) =>
+      client.query("SELECT * FROM arden_system.list_root_organizations($1)", [rootId]))).rejects.toMatchObject({ code: "42501" });
+  });
+
+  it("refuses Root's on-behalf renewal in PostgreSQL while an IAM admin holds Document governance (F05-AC9, 0108)", async () => {
+    const soon = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+    const later = new Date(Date.now() + 90 * 86_400_000).toISOString().slice(0, 10);
+    const forRoot = await publishAsAuthor("Database renewal guard", soon);
+    const forAdmin = await publishAsAuthor("Database renewal by IAM admin", soon);
+    const renew = (actor: string, documentId: string) => asRuntime(actor, async (client) => (await client.query<{
+      outcome: string }>("SELECT outcome FROM request_publication_renewal($1, $2::date, 'Still accurate', $3)",
+    [documentId, later, randomUUID()])).rows[0]!.outcome);
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, ["DOCUMENT_GOVERNANCE"], "guard-iam");
+    // Core is bypassed here: the routine itself must refuse Root.
+    await expect(renew(rootId, forRoot.documentId)).rejects.toMatchObject({ code: "42501" });
+    await expect(renew(iamAdmin.account, forAdmin.documentId)).resolves.toBe("REQUESTED");
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, ["MEMBERS"], "guard-iam-2");
+    await expect(renew(rootId, forRoot.documentId)).resolves.toBe("REQUESTED");
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, [], "guard-iam-end");
+  });
+
+  it("lets Root list the versions of a document whose readers exclude Root (RW-AC4)", async () => {
+    const { publishedId, documentId } = await publishAsAuthor("Version history guide");
+    const versions = (actor: string) => asRuntime(actor, async (client) => (await client.query<{ id: string }>(
+      "SELECT id FROM readable_document_versions($1)", [documentId])).rows.map((row) => row.id));
+    // The readers are the author and the IAM admin; Root reads through its ROOT membership, the outsider cannot.
+    await expect(versions(rootId)).resolves.toEqual([publishedId]);
+    await expect(versions(outsider.account)).resolves.toEqual([]);
+  });
+
+  it("keeps Root's own submissions out of Root's review queue and detail (RW-AC5, F05-AC5)", async () => {
+    const rootMembership = (await repository!.requireActiveMembership(rootId, organizationId))!.membershipId;
+    const own = await repository!.createNewKnowledgeDraft(rootId, organizationId, { actorMembershipId: rootMembership,
+      title: "Root queue guide", classification: "INTERNAL", idempotencyKey: randomUUID(), content: {
+        sourceUri: "arden-private-object://root-queue", mimeType: "text/plain", contentHash: "d".repeat(64) },
+      requestId: "root-queue" });
+    if (own.kind !== "created") throw new Error(`Root draft failed: ${own.kind}`);
+    const saved = await repository!.updateKnowledgeDraft(rootId, organizationId, own.draft.id, 1, {
+      management: { type: "Guide", version: "1.0", expirationDate: null, changeNote: "" },
+      targetReaders: { mode: "ORGANIZATION" }, responsibleDepartmentId: departmentId }, null, "root-queue-save");
+    if (saved.kind !== "updated") throw new Error(`Root save failed: ${saved.kind}`);
+    const rootSubmission = await repository!.submitKnowledgeDraft(rootId, organizationId, own.draft.id,
+      saved.draft.currentVersion, randomUUID(), "root-queue-submit");
+    if (rootSubmission.kind !== "submitted") throw new Error(`Root submit failed: ${rootSubmission.kind}`);
+    const memberSubmission = await submitAsAuthor("Queue member guide");
+    const queue = (await repository!.listAssignedReviews(rootId, organizationId))!.map((item) => item.submissionId);
+    expect(queue).toContain(memberSubmission.id);
+    expect(queue).not.toContain(rootSubmission.submission.id);
+    await expect(repository!.getAssignedReview(rootId, organizationId, rootSubmission.submission.id)).resolves.toBeNull();
+    await repository!.withdrawKnowledgeSubmission(rootId, organizationId, rootSubmission.submission.id, "root-queue-withdraw");
+    await repository!.withdrawKnowledgeSubmission(author.account, organizationId, memberSubmission.id, "member-queue-withdraw");
+  });
+
+  it("offers Root every active department when it contributes, and no primary department (RW-AC6)", async () => {
+    const active = (await admin!.query<{ id: string }>(
+      "SELECT id FROM arden.department WHERE organization_id = $1 AND status = 'ACTIVE' ORDER BY id", [organizationId]))
+      .rows.map((row) => row.id);
+    const options = await repository!.getKnowledgeOptions(rootId, organizationId);
+    expect(options?.departments.map((department) => department.id).sort()).toEqual(active);
+    expect(options?.primaryDepartmentId).toBeNull();
+    // A member still sees only the departments they belong to.
+    const member = await repository!.getKnowledgeOptions(author.account, organizationId);
+    expect(member?.departments.map((department) => department.id)).toEqual([departmentId]);
+  });
+
+  it("lets Ask Arden cite, for Root, publications whose readers exclude Root (RW-AC7)", async () => {
+    const { publishedId } = await publishAsAuthor("Ask Arden selected guide");
+    const eligible = (actor: string) => asRuntime(actor, async (client) => (await client.query<{ id: string }>(
+      "SELECT eligible_ai_publications() AS id")).rows.map((row) => row.id));
+    expect(await eligible(rootId)).toContain(publishedId);
+    expect(await eligible(outsider.account)).not.toContain(publishedId);
+    // Core rechecks cited versions before returning an answer; Root must pass that recheck too.
+    await expect(repository!.arePublishedVersionsAvailable(rootId, organizationId, [publishedId])).resolves.toBe(true);
+    await expect(repository!.arePublishedVersionsAvailable(outsider.account, organizationId, [publishedId])).resolves.toBe(false);
+  });
+
+  it("offers Root renewal on the author's behalf only while no IAM admin holds Document governance (RW-AC10)", async () => {
+    const soon = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+    const { documentId } = await publishAsAuthor("Renewal hint guide", soon);
+    const canRenew = async () => (await repository!.listPublicationRenewalState(rootId, organizationId, documentId))?.[0]?.canRenew;
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, ["DOCUMENT_GOVERNANCE"], "hint-iam");
+    await expect(canRenew()).resolves.toBe(false);
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, ["MEMBERS"], "hint-iam-2");
+    await expect(canRenew()).resolves.toBe(true);
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, [], "hint-iam-end");
+  });
+
+  it("names Root as Root, not by its synthetic sign-in address (0108)", async () => {
+    const rootMembership = (await repository!.requireActiveMembership(rootId, organizationId))!.membershipId;
+    const named = await admin!.query<{ name: string }>("SELECT arden.renewal_member_name($1) AS name", [rootMembership]);
+    expect(named.rows[0]?.name).toBe("Root");
+    const own = await repository!.createNewKnowledgeDraft(rootId, organizationId, { actorMembershipId: rootMembership,
+      title: "Root named guide", classification: "INTERNAL", idempotencyKey: randomUUID(), content: {
+        sourceUri: "arden-private-object://root-named", mimeType: "text/plain", contentHash: "c".repeat(64) },
+      requestId: "root-named" });
+    if (own.kind !== "created") throw new Error(`Root draft failed: ${own.kind}`);
+    const saved = await repository!.updateKnowledgeDraft(rootId, organizationId, own.draft.id, 1, {
+      management: { type: "Guide", version: "1.0", expirationDate: null, changeNote: "" },
+      targetReaders: { mode: "ORGANIZATION" }, responsibleDepartmentId: departmentId }, null, "root-named-save");
+    if (saved.kind !== "updated") throw new Error(`Root save failed: ${saved.kind}`);
+    const submitted = await repository!.submitKnowledgeDraft(rootId, organizationId, own.draft.id,
+      saved.draft.currentVersion, randomUUID(), "root-named-submit");
+    if (submitted.kind !== "submitted") throw new Error(`Root submit failed: ${submitted.kind}`);
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, ["MEMBERS"], "named-iam");
+    const authors = await asRuntime(iamAdmin.account, async (client) => (await client.query<{ display_name: string }>(
+      "SELECT display_name FROM review_submission_authors($1::uuid[])", [[submitted.submission.id]])).rows);
+    expect(authors).toEqual([{ display_name: "Root" }]);
+    await repository!.withdrawKnowledgeSubmission(rootId, organizationId, submitted.submission.id, "root-named-withdraw");
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, [], "named-iam-end");
+  });
+
   it("manages IAM admins with audit and hides Root from the IAM list", async () => {
     await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, ["MEMBERS", "SHARING"], "root-iam-2");
     expect(await store!.listIamAdmins(rootId, organizationId)).toEqual([expect.objectContaining({

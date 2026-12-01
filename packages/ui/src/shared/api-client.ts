@@ -764,9 +764,10 @@ export function removeDocumentRelationship(
 export function askArden(platform: Platform, organizationId: string, query: string, conversation?: {
   conversationId: string; requestId: string; expectedRevision: number; scopeFilter?: AnswerScopeFilter;
 }): Promise<AskArdenAnswer> {
+  // Answers can take up to the AI service's 120-second limit plus Core's own work; desktop's main process owns its deadline.
   return request(platform, `/api/v1/organizations/${organizationId}/ai/answers`, {
     method: "POST", body: JSON.stringify({ query, ...conversation }),
-  });
+  }, platform === "web" ? 135_000 : undefined);
 }
 export function submitAiAnswerFeedback(platform: Platform, organizationId: string, requestId: string,
   rating: "POSITIVE" | "NEGATIVE"): Promise<void> {
@@ -1037,7 +1038,8 @@ export const iamPermissionOptions: ReadonlyArray<{ id: IamPermission; label: str
   { id: "DOCUMENT_GOVERNANCE", label: "Document governance", description: "Catalog, audited inspection, direct withdrawal" },
   { id: "SHARING", label: "Sharing configuration", description: "Direct-share settings" },
 ];
-export type RootOrganization = { id: string; name: string; status: string; createdAt: string };
+export type RootOrganization = { id: string; name: string; status: string; createdAt: string; memberCount: number; departmentCount: number; pendingReviewCount: number;
+  unreadNoticeCount: number; iamAdminCount: number };
 export type IamAdmin = { membershipId: string; fullName: string; email: string; permissions: IamPermission[] };
 
 /** Decision 0041 Root route group; these calls need the isolated Root session. */

@@ -186,7 +186,7 @@ Release the updated Web and Core together. Before enabling the strict contract, 
 - **Transition:** submissions that existed before migration 0022 carry `review_rule = LEGACY`.
   - A legacy organization-wide submission may also be decided by a Department grant for the responsible department with level `SPECIALIST` or `SENIOR`.
   - Legacy `CONFIDENTIAL` and `RESTRICTED` values keep their classification checks; `RESTRICTED` still needs `SPECIALIST` or `SENIOR`.
-- `GET /reviews` returns metadata (not protected text) for pending submissions the actor may decide. Root sees every pending submission in the organization except its own; an IAM admin sees only those its grants cover (decision 0041).
+- `GET /reviews` returns metadata (not protected text) for pending submissions the actor may decide. Root sees every pending submission in the organization except its own (the Root workspace groups them by department); an IAM admin sees only those its grants cover (decision 0041).
   - `items` also carry `versionNo` and `authorName`; `decided` lists the submissions this reviewer approved or rejected (newest first, up to 100, read-only) for the REV-02 Reviews list.
   - If the frozen audiences are no longer enforceable, the item is `approvalBlocked`: rejection remains possible, approval does not.
   - The Reviews client shows the board when this request completes. It loads department labels separately and refreshes the queue after a decision. Home publications/catalog and the author's contribution history load on their own screens, outside the review board's loading path.
