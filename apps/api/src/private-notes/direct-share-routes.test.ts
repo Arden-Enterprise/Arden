@@ -10,7 +10,7 @@ afterEach(async () => { await Promise.all(apps.splice(0).map((app) => app.close(
 const uuidPattern = "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
 
 /** Decision 0034 (spec F03-SHR) request handling; RLS itself is covered by the real-PostgreSQL case. */
-function harness(store: Partial<DirectShareStore>) {
+function harness(store: Partial<DirectShareStore>, onChanged?: (organizationId: string, itemId: string, shares: OwnerShares) => void) {
   const app = Fastify({ ajv: { customOptions: { removeAdditional: false } } });
   apps.push(app);
   const read = vi.fn(async () => "Shared words");
@@ -18,7 +18,7 @@ function harness(store: Partial<DirectShareStore>) {
   registerDirectShareRoutes(app, {
     store: store as DirectShareStore,
     storage: { read, readPdf, write: vi.fn(), writePdf: vi.fn(), remove: vi.fn() },
-    requestActor: async () => ({ userId: "u1" }), uuidPattern,
+    requestActor: async () => ({ userId: "u1" }), uuidPattern, onChanged,
   });
   return { app, read, readPdf };
 }
@@ -32,6 +32,29 @@ const item = (mimeType: string): SharedItem => ({ id: draftId, title: "Plan", ki
   mimeType, contentHash: "a".repeat(64) });
 
 describe("direct share routes", () => {
+  it("notifies the removed recipient after revocation commits, with no hint on denial", async () => {
+    const changed = vi.fn();
+    const revoke = vi.fn().mockResolvedValueOnce({ ...shares, recipients: [] }).mockResolvedValueOnce(null);
+    const { app } = harness({ listShares: vi.fn().mockResolvedValue(shares), revoke }, changed);
+    const base = `/api/v1/organizations/${organizationId}/private-workspace/drafts/${draftId}/shares`;
+    const response = await app.inject({ method: "POST", url: `${base}/${shares.recipients[0]!.shareId}/revoke` });
+    expect(response.statusCode).toBe(200);
+    expect(changed).toHaveBeenCalledExactlyOnceWith(organizationId, draftId, shares);
+    expect(revoke.mock.invocationCallOrder[0]).toBeLessThan(changed.mock.invocationCallOrder[0]!);
+    expect((await app.inject({ method: "POST", url: `${base}/revoke-all` })).statusCode).toBe(404);
+    expect(changed).toHaveBeenCalledTimes(1);
+  });
+  it("notifies every former recipient after revoke-all", async () => {
+    const before = { ...shares, recipients: [...shares.recipients,
+      { ...shares.recipients[0]!, shareId: organizationId, membershipId: draftId }] };
+    const changed = vi.fn();
+    const { app } = harness({ listShares: vi.fn().mockResolvedValue(before),
+      revoke: vi.fn().mockResolvedValue({ ...shares, recipients: [] }) }, changed);
+    const response = await app.inject({ method: "POST",
+      url: `/api/v1/organizations/${organizationId}/private-workspace/drafts/${draftId}/shares/revoke-all` });
+    expect(response.statusCode).toBe(200);
+    expect(changed).toHaveBeenCalledExactlyOnceWith(organizationId, draftId, before);
+  });
   it("maps share outcomes to explicit responses and never caches them", async () => {
     const outcomes = [{ kind: "not-found" }, { kind: "disabled" }, { kind: "invalid-recipients" }, { kind: "limit", limit: 3 },
       { kind: "shared", shares, added: 1 }, { kind: "shared", shares, added: 0 }] as const;

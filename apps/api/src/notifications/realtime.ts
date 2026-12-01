@@ -99,6 +99,20 @@ export async function signNotificationSenderToken(configuration: NotificationRea
 export async function broadcastNotification(configuration: NotificationRealtimeConfiguration,
   input: { organizationId: string; membershipId: string; notificationId: string },
   fetcher: typeof fetch = fetch): Promise<void> {
+  return broadcastMemberEvent(configuration, input, "notification", { notificationId: input.notificationId }, fetcher);
+}
+
+/** An invalidation hint only. Core still authorizes every subsequent content read. */
+export async function broadcastSharedItemChange(configuration: NotificationRealtimeConfiguration,
+  input: { organizationId: string; membershipId: string; itemId: string },
+  fetcher: typeof fetch = fetch): Promise<void> {
+  if (!uuidPattern.test(input.itemId)) throw new Error("Invalid shared item identifier");
+  return broadcastMemberEvent(configuration, input, "shared-item-changed", { itemId: input.itemId }, fetcher);
+}
+
+async function broadcastMemberEvent(configuration: NotificationRealtimeConfiguration,
+  input: { organizationId: string; membershipId: string }, event: string, payload: Record<string, string>,
+  fetcher: typeof fetch): Promise<void> {
   const topic = notificationTopic(configuration.namespace, input.organizationId, input.membershipId);
   const senderToken = await signNotificationSenderToken(configuration, topic);
   const response = await fetcher(`${configuration.endpoint}/api/broadcast`, {
@@ -110,7 +124,7 @@ export async function broadcastNotification(configuration: NotificationRealtimeC
     },
     body: JSON.stringify({
       messages: [
-        { topic, event: "notification", payload: { notificationId: input.notificationId }, private: true },
+        { topic, event, payload, private: true },
       ],
     }),
     signal: AbortSignal.timeout(5_000),

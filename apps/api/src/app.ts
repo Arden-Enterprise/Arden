@@ -37,6 +37,7 @@ import { MaintenanceCaseService } from "./maintenance/case-service.js";
 import { registerMaintenanceRoutes } from "./maintenance/routes.js";
 import { registerPrivateOrganizationRoutes, representNoteSummary, representPrivateNote } from "./private-notes/organization-routes.js";
 import { registerDirectShareRoutes } from "./private-notes/direct-share-routes.js";
+import { privateItemLiveUpdates } from "./private-notes/live-updates.js";
 import { isNormalizedEmail } from "./email-address.js";
 import { GraphProjectionService } from "./graph/graph-service.js";
 import { DocumentRelationshipService } from "./graph/relationship-service.js";
@@ -189,8 +190,11 @@ export function buildApp(dependencies: AppDependencies) {
     store: dependencies.repository.notifications, requestActor, realtime: dependencies.notificationRealtime ?? null });
   registerPrivateOrganizationRoutes(app, { store: dependencies.repository.privateOrganization,
     storage: dependencies.storage, requestActor, uuidPattern });
+  const privateLive = privateItemLiveUpdates(dependencies.repository.directShares, dependencies.notificationRealtime ?? null, app.log);
+  app.addHook("onClose", () => privateLive.close());
   if (dependencies.repository.directShares) {
-    registerDirectShareRoutes(app, { store: dependencies.repository.directShares, storage: dependencies.storage, requestActor, uuidPattern });
+    registerDirectShareRoutes(app, { store: dependencies.repository.directShares, storage: dependencies.storage, requestActor, uuidPattern,
+      onChanged: dependencies.notificationRealtime ? privateLive.changed : undefined });
   }
   const graphRelationshipService = dependencies.repository.graphRelationships
     ? new DocumentRelationshipService(dependencies.repository.graphRelationships)
@@ -2450,6 +2454,7 @@ export function buildApp(dependencies: AppDependencies) {
         if (stored) await dependencies.storage.remove(stored.sourceUri);
         return reply.code(409).send(safeError("PDF_ITEM_NOT_EDITABLE", "A PDF can't be edited as text. Rename it or replace the file.", request.id));
       }
+      privateLive.saved(context.userId, organizationId, draftId);
       await eraseReplaced(result.replacedSourceUris, request);
       const representation = await representDraft(result.draft, dependencies.storage);
       reply.header("ETag", etag(result.draft.currentVersion));
@@ -2584,6 +2589,7 @@ export function buildApp(dependencies: AppDependencies) {
         if (update.kind === "wrong-kind") return reply.code(409).send(safeError("NOT_A_PDF_ITEM", "Only a PDF item can take a PDF file.", request.id));
         return reply.code(404).send(resourceNotAvailable(request.id));
       }
+      privateLive.saved(context.userId, organizationId, draftId);
       await eraseReplaced(update.replacedSourceUris, request);
       reply.header("ETag", etag(update.draft.currentVersion));
       return representPrivateNote(update.draft, "");
