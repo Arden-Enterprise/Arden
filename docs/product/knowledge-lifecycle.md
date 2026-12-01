@@ -23,6 +23,8 @@ Accepted by the requesting maintainer on 1 December 2026. Migration `0103` backf
 
 **Save draft** saves the document and its complete selections without sending it to review. Type and Read access can be left empty for a draft. **Submit for review** validates the required fields, saves the working copy, then submits its exact saved revision. The form keeps input if a write fails. Retry reuses the draft after creation and replays an uncertain submission with its original revision and key. The UI label Read access maps to the existing `targetReaders` policy. Expiration Date is optional, and Change Note is entered by the author on an update.
 
+Release Document and Reviews show progress while fetching files, lists, submitted versions, changes, and readers or saving a decision. Refresh leaves loaded results visible while it runs. PDF preview and decision panels use short entrance transitions and respect the operating system's reduced-motion setting.
+
 | Acceptance ID | Complete path to verify | Evidence / remaining |
 | --- | --- | --- |
 | F07-AC1 | Active authorized authors create/reopen their own drafts and provide valid organization, responsibility and audience metadata; guessed IDs cannot expose another author's draft. | Main API/UI slices exist; actual-role evidence remains required. |
