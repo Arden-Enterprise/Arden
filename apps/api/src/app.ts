@@ -142,7 +142,11 @@ export function buildApp(dependencies: AppDependencies) {
     return requireAuthenticatedActor(request, reply, dependencies.auth, dependencies.secureCookies, sessionKey,
       dependencies.testActor);
   };
-  registerKnowledgeCatalogRoutes(app, dependencies.repository.knowledgeCatalog, requestActor, uuidPattern);
+  registerKnowledgeCatalogRoutes(app, dependencies.repository.knowledgeCatalog, requestActor, uuidPattern,
+    async (userId, organizationId, reviewId) => {
+      const readers = (await dependencies.repository.getAssignedReview(userId, organizationId, reviewId))?.submission.proposedTargetReaders;
+      return readers?.mode === "DEPARTMENT" ? readers.departmentId : null;
+    });
   registerAnswerRoutes(app, dependencies.repository, dependencies.askArden ?? null, requestActor, uuidPattern,
     { useUiSurfaceV3: dependencies.useUiSurfaceV3 });
   registerReaderSummaryRoutes(app, dependencies.repository, dependencies.storage, dependencies.readerAi ?? null, requestActor, uuidPattern);

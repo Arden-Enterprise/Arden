@@ -36,7 +36,7 @@ import { useHomePublications, type HomeSource } from "./useHomePublications";
 import { useKnowledgeScreenData } from "./useKnowledgeScreenData";
 import { KnowledgeHomeNavigation, type HomeTab } from "./KnowledgeHomeNavigation";
 import { DirectSharesSection, SharedItemReader } from "./DirectShares";
-import { DraftAuthorFields, DraftReviewer, KnowledgeMetadataFields, editableKnowledgeMetadata, effectiveVersion, minimumVersion, targetReadersLabel } from "./KnowledgeMetadataFields";
+import { DraftAuthorFields, DraftReviewer, KnowledgeMetadataFields, editableKnowledgeMetadata, effectiveVersion, minimumVersion } from "./KnowledgeMetadataFields";
 import { readerSelectionError } from "./TargetReadersField";
 import { NewSubmissionForm } from "./NewSubmissionForm";
 import { ActionToast } from "../shared/ActionToast";
@@ -56,7 +56,8 @@ import {
   cancelMaintenanceAnalysis, claimMaintenanceCase, compareMaintenanceCase, confirmMaintenancePublication, createMaintenanceCase, getMaintenanceCase, linkMaintenanceCase, linkMaintenancePublication, listEligibleReviewers, listMaintenanceCases,
   listMaintenanceHistory, listMaintenanceLinks, listMaintenanceVersions, postMaintenanceMessage, readMaintenanceAnalysis, readMaintenanceOriginal, reassignMaintenanceCase, resolveMaintenanceCase, startMaintenanceAnalysis, type AnalysisRun, type EligibleReviewer, type MaintenanceCase, type MaintenanceComparison, type MaintenanceHistory, type MaintenanceOriginal, type MaintenanceVersion, type RelatedCase,
 } from "../maintenance/maintenance-client";
-import { ApprovedReadersField, approvedReadersReady } from "./ApprovedReadersField";
+import { ApprovedReadersField, reviewReadAccessLabel } from "./ApprovedReadersField";
+import { ReviewReadAccessValue } from "./ReviewReadAccessValue";
 import { PublicationChangeDialog, publicationChangeSentMessage, type PublicationChangeType } from "./PublicationChangeDialog";
 import { OnBehalfRenewalDecision, RenewPublicationDialog } from "./RenewPublicationDialog";
 import type { KnowledgeReaderTarget, KnowledgeCitationReference } from "./knowledgeCitation";
@@ -260,6 +261,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const [decisionToConfirm, setDecisionToConfirm] = useState<"APPROVE" | "REJECT" | null>(null);
   /** T2.2: null approves the proposed readers as they are; otherwise the narrowed selection. */
   const [approvedReaders, setApprovedReaders] = useState<TargetReaders | null>(null);
+  const [editingReadAccess, setEditingReadAccess] = useState(false);
   const [discardAction, setDiscardAction] = useState<(() => void) | null>(null);
   /** T6.4: the change the author is asking a reviewer to make to a published document. */
   const [changeRequest, setChangeRequest] = useState<{ type: PublicationChangeType; id: string; title: string } | null>(null);
@@ -270,6 +272,9 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const requestedReviewHandled = useRef<string | null>(null);
   const handledRoute = useRef<string | null>(null);
   const decisionReason = useRef<HTMLTextAreaElement>(null);
+  const approveReviewButton = useRef<HTMLButtonElement>(null);
+  const rejectReviewButton = useRef<HTMLButtonElement>(null);
+  const cancelReviewButton = useRef<HTMLButtonElement>(null);
   const reviewBodyRef = useRef<HTMLDivElement>(null);
   const [reviewSource, setReviewSource] = useState<{
     key: string; citation: SubmissionReviewPoint["citation"]; focus: PdfReaderFocus;
@@ -872,6 +877,16 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     decisionReason.current?.focus();
     return false;
   };
+  const closeReviewConfirmation = () => {
+    const trigger = decisionToConfirm === "APPROVE" ? approveReviewButton : rejectReviewButton;
+    setDecisionToConfirm(null);
+    requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
+  };
+  useEffect(() => {
+    if (decisionToConfirm) cancelReviewButton.current?.focus({ preventScroll: true });
+  }, [decisionToConfirm]);
+  const confirmsReadAccess = decisionToConfirm === "APPROVE" && Boolean(review?.proposedTargetReaders)
+    && review?.requestType !== "WITHDRAWAL" && review?.requestType !== "RENEWAL";
   const decide = (action: "APPROVE" | "REJECT") => void run(async () => {
     if (!review) return;
     const readers = action === "APPROVE" ? approvedReaders : null;
@@ -891,7 +906,13 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   });
 
   // A newly opened submission starts at the top of its document, and a pending confirmation never carries over to it.
-  useEffect(() => { setReviewContentTab("document"); reviewBodyRef.current?.scrollTo?.({ top: 0 }); setDecisionToConfirm(null); setApprovedReaders(null); }, [review?.id]);
+  useEffect(() => {
+    setReviewContentTab("document");
+    reviewBodyRef.current?.scrollTo?.({ top: 0 });
+    setDecisionToConfirm(null);
+    setApprovedReaders(null);
+    setEditingReadAccess(false);
+  }, [review?.id]);
   // After a decision clears the submission and the queue refreshes, open its neighbour if it is still listed.
   useEffect(() => {
     if (busy) return;
@@ -1526,9 +1547,6 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
                     <div><dt>Reason</dt><dd>{review.requestReason || "—"}</dd></div>
                   </>}
                   <div><dt>Department</dt><dd data-tooltip={departmentName(review.responsibleDepartmentId)}>{departmentName(review.responsibleDepartmentId)}</dd></div>
-                  {review.requestType !== "WITHDRAWAL" && <div><dt>Readers</dt><dd>{review.proposedTargetReaders
-                    ? targetReadersLabel(review.proposedTargetReaders, departmentName)
-                    : review.requestType === "RENEWAL" ? "Existing readers" : "Unavailable"}</dd></div>}
                   {review.management ? <>
                     <div><dt>Type</dt><dd>{review.management.type ?? "—"}</dd></div>
                     <div><dt>Version</dt><dd>{review.management.version}</dd></div>
@@ -1544,9 +1562,12 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
                 activeSource={activeReviewSource?.citation} onOpenSource={openReviewSource}
                 sourceMessage={reviewTextFocus && missingReviewSource === reviewTextFocus
                   ? "The cited passage could not be highlighted in this preview." : ""} />}
-              <ApprovedReadersField review={review} value={approvedReaders} departments={options?.departments ?? []}
+              <ApprovedReadersField key={review.id} review={review} value={approvedReaders} departments={options?.departments ?? []}
                 departmentName={departmentName} busy={busy} platform={platform} organizationId={organizationId}
-                onChange={value => { setApprovedReaders(value); setDecisionToConfirm(null); }} />
+                editing={editingReadAccess} onEditing={editing => {
+                  setEditingReadAccess(editing);
+                  if (editing) setDecisionToConfirm(null);
+                }} onChange={setApprovedReaders} />
               {activeReview?.approvalBlocked && <p className="island-note is-warning review-blocked-note" role="note"><Icon name="warning" size={14} /><span>Reader selection is no longer valid. You can still reject.</span></p>}
               <label className="review-note">
                 <span className="review-note-label"><span>Note to the author</span>
@@ -1556,24 +1577,38 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
               </label>
             </div>
             <footer className="review-decision-footer" role="group" aria-label="Review decision"
-              onKeyDown={(event) => { if (event.key === "Escape" && decisionToConfirm && !busy) { event.stopPropagation(); setDecisionToConfirm(null); } }}>
+              onKeyDown={(event) => { if (event.key === "Escape" && decisionToConfirm && !busy) { event.stopPropagation(); closeReviewConfirmation(); } }}>
               {decisionToConfirm ? <div className="review-confirm" role="alertdialog" aria-labelledby="review-confirm-title" aria-describedby="review-confirm-body">
                 <strong id="review-confirm-title">{decisionToConfirm === "APPROVE" ? reviewRequestPresentation(review.requestType).title : "Reject this submission?"}</strong>
-                <p id="review-confirm-body">{decisionToConfirm === "APPROVE"
-                  ? reviewRequestPresentation(review.requestType).effect
-                  : "Your note will be sent to the author."}
-                  {decisionToConfirm === "APPROVE" && approvedReaders
-                    && <> Readers: <strong>{approvedReadersLabel(approvedReaders, departmentName, review)}</strong>.</>}</p>
+                <div id="review-confirm-body">
+                  {confirmsReadAccess ? <>
+                    <dl className="review-confirm-access">
+                      <dt>{review.requestType === "READER_CHANGE" ? "Who can read after this change" : "Who can read after publication"}</dt>
+                      <dd><ReviewReadAccessValue
+                        label={reviewReadAccessLabel(review, approvedReaders ?? review.proposedTargetReaders, departmentName)}
+                        readers={approvedReaders ?? review.proposedTargetReaders} platform={platform} organizationId={organizationId}
+                        listLabel="Approved readers" onApply={setApprovedReaders} disabled={busy} /></dd>
+                    </dl>
+                    {approvedReaders && <div className="review-confirm-requested">
+                      <span>Originally requested for </span><ReviewReadAccessValue
+                        label={reviewReadAccessLabel(review, review.proposedTargetReaders, departmentName)}
+                        readers={review.proposedTargetReaders} platform={platform} organizationId={organizationId}
+                        listLabel="Originally requested readers" />
+                    </div>}
+                  </> : <p>{decisionToConfirm === "APPROVE"
+                    ? reviewRequestPresentation(review.requestType).effect
+                    : "Your note will be sent to the author."}</p>}
+                </div>
                 {error && <p role="alert" className="knowledge-live-error">{error}</p>}
                 <div className="review-decision-actions">
-                  <button type="button" className="secondary-button" disabled={busy} onClick={() => setDecisionToConfirm(null)}>Cancel</button>
+                  <button ref={cancelReviewButton} type="button" className="secondary-button" disabled={busy} onClick={closeReviewConfirmation}>Cancel</button>
                   <button type="button" className={decisionToConfirm === "REJECT" ? "admin-danger-button review-confirm-action" : "primary-button review-confirm-action"} disabled={busy}
                     onClick={() => decideAndAdvance(decisionToConfirm)}>{busy ? "Saving…" : decisionToConfirm === "APPROVE" ? "Approve" : "Reject"}</button>
                 </div>
               </div> : <>
                 <div className="review-decision-actions">
-                  <button type="button" className="secondary-button review-reject" disabled={busy} onClick={() => { if (requireDecisionReason()) setDecisionToConfirm("REJECT"); }}>Reject</button>
-                  <button type="button" className="primary-button review-approve" disabled={busy || activeReview?.approvalBlocked || !approvedReadersReady(approvedReaders)} onClick={() => setDecisionToConfirm("APPROVE")}><Icon name="check" size={14} />Approve</button>
+                  <button ref={rejectReviewButton} type="button" className="secondary-button review-reject" disabled={busy} onClick={() => { if (requireDecisionReason()) setDecisionToConfirm("REJECT"); }}>Reject</button>
+                  <button ref={approveReviewButton} type="button" className="primary-button review-approve" disabled={busy || activeReview?.approvalBlocked || editingReadAccess} onClick={() => setDecisionToConfirm("APPROVE")}><Icon name="check" size={14} />Approve</button>
                 </div>
                 <small id="knowledge-decision-help" className="field-error" role={noteRequired ? "alert" : undefined}>{noteRequired ? "Enter a reason." : ""}</small>
               </>}
@@ -1949,13 +1984,4 @@ function DocumentVersions({ draftId, submissions, busy, onOpen }: {
       </button></li>;
     })}
   </ol>;
-}
-
-/** Names kept members when the reviewer narrowed a selected-member proposal. */
-function approvedReadersLabel(readers: TargetReaders, departmentName: (id: string | null) => string,
-  review: KnowledgeReviewDetail): string {
-  if (readers.mode !== "SELECTED_MEMBERS") return targetReadersLabel(readers, departmentName);
-  const names = new Map((review.proposedReaders?.members ?? []).map(member => [member.membershipId, member.displayName]));
-  const known = readers.memberIds.map(id => names.get(id)).filter((name): name is string => Boolean(name));
-  return known.length === readers.memberIds.length && known.length <= 3 ? known.join(", ") : targetReadersLabel(readers, departmentName);
 }

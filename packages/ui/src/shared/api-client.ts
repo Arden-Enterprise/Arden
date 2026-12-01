@@ -509,9 +509,10 @@ export function saveKnowledgeCatalogEntry(platform: Platform, organizationId: st
 }
 /** Decision 0021: a member of the organization found by name or email (Google Drive style). */
 export type KnowledgeReaderMatch = { id: string; name: string; email?: string; department?: string | null };
-export async function findKnowledgeReaders(platform: Platform, organizationId: string, query: string, ids: string[] = []) {
+export async function findKnowledgeReaders(platform: Platform, organizationId: string, query: string, ids: string[] = [], reviewId?: string) {
+  const reviewFilter = reviewId ? `&reviewId=${encodeURIComponent(reviewId)}` : "";
   return (await request<{ items: KnowledgeReaderMatch[] }>(platform,
-    `${knowledgePath(organizationId)}/catalog/readers?q=${encodeURIComponent(query)}&ids=${encodeURIComponent(ids.join(","))}`)).items;
+    `${knowledgePath(organizationId)}/catalog/readers?q=${encodeURIComponent(query)}&ids=${encodeURIComponent(ids.join(","))}${reviewFilter}`)).items;
 }
 
 export function submitKnowledgeDraft(platform: Platform, organizationId: string, draftId: string,

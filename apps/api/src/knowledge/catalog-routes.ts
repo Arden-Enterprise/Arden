@@ -10,7 +10,8 @@ export const managementSchema = { type: "object", additionalProperties: false,
   } };
 
 export function registerKnowledgeCatalogRoutes(app: FastifyInstance, store: KnowledgeCatalogStore | undefined,
-  actor: (request: FastifyRequest, reply: FastifyReply) => Promise<{ userId: string } | null>, uuid: string) {
+  actor: (request: FastifyRequest, reply: FastifyReply) => Promise<{ userId: string } | null>, uuid: string,
+  reviewDepartment: (userId: string, organizationId: string, reviewId: string) => Promise<string | null>) {
   type Params = { organizationId: string; kind: CatalogKind; id: string };
   const base = "/api/v1/organizations/:organizationId/knowledge/catalog";
   const params = (write: boolean, edit = false) => ({ type: "object", additionalProperties: false,
@@ -63,16 +64,22 @@ export function registerKnowledgeCatalogRoutes(app: FastifyInstance, store: Know
     const result = await service.place(user, request.params.organizationId, request.params.id, revision, request.body.collectionId, request.id);
     reply.header("ETag", `"placement-${result.revision}"`); return result;
   }));
-  app.get<{ Params: Params; Querystring: { q?: string; ids?: string } }>(`${base}/readers`, { schema: {
+  app.get<{ Params: Params; Querystring: { q?: string; ids?: string; reviewId?: string } }>(`${base}/readers`, { schema: {
     params: params(false), querystring: { type: "object", additionalProperties: false, properties: {
-      q: { type: "string", maxLength: 80 }, ids: { type: "string", maxLength: 3699,
+      q: { type: "string", maxLength: 80 }, reviewId: { type: "string", pattern: uuid },
+      ids: { type: "string", maxLength: 3699,
         pattern: "^[0-9a-fA-F,-]*$" },
     } },
   } }, (request, reply) => run(request, reply, async (service, user) => {
     const ids = request.query.ids ? request.query.ids.split(",") : [];
     if (ids.length > 100 || ids.some(id => !new RegExp(uuid).test(id))) return reply.code(400).send({ error: {
       code: "INVALID_REQUEST", message: "Invalid reader selection." } });
-    return { items: await service.readers(user, request.params.organizationId, request.query.q ?? "", ids) };
+    const { organizationId } = request.params;
+    const { q = "", reviewId } = request.query;
+    if (!reviewId) return { items: await service.readers(user, organizationId, q, ids) };
+    const departmentId = await reviewDepartment(user, organizationId, reviewId);
+    if (!departmentId) throw new CatalogError("UNAVAILABLE");
+    return { items: await service.readers(user, organizationId, q, ids, departmentId) };
   }));
   app.post<{ Params: Params; Body: CatalogWrite }>(`${base}/:kind`, { schema: { params: params(true), body } }, (request, reply) =>
     run(request, reply, async (service, user) => { const result = await service.write(user, request.params.organizationId,
