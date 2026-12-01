@@ -1501,7 +1501,6 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             <button type="button" className="secondary-button" onClick={() => void refreshReviews()}>Retry</button>
           </div> : <>
             <ClosedPublicationReportsPanel key={organizationId} platform={platform} organizationId={organizationId} />
-            {reviewBoard.refreshing && <KnowledgeLoading label="Refreshing reviews…" className="knowledge-loading-notice" />}
             <ReviewList pending={orderedReviews} decided={decidedReviews} groupByDepartment={groupReviewsByDepartment}
               departmentName={departmentName} busy={busy} refreshing={reviewBoard.refreshing} onOpen={openReview}
               onRefresh={() => { setError(""); void refreshReviews(); }} />

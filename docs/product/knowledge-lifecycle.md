@@ -25,6 +25,8 @@ Accepted by the requesting maintainer on 1 December 2026. Migration `0103` backf
 
 Release Document and Reviews show progress while fetching files, lists, submitted versions, changes, and readers or saving a decision. Refresh leaves loaded results visible while it runs. PDF preview and decision panels use short entrance transitions and respect the operating system's reduced-motion setting.
 
+Reviews background refresh, including window focus after Alt+Tab, shows its spinner inside the existing Refresh button. The button reserves the spinner's space while idle; no extra notice is inserted above the board. Rows, filters, collapsed groups and scroll position remain in place while the request is pending. The control exposes its busy state and a screen-reader status; reduced-motion settings stop the spinner animation. Requested by the maintainer on 1 December 2026; this refines the existing refresh presentation without changing request timing or access rules.
+
 | Acceptance ID | Complete path to verify | Evidence / remaining |
 | --- | --- | --- |
 | F07-AC1 | Active authorized authors create/reopen their own drafts and provide valid organization, responsibility and audience metadata; guessed IDs cannot expose another author's draft. | Main API/UI slices exist; actual-role evidence remains required. |
