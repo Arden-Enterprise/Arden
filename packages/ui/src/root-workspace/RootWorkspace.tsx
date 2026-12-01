@@ -2,8 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { OrganizationAdminPage } from "../organization/OrganizationAdminPage";
 import { listRootOrganizations, setOrganizationApiScope, type RootOrganization } from "../shared/api-client";
 import type { Platform } from "../shared/types";
-import { IamAdminsPanel, RootNoticesPanel } from "../system-console/RootOrganizations";
+import { RootNoticesPanel } from "../system-console/RootOrganizations";
 import { SystemConsolePage } from "../system-console/SystemConsolePage";
+import { IamMatrix } from "./IamMatrix";
 import { OrganizationsPage } from "./OrganizationsPage";
 import { RootAskPage } from "./RootAskPage";
 import { RootContributePage } from "./RootContributePage";
@@ -205,7 +206,7 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
           : <RootAskPage key={organization.id} platform={platform} organization={organization} onOpenDocument={setAskDocumentId} />}
       </div>}
       {organization && route.view === "notices" && <RootNoticesPanel platform={platform} organizationId={organization.id} />}
-      {organization && route.view === "iam" && <IamAdminsPanel platform={platform} organizationId={organization.id} />}
+      {organization && route.view === "iam" && <IamMatrix key={organization.id} platform={platform} organization={organization} />}
       {organization && route.view === "administration" && <OrganizationAdminPage platform={platform}
         organizationId={organization.id} organizationName={organization.name} contextOpen={contextOpen}
         onToggleContext={() => setContextOpen((open) => !open)} onSendingInvitationsChange={setSendingInvitations} />}

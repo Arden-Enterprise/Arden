@@ -180,6 +180,24 @@ export function IamAdminsPanel({ platform, organizationId }: { platform: Platfor
  * Decision 0041: Root has no member bell, so its notices for this organization (for example an IAM admin changing
  * their own department, or a submission waiting for review) are listed here.
  */
+/** RW-AC9: every notice type Root can receive has a visible label; an unknown future type still gets one. */
+const noticeTags: Partial<Record<string, { label: string; tone: string }>> = {
+  ADMIN_DEPARTMENT_CHANGED: { label: "Department change", tone: "warn" },
+  REVIEW_REQUESTED: { label: "Review request", tone: "info" },
+  REVIEW_APPROVED: { label: "Approved", tone: "ok" },
+  REVIEW_REJECTED: { label: "Rejected", tone: "danger" },
+  PUBLICATION_ACTIVE: { label: "Published", tone: "ok" },
+  PUBLICATION_FAILED: { label: "Publication failed", tone: "danger" },
+  PUBLICATION_EXPIRING: { label: "Expiring", tone: "warn" },
+  PUBLICATION_RENEWAL_ON_BEHALF: { label: "Renewal on your behalf", tone: "info" },
+  MAINTENANCE_CASE_UPDATED: { label: "Maintenance case", tone: "info" },
+  DOCUMENT_INSPECTED: { label: "Inspection of your document", tone: "danger" },
+  PUBLICATION_WITHDRAWN: { label: "Withdrawal of your document", tone: "danger" },
+};
+function noticeTag(type: string): { label: string; tone: string } {
+  return noticeTags[type] ?? { label: "Notice", tone: "muted" };
+}
+
 export function RootNoticesPanel({ platform, organizationId }: { platform: Platform; organizationId: string }) {
   const [items, setItems] = useState<NotificationItem[] | null>(null);
   const [unread, setUnread] = useState(0);
@@ -246,6 +264,7 @@ export function RootNoticesPanel({ platform, organizationId }: { platform: Platf
       {items.length === 0 ? <p className="system-console-empty">No notices for this organization.</p>
         : <>
           <ul className="root-notices-list">{items.map((item) => <li key={item.id} className={item.readAt ? "" : "is-unread"}>
+            <span className={`root-status-tag tone-${noticeTag(item.type).tone}`}>{noticeTag(item.type).label}</span>
             <span>{item.message}</span>
             <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time>
           </li>)}</ul>

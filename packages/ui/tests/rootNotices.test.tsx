@@ -1,0 +1,29 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen, within } from "@testing-library/react";
+import { createElement } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const api = vi.hoisted(() => ({ listNotifications: vi.fn(), markAllNotificationsRead: vi.fn() }));
+vi.mock("../src/shared/api-client", async () => ({ ...(await vi.importActual("../src/shared/api-client")), ...api }));
+
+const { RootNoticesPanel } = await import("../src/system-console/RootOrganizations");
+
+const notice = (id: string, type: string, message: string) => ({ id, type, message, createdAt: "2026-12-01T00:00:00.000Z",
+  readAt: null, target: null });
+
+afterEach(() => { cleanup(); vi.clearAllMocks(); });
+
+describe("Root notices timeline (RW-AC9)", () => {
+  it("labels every notice type, with a fallback for types it does not know", async () => {
+    api.listNotifications.mockResolvedValue({ items: [
+      notice("1", "ADMIN_DEPARTMENT_CHANGED", "Max Le changed their own primary department."),
+      notice("2", "REVIEW_REQUESTED", "A new submission is waiting for review."),
+      notice("3", "DOCUMENT_INSPECTED", "Ivy Tran opened one of your documents."),
+      notice("4", "SOMETHING_NEW", "A future notice."),
+    ], unreadCount: 4, nextCursor: null });
+    render(createElement(RootNoticesPanel, { platform: "web", organizationId: "11111111-1111-4111-8111-111111111111" }));
+    const rows = await screen.findAllByRole("listitem");
+    expect(rows.map((row) => within(row).getByText(/./, { selector: ".root-status-tag" }).textContent))
+      .toEqual(["Department change", "Review request", "Inspection of your document", "Notice"]);
+  });
+});
