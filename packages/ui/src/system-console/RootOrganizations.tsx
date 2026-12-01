@@ -8,7 +8,8 @@ import {
 import type { Platform } from "../shared/types";
 
 /** Decision 0041: Root manages organizations and their IAM admins from the System Console. */
-export function RootOrganizations({ platform }: { platform: Platform }) {
+/** `onOpen` hands the chosen organization to the Root workspace instead of the built-in management panel. */
+export function RootOrganizations({ platform, onOpen }: { platform: Platform; onOpen?: (organization: RootOrganization) => void }) {
   const [organizations, setOrganizations] = useState<RootOrganization[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<RootOrganization | null>(null);
@@ -54,7 +55,7 @@ export function RootOrganizations({ platform }: { platform: Platform }) {
           <td><strong>{organization.name}</strong><small>{organization.id}</small></td>
           <td>{organization.status === "ACTIVE" ? "Active" : organization.status}</td>
           <td><button type="button" className="system-console-link" disabled={organization.status !== "ACTIVE"}
-            onClick={() => setSelected(organization)}>Manage</button></td>
+            onClick={() => onOpen ? onOpen(organization) : setSelected(organization)}>Manage</button></td>
         </tr>)}</tbody>
       </table>{organizations.length === 0 && <p className="system-console-empty">No organizations yet.</p>}</div>}
   </section>;
@@ -97,7 +98,7 @@ function RootOrganizationPanel({ platform, organization, onBack }: { platform: P
   </section>;
 }
 
-function IamAdminsPanel({ platform, organizationId }: { platform: Platform; organizationId: string }) {
+export function IamAdminsPanel({ platform, organizationId }: { platform: Platform; organizationId: string }) {
   const [admins, setAdmins] = useState<IamAdmin[] | null>(null);
   const [members, setMembers] = useState<OrganizationAdministration["members"]>([]);
   const [drafts, setDrafts] = useState<Record<string, IamPermission[]>>({});
@@ -179,7 +180,7 @@ function IamAdminsPanel({ platform, organizationId }: { platform: Platform; orga
  * Decision 0041: Root has no member bell, so its notices for this organization (for example an IAM admin changing
  * their own department, or a submission waiting for review) are listed here.
  */
-function RootNoticesPanel({ platform, organizationId }: { platform: Platform; organizationId: string }) {
+export function RootNoticesPanel({ platform, organizationId }: { platform: Platform; organizationId: string }) {
   const [items, setItems] = useState<NotificationItem[] | null>(null);
   const [unread, setUnread] = useState(0);
   const [nextCursor, setNextCursor] = useState<string | null>(null);

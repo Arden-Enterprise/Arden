@@ -1,0 +1,220 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { OrganizationAdminPage } from "../organization/OrganizationAdminPage";
+import { listRootOrganizations, setOrganizationApiScope, type RootOrganization } from "../shared/api-client";
+import type { Platform } from "../shared/types";
+import { IamAdminsPanel, RootNoticesPanel, RootOrganizations } from "../system-console/RootOrganizations";
+import { SystemConsolePage } from "../system-console/SystemConsolePage";
+import { isRootPath, parseRootPath, rootPath, type RootRoute } from "./rootRoute";
+import { RootUnsavedProvider, useRootUnsavedChanges } from "./rootUnsaved";
+
+type Props = { platform: Platform; sessionExpiresAt: string; onSignOut: () => void };
+type OrganizationRoute = Extract<RootRoute, { organizationId: string }>;
+
+const sessionWarningMs = 5 * 60 * 1000;
+const titles: Record<RootRoute["view"], string> = {
+  organizations: "Organizations", reports: "Overview & reports", health: "Service health", library: "Library",
+  reviews: "Reviews", contribute: "Contribute", ask: "Ask Arden", notices: "Notices", iam: "IAM admins",
+  administration: "Administration",
+};
+// Screens appear here as each one ships (docs/features/root-workspace/PLAN.md).
+const organizationNav: Array<OrganizationRoute["view"]> = ["notices"];
+const governNav: Array<OrganizationRoute["view"]> = ["iam", "administration"];
+const installationNav: Array<{ view: "organizations" | "reports" | "health"; label: string }> = [
+  { view: "organizations", label: "All organizations" }, { view: "reports", label: "Overview & reports" },
+  { view: "health", label: "Service health" },
+];
+
+function currentRoute(): RootRoute {
+  return (typeof window !== "undefined" && parseRootPath(window.location.pathname)) || { view: "organizations" };
+}
+
+function useNarrowScreen(): boolean {
+  const query = "(max-width: 767px)";
+  const [narrow, setNarrow] = useState(() => typeof window !== "undefined" && Boolean(window.matchMedia?.(query).matches));
+  useEffect(() => {
+    const media = window.matchMedia?.(query);
+    if (!media) return;
+    const update = () => setNarrow(media.matches);
+    media.addEventListener?.("change", update);
+    return () => media.removeEventListener?.("change", update);
+  }, []);
+  return narrow;
+}
+
+/** Root's installation-wide workspace (decision 0041; docs/features/root-workspace/SPEC.md). */
+export function RootWorkspace(props: Props) {
+  const narrow = useNarrowScreen();
+  const [organizations, setOrganizations] = useState<RootOrganization[] | null>(null);
+  const [route, setRoute] = useState<RootRoute>(currentRoute);
+  const organization = "organizationId" in route
+    ? organizations?.find((item) => item.id === route.organizationId) ?? null : null;
+  if (narrow) return <main className="system-console root-workspace root-narrow" id="arden-main">
+    <p>Use a larger screen for the Root workspace.</p>
+  </main>;
+  return <RootUnsavedProvider organizationName={organization?.name ?? null}>
+    <RootWorkspaceShell {...props} route={route} setRoute={setRoute} organizations={organizations}
+      setOrganizations={setOrganizations} organization={organization} />
+  </RootUnsavedProvider>;
+}
+
+function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setRoute, organizations, setOrganizations,
+  organization }: Props & { route: RootRoute; setRoute: (route: RootRoute) => void; organizations: RootOrganization[] | null;
+  setOrganizations: (items: RootOrganization[]) => void; organization: RootOrganization | null }) {
+  const unsaved = useRootUnsavedChanges();
+  const [notice, setNotice] = useState<string | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [sessionEnding, setSessionEnding] = useState(false);
+  const [sendingInvitations, setSendingInvitations] = useState(false);
+  const [contextOpen, setContextOpen] = useState(false);
+  const switcher = useRef<HTMLButtonElement>(null);
+
+  const navigate = useCallback((next: RootRoute, replace = false) => {
+    setRoute(next);
+    const path = rootPath(next);
+    try {
+      if (replace) window.history.replaceState(null, "", path);
+      else if (window.location.pathname !== path) window.history.pushState(null, "", path);
+    } catch { /* The address is a convenience; the screen still changes. */ }
+  }, [setRoute]);
+
+  useEffect(() => {
+    let current = true;
+    void listRootOrganizations(platform).then((items) => { if (current) setOrganizations(items); })
+      .catch(() => { if (current) setOrganizations([]); });
+    return () => { current = false; };
+  }, [platform, setOrganizations]);
+
+  useEffect(() => {
+    const onPopState = () => { if (isRootPath(window.location.pathname)) setRoute(currentRoute()); };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [setRoute]);
+
+  // G13: an organization from a saved address that can no longer be opened sends Root to the list.
+  useEffect(() => {
+    if (!organizations || !("organizationId" in route)) return;
+    const target = organizations.find((item) => item.id === route.organizationId);
+    if (target && target.status === "ACTIVE") return;
+    setNotice("That organization can't be opened right now, so you're back on the organization list.");
+    navigate({ view: "organizations" }, true);
+  }, [organizations, route, navigate]);
+
+  // Organization screens call member paths; while one is open they go through Root's audited route group.
+  // A layout effect runs before any child's passive effect starts its first request.
+  const scopedToRoot = Boolean(organization);
+  useLayoutEffect(() => {
+    if (!scopedToRoot) return;
+    setOrganizationApiScope("root");
+    return () => setOrganizationApiScope("member");
+  }, [scopedToRoot]);
+
+  // G11 and G14: one warning five minutes before the session ends; the session cannot be extended.
+  useEffect(() => {
+    const remaining = Date.parse(sessionExpiresAt) - Date.now();
+    if (!Number.isFinite(remaining)) return;
+    if (remaining <= sessionWarningMs) { setSessionEnding(true); return; }
+    const timer = window.setTimeout(() => setSessionEnding(true), remaining - sessionWarningMs);
+    return () => window.clearTimeout(timer);
+  }, [sessionExpiresAt]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" && !sendingInvitations) {
+        event.preventDefault();
+        setPaletteOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [sendingInvitations]);
+
+  const leaveTo = (next: RootRoute) => {
+    if (sendingInvitations) return;
+    if ("organizationId" in next && "organizationId" in route && next.organizationId === route.organizationId) {
+      navigate(next);
+      return;
+    }
+    unsaved.requestLeave(() => { setNotice(null); navigate(next); });
+  };
+  const openOrganization = (item: RootOrganization) => {
+    if (item.status === "ACTIVE") leaveTo({ view: "administration", organizationId: item.id });
+  };
+  const closePalette = () => { setPaletteOpen(false); switcher.current?.focus(); };
+
+  const navButton = (view: OrganizationRoute["view"]) => <button type="button" key={view}
+    className={route.view === view ? "is-active" : ""} aria-current={route.view === view ? "page" : undefined}
+    aria-disabled={organization ? undefined : true}
+    onClick={() => { if (organization) leaveTo({ view, organizationId: organization.id } as OrganizationRoute); }}>
+    {titles[view]}
+  </button>;
+
+  return <main className="system-console root-workspace" id="arden-main">
+    <aside className="system-console-sidebar">
+      <div className="system-console-brand"><span className="system-console-mark">A</span>
+        <div><strong>Arden</strong><small><span className="root-chip">ROOT</span> Root workspace</small></div></div>
+      <button type="button" ref={switcher} className="root-switcher" aria-haspopup="dialog"
+        aria-label={`Switch organization (current: ${organization?.name ?? "none"})`} disabled={sendingInvitations}
+        onClick={() => setPaletteOpen(true)}>
+        <span>{organization?.name ?? "All organizations"}</span><kbd>Ctrl K</kbd>
+      </button>
+      <nav aria-label="Root workspace">
+        <div className="root-nav-group">Organization</div>
+        {organizationNav.map(navButton)}
+        <div className="root-nav-group">Govern</div>
+        {governNav.map(navButton)}
+        <div className="root-nav-group">Installation</div>
+        {installationNav.map((item) => <button type="button" key={item.view}
+          className={route.view === item.view ? "is-active" : ""} aria-current={route.view === item.view ? "page" : undefined}
+          onClick={() => leaveTo({ view: item.view })}>{item.label}</button>)}
+      </nav>
+      <button type="button" className="system-console-signout" disabled={sendingInvitations}
+        onClick={() => unsaved.requestLeave(onSignOut)}>Sign out</button>
+    </aside>
+    <div className="system-console-main">
+      <header className="system-console-header"><h1>{titles[route.view]}</h1></header>
+      {sessionEnding && <p className="root-session-warning" role="alert">Your session ends in 5 minutes. Save your work.</p>}
+      {notice && <p className="root-notice">{notice}</p>}
+      {route.view === "organizations" && <RootOrganizations platform={platform} onOpen={openOrganization} />}
+      {route.view === "reports" && <SystemConsolePage platform={platform} embedded="reports" />}
+      {route.view === "health" && <SystemConsolePage platform={platform} embedded="health" />}
+      {organization && route.view === "notices" && <RootNoticesPanel platform={platform} organizationId={organization.id} />}
+      {organization && route.view === "iam" && <IamAdminsPanel platform={platform} organizationId={organization.id} />}
+      {organization && route.view === "administration" && <OrganizationAdminPage platform={platform}
+        organizationId={organization.id} organizationName={organization.name} contextOpen={contextOpen}
+        onToggleContext={() => setContextOpen((open) => !open)} onSendingInvitationsChange={setSendingInvitations} />}
+    </div>
+    <div className="root-status-island" role="status">
+      {organization ? <><strong>Root in {organization.name}</strong><span>Every action is audited</span></>
+        : <><strong>Root</strong><span>installation scope · choose an organization to work in it</span></>}
+    </div>
+    {paletteOpen && <OrganizationPalette organizations={organizations ?? []} onClose={closePalette}
+      onChoose={(item) => { setPaletteOpen(false); switcher.current?.focus(); openOrganization(item); }} />}
+  </main>;
+}
+
+function OrganizationPalette({ organizations, onClose, onChoose }: { organizations: RootOrganization[];
+  onClose: () => void; onChoose: (organization: RootOrganization) => void }) {
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  const matches = useMemo(() => organizations.filter((item) => item.status === "ACTIVE"
+    && item.name.toLowerCase().includes(query.trim().toLowerCase())), [organizations, query]);
+  const onKeyDown = (event: ReactKeyboardEvent) => {
+    if (event.key === "Escape") { event.preventDefault(); onClose(); }
+    else if (event.key === "ArrowDown") { event.preventDefault(); setActive((index) => Math.min(index + 1, matches.length - 1)); }
+    else if (event.key === "ArrowUp") { event.preventDefault(); setActive((index) => Math.max(index - 1, 0)); }
+    else if (event.key === "Enter" && matches[active]) { event.preventDefault(); onChoose(matches[active]); }
+  };
+  return <div className="root-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <div role="dialog" aria-modal="true" aria-label="Switch organization" className="root-palette" onKeyDown={onKeyDown}>
+      <input role="combobox" aria-expanded="true" aria-controls="root-palette-list" aria-label="Find an organization"
+        autoFocus value={query} placeholder="Find an organization…"
+        onChange={(event) => { setQuery(event.target.value); setActive(0); }} />
+      <ul id="root-palette-list" role="listbox" aria-label="Organizations">
+        {matches.map((item, index) => <li key={item.id}>
+          <button type="button" role="option" aria-selected={index === active} onClick={() => onChoose(item)}>{item.name}</button>
+        </li>)}
+        {matches.length === 0 && <li className="system-console-empty">No matching organizations.</li>}
+      </ul>
+    </div>
+  </div>;
+}

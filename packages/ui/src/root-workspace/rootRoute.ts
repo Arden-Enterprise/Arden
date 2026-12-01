@@ -45,3 +45,24 @@ export function rootPath(route: RootRoute): string {
   const base = `/root/organizations/${route.organizationId}/${route.view}`;
   return route.view === "contribute" && route.tab ? `${base}/${route.tab}` : base;
 }
+
+const returnKey = "arden.root.returnPath";
+
+/** Remembers a Root screen across a sign-in in this tab (G13). Only a valid Root address is kept. */
+export function rememberRootReturnPath(path: string): void {
+  try {
+    if (parseRootPath(path)) window.sessionStorage.setItem(returnKey, path);
+    else window.sessionStorage.removeItem(returnKey);
+  } catch { /* Storage may be unavailable; Root then starts at Organizations. */ }
+}
+
+/** The remembered Root screen, once, or Organizations. */
+export function takeRootReturnPath(): string {
+  try {
+    const path = window.sessionStorage.getItem(returnKey);
+    window.sessionStorage.removeItem(returnKey);
+    return path && parseRootPath(path) ? path : "/root";
+  } catch {
+    return "/root";
+  }
+}

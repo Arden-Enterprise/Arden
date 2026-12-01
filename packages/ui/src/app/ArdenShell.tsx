@@ -24,7 +24,8 @@ import { TooltipLayer } from "../shared/TooltipLayer";
 import type { ContributionAttempt } from "../personal-workspace/ContributePrivateNoteDialog";
 import { SettingsDialog } from "../settings";
 import { NotificationProvider } from "../notifications/NotificationProvider";
-import { SystemConsolePage } from "../system-console/SystemConsolePage";
+import { RootWorkspace } from "../root-workspace/RootWorkspace";
+import { isRootPath, rememberRootReturnPath, takeRootReturnPath } from "../root-workspace/rootRoute";
 import { SystemSetupPage } from "../system-console/SystemSetupPage";
 import { SystemSignInPage } from "../system-console/SystemSignInPage";
 import { DiscardChangesDialog } from "../shared/DiscardChangesDialog";
@@ -462,7 +463,10 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
     const pathname = typeof window !== "undefined" ? window.location.pathname : "/";
     const isSystemSetupRoute = pathname === "/system/setup" || pathname === "/system/setup/";
     const isSystemSignInRoute = pathname === "/system" || pathname === "/system/" || pathname === "/system/sign-in" || pathname === "/system/sign-in/";
-    const isSystemRoute = isSystemSetupRoute || isSystemSignInRoute;
+    // Root workspace addresses (G15) restore the Root session; without one, Root signs in and returns there (G13).
+    const isRootWorkspaceRoute = isRootPath(pathname);
+    if (isRootWorkspaceRoute) rememberRootReturnPath(pathname);
+    const isSystemRoute = isSystemSetupRoute || isSystemSignInRoute || isRootWorkspaceRoute;
 
     if (isSystemRoute) {
       void Promise.all([
@@ -472,6 +476,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
         if (setupStatus) setSystemSetupStatus(setupStatus);
         if (restoredSystem) {
           setSystemSession(restoredSystem);
+          try { window.history.replaceState(null, "", takeRootReturnPath()); } catch {}
           setEntryView("system-console");
           return;
         }
@@ -533,6 +538,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
       const [setupStatus, restoredSystem] = await systemRestore;
       if (restoredSystem) {
         setSystemSession(restoredSystem);
+        try { window.history.replaceState(null, "", takeRootReturnPath()); } catch {}
         setEntryView("system-console");
         return undefined;
       }
@@ -661,6 +667,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
   }, [serverSession?.sessionExpiresAt]);
 
   const finishSystemSignOut = (notice: string | null = null) => {
+    if (typeof window !== "undefined" && notice) rememberRootReturnPath(window.location.pathname);
     void apiSystemSignOut(platform).catch(() => undefined);
     setSystemSession(null);
     setSystemSignInNotice(notice);
@@ -670,12 +677,12 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
     setEntryView("system-sign-in");
   };
 
-  // The System Admin session has its own 24-hour expiry; leave the Console when it ends.
+  // The Root session has its own 24-hour expiry; leave the Root workspace when it ends.
   useEffect(() => {
     if (!systemSession?.sessionExpiresAt) return;
     const expiresAt = Date.parse(systemSession.sessionExpiresAt);
     const expire = () => {
-      if (!Number.isFinite(expiresAt) || Date.now() >= expiresAt) finishSystemSignOut("Your System Admin session ended. Sign in again.");
+      if (!Number.isFinite(expiresAt) || Date.now() >= expiresAt) finishSystemSignOut("Your Root session ended. Sign in again.");
     };
     const delay = Number.isFinite(expiresAt) ? Math.max(0, expiresAt - Date.now()) : 0;
     const timer = window.setTimeout(expire, delay);
@@ -709,9 +716,10 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
     return <SetPasswordPage platform={platform} email={serverSession.actor.email} onComplete={acceptServerSession} />;
   }
 
-  // Only the isolated System Admin session opens the Console; member sessions never do.
+  // Only the isolated Root session opens the Root workspace; member sessions never do.
   if (entryView === "system-console" && systemSession) {
-    return <SystemConsolePage platform={platform} onSignOut={() => finishSystemSignOut()} />;
+    return <RootWorkspace platform={platform} sessionExpiresAt={systemSession.sessionExpiresAt}
+      onSignOut={() => finishSystemSignOut()} />;
   }
 
   if (entryView === "system-setup") {
@@ -724,7 +732,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
           setSystemSetupStatus((prev) => ({ needsInitialSetup: false, hasOrganizations: Boolean(prev?.hasOrganizations) }));
           setSystemSignInNotice(null);
           if (typeof window !== "undefined") {
-            try { window.history.replaceState(null, "", "/system"); } catch {}
+            try { window.history.replaceState(null, "", takeRootReturnPath()); } catch {}
           }
           setEntryView("system-console");
         }}
@@ -754,7 +762,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
           setSystemSession(session);
           setSystemSignInNotice(null);
           if (typeof window !== "undefined") {
-            try { window.history.replaceState(null, "", "/system"); } catch {}
+            try { window.history.replaceState(null, "", takeRootReturnPath()); } catch {}
           }
           setEntryView("system-console");
         }}

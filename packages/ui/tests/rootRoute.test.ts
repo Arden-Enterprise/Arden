@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { isRootPath, parseRootPath, rootPath } from "../src/root-workspace/rootRoute";
+// @vitest-environment jsdom
+import { isRootPath, parseRootPath, rememberRootReturnPath, rootPath, takeRootReturnPath } from "../src/root-workspace/rootRoute";
 
 const org = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 
@@ -31,5 +32,13 @@ describe("Root workspace addresses (G15)", () => {
       `/root/organizations/${org}/administration`]) {
       expect(rootPath(parseRootPath(path)!)).toBe(path);
     }
+  });
+
+  it("returns Root to the screen it was using after signing in again (G13)", () => {
+    rememberRootReturnPath(`/root/organizations/${org}/reviews`);
+    expect(takeRootReturnPath()).toBe(`/root/organizations/${org}/reviews`);
+    expect(takeRootReturnPath()).toBe("/root");
+    rememberRootReturnPath("/system/sign-in");
+    expect(takeRootReturnPath()).toBe("/root");
   });
 });
