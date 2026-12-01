@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { DocumentRegister, readersLabel } from "../knowledge/KnowledgeLibraryBrowse";
 import { listPublishedKnowledge, type PublishedKnowledge, type RootOrganization } from "../shared/api-client";
 import type { Platform } from "../shared/types";
+import { RootDocumentReader } from "./RootDocumentReader";
 
 type ReaderMode = "" | "ORGANIZATION" | "DEPARTMENT" | "SELECTED_MEMBERS";
 type Props = { platform: Platform; organization: RootOrganization };
@@ -19,6 +20,7 @@ export function RootLibraryPage({ platform, organization }: Props) {
   const [readers, setReaders] = useState<ReaderMode>("");
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
   const search = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -63,6 +65,8 @@ export function RootLibraryPage({ platform, organization }: Props) {
   if (failed) return <div role="alert" className="system-console-error">Couldn’t load the Library.
     <button type="button" className="system-console-link" onClick={() => setAttempt((value) => value + 1)}>Try again</button></div>;
   if (!items) return <p role="status" className="system-console-loading">Loading the Library…</p>;
+  if (openId) return <RootDocumentReader platform={platform} organization={organization} publicationId={openId}
+    onBack={() => { setSelectedId(openId); setOpenId(null); }} />;
 
   return <section className="root-library" aria-label="Library">
     <p className="root-lead">All {items.length} current publications in {organization.name}. Browsing the list is audited;
@@ -87,12 +91,12 @@ export function RootLibraryPage({ platform, organization }: Props) {
         {visible.length === 0 ? <p className="system-console-empty">No publications match these filters.</p>
           : <DocumentRegister items={visible} onOpen={setSelectedId} showReaders label="Library"
             resetKey={`${department}|${readers}|${query}`} />}
-        {selected && <DocumentIsland item={selected} />}
+        {selected && <DocumentIsland item={selected} onOpen={() => setOpenId(selected.id)} />}
       </div>}
   </section>;
 }
 
-function DocumentIsland({ item }: { item: PublishedKnowledge }) {
+function DocumentIsland({ item, onOpen }: { item: PublishedKnowledge; onOpen: () => void }) {
   const mode = item.targetReaders?.mode;
   const author = item.authorName?.trim() || "The author";
   return <aside className="root-document-island" aria-label={item.title}>
@@ -107,5 +111,6 @@ function DocumentIsland({ item }: { item: PublishedKnowledge }) {
     <p className="root-notice-info"><strong>{author} will be told you opened this.</strong> Opening the full text, or an
       earlier version, sends another author one notice per document per UTC day, and the open is audited. Your own
       documents send no notice.</p>
+    <button type="button" className="root-primary" onClick={onOpen}>Open document</button>
   </aside>;
 }

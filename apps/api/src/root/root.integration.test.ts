@@ -403,6 +403,15 @@ describe.skipIf(!databaseUrl)("Root user with real PostgreSQL roles (decision 00
     await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, [], "guard-iam-end");
   });
 
+  it("lets Root list the versions of a document whose readers exclude Root (RW-AC4)", async () => {
+    const { publishedId, documentId } = await publishAsAuthor("Version history guide");
+    const versions = (actor: string) => asRuntime(actor, async (client) => (await client.query<{ id: string }>(
+      "SELECT id FROM readable_document_versions($1)", [documentId])).rows.map((row) => row.id));
+    // The readers are the author and the IAM admin; Root reads through its ROOT membership, the outsider cannot.
+    await expect(versions(rootId)).resolves.toEqual([publishedId]);
+    await expect(versions(outsider.account)).resolves.toEqual([]);
+  });
+
   it("names Root as Root, not by its synthetic sign-in address (0108)", async () => {
     const rootMembership = (await repository!.requireActiveMembership(rootId, organizationId))!.membershipId;
     const named = await admin!.query<{ name: string }>("SELECT arden.renewal_member_name($1) AS name", [rootMembership]);

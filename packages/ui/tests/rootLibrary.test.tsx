@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PublishedKnowledge, RootOrganization } from "../src/shared/api-client";
 
-const api = vi.hoisted(() => ({ listPublishedKnowledge: vi.fn() }));
+const api = vi.hoisted(() => ({ listPublishedKnowledge: vi.fn(), loadPublishedKnowledge: vi.fn(), listPublishedVersions: vi.fn() }));
 vi.mock("../src/shared/api-client", async () => ({ ...(await vi.importActual("../src/shared/api-client")), ...api }));
 
 const { RootLibraryPage } = await import("../src/root-workspace/RootLibraryPage");
@@ -72,6 +72,16 @@ describe("Root Library (RW-AC3)", () => {
     expect(within(island).getByText(/one notice per document per UTC day/)).toBeTruthy();
     expect(within(island).getByText(/Your own documents send no notice/)).toBeTruthy();
     expect(within(island).getByText("Outside the chosen readers. Root reads every publication.")).toBeTruthy();
+  });
+
+  it("opens the selected document and returns to the Library with the same selection", async () => {
+    api.loadPublishedKnowledge.mockReturnValue(new Promise(() => undefined));
+    await renderLibrary();
+    fireEvent.click(screen.getByRole("button", { name: "Read Password Rotation Standard" }));
+    fireEvent.click(within(screen.getByRole("complementary", { name: "Password Rotation Standard" }))
+      .getByRole("button", { name: "Open document" }));
+    expect(api.loadPublishedKnowledge).toHaveBeenCalledWith("web", organization.id, items[1]!.id);
+    expect(screen.getByRole("status").textContent).toContain("Opening the document");
   });
 
   it("focuses search with the slash key and searches titles, authors and departments (G4)", async () => {
