@@ -18,7 +18,7 @@ export function SharePeoplePanel({ platform, organizationId, item, onBack, onCon
   scope?: ShareScope;
   authorEmail?: string;
 }) {
-  const inFileDialog = scope === "knowledge";
+  const inFileDialog = scope !== "private-workspace";
   const [shares, setShares] = useState<ItemShares | null>(null);
   const [selected, setSelected] = useState<KnowledgeReaderMatch[]>([]);
   const [query, setQuery] = useState("");
@@ -107,7 +107,7 @@ export function SharePeoplePanel({ platform, organizationId, item, onBack, onCon
     </section>}
     {inFileDialog && shares && !shares.enabled && <p className="island-meta">Direct sharing is turned off for this organization.</p>}
     {shares && (!inFileDialog || shares.enabled) && <div className="km-readers share-add">
-      {selected.length > 0 && <div className="km-selected-readers">{selected.map((member) => <button key={member.id} type="button" title={member.email}
+      {selected.length > 0 && <div className="km-selected-readers">{selected.map((member) => <button key={member.id} type="button" data-tooltip={member.email}
         onClick={() => setSelected((current) => current.filter((entry) => entry.id !== member.id))}>
         {member.name}<Icon name="close" size={11} /><span className="sr-only">Remove {member.name}</span></button>)}</div>}
       <input type="search" maxLength={80} aria-label="Add people by name or email" placeholder="Add people by name or email"

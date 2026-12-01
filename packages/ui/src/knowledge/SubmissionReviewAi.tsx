@@ -54,7 +54,7 @@ export function SubmissionReviewAi({ platform, organizationId, review, disabled,
       const additionalExcerpts = source.page === null ? [] : citations.slice(index + 1)
         .filter(citation => citation.page === source.page).map(citation => citation.excerpt);
       const pageLabel = source.page === null ? (citations.length === 1 ? "Source" : `Source ${index + 1}`) : `Page ${source.page}`;
-      return <button key={index} type="button" className="review-ai-source" title="Jump to the cited text"
+      return <button key={index} type="button" className="review-ai-source" data-tooltip="Jump to the cited text"
         aria-label={`Open ${label} ${source.page === null ? pageLabel.toLowerCase() : `source on page ${source.page}`}`}
         aria-current={activeSource === source ? "location" : undefined}
         disabled={disabled} onClick={() => onOpenSource(source, additionalExcerpts)}>

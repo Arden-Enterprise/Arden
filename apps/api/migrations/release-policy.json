@@ -612,6 +612,12 @@
       "filename": "0102_company_document_direct_shares.sql",
       "sha256": "ec08b983c1b42a277cf061818772893e05f06032ac39d5ba9ad55901e1a50dd7",
       "rollout": "operator"
+    },
+    {
+      "id": "0103",
+      "filename": "0103_uploaded_pdf_library.sql",
+      "sha256": "7a1050a4ff4ffc68675016b64679f18dca622335b3604b053c0a5ca3b226b120",
+      "rollout": "operator"
     }
   ]
 }

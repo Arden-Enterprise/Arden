@@ -45,6 +45,7 @@ const notificationPassword = randomUUID();
 
 describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => {
   registerDraftDeletionVerification(pool, repository, ids);
+
   beforeAll(async () => {
     if (!pool) throw new Error("ARDEN_TEST_DATABASE_URL was not provided");
     const identity = await pool.query<{ database_name: string; is_superuser: boolean }>(`
@@ -168,6 +169,7 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
           await client.query("DELETE FROM knowledge_base WHERE organization_id = $1", [ids.organization]);
           await client.query("DELETE FROM reviewer_grant WHERE organization_id = $1", [ids.organization]);
           await client.query("DELETE FROM direct_share WHERE organization_id = $1", [ids.organization]);
+          await client.query("DELETE FROM uploaded_pdf WHERE organization_id = $1", [ids.organization]);
           const draftAuthors = [ids.ownerMembership, ids.managerMembership, ids.organizationReviewerMembership];
           await client.query("DELETE FROM working_version WHERE document_id IN (SELECT id AS shared_draft_id FROM company_document WHERE author_id = ANY($1::uuid[]))", [draftAuthors]);
           await client.query("DELETE FROM company_document WHERE author_id = ANY($1::uuid[])", [draftAuthors]);
@@ -1834,6 +1836,40 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
         direct_share_updated_by_id = NULL, direct_share_updated_at = NULL WHERE id = $1`, [ids.organization]);
     }
   }, 60_000);
+
+  it("F07-AC9/10 isolates originals and ends direct grants without deleting working copies", async () => {
+    const repo = repository!;
+    const source = { sourceUri: `arden-private-object://${randomUUID()}.pdf`, contentHash: "e".repeat(64),
+      mimeType: "application/pdf" as const, contentSizeBytes: 1234 };
+    const key = randomUUID();
+    const add = (name: string) => repo.uploadedPdfs.create(ids.owner, ids.organization, ids.ownerMembership, name, source, key);
+    const result = await add("Original PDF");
+    if (result.kind !== "created") throw new Error("Upload did not commit");
+    const id = result.file.id;
+    expect(await add("Original PDF")).toMatchObject({ kind: "replayed", file: { id } });
+    expect(await add("Changed input")).toEqual({ kind: "conflict" });
+    expect(await repo.uploadedPdfs.rename(ids.manager, ids.organization, id, "Foreign")).toBeNull();
+    expect(await repo.uploadedPdfs.remove(ids.manager, ids.organization, id, "foreign")).toBeNull();
+    expect(await repo.uploadedPdfs.read(ids.owner, randomUUID(), id, async file => file)).toBeNull();
+
+    const copySource = { ...source, sourceUri: `arden-private-object://${randomUUID()}.pdf` };
+    const copy = await repo.createNewKnowledgeDraft(ids.owner, ids.organization, {
+      actorMembershipId: ids.ownerMembership, title: "Independent working copy", classification: "INTERNAL",
+      idempotencyKey: randomUUID(), requestId: "original-copy", content: copySource,
+    });
+    if (copy.kind !== "created") throw new Error("Copy did not commit");
+    const share = await repo.directShares.share(ids.owner, ids.organization, id, [ids.managerMembership], "share-original", "upload");
+    if (share.kind !== "shared") throw new Error("Share did not commit");
+    const shareId = share.shares.recipients[0]!.shareId;
+    expect(await repo.uploadedPdfs.rename(ids.owner, ids.organization, id, "Renamed")).toMatchObject({ name: "Renamed" });
+    expect(await repo.directShares.getSharedItem(ids.manager, ids.organization, shareId))
+      .toMatchObject({ title: "Original PDF", sourceUri: source.sourceUri });
+    expect(await repo.uploadedPdfs.remove(ids.owner, ids.organization, id, "remove-original")).toEqual({ eraseUri: source.sourceUri });
+    expect(await repo.uploadedPdfs.remove(ids.owner, ids.organization, id, "remove-retry")).toEqual({ eraseUri: source.sourceUri });
+    expect(await add("Original PDF")).toEqual({ kind: "unavailable" });
+    expect(await repo.directShares.getSharedItem(ids.manager, ids.organization, shareId)).toBeNull();
+    expect(await repo.getKnowledgeDraft(ids.owner, ids.organization, copy.draft.id)).toMatchObject({ sourceUri: copySource.sourceUri });
+  });
 });
 
 registerKnowledgeCatalogVerification();

@@ -30,30 +30,55 @@ const shares: OwnerShares = { settings: { enabled: true, recipientLimit: 10 }, r
 const item = (mimeType: string): SharedItem => ({ id: draftId, title: "Plan", kind: mimeType === "application/pdf" ? "pdf" : "note",
   ownerName: "Khoi", sharedAt: new Date(0), updatedAt: new Date(0), version: 3, sourceUri: "arden-private-object://x",
   mimeType, contentHash: "a".repeat(64) });
+const ownerScopes = [
+  { resource: "private-workspace/drafts", scope: [] },
+  { resource: "knowledge/drafts", scope: ["company"] },
+  { resource: "knowledge/uploaded-pdfs", scope: ["upload"] },
+] as const;
 
 describe("direct share routes", () => {
-  it("notifies the removed recipient after revocation commits, with no hint on denial", async () => {
+  it.each(ownerScopes)("notifies the removed recipient after $resource revocation commits, with no hint on denial", async ({ resource, scope }) => {
     const changed = vi.fn();
     const revoke = vi.fn().mockResolvedValueOnce({ ...shares, recipients: [] }).mockResolvedValueOnce(null);
-    const { app } = harness({ listShares: vi.fn().mockResolvedValue(shares), revoke }, changed);
-    const base = `/api/v1/organizations/${organizationId}/private-workspace/drafts/${draftId}/shares`;
+    const listShares = vi.fn().mockResolvedValue(shares);
+    const { app } = harness({ listShares, revoke }, changed);
+    const base = `/api/v1/organizations/${organizationId}/${resource}/${draftId}/shares`;
     const response = await app.inject({ method: "POST", url: `${base}/${shares.recipients[0]!.shareId}/revoke` });
     expect(response.statusCode).toBe(200);
     expect(changed).toHaveBeenCalledExactlyOnceWith(organizationId, draftId, shares);
+    expect(listShares).toHaveBeenCalledWith("u1", organizationId, draftId, ...scope);
+    expect(revoke).toHaveBeenCalledWith("u1", organizationId, draftId, shares.recipients[0]!.shareId, expect.any(String), ...scope);
     expect(revoke.mock.invocationCallOrder[0]).toBeLessThan(changed.mock.invocationCallOrder[0]!);
     expect((await app.inject({ method: "POST", url: `${base}/revoke-all` })).statusCode).toBe(404);
     expect(changed).toHaveBeenCalledTimes(1);
   });
-  it("notifies every former recipient after revoke-all", async () => {
+  it.each(ownerScopes)("notifies every former recipient after $resource revoke-all", async ({ resource, scope }) => {
     const before = { ...shares, recipients: [...shares.recipients,
       { ...shares.recipients[0]!, shareId: organizationId, membershipId: draftId }] };
     const changed = vi.fn();
-    const { app } = harness({ listShares: vi.fn().mockResolvedValue(before),
-      revoke: vi.fn().mockResolvedValue({ ...shares, recipients: [] }) }, changed);
+    const revoke = vi.fn().mockResolvedValue({ ...shares, recipients: [] });
+    const { app } = harness({ listShares: vi.fn().mockResolvedValue(before), revoke }, changed);
     const response = await app.inject({ method: "POST",
-      url: `/api/v1/organizations/${organizationId}/private-workspace/drafts/${draftId}/shares/revoke-all` });
+      url: `/api/v1/organizations/${organizationId}/${resource}/${draftId}/shares/revoke-all` });
     expect(response.statusCode).toBe(200);
     expect(changed).toHaveBeenCalledExactlyOnceWith(organizationId, draftId, before);
+    expect(revoke).toHaveBeenCalledWith("u1", organizationId, draftId, null, expect.any(String), ...scope);
+  });
+  it.each(ownerScopes)("notifies newly granted recipients of $resource after commit, but not for unchanged or denied shares", async ({ resource, scope }) => {
+    const changed = vi.fn();
+    const share = vi.fn().mockResolvedValueOnce({ kind: "shared", shares, added: 1 })
+      .mockResolvedValueOnce({ kind: "shared", shares, added: 0 }).mockResolvedValueOnce({ kind: "not-found" });
+    const { app } = harness({ share }, changed);
+    const recipientMembershipIds = [shares.recipients[0]!.membershipId];
+    const post = () => app.inject({ method: "POST",
+      url: `/api/v1/organizations/${organizationId}/${resource}/${draftId}/shares`, payload: { recipientMembershipIds } });
+    expect((await post()).statusCode).toBe(201);
+    expect(share).toHaveBeenCalledWith("u1", organizationId, draftId, recipientMembershipIds, expect.any(String), ...scope);
+    expect(changed).toHaveBeenCalledExactlyOnceWith(organizationId, draftId, shares);
+    expect(share.mock.invocationCallOrder[0]).toBeLessThan(changed.mock.invocationCallOrder[0]!);
+    expect((await post()).statusCode).toBe(200);
+    expect((await post()).statusCode).toBe(404);
+    expect(changed).toHaveBeenCalledTimes(1);
   });
   it("maps share outcomes to explicit responses and never caches them", async () => {
     const outcomes = [{ kind: "not-found" }, { kind: "disabled" }, { kind: "invalid-recipients" }, { kind: "limit", limit: 3 },

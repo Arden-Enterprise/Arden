@@ -160,7 +160,7 @@ export function PdfReader({ base64, file, title, focus, unavailableMessage }: Pd
       <div className="pdf-reader-zoom" role="group" aria-label="Zoom">
         <button type="button" className="island-icon-button" aria-label="Zoom out" disabled={!document || zoomIndex <= 0}
           onClick={() => setZoom(zoomSteps[Math.max(0, zoomIndex - 1)]!)}><Icon name="minus" size={13} /></button>
-        <button type="button" className="pdf-reader-zoom-value" aria-label="Fit to width" title="Fit to width" disabled={!document || zoom === 1}
+        <button type="button" className="pdf-reader-zoom-value" aria-label="Fit to width" data-tooltip="Fit to width" disabled={!document || zoom === 1}
           onClick={() => setZoom(1)}>{Math.round(zoom * 100)}%</button>
         <button type="button" className="island-icon-button" aria-label="Zoom in" disabled={!document || zoomIndex >= zoomSteps.length - 1}
           onClick={() => setZoom(zoomSteps[Math.min(zoomSteps.length - 1, zoomIndex + 1)]!)}><Icon name="plus" size={13} /></button>

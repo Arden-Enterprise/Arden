@@ -23,10 +23,7 @@
 .knowledge-pdf-choose > strong { color: var(--arden-text-primary); font-size: 14px; }
 .knowledge-pdf-choose > span { font-size: 12px; line-height: 1.5; }
 .knowledge-pdf-choose input[type='file'] { max-width: 100%; padding: 4px; font-size: 11px; }
-.knowledge-pdf-choose .knowledge-hidden-file-input { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.knowledge-selected-pdf { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; padding: 10px; border: 1px solid var(--arden-success); border-radius: 5px; background: #22302a; font-size: 12px; }
-.knowledge-selected-pdf span { color: var(--arden-text-muted); }
-.knowledge-selected-pdf button { margin-left: auto; border: 0; color: var(--arden-danger); background: transparent; font-size: 12px; }
+.knowledge-hidden-file-input { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .knowledge-readiness { display: grid; gap: 7px; padding: 12px 0 0; border-top: 1px solid var(--arden-line); font-size: 12px; }
 .knowledge-readiness > strong { margin-bottom: 3px; }
 .knowledge-readiness > span { color: var(--arden-success); }

@@ -1,4 +1,5 @@
 @import "@blocknote/ariakit/style.css";
+@import "tippy.js/dist/tippy.css";
 @import "@fontsource-variable/inter/wght.css";
 @import "@fontsource-variable/inter-tight/wght.css";
 @import "./styles/base.css";
@@ -31,3 +32,4 @@
 @import "./styles/private-notes.css";
 @import "./styles/system-console.css";
 @import "./styles/graph.css";
+@import "./styles/tooltips.css";

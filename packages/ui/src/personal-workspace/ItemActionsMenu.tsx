@@ -134,7 +134,7 @@ export function ItemActionsMenu({ actions, label, placement = "side", triggerCla
   const kindLabel = actions.kind === "note" ? "Note" : "Collection";
 
   return <>
-    <button type="button" ref={trigger} className={triggerClassName} aria-label={label} title={label} disabled={disabled}
+    <button type="button" ref={trigger} className={triggerClassName} aria-label={label} data-tooltip={label} disabled={disabled}
       aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined}
       onClick={() => {
         if (open) { close(false); return; }
@@ -175,7 +175,7 @@ export function ItemActionsMenu({ actions, label, placement = "side", triggerCla
         </>}
         <div className="pn-menu-separator" role="separator" />
         {actions.archive && <button type="button" role="menuitem" disabled={!actions.archive.available}
-          title={actions.archive.available ? undefined : "Save or discard your changes first"}
+          data-tooltip={actions.archive.available ? undefined : "Save or discard your changes first"}
           onClick={() => choose(actions.archive!.onArchive, false)}>
           <Icon name="archive" size={15} /><span>Archive</span>
         </button>}

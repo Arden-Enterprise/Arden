@@ -54,7 +54,7 @@ export function ChatHistoryPopover({ id, anchor, items, loading, error, currentI
       <label className="sr-only" htmlFor={`${id}-search`}>Search chat titles</label>
       <input ref={search} id={`${id}-search`} type="search" value={query} placeholder="Search chat titles"
         onChange={(event) => setQuery(event.target.value)} />
-      <button type="button" className="island-icon-button ask-history-close" aria-label="Close history" title="Close history" onClick={close}>
+      <button type="button" className="island-icon-button ask-history-close" aria-label="Close history" data-tooltip="Close history" onClick={close}>
         <Icon name="close" size={13} />
       </button>
     </div>

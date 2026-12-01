@@ -24,10 +24,10 @@ function commonApi() {
   vi.spyOn(api, "loadKnowledgeCatalog").mockResolvedValue({ canManage: false, collections: [] });
 }
 
-function render_(view: "knowledge" | "review-queue", openMyDocuments = false) {
+function render_(view: "knowledge" | "review-queue", openMyContributions = false) {
   render(createElement(ServerKnowledgeFeaturePage, { platform: "web", organizationId: "org", organizationName: "Test",
     active: true, view, createdDraftId: null, contextOpen: false, onToggleContext: vi.fn(),
-    routeRequest: openMyDocuments ? { location: { kind: "my-documents" }, navigationId: "my-documents" } : null }));
+    routeRequest: openMyContributions ? { location: { kind: "my-contributions" }, navigationId: "contributions" } : null }));
 }
 
 describe("T2.2 reviewer approves fewer readers", () => {
@@ -206,12 +206,12 @@ describe("T6.4 author requests a reader change or withdrawal", () => {
     vi.spyOn(api, "listKnowledgeReviewBoard").mockResolvedValue({ items: [], decided: [] });
     vi.spyOn(api, "listKnowledgeDraftVersions").mockResolvedValue([]);
     render_("knowledge", true);
-    fireEvent.click(await screen.findByRole("button", { name: "Open details for Leave policy" }));
+    fireEvent.click((await screen.findAllByRole("button", { name: "Open details for Leave policy" }))[0]!);
+    await screen.findByRole("button", { name: "Open draft" });
     return list;
   }
 
   async function openSubmission() {
-    fireEvent.click(screen.getByRole("button", { name: "View submissions" }));
     return within(await screen.findByRole("complementary", { name: "Leave policy" }));
   }
 

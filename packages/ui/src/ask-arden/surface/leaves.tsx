@@ -48,7 +48,7 @@ function CitationChips({
           key={index}
           type="button"
           className="ask-citation-chip"
-          title={citation.title}
+          data-tooltip={citation.title}
           aria-label={`Source ${index}: ${citation.title}`}
           onClick={(event) => onOpenCitation?.(citation, event.currentTarget)}
         >
@@ -68,7 +68,7 @@ function ValidityBadge({
   return (
     <span
       className={`arden-surface-badge tone-${badge.tone}`}
-      title={badge.detail ? `${badge.label} (${badge.detail})` : badge.label}
+      data-tooltip={badge.detail ? `${badge.label} (${badge.detail})` : badge.label}
     >
       <Icon name={badge.icon} size={12} />
       <span>{badge.label}</span>

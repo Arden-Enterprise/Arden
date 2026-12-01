@@ -68,7 +68,7 @@ export function AskPanelResizeHandle({ width, max, onChange, onCommit, onReset, 
   return <div className={`agent-panel-resize${dragging ? " is-dragging" : ""}`} role="separator" tabIndex={0}
     aria-orientation="vertical" aria-label="Resize Ask Arden" aria-controls="arden-agent-panel"
     aria-valuemin={ASK_PANEL_MIN} aria-valuemax={Math.max(ASK_PANEL_MIN, max)} aria-valuenow={width}
-    title="Drag to resize. Double-click to reset."
+    data-tooltip="Drag to resize. Double-click to reset."
     onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={finish} onPointerCancel={finish}
     onDoubleClick={onReset} onKeyDown={onKeyDown} />;
 }

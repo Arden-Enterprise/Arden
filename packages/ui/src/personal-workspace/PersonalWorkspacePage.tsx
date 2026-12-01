@@ -22,7 +22,7 @@ import { ancestorsOf, childrenOf, collectionItem, noteItem, ROOT_LABEL, type Tre
 function FavoriteToggle({ item, controller, disabled }: { item: TreeItem; controller: PrivateNotesController; disabled: boolean }) {
   const favorite = Boolean(item.favoritedAt);
   return <button type="button" className={`pn-icon-button pn-header-button pn-star${favorite ? " is-on" : ""}`} aria-label={favorite ? "Remove from favorites" : "Add to favorites"}
-    title={favorite ? "Remove from favorites" : "Add to favorites"} disabled={disabled}
+    data-tooltip={favorite ? "Remove from favorites" : "Add to favorites"} disabled={disabled}
     onClick={() => void controller.toggleFavorite({ kind: item.kind, id: item.id })}><Icon name="star" size={16} /></button>;
 }
 
@@ -182,7 +182,7 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, co
                   if (value === null) controller.cancelRename();
                   else void controller.commitRename({ kind: "note", id: current.id }, value);
                 }} />
-                : <h2><button type="button" className="pn-title-button" title="Click to rename"
+                : <h2><button type="button" className="pn-title-button" data-tooltip="Click to rename"
                   onClick={() => controller.startRename({ kind: "note", id: current.id }, "page")}>{current.title}</button></h2>}
             </>}
             notice={selectedNote.textAvailable ? undefined
@@ -230,7 +230,7 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, co
                   }} />
                   : <>
                     <h2 id="private-collection-title">
-                      <button type="button" className="pn-title-button" aria-describedby="pn-title-hint" title="Click to rename"
+                      <button type="button" className="pn-title-button" aria-describedby="pn-title-hint" data-tooltip="Click to rename"
                         onClick={() => controller.startRename({ kind: "collection", id: collection.id }, "page")}>{current.title}</button>
                     </h2>
                     <span id="pn-title-hint" className="sr-only">Select to rename this collection</span>

@@ -61,3 +61,25 @@ The maintainer requested this visual fix on the same feature branch after report
 `corepack pnpm --filter @arden/ui exec vitest run tests/deleteDraft.test.tsx --maxWorkers=2`: 11 tests passed. `corepack pnpm --filter @arden/ui typecheck` passed. A browser check of the real dialog and styles with synthetic data/mocked deletion confirmed the coral background `rgb(242, 147, 138)` and dark text `rgb(16, 16, 20)` in normal/hover/retry states, visible keyboard focus, initial focus on Keep draft, disabled Deleting state with 0.45 opacity, no horizontal overflow at 390px, and zero page errors. [Screenshot](delete-draft-red.png).
 
 Freshness for this follow-up: main remained `2b796c9a600abd13549c9d7540e880467bb9e0a2`; staging advanced to `161b476cd28fa4469acf44411660ba5e71763235` (PDF library/tooltips). Its DeleteDraftDialog copy changes and new tooltip design convention were inspected; this fix changes only the button class on the existing branch and does not pull in the unrelated staging work.
+
+## Follow-up: reconcile PR #148 with staging
+
+The maintainer requested merging staging `161b476cd28fa4469acf44411660ba5e71763235` into this feature branch after `cba34d113bd058b34c8f5788605c9b84fe1194c0`. Main was re-fetched and remained `2b796c9a600abd13549c9d7540e880467bb9e0a2`. Two textual conflicts were resolved: app.ts retains uploaded-PDF route registration alongside the live-update lifecycle and share callbacks; DeleteDraftDialog retains staging's revised copy/Refresh drafts action alongside the danger button. No accepted product requirement was replaced. Staging's schema/dependency changes are inherited from that base, not new changes in this PR's diff.
+
+Route tests now cover private, company and uploaded-PDF scopes for grant/revoke-one/revoke-all: correct store scope, post-commit hints, and no hint for unchanged or denied grants/revokes. Source reconciliation review inspected both conflict resolutions and the automatically merged share routes/API wrappers against staging. Earlier two-axis feature reviews do not establish hosted review coverage of this new merge revision.
+
+Fresh checks on the reconciled tree (Node 24.19.0, Corepack pnpm 11.19.0):
+
+| Command | Observed result |
+| --- | --- |
+| `corepack pnpm install --frozen-lockfile --config.confirmModulesPurge=false --reporter=append-only` | Passed with CI=true; lockfile unchanged from staging. |
+| `corepack pnpm -r typecheck` | Passed domain, API, UI including tests, web and desktop. |
+| `corepack pnpm -r build` | Passed domain/API, web and Electron main/preload/renderer; existing bundle-size warnings remain. |
+| `corepack pnpm --filter @arden/api exec vitest run src --maxWorkers=2` | 51 files / 718 tests passed; 8 files / 125 database tests skipped. |
+| `corepack pnpm --filter @arden/ui exec vitest run --maxWorkers=2` | 98 files / 766 tests passed, including the reconciled delete flow and shared-reader/PDF cases. Existing jsdom canvas/scroll/navigation warnings remain. |
+| `corepack pnpm --filter @arden/domain --filter @arden/desktop test` | Domain 55 and desktop 50 tests passed. |
+| `corepack pnpm test:remote` | 16 tests passed. |
+
+`git diff --check` and `git diff --cached --check` passed; no unmerged paths or conflict markers remain in the resolved files.
+
+No disposable PostgreSQL URL, live Supabase, installed Electron or new browser interaction run was used for this merge follow-up; the earlier synthetic browser evidence remains historical. The branch reconciliation does not merge PR #148 into staging or deploy it.

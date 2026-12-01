@@ -141,7 +141,7 @@ export function GraphFilterBar({
           type="button"
           className="island-icon-button graph-refresh-btn"
           aria-label="Refresh graph"
-          title="Refresh graph"
+          data-tooltip="Refresh graph"
           disabled={busy}
           onClick={onRefresh}
         >

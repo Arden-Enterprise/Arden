@@ -74,7 +74,7 @@ function ToolbarButton({ label, active, disabled, className, children, onActivat
   children: string;
   onActivate: () => void;
 }) {
-  return <button type="button" aria-label={label} title={label} aria-pressed={active} disabled={disabled}
+  return <button type="button" aria-label={label} data-tooltip={label} aria-pressed={active} disabled={disabled}
     className={[className, active ? "is-active" : ""].filter(Boolean).join(" ") || undefined}
     onMouseDown={(event) => event.preventDefault()} onClick={onActivate}>
     {children}
@@ -190,7 +190,7 @@ function ArdenFormattingToolbar({ editor, disabled, revision, writingEnabled, pa
       <ToolbarButton className="arden-format-block" label="Quote" active={block.type === "quote"} disabled={disabled} onActivate={() => toggleBlock(editor, "quote")}>“</ToolbarButton>
     </div>
     {writingEnabled && <><span className="arden-format-divider" aria-hidden="true" />
-      <button type="button" title={pageWriting ? "Use AI writing on the selection, or on the whole note when nothing is selected"
+      <button type="button" data-tooltip={pageWriting ? "Use AI writing on the selection, or on the whole note when nothing is selected"
         : "Select up to 12,000 characters to use AI writing"}
         disabled={disabled || !writingTarget(editor, pageWriting)}
         onMouseDown={event => event.preventDefault()} onClick={event => onWriting(event.currentTarget, event.detail === 0)}>AI writing</button></>}

@@ -34,14 +34,14 @@ export function DeleteDraftDialog({ draft, platform, organizationId, onClose, on
 
   return <KnowledgeDialog title="Delete this draft?" compact confirmation tone="danger" dismissible={!busy} onClose={onClose}>
     <div className="reason-dialog-body">
-      <p style={{ overflowWrap: "anywhere" }}><strong>{draft.title}</strong> will be removed from My Documents. You cannot reopen it after deletion.</p>
+      <p style={{ overflowWrap: "anywhere" }}><strong>{draft.title}</strong> will be removed. You cannot reopen the draft after deletion.</p>
       <p>Any private original and retained review history stay unchanged.</p>
       {error && <p role="alert" className="knowledge-live-error">{error}</p>}
     </div>
     <div className="reason-dialog-footer">
       <button type="button" className="secondary-button" data-autofocus disabled={busy} onClick={onClose}>Keep draft</button>
       {needsRefresh
-        ? <button type="button" className="secondary-button" onClick={onRefresh}>Refresh My Documents</button>
+        ? <button type="button" className="secondary-button" onClick={onRefresh}>Refresh drafts</button>
         : <button type="button" className="admin-danger-button" disabled={busy}
           onClick={() => void confirm()}>{busy ? "Deleting…" : "Delete draft"}</button>}
     </div>

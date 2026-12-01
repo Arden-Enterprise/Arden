@@ -12,9 +12,9 @@ export type SharedItemSummary = { id: string; title: string; kind: "note" | "pdf
 export type SharedItem = SharedItemSummary & { version: number; body: string };
 
 const organization = (organizationId: string) => `/api/v1/organizations/${organizationId}`;
-export type ShareScope = "private-workspace" | "knowledge";
+export type ShareScope = "private-workspace" | "knowledge" | "uploaded-pdfs";
 const shares = (organizationId: string, itemId: string, scope: ShareScope) =>
-  `${organization(organizationId)}/${scope}/drafts/${itemId}/shares`;
+  `${organization(organizationId)}/${scope === "uploaded-pdfs" ? "knowledge/uploaded-pdfs" : scope + "/drafts"}/${itemId}/shares`;
 
 export function listItemShares(platform: Platform, organizationId: string, itemId: string, scope: ShareScope = "private-workspace"): Promise<ItemShares> {
   return apiRequest<ItemShares>(platform, shares(organizationId, itemId, scope));

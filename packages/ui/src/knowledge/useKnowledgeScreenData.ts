@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  listKnowledgeDrafts, listKnowledgeReviewBoard, listKnowledgeSubmissions,
+  listKnowledgeDrafts, listKnowledgeReviewBoard, listKnowledgeSubmissions, listUploadedPdfs,
   listPublicationRenewals, loadKnowledgeCatalog, loadKnowledgeOptions,
 } from "../shared/api-client";
 import type { Platform } from "../shared/types";
@@ -41,13 +41,16 @@ export function useKnowledgeScreenData(platform: Platform, organizationId: strin
   contributions: boolean;
   documentOwnership: boolean;
   submissionHistory: boolean;
-  documentList: boolean;
+  publicationManagement: boolean;
+  uploadedPdfs: boolean;
   catalog: boolean;
   metadata: boolean;
 }) {
   const reviewBoard = useScreenRequest(scopes.reviews, useCallback(
     () => listKnowledgeReviewBoard(platform, organizationId), [platform, organizationId],
   ));
+  const uploads = useScreenRequest(scopes.uploadedPdfs, useCallback(
+    () => listUploadedPdfs(platform, organizationId), [platform, organizationId]));
   const drafts = useScreenRequest(scopes.contributions || scopes.documentOwnership,
     useCallback(() => listKnowledgeDrafts(platform, organizationId), [platform, organizationId]));
   const submissions = useScreenRequest(scopes.contributions || scopes.submissionHistory, useCallback(
@@ -62,7 +65,7 @@ export function useKnowledgeScreenData(platform: Platform, organizationId: strin
     loading: (drafts.loading || submissions.loading) && !(drafts.error || submissions.error),
     refresh: refreshContributions,
   };
-  const renewals = useScreenRequest(scopes.documentList, useCallback(async () => {
+  const renewals = useScreenRequest(scopes.publicationManagement, useCallback(async () => {
     const items = await listPublicationRenewals(platform, organizationId);
     return new Map(items.filter(item => item.isAuthor).map(item => [item.documentId, item]));
   }, [platform, organizationId]));
@@ -72,5 +75,5 @@ export function useKnowledgeScreenData(platform: Platform, organizationId: strin
   // Department labels can arrive after the board. A slow lookup must not block the review queue.
   const options = useScreenRequest(scopes.metadata || (scopes.reviews && Boolean(reviewBoard.data)),
     useCallback(() => loadKnowledgeOptions(platform, organizationId), [platform, organizationId]));
-  return { reviewBoard, contributions, drafts, submissions, renewals, catalog, options };
+  return { reviewBoard, contributions, drafts, submissions, renewals, uploads, catalog, options };
 }

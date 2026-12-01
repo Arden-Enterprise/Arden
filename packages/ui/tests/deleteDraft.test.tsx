@@ -59,7 +59,7 @@ it.each([404, 409, 412])("requires a refreshed selection after a %s conflict", a
   fireEvent.click(screen.getByRole("button", { name: "Delete draft" }));
   await screen.findByRole("alert");
   expect(screen.queryByRole("button", { name: "Delete draft" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Refresh My Documents" }));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh drafts" }));
   expect(view.onRefresh).toHaveBeenCalledOnce();
 });
 
@@ -73,61 +73,22 @@ it("ignores a late successful mutation after leaving the dialog", async () => {
   expect(view.onDeleted).not.toHaveBeenCalled();
 });
 
-it.each([true, false, undefined])("offers deletion only when Core reports eligibility (%s)", async canDelete => {
-  const list = vi.spyOn(api, "listKnowledgeDrafts").mockResolvedValue([{ ...draft, canDelete }]);
+it("keeps unsubmitted copies from Private reachable under My Contributions", async () => {
+  const origin = { ...draft, id: "copy", title: "Contributed PDF", mimeType: "application/pdf" as const };
+  vi.spyOn(api, "listKnowledgeDrafts").mockResolvedValue([origin]);
   vi.spyOn(api, "listKnowledgeSubmissions").mockResolvedValue([]);
-  vi.spyOn(api, "listPublicationRenewals").mockResolvedValue([]);
   vi.spyOn(api, "loadKnowledgeOptions").mockResolvedValue({ departments: [], audiences: [] });
-  vi.spyOn(api, "deleteKnowledgeDraft").mockResolvedValue({ deleted: true });
+  const load = vi.spyOn(api, "loadKnowledgeDraft").mockResolvedValue({ ...origin,
+    currentVersion: { id: origin.versionId, version: origin.currentVersion, mimeType: origin.mimeType, contentHash: "hash" },
+    status: "ACTIVE", body: "",
+  });
   render(createElement(ServerKnowledgeFeaturePage, {
     platform: "web", organizationId: "org", organizationName: "Example", view: "knowledge", active: true,
     createdDraftId: null, contextOpen: false, onToggleContext: vi.fn(),
-    routeRequest: { location: { kind: "my-documents" }, navigationId: "docs" },
+    routeRequest: { location: { kind: "my-contributions" }, navigationId: "contributions" },
   }));
-  await screen.findByRole("button", { name: "Open details for Unfinished guide" });
-  if (canDelete) {
-    fireEvent.click(screen.getByRole("button", { name: "Delete draft Unfinished guide" }));
-    list.mockResolvedValue([]);
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete draft" }));
-    await screen.findByText("Draft deleted");
-    await screen.findByText("No documents yet");
-    expect(screen.queryByRole("heading", { name: draft.title })).toBeNull();
-  } else expect(screen.queryByRole("button", { name: "Delete draft Unfinished guide" })).toBeNull();
-});
-
-it("manages named PDF shares from the document table without review actions", async () => {
-  const pdf = { ...draft, title: "Travel PDF", mimeType: "application/pdf" as const };
-  vi.spyOn(api, "listKnowledgeDrafts").mockResolvedValue([pdf]);
-  vi.spyOn(api, "listKnowledgeSubmissions").mockResolvedValue([]);
-  vi.spyOn(api, "listPublicationRenewals").mockResolvedValue([]);
-  vi.spyOn(api, "loadKnowledgeOptions").mockResolvedValue({ departments: [], audiences: [] });
-  vi.spyOn(api, "findKnowledgeReaders").mockResolvedValue([
-    { id: "owner", name: "Travel Author", email: "author@example.test" },
-    { id: "reader", name: "Travel Reader", email: "reader@example.test" },
-  ]);
-  const recipient = { shareId: "grant", membershipId: "reader", name: "Travel Reader", email: "reader@example.test",
-    active: true, sharedAt: "2026-11-30T00:00:00Z" };
-  const requests = vi.spyOn(api, "apiRequest")
-    .mockResolvedValueOnce({ enabled: true, recipientLimit: 3, recipients: [] })
-    .mockResolvedValueOnce({ enabled: true, recipientLimit: 3, recipients: [recipient] })
-    .mockResolvedValueOnce({ enabled: true, recipientLimit: 3, recipients: [] });
-  render(createElement(ServerKnowledgeFeaturePage, {
-    platform: "web", organizationId: "org", organizationName: "Example", view: "knowledge", active: true,
-    authorEmail: "author@example.test", createdDraftId: null, contextOpen: false, onToggleContext: vi.fn(),
-    routeRequest: { location: { kind: "my-documents" }, navigationId: "docs" },
-  }));
-  fireEvent.click(await screen.findByRole("button", { name: "Share Travel PDF" }));
-  const modal = within(screen.getByRole("dialog", { name: "Share PDF" }));
-  const query = await modal.findByRole("searchbox", { name: "Add people by name or email" });
-  fireEvent.change(query, { target: { value: "travel" } });
-  fireEvent.click(await modal.findByRole("button", { name: /Add Travel Reader/ }));
-  expect(modal.queryByRole("button", { name: /Add Travel Author/ })).toBeNull();
-  fireEvent.click(modal.getByRole("button", { name: "Share" }));
-  fireEvent.click(await modal.findByRole("button", { name: "Revoke access for Travel Reader" }));
-  await modal.findByText("Revoked access for Travel Reader");
-  const path = "/api/v1/organizations/org/knowledge/drafts/draft/shares";
-  expect(requests).toHaveBeenNthCalledWith(1, "web", path);
-  expect(requests).toHaveBeenNthCalledWith(2, "web", path, { method: "POST", body: '{"recipientMembershipIds":["reader"]}' });
-  expect(requests).toHaveBeenNthCalledWith(3, "web", `${path}/grant/revoke`, { method: "POST" });
-  expect(screen.queryByRole("columnheader", { name: "STATUS" })).toBeNull();
+  const table = await screen.findByRole("table", { name: "Drafts" });
+  fireEvent.click(within(table).getByRole("button", { name: origin.title }));
+  await screen.findByRole("button", { name: "← My Contributions" });
+  expect(load).toHaveBeenCalledWith("web", "org", origin.id);
 });
