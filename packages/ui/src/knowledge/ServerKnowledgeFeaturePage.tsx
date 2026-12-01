@@ -24,7 +24,8 @@ import { ReviewList, initialsOf } from "./ReviewList";
 import { SubmissionReviewAi } from "./SubmissionReviewAi";
 import { reviewRequestPresentation } from "./reviewRequest";
 import { libraryDateLabel } from "./libraryDisplay";
-import { ownerDepartment } from "./readerSelection";
+import { ownerDepartment, ownerPrimaryDepartment } from "./readerSelection";
+import { ResponsibleDepartmentPicker } from "./ResponsibleDepartmentPicker";
 import { KnowledgeCatalogEditor } from "./KnowledgeCatalogEditor";
 import { emptyLibraryFilters, todayIso } from "./KnowledgeLibraryBrowse";
 import { KnowledgeHomeBrowse } from "./KnowledgeHomeBrowse";
@@ -114,6 +115,10 @@ type Props = ContextControlProps & {
   isAdmin?: boolean;
   /** Root workspace (RW-AC5): Reviews groups pending submissions by department. */
   groupReviewsByDepartment?: boolean;
+  /** Root workspace (RW-AC6): Root has no department and names the responsible department of each draft. */
+  chooseResponsibleDepartment?: boolean;
+  departmentMemberCounts?: Readonly<Record<string, number>>;
+  onOpenAdministration?: () => void;
 };
 
 type EditorValues = Pick<KnowledgeDraftRecord, "title" | "body" | "classification" | "responsibleDepartmentId"> & {
@@ -156,7 +161,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   view, active, createdDraftId, citationTarget, requestedReviewId, onReviewTargetHandled,
   routeRequest, onRouteChange, onRouteSettled,
   onAssignedReviewCount, onDirtyChange, awaitingAssignment = false,
-  contextOpen, onToggleContext, onOpenReviews, groupReviewsByDepartment = false }: Props) {
+  contextOpen, onToggleContext, onOpenReviews, groupReviewsByDepartment = false, chooseResponsibleDepartment = false,
+  departmentMemberCounts, onOpenAdministration }: Props) {
   const shellBridge = useShellBridge();
   const [manageLinksOpen, setManageLinksOpen] = useState(false);
   const home = useHomePublications(platform, organizationId);
@@ -769,7 +775,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     if (!force && !pdf && savedValues.current?.key === `${current.id}:${current.currentVersion.version}`
       && savedValues.current.json === sentJson) return Promise.resolve(current);
     // With a derived owner the client sends no department; the server applies the author's primary department.
-    const outgoing = options?.primaryDepartmentId !== undefined ? { ...sent, responsibleDepartmentId: null } : sent;
+    const outgoing = ownerPrimaryDepartment(options, chooseResponsibleDepartment) !== undefined
+      ? { ...sent, responsibleDepartmentId: null } : sent;
     const { body, targetReaders, ...metadata } = outgoing;
     const patch = { ...metadata, ...(targetReaders ? { targetReaders } : {}),
       ...(current.currentVersion.mimeType === "application/pdf" ? {} : { body }) };
@@ -993,7 +1000,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const versionFloor = minimumVersion(publishedLabels);
   const publishedVersion = publishedOfDraft.find(item => item.publicationState === "ACTIVE")?.management?.version ?? null;
   // Decision 0014: a server that reports the member's primary department derives the responsible department itself.
-  const { derived: ownerDerived, departmentId: ownerDepartmentId } = ownerDepartment(options?.primaryDepartmentId, editor?.responsibleDepartmentId ?? null);
+  const { derived: ownerDerived, departmentId: ownerDepartmentId } = ownerDepartment(
+    ownerPrimaryDepartment(options, chooseResponsibleDepartment), editor?.responsibleDepartmentId ?? null);
   // Department readers are always the author's department (maintainer rule, 28 November 2026).
   const withVersion = (values: EditorValues): EditorValues => ({ ...values,
     management: { ...values.management, version: effectiveVersion(values.management.version, versionFloor) },
@@ -1584,6 +1592,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         </div>
       </section> : screen === "create" ?
         <NewSubmissionForm platform={platform} organizationId={organizationId} authorName={authorName} authorEmail={authorEmail}
+          chooseDepartment={chooseResponsibleDepartment} departmentMemberCounts={departmentMemberCounts}
+          onOpenAdministration={onOpenAdministration}
           options={options} optionsError={Boolean(optionsRequest.error)} onRetryOptions={() => void optionsRequest.refresh()}
           busy={busy} onBusy={setBusy} onDirty={setCreationDirty} onCancel={cancelCreation}
           uploads={uploadRequest} onSaved={finishCreation} onOpenSaved={id => guardDiscard(creationDirty, () => { void openDraft(id); })} />
@@ -1664,6 +1674,10 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             </div></header>
             <DraftAuthorFields name={authorName} email={authorEmail}
               department={ownerDepartmentId ? departmentName(ownerDepartmentId) : undefined} />
+            {chooseResponsibleDepartment && <ResponsibleDepartmentPicker departments={options?.departments ?? []}
+              value={editor.responsibleDepartmentId} memberCounts={departmentMemberCounts} disabled={busy}
+              onChange={(departmentId) => setEditor((value) => value && { ...value, responsibleDepartmentId: departmentId })}
+              onOpenAdministration={() => onOpenAdministration?.()} />}
             <KnowledgeMetadataFields value={editor.management} readers={editor.targetReaders}
               departments={options?.departments ?? []} busy={busy} isUpdate={draft.hasPublishedVersion ?? false}
               platform={platform} organizationId={organizationId} versionFloor={versionFloor} publishedVersion={publishedVersion}

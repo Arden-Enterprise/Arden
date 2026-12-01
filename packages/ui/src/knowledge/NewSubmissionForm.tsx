@@ -7,6 +7,7 @@ import { SearchField } from "../shared/SearchField";
 import type { Platform } from "../shared/types";
 import { todayIso } from "./KnowledgeLibraryBrowse";
 import { DraftAuthorFields, DraftReviewer, KnowledgeMetadataFields } from "./KnowledgeMetadataFields";
+import { ResponsibleDepartmentPicker } from "./ResponsibleDepartmentPicker";
 import { pdfBytesLabel } from "./PdfDocument";
 import { PdfReader } from "./PdfReader";
 import { validatePdfFile } from "./knowledgeStatus";
@@ -20,7 +21,12 @@ type SavedDraft = { record: KnowledgeDraftRecord; details: string };
 type SubmitAttempt = { key: string; version: number };
 
 export function NewSubmissionForm({ platform, organizationId, authorName, authorEmail, options, optionsError, onRetryOptions,
-  busy, onBusy, onDirty, onCancel, onSaved, onOpenSaved, uploads }: {
+  busy, onBusy, onDirty, onCancel, onSaved, onOpenSaved, uploads, chooseDepartment = false, departmentMemberCounts,
+  onOpenAdministration }: {
+  /** Root workspace (RW-AC6): Root names the responsible department instead of deriving it. */
+  chooseDepartment?: boolean;
+  departmentMemberCounts?: Readonly<Record<string, number>>;
+  onOpenAdministration?: () => void;
   platform: Platform; organizationId: string; authorName: string; authorEmail: string; options?: KnowledgeOptions;
   optionsError: boolean; onRetryOptions: () => void;
   busy: boolean; onBusy: (busy: boolean) => void; onDirty: (dirty: boolean) => void;
@@ -51,7 +57,8 @@ export function NewSubmissionForm({ platform, organizationId, authorName, author
   const working = useRef(false);
   const mounted = useRef(true);
   const id = useId();
-  const departmentId = options?.primaryDepartmentId ?? null;
+  const [chosenDepartment, setChosenDepartment] = useState<string | null>(null);
+  const departmentId = chooseDepartment ? chosenDepartment : options?.primaryDepartmentId ?? null;
   const department = departmentId ? { id: departmentId,
     name: options?.departments.find(item => item.id === departmentId)?.name ?? "Unassigned" } : null;
   const selection = readers?.mode === "DEPARTMENT" ? { ...readers, departmentId } : readers;
@@ -138,9 +145,10 @@ export function NewSubmissionForm({ platform, organizationId, authorName, author
       if (!submitting.current) {
         stage = "save";
         const previous = saved.current;
-        const details = JSON.stringify([metadata, selection]);
+        const details = JSON.stringify([metadata, selection, departmentId]);
         if (details !== previous.details || documentTitle !== previous.record.title) {
-          const patch = { title: documentTitle, management: metadata, ...(selection ? { targetReaders: selection } : {}) };
+          const patch = { title: documentTitle, management: metadata, ...(selection ? { targetReaders: selection } : {}),
+            ...(chooseDepartment && departmentId ? { responsibleDepartmentId: departmentId } : {}) };
           const { id: draftId, currentVersion: { version } } = previous.record;
           const record = await saveKnowledgeDraft(platform, organizationId, draftId, version, patch);
           saved.current = { record, details };
@@ -266,6 +274,9 @@ export function NewSubmissionForm({ platform, organizationId, authorName, author
           <h2 id={`${detailsId}-title`}>Document details</h2>
         </div></header>
         <DraftAuthorFields name={authorName} email={authorEmail} department={department?.name} loading={!options && !optionsError} />
+        {chooseDepartment && options && <ResponsibleDepartmentPicker departments={options.departments} value={departmentId}
+          memberCounts={departmentMemberCounts} disabled={locked} onChange={setChosenDepartment}
+          onOpenAdministration={() => onOpenAdministration?.()} />}
         <KnowledgeMetadataFields value={metadata} readers={selection} departments={options?.departments ?? []} busy={locked} isUpdate={false}
           platform={platform} organizationId={organizationId} readerDepartment={department} onChange={setMetadata} onReaders={setReaders}
           errors={{ type: typeError, readers: readerError }}

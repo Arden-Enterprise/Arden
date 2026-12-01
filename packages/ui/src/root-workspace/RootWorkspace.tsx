@@ -5,6 +5,7 @@ import type { Platform } from "../shared/types";
 import { IamAdminsPanel, RootNoticesPanel } from "../system-console/RootOrganizations";
 import { SystemConsolePage } from "../system-console/SystemConsolePage";
 import { OrganizationsPage } from "./OrganizationsPage";
+import { RootContributePage } from "./RootContributePage";
 import { RootLibraryPage } from "./RootLibraryPage";
 import { RootReviewsPage } from "./RootReviewsPage";
 import { isRootPath, parseRootPath, rootPath, type RootRoute } from "./rootRoute";
@@ -20,7 +21,7 @@ const titles: Record<RootRoute["view"], string> = {
   administration: "Administration",
 };
 // Screens appear here as each one ships (docs/features/root-workspace/PLAN.md).
-const organizationNav: Array<OrganizationRoute["view"]> = ["library", "reviews", "notices"];
+const organizationNav: Array<OrganizationRoute["view"]> = ["library", "reviews", "contribute", "notices"];
 const governNav: Array<OrganizationRoute["view"]> = ["iam", "administration"];
 const installationNav: Array<{ view: "organizations" | "reports" | "health"; label: string }> = [
   { view: "organizations", label: "All organizations" }, { view: "reports", label: "Overview & reports" },
@@ -191,6 +192,10 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
         <RootLibraryPage key={organization.id} platform={platform} organization={organization} /></div>}
       {organization && route.view === "reviews" && <div className="arden-app-shell arden-island-embedded">
         <RootReviewsPage key={organization.id} platform={platform} organization={organization} /></div>}
+      {organization && route.view === "contribute" && <div className="arden-app-shell arden-island-embedded">
+        <RootContributePage key={organization.id} platform={platform} organization={organization} tab={route.tab ?? "new"}
+          onTab={(tab) => navigate({ view: "contribute", organizationId: organization.id, tab })}
+          onOpenAdministration={() => leaveTo({ view: "administration", organizationId: organization.id })} /></div>}
       {organization && route.view === "notices" && <RootNoticesPanel platform={platform} organizationId={organization.id} />}
       {organization && route.view === "iam" && <IamAdminsPanel platform={platform} organizationId={organization.id} />}
       {organization && route.view === "administration" && <OrganizationAdminPage platform={platform}
