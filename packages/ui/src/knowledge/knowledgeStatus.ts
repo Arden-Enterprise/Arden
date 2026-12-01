@@ -1,4 +1,4 @@
-import type { KnowledgeDraftSummary, KnowledgeSubmission } from "../shared/api-client";
+import type { KnowledgeSubmission } from "../shared/api-client";
 import { reviewRequestPresentation } from "./reviewRequest";
 
 export function statusLabel(status: KnowledgeSubmission["status"]): string {
@@ -14,27 +14,18 @@ export function validatePdfFile(file: Pick<File, "name" | "type" | "size"> | nul
   return "";
 }
 
-export function draftStatus(item: Pick<KnowledgeDraftSummary, "hasPendingSubmission" | "responsibleDepartmentId" | "targetReaders" | "versionId">, latest?: KnowledgeSubmission): { label: string; tone: string } {
-  if (item.hasPendingSubmission) return { label: "Awaiting review", tone: "is-info" };
-  if (!latest) return { label: item.responsibleDepartmentId && item.targetReaders ? "Draft" : "Draft · Details needed", tone: "" };
-  const status = submissionStatus(latest);
-  if (status.label === "Published" && latest.snapshotVersionId !== item.versionId) {
-    return { label: "Edited after publication", tone: "is-info" };
-  }
-  return status;
-}
-
 export function submissionStatus(submission: KnowledgeSubmission): { label: string; tone: string } {
+  if (submission.status === "WITHDRAWN") return { label: "Request withdrawn", tone: "" };
   if (submission.status !== "APPROVED") {
     const tone = submission.status === "PENDING_REVIEW" ? "is-info" : submission.status === "REJECTED" ? "is-danger" : "";
     return { label: statusLabel(submission.status), tone };
   }
-  if (submission.publicationState === "WITHDRAWN") return { label: "Withdrawn", tone: "" };
+  if (submission.publicationState === "WITHDRAWN") return { label: "Publication withdrawn", tone: "" };
   if (submission.requestType && submission.requestType !== "CONTENT") {
     return { label: reviewRequestPresentation(submission.requestType).success, tone: "is-info" };
   }
   switch (submission.publicationState) {
-    case "SUPERSEDED": return { label: "Newer version published", tone: "is-info" };
+    case "SUPERSEDED": return { label: "Replaced", tone: "" };
     case "FAILED": return { label: "Publication failed", tone: "is-danger" };
     case "ACTIVE": return { label: "Published", tone: "is-success" };
     default: return { label: "Preparing publication", tone: "is-info" };

@@ -76,7 +76,8 @@ describe("T5.1 withdraw a pending review request", () => {
     // While confirming, the only "Withdraw request" button is the one inside the confirmation.
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Withdraw request" }));
     await waitFor(() => expect(withdraw).toHaveBeenCalledWith("web", "org", "submission"));
-    await screen.findByText("Request withdrawn");
+    const table = screen.getByRole("table", { name: "My Contributions" });
+    await within(table).findByText("Request withdrawn");
     await waitFor(() => expect(screen.queryByRole("button", { name: "Withdraw request" })).toBeNull());
   });
 
