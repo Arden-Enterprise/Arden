@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useLayoutEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { OrganizationAdminPage } from "../organization/OrganizationAdminPage";
 import {
   ApiError, createRootOrganization, iamPermissionOptions, loadOrganizationAdministration, listIamAdmins,
-  listRootOrganizations, setIamAdminPermissions, setOrganizationApiScope,
-  type IamAdmin, type IamPermission, type OrganizationAdministration, type RootOrganization,
+  listNotifications, listRootOrganizations, markAllNotificationsRead, setIamAdminPermissions, setOrganizationApiScope,
+  type IamAdmin, type IamPermission, type NotificationItem, type OrganizationAdministration, type RootOrganization,
 } from "../shared/api-client";
 import type { Platform } from "../shared/types";
 
 /** Decision 0041: Root manages organizations and their IAM admins from the System Console. */
-export function RootOrganizations({ platform }: { platform: Platform }) {
+/** `onOpen` hands the chosen organization to the Root workspace instead of the built-in management panel. */
+export function RootOrganizations({ platform, onOpen }: { platform: Platform; onOpen?: (organization: RootOrganization) => void }) {
   const [organizations, setOrganizations] = useState<RootOrganization[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<RootOrganization | null>(null);
@@ -54,7 +55,7 @@ export function RootOrganizations({ platform }: { platform: Platform }) {
           <td><strong>{organization.name}</strong><small>{organization.id}</small></td>
           <td>{organization.status === "ACTIVE" ? "Active" : organization.status}</td>
           <td><button type="button" className="system-console-link" disabled={organization.status !== "ACTIVE"}
-            onClick={() => setSelected(organization)}>Manage</button></td>
+            onClick={() => onOpen ? onOpen(organization) : setSelected(organization)}>Manage</button></td>
         </tr>)}</tbody>
       </table>{organizations.length === 0 && <p className="system-console-empty">No organizations yet.</p>}</div>}
   </section>;
@@ -65,7 +66,7 @@ function rootError(cause: unknown, fallback: string): string {
   return cause instanceof ApiError && cause.message ? cause.message : fallback;
 }
 
-type PanelTab = "iam" | "administration";
+type PanelTab = "iam" | "notices" | "administration";
 
 function RootOrganizationPanel({ platform, organization, onBack }: { platform: Platform; organization: RootOrganization;
   onBack: () => void }) {
@@ -84,19 +85,20 @@ function RootOrganizationPanel({ platform, organization, onBack }: { platform: P
       <button type="button" className="system-console-link" disabled={sendingInvitations} onClick={onBack}>← Back to organizations</button>
       <h2>{organization.name}</h2>
       <div role="tablist" aria-label="Organization management">
-        {([["iam", "IAM admins"], ["administration", "Administration"]] as const).map(([id, label]) =>
+        {([["iam", "IAM admins"], ["notices", "Notices"], ["administration", "Administration"]] as const).map(([id, label]) =>
           <button type="button" role="tab" key={id} aria-selected={tab === id} className={tab === id ? "is-active" : ""}
             disabled={sendingInvitations} onClick={() => setTab(id)}>{label}</button>)}
       </div>
     </div>
     {tab === "iam" ? <IamAdminsPanel platform={platform} organizationId={organization.id} />
+      : tab === "notices" ? <RootNoticesPanel platform={platform} organizationId={organization.id} />
       : <OrganizationAdminPage platform={platform} organizationId={organization.id} organizationName={organization.name}
         contextOpen={contextOpen} onToggleContext={() => setContextOpen((open) => !open)}
         onSendingInvitationsChange={setSendingInvitations} />}
   </section>;
 }
 
-function IamAdminsPanel({ platform, organizationId }: { platform: Platform; organizationId: string }) {
+export function IamAdminsPanel({ platform, organizationId }: { platform: Platform; organizationId: string }) {
   const [admins, setAdmins] = useState<IamAdmin[] | null>(null);
   const [members, setMembers] = useState<OrganizationAdministration["members"]>([]);
   const [drafts, setDrafts] = useState<Record<string, IamPermission[]>>({});
@@ -170,6 +172,112 @@ function IamAdminsPanel({ platform, organizationId }: { platform: Platform; orga
         </select></label>
         <button type="submit" disabled={busy || !candidate}>Add with all permissions</button>
       </form>
+    </>}
+  </div>;
+}
+
+/**
+ * Decision 0041: Root has no member bell, so its notices for this organization (for example an IAM admin changing
+ * their own department, or a submission waiting for review) are listed here.
+ */
+/** RW-AC9: every notice type Root can receive has a visible label; an unknown future type still gets one. */
+const noticeTags: Partial<Record<string, { label: string; tone: string }>> = {
+  ADMIN_DEPARTMENT_CHANGED: { label: "Department change", tone: "warn" },
+  REVIEW_REQUESTED: { label: "Review request", tone: "info" },
+  REVIEW_APPROVED: { label: "Approved", tone: "ok" },
+  REVIEW_REJECTED: { label: "Rejected", tone: "danger" },
+  PUBLICATION_ACTIVE: { label: "Published", tone: "ok" },
+  PUBLICATION_FAILED: { label: "Publication failed", tone: "danger" },
+  PUBLICATION_EXPIRING: { label: "Expiring", tone: "warn" },
+  PUBLICATION_RENEWAL_ON_BEHALF: { label: "Renewal on your behalf", tone: "info" },
+  MAINTENANCE_CASE_UPDATED: { label: "Maintenance case", tone: "info" },
+  DOCUMENT_INSPECTED: { label: "Inspection of your document", tone: "danger" },
+  PUBLICATION_WITHDRAWN: { label: "Withdrawal of your document", tone: "danger" },
+};
+function noticeTag(type: string): { label: string; tone: string } {
+  return noticeTags[type] ?? { label: "Notice", tone: "muted" };
+}
+
+/** `onOpenTarget` opens a notice's item inside the Root workspace; notices without a supported target show no action. */
+export function RootNoticesPanel({ platform, organizationId, onOpenTarget }: { platform: Platform; organizationId: string;
+  onOpenTarget?: (target: NonNullable<NotificationItem["target"]>) => boolean }) {
+  const [items, setItems] = useState<NotificationItem[] | null>(null);
+  const [unread, setUnread] = useState(0);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const requestRef = useRef(0);
+
+  const load = useCallback(async () => {
+    const requestId = ++requestRef.current;
+    setError(null);
+    setLoadingMore(false);
+    try {
+      const page = await listNotifications(platform, organizationId, { limit: 50 });
+      if (requestId !== requestRef.current) return;
+      setItems(page.items); setUnread(page.unreadCount); setNextCursor(page.nextCursor);
+    } catch (cause) {
+      if (requestId !== requestRef.current) return;
+      setItems([]); setNextCursor(null); setError(rootError(cause, "Couldn’t load notices."));
+    }
+  }, [platform, organizationId]);
+  useEffect(() => {
+    setItems(null);
+    setNextCursor(null);
+    void load();
+  }, [load]);
+
+  const loadMore = async () => {
+    if (!nextCursor || loadingMore || busy) return;
+    const cursor = nextCursor;
+    const requestId = ++requestRef.current;
+    setLoadingMore(true); setError(null);
+    try {
+      const page = await listNotifications(platform, organizationId, { limit: 50, cursor });
+      if (requestId !== requestRef.current) return;
+      setItems((current) => {
+        const merged = new Map([...(current ?? []), ...page.items].map((item) => [item.id, item]));
+        return [...merged.values()];
+      });
+      setUnread(page.unreadCount);
+      setNextCursor(page.nextCursor);
+    } catch (cause) {
+      if (requestId !== requestRef.current) return;
+      setError(rootError(cause, "Couldn’t load older notices."));
+    } finally {
+      if (requestId === requestRef.current) setLoadingMore(false);
+    }
+  };
+
+  const markAll = async () => {
+    setBusy(true); setError(null);
+    try { await markAllNotificationsRead(platform, organizationId); await load(); }
+    catch (cause) { setError(rootError(cause, "Couldn’t mark the notices as read.")); }
+    finally { setBusy(false); }
+  };
+  return <div className="root-notices">
+    {error && <div role="alert" className="system-console-error">{error}</div>}
+    {items === null ? <p role="status" className="system-console-loading">Loading notices…</p> : <>
+      <div className="root-notices-actions">
+        <span>{unread === 0 ? "No unread notices" : `${unread} unread`}</span>
+        <button type="button" disabled={busy || loadingMore || unread === 0} onClick={() => void markAll()}>Mark all as read</button>
+      </div>
+      {items.length === 0 ? <p className="system-console-empty">No notices for this organization.</p>
+        : <>
+          <ul className="root-notices-list">{items.map((item) => <li key={item.id} className={item.readAt ? "" : "is-unread"}>
+            <span className={`root-status-tag tone-${noticeTag(item.type).tone}`}>{noticeTag(item.type).label}</span>
+            <span>{item.message}</span>
+            <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time>
+            {item.target && onOpenTarget && ["review-queue", "knowledge", "contribution"].includes(item.target.view) && <button type="button" className="system-console-link"
+              onClick={() => { if (item.target) onOpenTarget(item.target); }}>Open</button>}
+          </li>)}</ul>
+          {nextCursor && <div className="root-notices-more">
+            <button type="button" disabled={busy || loadingMore} onClick={() => void loadMore()}>
+              {loadingMore ? "Loading…" : "Load older notices"}
+            </button>
+          </div>}
+        </>}
     </>}
   </div>;
 }

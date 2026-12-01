@@ -6,17 +6,18 @@ import { IslandCell, IslandRow, IslandTable } from "../shared/IslandTable";
 import type { Platform } from "../shared/types";
 import { SharePeoplePanel } from "../personal-workspace/SharePeoplePanel";
 import { KnowledgeDialog } from "./KnowledgeDialog";
+import { KnowledgeLoading } from "./KnowledgeLoading";
 import { libraryDateLabel } from "./libraryDisplay";
 import { validatePdfFile } from "./knowledgeStatus";
-import { downloadPdf, pdfBytesLabel } from "./PdfDocument";
+import { downloadPdf, pdfBytesLabel, pdfFileName, pdfSizeLabel } from "./PdfDocument";
 import { PdfReader } from "./PdfReader";
 import { UploadedPdfActions } from "./UploadedPdfActions";
 
-type Action = { kind: "upload"; file: File } | { kind: "rename" | "share" | "delete"; file: UploadedPdf };
+type Action = { kind: "upload"; file: File | null } | { kind: "rename" | "share" | "delete"; file: UploadedPdf };
 
 export function UploadedPdfLibrary({ platform, organizationId, authorEmail, query, state, onMessage }: {
   platform: Platform; organizationId: string; authorEmail: string; query: string;
-  state: { data?: UploadedPdf[]; loading: boolean; error: unknown; refresh: () => Promise<void> };
+  state: { data?: UploadedPdf[]; loading: boolean; refreshing: boolean; error: unknown; refresh: () => Promise<void> };
   onMessage: (message: string) => void;
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
@@ -26,6 +27,7 @@ export function UploadedPdfLibrary({ platform, organizationId, authorEmail, quer
   const [preview, setPreview] = useState<UploadedPdfContent | null>(null);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
+  const [opening, setOpening] = useState<"preview" | "download" | null>(null);
   const [error, setError] = useState("");
   const visible = (state.data ?? []).filter(item => item.name.toLocaleLowerCase().includes(query));
   const close = () => { setAction(null); setPreview(null); setError(""); uploadAttempt.current = null; };
@@ -33,10 +35,9 @@ export function UploadedPdfLibrary({ platform, organizationId, authorEmail, quer
   function choose(file: File) {
     const invalid = validatePdfFile(file);
     setError(invalid);
-    if (invalid) return;
-    setName(file.name.replace(/\.pdf$/i, "").slice(0, 160));
+    setName(invalid ? "" : file.name.replace(/\.pdf$/i, "").slice(0, 160));
     uploadAttempt.current = null;
-    setAction({ kind: "upload", file });
+    setAction({ kind: "upload", file: invalid ? null : file });
   }
 
   async function run(work: () => Promise<void>, fallback: string) {
@@ -50,9 +51,12 @@ export function UploadedPdfLibrary({ platform, organizationId, authorEmail, quer
 
   function open(file: UploadedPdf, download = false) {
     void run(async () => {
-      const content = await loadUploadedPdf(platform, organizationId, file.id);
-      if (download) downloadPdf(content.pdfBase64, content.name);
-      else setPreview(content);
+      setOpening(download ? "download" : "preview");
+      try {
+        const content = await loadUploadedPdf(platform, organizationId, file.id);
+        if (download) downloadPdf(content.pdfBase64, content.name);
+        else setPreview(content);
+      } finally { setOpening(null); }
     }, "Couldn’t open this PDF. Try again.");
   }
 
@@ -62,6 +66,7 @@ export function UploadedPdfLibrary({ platform, organizationId, authorEmail, quer
     if (!title) { setError("Enter a name."); return; }
     void run(async () => {
       if (action.kind === "upload") {
+        if (!action.file) return;
         // Replay the same upload after an uncertain response, then apply any name edit.
         const attempt = uploadAttempt.current ??= { name: title, key: crypto.randomUUID() };
         attempt.id ??= (await uploadPdf(platform, organizationId, action.file, attempt.name, attempt.key)).id;
@@ -87,23 +92,21 @@ export function UploadedPdfLibrary({ platform, organizationId, authorEmail, quer
       <h1 id="my-documents-heading">My Documents</h1>
       <div className="draft-actions">
         <button type="button" className="island-icon-button" aria-label="Refresh my documents" data-tooltip="Refresh"
-          disabled={busy} onClick={() => void state.refresh()}><Icon name="refresh" size={16} /></button>
-        <input ref={fileInput} className="knowledge-hidden-file-input" type="file" accept=".pdf,application/pdf" tabIndex={-1}
-          aria-label="Choose PDF to upload" disabled={busy} onChange={event => {
-            const file = event.target.files?.[0];
-            if (file) choose(file);
-            event.target.value = "";
-          }} />
-        <button type="button" className="primary-button" disabled={busy} onClick={() => fileInput.current?.click()}>
+          disabled={busy || state.loading || state.refreshing} onClick={() => void state.refresh()}><Icon name="refresh" size={16} /></button>
+        <button type="button" className="primary-button" aria-haspopup="dialog" disabled={busy} onClick={() => {
+          setError(""); setName(""); setAction({ kind: "upload", file: null });
+        }}>
           <Icon name="plus" size={16} />Upload PDF
         </button>
       </div>
     </header>
     {!action && !preview && error && <p className="field-error" role="alert">{error}</p>}
-    {state.loading ? <div className="island island-empty" role="status">Loading PDFs…</div>
+    {opening && <KnowledgeLoading label={opening === "preview" ? "Opening PDF…" : "Preparing download…"} className="knowledge-loading-notice" />}
+    {state.refreshing && !state.loading && <KnowledgeLoading label="Refreshing PDFs…" className="knowledge-loading-notice" />}
+    {state.loading ? <KnowledgeLoading label="Loading PDFs…" className="island knowledge-loading-surface" />
       : state.error ? <div className="island island-empty"><p role="alert">Couldn’t load your PDFs.</p>
         <button type="button" className="secondary-button" onClick={() => void state.refresh()}>Retry</button></div>
-      : visible.length ? <IslandTable label="My Documents" className="release-document-register"
+      : visible.length ? <IslandTable label="My Documents" className="release-document-register knowledge-flow-enter"
         minWidth={460} columns="minmax(160px, 1fr) 104px 124px 32px" headers={["NAME", "SIZE", "Uploaded At", <span className="sr-only">Actions</span>]}>
         {visible.map(file => <IslandRow key={file.id} className="library-row">
           <IslandCell className="island-row-cell is-name">
@@ -126,16 +129,43 @@ export function UploadedPdfLibrary({ platform, organizationId, authorEmail, quer
         </IslandRow>)}
       </IslandTable> : <div className="island island-empty"><h3>{state.data?.length ? "No matching PDFs" : "No PDFs yet"}</h3></div>}
 
-    {(action?.kind === "upload" || action?.kind === "rename") && <KnowledgeDialog compact dismissible={!busy} onClose={close}
-      title={action.kind === "upload" ? "Upload PDF" : "Rename PDF"}>
-      <form onSubmit={event => { event.preventDefault(); saveName(); }}>
+    {action?.kind === "upload" && <KnowledgeDialog compact icon="pdf" dismissible={!busy} onClose={close} title="Upload PDF">
+      <form aria-busy={busy} onSubmit={event => { event.preventDefault(); saveName(); }}>
+        <div className="reason-dialog-body">
+          <div className="uploaded-pdf-picker">
+            <div aria-live="polite">
+              <strong>{action.file?.name ?? "PDF file"}</strong>
+              <small>{action.file ? pdfBytesLabel(action.file.size) : "Up to 5 MB"}</small>
+            </div>
+            <input ref={fileInput} className="knowledge-hidden-file-input" type="file" accept=".pdf,application/pdf" tabIndex={-1}
+              aria-label="Choose PDF to upload" disabled={busy} onChange={event => {
+                const file = event.target.files?.[0];
+                if (file) choose(file);
+                event.target.value = "";
+              }} />
+            <button type="button" className="secondary-button" data-autofocus disabled={busy} onClick={() => fileInput.current?.click()}>
+              {action.file ? "Change file" : "Choose file"}
+            </button>
+          </div>
+          <label className="island-field">Name<input value={name} maxLength={160} placeholder="Document name"
+            onChange={event => setName(event.target.value)} disabled={!action.file || busy} /></label>
+          {error && <p className="field-error" role="alert">{error}</p>}
+        </div>
+        <div className="reason-dialog-footer">
+          <button type="button" className="secondary-button" disabled={busy} onClick={close}>Cancel</button>
+          <button type="submit" className="primary-button" disabled={busy || !action.file || !name.trim()}>{busy ? "Uploading…" : "Upload"}</button>
+        </div>
+      </form>
+    </KnowledgeDialog>}
+    {action?.kind === "rename" && <KnowledgeDialog compact dismissible={!busy} onClose={close} title="Rename PDF">
+      <form aria-busy={busy} onSubmit={event => { event.preventDefault(); saveName(); }}>
         <div className="reason-dialog-body">
           <label className="island-field">Name<input value={name} maxLength={160} onChange={event => setName(event.target.value)} disabled={busy} /></label>
           {error && <p className="field-error" role="alert">{error}</p>}
         </div>
         <div className="reason-dialog-footer">
           <button type="button" className="secondary-button" disabled={busy} onClick={close}>Cancel</button>
-          <button type="submit" className="primary-button" disabled={busy}>{action.kind === "upload" ? "Upload" : "Save name"}</button>
+          <button type="submit" className="primary-button" disabled={busy}>{busy ? "Saving…" : "Save name"}</button>
         </div>
       </form>
     </KnowledgeDialog>}
@@ -154,7 +184,22 @@ export function UploadedPdfLibrary({ platform, organizationId, authorEmail, quer
       </div>
     </KnowledgeDialog>}
     {preview && <KnowledgeDialog className="uploaded-pdf-preview" title={preview.name} onClose={close}>
-      <PdfReader base64={preview.pdfBase64} title={preview.name} unavailableMessage="Couldn’t preview this PDF." />
+      <div className="uploaded-pdf-preview-body">
+        <PdfReader base64={preview.pdfBase64} title={preview.name} />
+        <aside className="uploaded-pdf-details" aria-label="File details">
+          <h3>File details</h3>
+          <dl>
+            <div><dt>File name</dt><dd>{pdfFileName(preview.name)}</dd></div>
+            <div><dt>Uploaded at</dt><dd><time dateTime={preview.createdAt}>
+              {new Date(preview.createdAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+            </time></dd></div>
+            <div><dt>Size</dt><dd>{preview.sizeBytes === null ? pdfSizeLabel(preview.pdfBase64) : pdfBytesLabel(preview.sizeBytes)}</dd></div>
+          </dl>
+          <button type="button" className="secondary-button" onClick={() => downloadPdf(preview.pdfBase64, preview.name)}>
+            <Icon name="download" size={16} />Download PDF
+          </button>
+        </aside>
+      </div>
     </KnowledgeDialog>}
   </section>;
 }

@@ -30,7 +30,8 @@ export type NotificationItem = {
   type: "REVIEW_REQUESTED" | "REVIEW_APPROVED" | "REVIEW_REJECTED" | "PUBLICATION_ACTIVE"
     | "PUBLICATION_FAILED" | "DOCUMENT_SHARED_PERSONAL" | "DOCUMENT_SHARED_GROUP"
     | "PRIMARY_DEPARTMENT_CHANGED" | "REVIEWER_GRANT_CREATED" | "REVIEWER_GRANT_REVOKED" | "DOCUMENT_SHARED_DIRECT"
-    | "MAINTENANCE_CASE_UPDATED";
+    | "MAINTENANCE_CASE_UPDATED" | "PUBLICATION_EXPIRING" | "PUBLICATION_RENEWAL_ON_BEHALF"
+    | "DOCUMENT_INSPECTED" | "PUBLICATION_WITHDRAWN" | "ADMIN_DEPARTMENT_CHANGED";
   message: string;
   createdAt: string;
   readAt: string | null;
@@ -508,9 +509,10 @@ export function saveKnowledgeCatalogEntry(platform: Platform, organizationId: st
 }
 /** Decision 0021: a member of the organization found by name or email (Google Drive style). */
 export type KnowledgeReaderMatch = { id: string; name: string; email?: string; department?: string | null };
-export async function findKnowledgeReaders(platform: Platform, organizationId: string, query: string, ids: string[] = []) {
+export async function findKnowledgeReaders(platform: Platform, organizationId: string, query: string, ids: string[] = [], reviewId?: string) {
+  const reviewFilter = reviewId ? `&reviewId=${encodeURIComponent(reviewId)}` : "";
   return (await request<{ items: KnowledgeReaderMatch[] }>(platform,
-    `${knowledgePath(organizationId)}/catalog/readers?q=${encodeURIComponent(query)}&ids=${encodeURIComponent(ids.join(","))}`)).items;
+    `${knowledgePath(organizationId)}/catalog/readers?q=${encodeURIComponent(query)}&ids=${encodeURIComponent(ids.join(","))}${reviewFilter}`)).items;
 }
 
 export function submitKnowledgeDraft(platform: Platform, organizationId: string, draftId: string,
@@ -762,9 +764,10 @@ export function removeDocumentRelationship(
 export function askArden(platform: Platform, organizationId: string, query: string, conversation?: {
   conversationId: string; requestId: string; expectedRevision: number; scopeFilter?: AnswerScopeFilter;
 }): Promise<AskArdenAnswer> {
+  // Answers can take up to the AI service's 120-second limit plus Core's own work; desktop's main process owns its deadline.
   return request(platform, `/api/v1/organizations/${organizationId}/ai/answers`, {
     method: "POST", body: JSON.stringify({ query, ...conversation }),
-  });
+  }, platform === "web" ? 135_000 : undefined);
 }
 export function submitAiAnswerFeedback(platform: Platform, organizationId: string, requestId: string,
   rating: "POSITIVE" | "NEGATIVE"): Promise<void> {
@@ -1035,7 +1038,8 @@ export const iamPermissionOptions: ReadonlyArray<{ id: IamPermission; label: str
   { id: "DOCUMENT_GOVERNANCE", label: "Document governance", description: "Catalog, audited inspection, direct withdrawal" },
   { id: "SHARING", label: "Sharing configuration", description: "Direct-share settings" },
 ];
-export type RootOrganization = { id: string; name: string; status: string; createdAt: string };
+export type RootOrganization = { id: string; name: string; status: string; createdAt: string; memberCount: number; departmentCount: number; pendingReviewCount: number;
+  unreadNoticeCount: number; iamAdminCount: number };
 export type IamAdmin = { membershipId: string; fullName: string; email: string; permissions: IamPermission[] };
 
 /** Decision 0041 Root route group; these calls need the isolated Root session. */

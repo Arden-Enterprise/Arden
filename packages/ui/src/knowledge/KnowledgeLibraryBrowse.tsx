@@ -71,6 +71,14 @@ export function sortRegister(items: PublishedKnowledge[], sort: RegisterSort): P
 /** Larger registers are paged. */
 const pagedFrom = 10;
 
+/** Who may read a publication, for the register's meta line (all Target Reader modes and legacy rows). */
+export function readersLabel(mode: string | null | undefined): string {
+  if (mode === "ORGANIZATION") return "Whole organization";
+  if (mode === "DEPARTMENT") return "Department readers";
+  if (mode === "SELECTED_MEMBERS") return "Selected readers";
+  return "Readers not recorded";
+}
+
 export function DocumentRegister({ items, onOpen, onViewInGraph, showReaders = false, showRelease = false, resetKey = "", label = "All documents" }: {
   items: PublishedKnowledge[];
   onOpen: (id: string) => void;
@@ -119,7 +127,7 @@ export function DocumentRegister({ items, onOpen, onViewInGraph, showReaders = f
             {expiring && <span className="library-row-expiring" role="img" aria-label={expiring} data-tooltip={expiring}><ClockIcon /></span>}</span>
           {/* The meta line exists only when it says something; an empty line would add height to every row. */}
           {(showReaders || release) && <span className="library-row-meta">
-            {showReaders && (item.targetReaders?.mode === "DEPARTMENT" ? "Department readers" : "Selected readers")}
+            {showReaders && readersLabel(item.targetReaders?.mode)}
             {release && <span className="km-release">{release === "UPDATED" ? "Updated" : "New"}</span>}
           </span>}
         </span></button>;

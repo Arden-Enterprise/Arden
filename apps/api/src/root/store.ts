@@ -10,7 +10,9 @@ export function rootAccountEmail(adminId: string): string {
   return `root+${adminId}@root.arden.invalid`;
 }
 
-export type RootOrganization = { id: string; name: string; status: string; createdAt: Date };
+/** One organization with the counts the Root workspace landing shows (RW-AC1, migration 0108). */
+export type RootOrganization = { id: string; name: string; status: string; createdAt: Date; memberCount: number; departmentCount: number; pendingReviewCount: number;
+  unreadNoticeCount: number; iamAdminCount: number };
 export type IamAdmin = { membershipId: string; fullName: string; email: string; permissions: IamPermission[] };
 
 export class RootAccessError extends Error {
@@ -66,9 +68,13 @@ export class PgRootAccessStore implements RootAccessStore {
   async listOrganizations(adminId: string) {
     try {
       return await this.run<RootOrganization[]>(adminId, async (client) => (await client.query<{
-        organization_id: string; name: string; status: string; created_at: Date }>(
+        organization_id: string; name: string; status: string; created_at: Date; member_count: number;
+        department_count: number; pending_review_count: number; unread_notice_count: number; iam_admin_count: number }>(
         "SELECT * FROM arden_system.list_root_organizations($1)", [adminId])).rows
-        .map((row) => ({ id: row.organization_id, name: row.name, status: row.status, createdAt: row.created_at })));
+        .map((row) => ({ id: row.organization_id, name: row.name, status: row.status, createdAt: row.created_at,
+          memberCount: row.member_count, departmentCount: row.department_count,
+          pendingReviewCount: row.pending_review_count, unreadNoticeCount: row.unread_notice_count,
+          iamAdminCount: row.iam_admin_count })));
     } catch (error) { return translate(error); }
   }
 

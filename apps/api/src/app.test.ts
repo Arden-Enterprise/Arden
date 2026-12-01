@@ -854,16 +854,20 @@ describe("API auth and private draft routes", () => {
     const owner = await desktopSession(app, "owner@example.test");
     const ordinaryMember = await desktopSession(app, "member@example.test");
     for (const cookie of [owner, ordinaryMember]) {
-      for (const url of ["/api/v1/system/administrators", "/api/v1/system/analytics/private-feedback",
+      for (const url of ["/api/v1/system/analytics/private-feedback",
         "/api/v1/system/overview", "/api/v1/system/auth/me"]) {
         const response = await app.inject({ method: "GET", url, headers: { cookie } });
         expect([401, 404, 503]).toContain(response.statusCode);
         expect(response.headers["cache-control"]).toBe("no-store");
       }
-      const grant = await app.inject({ method: "POST", url: "/api/v1/system/administrators",
-        headers: { cookie, origin: "http://localhost:5180" },
-        payload: { email: "new-admin@example.test", fullName: "New Admin", password: "StrongPassword!1" } });
-      expect([404, 503]).toContain(grant.statusCode);
+      // Decision 0041: one Root, so the System Admin grant lifecycle no longer exists for anyone.
+      for (const method of ["GET", "POST"] as const) {
+        const grant = await app.inject({ method, url: "/api/v1/system/administrators",
+          headers: { cookie, origin: "http://localhost:5180" },
+          ...(method === "POST" ? { payload: { email: "new-admin@example.test", fullName: "New Admin",
+            password: "StrongPassword!1" } } : {}) });
+        expect(grant.statusCode).toBe(404);
+      }
       const me = (await app.inject({ method: "GET", url: "/api/v1/me", headers: { cookie } })).json();
       expect(me).not.toHaveProperty("systemAdmin");
       expect(me).not.toHaveProperty("canAccessSystemConsole");
@@ -2563,6 +2567,24 @@ describe("API auth and private draft routes", () => {
       expect(answer.json().citations).toHaveLength(1);
     });
 
+    it("records Root opening a document detail and withholds the content when that record fails (0041 B4)", async () => {
+      await publish({ mode: "DEPARTMENT", departmentId: salesDepartmentId, memberIds: [] });
+      const headers = await ownerHeaders();
+      repository.readerActors.set(ownerId, { membershipId: ownerId, organizationId, status: "ACTIVE",
+        departmentIds: [salesDepartmentId] });
+      const open = () => app.inject({ method: "GET", url: `${root}/knowledge/published/${versionId}`, headers });
+      expect((await open()).statusCode).toBe(200);
+      expect(repository.rootDocumentViews).toEqual([]);
+      repository.readerActors.set(ownerId, { membershipId: ownerId, organizationId, status: "ACTIVE",
+        departmentIds: [], isRoot: true });
+      expect((await open()).statusCode).toBe(200);
+      expect(repository.rootDocumentViews).toEqual([`${ownerId}:${versionId}`]);
+      vi.spyOn(repository, "recordRootDocumentView").mockRejectedValueOnce(new Error("audit unavailable"));
+      const failed = await open();
+      expect(failed.statusCode).toBe(500);
+      expect(failed.body).not.toContain("Restricted runbook");
+    });
+
     it("denies a suspended member and a member whose department changed", async () => {
       await publish({ mode: "DEPARTMENT", departmentId: salesDepartmentId, memberIds: [] });
       const headers = await ownerHeaders();
@@ -3697,6 +3719,13 @@ class MemoryRepository implements ArdenDataRepository {
 
   async getTargetReaderActor(userId: string, requestedOrganization: string): Promise<ReaderActor | null> {
     return requestedOrganization === organizationId ? this.readerActors.get(userId) ?? null : null;
+  }
+
+  readonly rootDocumentViews: string[] = [];
+  async recordRootDocumentView(userId: string, requestedOrganization: string, publishedVersionId: string): Promise<boolean> {
+    if (requestedOrganization !== organizationId) throw new Error("Root view outside the organization");
+    this.rootDocumentViews.push(`${userId}:${publishedVersionId}`);
+    return true;
   }
 
   async canCreateDraft(userId: string, requestedOrganization: string): Promise<boolean> { return userId === ownerId && requestedOrganization === organizationId; }

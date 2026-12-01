@@ -52,7 +52,9 @@ class MemorySystemAuthStore implements SystemAuthStore {
     return null;
   }
 
-  async startSession(adminId: string, _requestId: string, expiresAt: Date) {
+  async startSession(adminId: string, expectedPasswordHash: string, _requestId: string, expiresAt: Date) {
+    const entry = this.admins.get(adminId);
+    if (!entry || entry.account.status !== "ACTIVE" || entry.passwordHash !== expectedPasswordHash) return null;
     this.events.push("SYSTEM_ADMIN_SIGNED_IN");
     return this.session(adminId, expiresAt);
   }
@@ -270,5 +272,27 @@ describe("Isolated System Admin setup and authentication", () => {
       payload: { email: "admin@arden.local", password: strongPassword } });
     expect(response.statusCode).toBe(429);
     expect(response.headers["retry-after"]).toBe("1");
+  });
+
+  it("refuses session creation when recovery replaces the password hash during sign-in (decision 0041)", async () => {
+    const { app, store } = createApp();
+    const created = await setup(app);
+    const adminId = created.json().administrator.id as string;
+    store.sessions.clear();
+    const originalAuthenticate = store.authenticateByEmail.bind(store);
+    store.authenticateByEmail = async (email: string) => {
+      const result = await originalAuthenticate(email);
+      // Simulate concurrent Root recovery rotating the password hash before startSession runs.
+      const entry = store.admins.get(adminId);
+      if (entry) entry.passwordHash = `scrypt$32768$8$1$${"f".repeat(32)}$${"e".repeat(128)}`;
+      return result;
+    };
+    const response = await app.inject({ method: "POST", url: "/api/v1/system/auth/sign-in",
+      payload: { email: "admin@arden.local", password: strongPassword } });
+    expect(response.statusCode).toBe(401);
+    expect(response.json().error.code).toBe("INVALID_CREDENTIALS");
+    expect(response.headers["set-cookie"]).toBeUndefined();
+    expect(store.sessions.size).toBe(0);
+    expect(store.events).toContain("SYSTEM_ADMIN_SIGN_IN_FAILED");
   });
 });

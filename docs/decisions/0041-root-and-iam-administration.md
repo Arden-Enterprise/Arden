@@ -5,7 +5,7 @@ Date: 2026-11-30
 Decision owner/approval: requesting project maintainer. In a design session held 2026-11-28 to 2026-11-30 the maintainer compared the current model (System Admin, Org Admin, admin self-approval) with the Root + IAM model in a side-by-side table, then settled every open point listed under Decision. The agreed rules were written into a team brief dated 2026-11-29 and closed on 2026-11-30 ("Đã chốt ngày 30/11/2026"). Team consultation: the brief was shared with the team as a Markdown copy; team responses are not recorded.
 Brainstorm originator / record author: the project maintainer raised the two complaints and the two-tier model; teammate Kiệt researched market practice (Slab, Guru, Tettra, Confluence admin key, Notion content search, AWS root/IAM). Record drafted by the coding agent from the agreed brief.
 Approval evidence and exact source revision: maintainer agreement in that session and the closed brief (private team document, not linked from this public record), against `origin/staging` `e4104f4` and `origin/main` `2b796c9`.
-Implementation: slice B merged into `staging` (PR #135, migration `0095`); slice C1 (PR #138, `0096`) and C2 (PR #139, `0097`, review fixes in `0098`) merged. Slice D (Root user, migrations `0099` and `0100`, Root route group, console organization and IAM management) implemented in PR #142; Root Library, review and contribution screens remain API-only. Slices E and F not started.
+Implementation: slice B merged into `staging` (PR #135, migration `0095`); slice C1 (PR #138, `0096`) and C2 (PR #139, `0097`, review fixes in `0098`) merged. Slice D (Root user, migrations `0099` and `0100`, Root route group, console organization and IAM management) merged in PR #142. Slices E (notices, `0104`) and F (single Root, setup and recovery command, `0105`) merged together in PR #145 (`b75215a`). The Root workspace screens are specified in [docs/features/root-workspace](../features/root-workspace/SPEC.md) and delivered on PR #150 with migration `0108` (organization summary, PostgreSQL renewal-on-behalf guard, Root display name).
 Supersedes / superseded by: supersedes in part [0005](0005-mainflow-1-organization-membership.md), [0010](0010-audiences-and-system-administration.md), [0011](0011-permission-aware-publication-and-semantic-documents.md), [0014](0014-author-owns-shared-drafts.md), [0023](0023-organization-admin-governance-access.md), [0024](0024-admin-only-direct-withdrawal.md), [0032](0032-expired-documents-renewal-and-home-columns.md) and [0033](0033-reviewer-self-approval.md), as listed in [Superseded parts](#superseded-parts). Target Readers ([0039](0039-remove-reader-group-management.md)), reviewer grant scopes ([0013](0013-audience-breadth-review-levels.md), [0015](0015-organization-wide-reviewer-grants.md)), ordinary reviewer self-approval (0033 §1–4), owner-private personal items and the publication lifecycle (0011, [0040](0040-published-version-history-and-update-review-diff.md)) are unchanged.
 
 ## Context and requirement
@@ -78,7 +78,7 @@ Accepted risk: an IAM admin who moves into department X can read X's department-
 - **New installation:** First-Time Setup creates the Root account, then Root creates the first organization. The wizard does not suggest that Root invite a personal account.
 - **Existing installation:** every current Org Admin becomes an IAM admin with **all** permissions. After the upgrade the operator runs First-Time Setup to create Root. No deployment has System Admin rows, so no System Admin migration is needed. Existing admin data is not deleted, because admins remain members.
 - **Foundation:** the isolated System Admin identity (`arden_system.administrator`, migrations 0071–0074) becomes Root rather than being rewritten. Because Root now contributes and reviews, the System Admin no-membership invariant and `MANAGE_SYSTEM_ADMINS` (multiple System Admins) are removed.
-- **Recovery:** a forgotten password uses the normal reset flow. A lost Root account is reset by a server CLI command; access to the server is the proof of owning the installation. The command is audited. An IAM admin cannot promote themselves to Root.
+- **Recovery:** a member or IAM admin forgotten password uses the normal email reset flow. Root uses the isolated `arden_system` identity rather than Supabase Auth and has no email reset, so a forgotten Root password or lost Root account is reset by a server CLI command; access to the server is the proof of owning the installation. The command is audited. An IAM admin cannot promote themselves to Root.
 
 ### Superseded parts
 
@@ -146,18 +146,23 @@ Agent interpretation, to confirm: collection and Handbook curation (`knowledge_c
 
 ## Verification and rollout
 
-Planned evidence, none obtained yet:
+Evidence obtained (recorded per slice in [identity-and-access.md](../product/identity-and-access.md#f02f05f06-root-and-iam-administration-decision-0041) and [implementation-status.md](../engineering/implementation-status.md)):
 
-- Real-PostgreSQL cases: B1 refusal for Root and IAM admins with and without a matching grant (all request types), ordinary reviewer self-approval still allowed, B2 refusal, B3 audit and Root notification, B4 audit-only catalog versus notified detail open and withdrawal, Root reading every publication but not private items or unsubmitted drafts, Root review in every department, Root draft department choice, IAM permission toggles taking effect on the next request, cross-organization denial.
-- Migration rehearsal: Org Admins become IAM admins with all permissions, no admin data deleted, setup creates Root afterwards, and runtime/worker workflows tested after the full ownership handoff.
-- Recovery CLI resets Root with audit; IAM admin cannot become Root.
-- Web and desktop acceptance of the Root organization picker, IAM management and notifications.
+- Real-PostgreSQL cases (disposable PostgreSQL 17 after full DDL ownership handoff): B1 refusal for Root and IAM admins across request types (`0095`, `0099`, `0100`), ordinary reviewer self-approval still allowed, B2 refusal (`0095`), IAM per-permission Core and PostgreSQL write refusals (`0096`–`0098`), Root hidden membership provisioning and all-publication reading without exposing private items or unsubmitted drafts (`0099`), Root review without a grant and Root draft department choice, B3/B4 notices and `record_root_document_view` daily deduplication (`0104`), Root on-behalf renewal guard, single active Root enforcement, retired `manager` RLS mode, existing-Root membership backfill, sign-in vs. recovery concurrency guard, and `recover_root` session invalidation (`0105`).
+- Built recovery CLI (`recover-root`) exercised against a disposable database (refuses before setup, resets Root with `ROOT_RECOVERED` audit after setup).
+- Unit, route, desktop IPC allowlist, and React component tests for Root organization management, IAM permission toggling, and paginated Root notices.
+
+Remaining planned evidence (not yet obtained):
+
+- Shared-target migration rehearsal (confirming existing Org Admins become IAM admins with all permissions, no admin data is deleted, surviving active Root is backfilled across active organizations, and runtime/worker workflows pass after full ownership handoff).
+- Root Library, review queue, drafting, and Ask Arden UI screens: delivered in the Root workspace (PR #150), which replaces the console's organization, IAM admin, Notices, and embedded Administration tabs.
+- Live browser and native Windows desktop walkthroughs, plus operator rehearsal of the recovery CLI on a shared target.
 
 Rollout order and operator steps belong in the implementation plan and [operations](../engineering/operations.md).
 
 ## Rules and documentation updates
 
-Required in the implementing PRs (not yet done): [identity and access](../product/identity-and-access.md) F02/F05/F06, the Flow 1 spec and its [ERD](../product/flows/erd/flow-1-identity-access.mmd), [Mainflow 2 workflow](../engineering/mainflow-2-workflow.md), [security and data](../engineering/security-and-data.md), [PRODUCT.md](../../PRODUCT.md), [ARDEN_BLUEPRINT.md](../../ARDEN_BLUEPRINT.md), [AGENTS.md](../../AGENTS.md) standing requirement 2, [operations](../engineering/operations.md) and the [implementation inventory](../engineering/implementation-status.md).
+Required in the implementing PRs (done for slices A–F in PR #145 and for the Root workspace in PR #150): [identity and access](../product/identity-and-access.md) F02/F05/F06, the Flow 1 spec and its [ERD](../product/flows/erd/flow-1-identity-access.mmd), [Mainflow 2 workflow](../engineering/mainflow-2-workflow.md), [security and data](../engineering/security-and-data.md), [PRODUCT.md](../../PRODUCT.md), [ARDEN_BLUEPRINT.md](../../ARDEN_BLUEPRINT.md), [AGENTS.md](../../AGENTS.md) standing requirement 2, [operations](../engineering/operations.md) and the [implementation inventory](../engineering/implementation-status.md).
 
 ## References
 

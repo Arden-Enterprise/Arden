@@ -48,12 +48,15 @@ The current approved `Change readers` workflow is the event source. This change 
 | `PUBLICATION_RENEWAL_ON_BEHALF` | A renewal request was filed on behalf of the author. |
 | `DOCUMENT_SHARED_DIRECT` | A colleague shared a private note or PDF directly with the recipient (ADR 0034). |
 | `MAINTENANCE_CASE_UPDATED` | A Flow 4 Maintenance case was submitted, updated, or resolved (`0087`). |
+| `DOCUMENT_INSPECTED` | Root opened the author's document detail (once per document per day), or an IAM admin opened an inspection with a reason (ADR 0041 B4, `0104`). |
+| `PUBLICATION_WITHDRAWN` | An administrator withdrew the author's publication directly, with a reason (ADR 0041 B4, `0104`). |
+| `ADMIN_DEPARTMENT_CHANGED` | Root only: an IAM admin changed their own primary department (ADR 0041 B3, `0104`). Root reads it in the System Console's Notices tab. |
 
 The API provides paged `all`/`unread` inbox reads with an unread count, mark-one-read, mark-all-read and a short-lived Realtime credential. Every request, item target and membership is checked using current server policy. A share notification names the person who requested the share and the published document title, without document body or excerpts. Core returns these details and a target only while the recipient can still read the current publication through PostgreSQL RLS; otherwise it returns generic unavailable text and no target.
 
 The server outbox broadcasts only `{ notificationId }` to an exact private topic. The client fetches the item through Core. Reader tokens are scoped to one environment namespace, organization and membership, expire after two minutes and remain in memory. The desktop main process owns Realtime and sends only validated IDs through narrow IPC. Reconnect, focus and inbox opening reconcile state through the API. The client supervises its live-update connection: a failed start or a server-closed channel (for example after the two-minute token expired while the tab was throttled or the device slept) is replaced with backoff of 2 s up to 60 s, immediately on focus or `online`, and the offline notice appears only after an established connection stays down for four seconds.
 
-V1 does not include inspection alerts deferred by [decision 0024](../decisions/0024-admin-only-direct-withdrawal.md), email, OS push, AI/My Work/connector alerts, or role/suspend/restore events before those lifecycle flows exist. Notifications do not replace review queues, audit records or permission checks.
+Inspection and withdrawal alerts deferred by [decision 0024](../decisions/0024-admin-only-direct-withdrawal.md) arrive with [decision 0041](../decisions/0041-root-and-iam-administration.md). V1 does not include email, OS push, AI/My Work/connector alerts, or role/suspend/restore events before those lifecycle flows exist. Notifications do not replace review queues, audit records or permission checks.
 
 No Linear connector was available during this implementation, so scheduling/assignment remains unlinked. There is no claim that the issue tracker contains this work.
 

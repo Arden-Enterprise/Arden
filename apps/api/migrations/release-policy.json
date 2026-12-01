@@ -618,6 +618,36 @@
       "filename": "0103_uploaded_pdf_library.sql",
       "sha256": "7a1050a4ff4ffc68675016b64679f18dca622335b3604b053c0a5ca3b226b120",
       "rollout": "operator"
+    },
+    {
+      "id": "0104",
+      "filename": "0104_admin_access_notices.sql",
+      "sha256": "34f17a97f615983779380a7c54c611f4cf2ecd13df69f4dca20263d0a39d2330",
+      "rollout": "operator"
+    },
+    {
+      "id": "0105",
+      "filename": "0105_single_root_and_recovery.sql",
+      "sha256": "41a04cb875c11ee882e18e2bc677daea956a19097d6a899f2ab891505c0667f1",
+      "rollout": "operator"
+    },
+    {
+      "id": "0106",
+      "filename": "0106_remove_duplicate_pdf_share_index.sql",
+      "sha256": "ec4b242a76de5cc9871204b28bd546e4d03b7edaa78914c938afc2d32664dda5",
+      "rollout": "operator"
+    },
+    {
+      "id": "0107",
+      "filename": "0107_detach_uploaded_pdf_files.sql",
+      "sha256": "bfdde743f803d2600709bfccf97b3f83c28ac4385151ef33d9931382ab49fcff",
+      "rollout": "operator"
+    },
+    {
+      "id": "0108",
+      "filename": "0108_root_workspace_summary_and_renewal_guard.sql",
+      "sha256": "d8887c9ce4579f7c809ce94d20235561014e36d7e358431e23c3bf85dcaaa398",
+      "rollout": "operator"
     }
   ]
 }

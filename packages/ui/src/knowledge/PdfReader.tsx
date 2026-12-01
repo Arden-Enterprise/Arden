@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "../shared/Icon";
+import { KnowledgeLoading } from "./KnowledgeLoading";
 import { clearMarks, markQuotes } from "./citationHighlight";
 import { findQuoteInSegments } from "./citationTextMatch";
 import type { PDFDocumentProxy } from "./pdfRuntime";
@@ -150,7 +151,7 @@ export function PdfReader({ base64, file, title, focus, unavailableMessage }: Pd
 
   return <div className="pdf-reader">
     <div className="pdf-reader-toolbar">
-      <span className="island-meta">{document ? `${sizes.length} ${sizes.length === 1 ? "page" : "pages"}` : "Loading PDF…"}
+      <span className="island-meta">{document ? `${sizes.length} ${sizes.length === 1 ? "page" : "pages"}` : null}
         {focus?.samePage && match?.request === focus && <span role="status" className={match.found && match.complete ? "sr-only" : ""}>
           {match.complete ? `Cited text highlighted on page ${visibleTarget?.page}.`
             : match.found ? ` · Part of the cited text could not be highlighted on page ${visibleTarget?.page}.`
@@ -166,7 +167,8 @@ export function PdfReader({ base64, file, title, focus, unavailableMessage }: Pd
           onClick={() => setZoom(zoomSteps[Math.min(zoomSteps.length - 1, zoomIndex + 1)]!)}><Icon name="plus" size={13} /></button>
       </div>
     </div>
-    <div ref={scroller} className="pdf-reader-pages" tabIndex={0} role="document" aria-label={`PDF: ${title}`} aria-busy={!document}>
+    <div ref={scroller} className="pdf-reader-pages" tabIndex={0} role="document" aria-label={`PDF: ${title}`}>
+      {!document && <KnowledgeLoading label="Loading PDF…" className="knowledge-loading-surface" />}
       {document && runtime && width > 0 && sizes.map((size, index) => <PdfPage key={index + 1} runtime={runtime} document={document}
         pageNumber={index + 1} size={size} scale={scale} root={scroller.current}
         hasDownloadAction={!unavailableMessage}
@@ -240,10 +242,11 @@ function PdfPage({ runtime, document, pageNumber, size, scale, root, highlight, 
     // Re-run only for a finished render or a new citation request, not for a new callback identity.
   }, [rendered, highlight]);
 
-  return <div ref={element} className="pdf-reader-page" data-page-number={pageNumber}
+  return <div ref={element} className="pdf-reader-page" data-page-number={pageNumber} data-rendered={rendered > 0}
     style={{ width: size.width * scale, height: size.height * scale, ["--total-scale-factor" as string]: scale }}>
     <canvas ref={canvas} aria-hidden="true" style={{ width: size.width * scale, height: size.height * scale }} />
     <div ref={text} className="textLayer" />
+    {near && rendered === 0 && !failed && <KnowledgeLoading label="Rendering page…" className="pdf-reader-rendering" />}
     {failed && <p className="pdf-reader-unavailable" role="status">
       Page {pageNumber} could not be displayed.{hasDownloadAction && " Use Download to open the original file."}
     </p>}

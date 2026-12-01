@@ -20,7 +20,10 @@ class FakeRootStore implements RootAccessStore {
     this.provisioned.push(organization);
     return organization ? "root-membership" : null;
   }
-  async listOrganizations() { return [{ id: organizationId, name: "Acme", status: "ACTIVE", createdAt: new Date("2026-11-30T00:00:00Z") }]; }
+  async listOrganizations() {
+    return [{ id: organizationId, name: "Acme", status: "ACTIVE", createdAt: new Date("2026-11-30T00:00:00Z"), memberCount: 4,
+      departmentCount: 2, pendingReviewCount: 3, unreadNoticeCount: 1, iamAdminCount: 0 }];
+  }
   async listIamAdmins(): Promise<IamAdmin[]> {
     return [{ membershipId: memberId, fullName: "Ivy", email: "ivy@example.test", permissions: ["MEMBERS"] }];
   }
@@ -81,7 +84,8 @@ describe("Root route group (decision 0041)", () => {
 
   it("lists every organization and creates one with Root as a department-less creator", async () => {
     expect((await app.inject({ method: "GET", url: "/api/v1/root/organizations" })).json().items)
-      .toEqual([{ id: organizationId, name: "Acme", status: "ACTIVE", createdAt: "2026-11-30T00:00:00.000Z" }]);
+      .toEqual([{ id: organizationId, name: "Acme", status: "ACTIVE", createdAt: "2026-11-30T00:00:00.000Z", memberCount: 4,
+        departmentCount: 2, pendingReviewCount: 3, unreadNoticeCount: 1, iamAdminCount: 0 }]);
     const response = await app.inject({ method: "POST", url: "/api/v1/root/organizations",
       payload: { name: " Acme ", departmentName: "Operations" } });
     expect(response.statusCode).toBe(201);

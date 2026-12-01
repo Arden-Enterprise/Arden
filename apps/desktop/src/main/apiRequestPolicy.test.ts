@@ -22,6 +22,9 @@ describe("desktop API request allowlist", () => {
       assert.equal(validateDesktopApiRequest({ ...member, path: `${root}/${organizationId}/administration` }),
         validateDesktopApiRequest(member));
     }
+    // Root's console notices (0041 B3) read and clear Root's own notification inbox.
+    assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/notifications?limit=50`, method: "GET" }), true);
+    assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/notifications/read-all`, method: "POST" }), true);
     assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/not-a-route`, method: "GET" }), false);
     assert.equal(validateDesktopApiRequest({ path: "/api/v1/root/anything", method: "GET" }), false);
     // A non-canonical spelling that parses to a Root path is refused rather than validated recursively.
@@ -30,6 +33,20 @@ describe("desktop API request allowlist", () => {
       method: "GET" }), false);
     assert.equal(validateDesktopApiRequest({ path: `/api/v1/root/organizations${backslash}${organizationId}/administration`,
       method: "GET" }), false);
+  });
+
+  it("gives Root forwards the response limits and timeouts of the organization route", () => {
+    const root = `/api/v1/root/organizations/${organizationId}`;
+    const id = sourcePrivateVersionId;
+    assert.equal(desktopApiResponseLimit({ path: `${root}/knowledge/reviews/${id}/changes`, method: "GET" }), 24 * 1024 * 1024);
+    assert.equal(desktopApiResponseLimit({ path: `${root}/knowledge/published/${id}`, method: "GET" }), 7_100_000);
+    assert.equal(desktopApiResponseLimit({ path: `${root}/knowledge/drafts/pdf`, method: "POST" }), 7_100_000);
+    assert.equal(desktopApiResponseLimit({ path: `${root}/ai/conversations/${id}`, method: "GET" }), 2 * 1024 * 1024);
+    assert.equal(desktopApiTimeout({ path: `${root}/knowledge/reviews/${id}/changes`, method: "GET" }), 45_000);
+    assert.equal(desktopApiTimeout({ path: `${root}/knowledge/reviews/${id}/ai-review`, method: "POST" }), 85_000);
+    assert.equal(desktopApiTimeout({ path: `${root}/ai/answers`, method: "POST" }), 120_000);
+    // Only the exact Root forward prefix is rewritten.
+    assert.equal(desktopApiTimeout({ path: `/api/v1/rootx/organizations/${organizationId}/ai/answers`, method: "POST" }), undefined);
   });
 
   it("permits reviewer AI only with a snapshot identity and a main-owned timeout", () => {
@@ -597,11 +614,11 @@ describe("desktop API request allowlist", () => {
     assert.equal(validateDesktopApiRequest({ path: `/api/v1/organizations/${organizationId}/departments`, method: "POST", body: "{}" }), true);
     assert.equal(validateDesktopApiRequest({ path: `/api/v1/organizations/${organizationId}/departments/${sourcePrivateVersionId}/delete`, method: "POST", body: "{}" }), true);
     assert.equal(validateDesktopApiRequest({ path: `/api/v1/organizations/${organizationId}/departments/${sourcePrivateVersionId}/delete`, method: "GET" }), false);
-    assert.equal(validateDesktopApiRequest({ path: "/api/v1/system/administrators", method: "GET" }), true);
-    assert.equal(validateDesktopApiRequest({ path: "/api/v1/system/administrators", method: "POST", body: JSON.stringify({ email: "monitor@example.test", fullName: "Monitor", password: "StrongPassword!1" }) }), true);
-    assert.equal(validateDesktopApiRequest({ path: `/api/v1/system/administrators/${sourcePrivateVersionId}/revoke`, method: "POST", body: "{}" }), true);
-    assert.equal(validateDesktopApiRequest({ path: `/api/v1/system/administrators/${sourcePrivateVersionId}/revoke`, method: "GET" }), false);
-    assert.equal(validateDesktopApiRequest({ path: `/api/v1/system/administrators/${sourcePrivateVersionId}`, method: "PATCH", body: JSON.stringify({ canManageSystemAdmins: true }) }), true);
+    // Decision 0041: one Root, so the System Admin grant lifecycle is gone.
+    assert.equal(validateDesktopApiRequest({ path: "/api/v1/system/administrators", method: "GET" }), false);
+    assert.equal(validateDesktopApiRequest({ path: "/api/v1/system/administrators", method: "POST", body: JSON.stringify({ email: "monitor@example.test", fullName: "Monitor", password: "StrongPassword!1" }) }), false);
+    assert.equal(validateDesktopApiRequest({ path: `/api/v1/system/administrators/${sourcePrivateVersionId}/revoke`, method: "POST", body: "{}" }), false);
+    assert.equal(validateDesktopApiRequest({ path: `/api/v1/system/administrators/${sourcePrivateVersionId}`, method: "PATCH", body: JSON.stringify({ canManageSystemAdmins: true }) }), false);
     assert.equal(validateDesktopApiRequest({ path: "/api/v1/system/reports/ai-usage?from=2026-01-01&to=2026-01-31", method: "GET" }), true);
     assert.equal(validateDesktopApiRequest({ path: "/api/v1/system/health?secret=1", method: "GET" }), false);
     assert.equal(validateDesktopApiRequest({ path: "/api/v1/system/setup/status", method: "GET" }), true);

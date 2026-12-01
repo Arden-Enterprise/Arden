@@ -11,6 +11,8 @@ const api = vi.hoisted(() => ({
   setIamAdminPermissions: vi.fn(),
   loadOrganizationAdministration: vi.fn(),
   setOrganizationApiScope: vi.fn(),
+  listNotifications: vi.fn(),
+  markAllNotificationsRead: vi.fn(),
 }));
 vi.mock("../src/shared/api-client", async () => ({ ...(await vi.importActual("../src/shared/api-client")), ...api }));
 vi.mock("../src/organization/OrganizationAdminPage", () => ({
@@ -40,6 +42,10 @@ describe("Root organization management (decision 0041)", () => {
     api.listIamAdmins.mockResolvedValue([ivy]);
     api.setIamAdminPermissions.mockResolvedValue(undefined);
     api.loadOrganizationAdministration.mockResolvedValue(administration);
+    api.listNotifications.mockResolvedValue({ unreadCount: 1, nextCursor: null, items: [
+      { id: "44444444-4444-4444-8444-444444444444", type: "ADMIN_DEPARTMENT_CHANGED",
+        message: "Ivy changed their own primary department.", createdAt: "2026-12-01T08:00:00.000Z", readAt: null }] });
+    api.markAllNotificationsRead.mockResolvedValue({ updated: 1 });
   });
   afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
@@ -100,5 +106,38 @@ describe("Root organization management (decision 0041)", () => {
     view.unmount();
     expect(api.setOrganizationApiScope).toHaveBeenLastCalledWith("member");
   });
-});
 
+  it("lists Root's notices for the organization and marks them read (B3)", async () => {
+    render(createElement(RootOrganizations, { platform: "web" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Manage" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Notices" }));
+    expect(await screen.findByText("Ivy changed their own primary department.")).toBeTruthy();
+    expect(api.listNotifications).toHaveBeenCalledWith("web", organization.id, { limit: 50 });
+    expect(api.setOrganizationApiScope).toHaveBeenCalledWith("root");
+    api.listNotifications.mockResolvedValue({ unreadCount: 0, nextCursor: null, items: [] });
+    fireEvent.click(screen.getByRole("button", { name: "Mark all as read" }));
+    await waitFor(() => expect(api.markAllNotificationsRead).toHaveBeenCalledWith("web", organization.id));
+    expect(await screen.findByText("No notices for this organization.")).toBeTruthy();
+  });
+
+  it("loads older Root notices across pages using nextCursor", async () => {
+    api.listNotifications
+      .mockResolvedValueOnce({ unreadCount: 2, nextCursor: "cursor-page-2", items: [
+        { id: "44444444-4444-4444-8444-444444444444", type: "ADMIN_DEPARTMENT_CHANGED",
+          message: "Ivy changed their own primary department.", createdAt: "2026-12-01T08:00:00.000Z", readAt: null }] })
+      .mockResolvedValueOnce({ unreadCount: 2, nextCursor: null, items: [
+        { id: "55555555-5555-4555-8555-555555555555", type: "ADMIN_DEPARTMENT_CHANGED",
+          message: "Max changed their own primary department.", createdAt: "2026-11-30T08:00:00.000Z",
+          readAt: "2026-11-30T09:00:00.000Z" }] });
+    render(createElement(RootOrganizations, { platform: "web" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Manage" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Notices" }));
+    expect(await screen.findByText("Ivy changed their own primary department.")).toBeTruthy();
+    const loadMoreButton = screen.getByRole("button", { name: "Load older notices" });
+    fireEvent.click(loadMoreButton);
+    expect(await screen.findByText("Max changed their own primary department.")).toBeTruthy();
+    expect(screen.getByText("Ivy changed their own primary department.")).toBeTruthy();
+    expect(api.listNotifications).toHaveBeenNthCalledWith(2, "web", organization.id, { limit: 50, cursor: "cursor-page-2" });
+    expect(screen.queryByRole("button", { name: "Load older notices" })).toBeNull();
+  });
+});

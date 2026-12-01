@@ -4,9 +4,11 @@ import { ApiError, createPdfKnowledgeDraft, loadUploadedPdf, saveKnowledgeDraft,
   submitKnowledgeDraft, type KnowledgeDraftRecord, type KnowledgeOptions, type KnowledgeSubmission, type TargetReaders, type UploadedPdf, type UploadedPdfContent } from "../shared/api-client";
 import { Icon } from "../shared/Icon";
 import { SearchField } from "../shared/SearchField";
+import { KnowledgeLoading } from "./KnowledgeLoading";
 import type { Platform } from "../shared/types";
 import { todayIso } from "./KnowledgeLibraryBrowse";
 import { DraftAuthorFields, DraftReviewer, KnowledgeMetadataFields } from "./KnowledgeMetadataFields";
+import { ResponsibleDepartmentPicker } from "./ResponsibleDepartmentPicker";
 import { pdfBytesLabel } from "./PdfDocument";
 import { PdfReader } from "./PdfReader";
 import { validatePdfFile } from "./knowledgeStatus";
@@ -20,7 +22,12 @@ type SavedDraft = { record: KnowledgeDraftRecord; details: string };
 type SubmitAttempt = { key: string; version: number };
 
 export function NewSubmissionForm({ platform, organizationId, authorName, authorEmail, options, optionsError, onRetryOptions,
-  busy, onBusy, onDirty, onCancel, onSaved, onOpenSaved, uploads }: {
+  busy, onBusy, onDirty, onCancel, onSaved, onOpenSaved, uploads, chooseDepartment = false, departmentMemberCounts,
+  onOpenAdministration }: {
+  /** Root workspace (RW-AC6): Root names the responsible department instead of deriving it. */
+  chooseDepartment?: boolean;
+  departmentMemberCounts?: Readonly<Record<string, number>>;
+  onOpenAdministration?: () => void;
   platform: Platform; organizationId: string; authorName: string; authorEmail: string; options?: KnowledgeOptions;
   optionsError: boolean; onRetryOptions: () => void;
   busy: boolean; onBusy: (busy: boolean) => void; onDirty: (dirty: boolean) => void;
@@ -35,6 +42,7 @@ export function NewSubmissionForm({ platform, organizationId, authorName, author
   const [showLibrary, setShowLibrary] = useState(false);
   const [libraryQuery, setLibraryQuery] = useState("");
   const [sourceLoading, setSourceLoading] = useState(false);
+  const [writeStage, setWriteStage] = useState<"upload" | "create" | "save" | "submit" | null>(null);
   const [fileError, setFileError] = useState("");
   const [dragging, setDragging] = useState(false);
   const [metadata, setMetadata] = useState(initialMetadata);
@@ -51,7 +59,8 @@ export function NewSubmissionForm({ platform, organizationId, authorName, author
   const working = useRef(false);
   const mounted = useRef(true);
   const id = useId();
-  const departmentId = options?.primaryDepartmentId ?? null;
+  const [chosenDepartment, setChosenDepartment] = useState<string | null>(null);
+  const departmentId = chooseDepartment ? chosenDepartment : options?.primaryDepartmentId ?? null;
   const department = departmentId ? { id: departmentId,
     name: options?.departments.find(item => item.id === departmentId)?.name ?? "Unassigned" } : null;
   const selection = readers?.mode === "DEPARTMENT" ? { ...readers, departmentId } : readers;
@@ -116,6 +125,7 @@ export function NewSubmissionForm({ platform, organizationId, authorName, author
     }
     working.current = true;
     onBusy(true);
+    setWriteStage("create");
     let stage: "upload" | "create" | "save" | "submit" = "create";
     try {
       const documentTitle = title.trim();
@@ -125,11 +135,13 @@ export function NewSubmissionForm({ platform, organizationId, authorName, author
         };
         if (source.kind === "upload" && !attempt.uploadedPdfId) {
           stage = "upload";
+          setWriteStage(stage);
           const name = pdfTitle(source.file.name).trim() || "Untitled PDF";
           attempt.uploadedPdfId = (await uploadPdf(platform, organizationId, source.file, name, attempt.uploadKey)).id;
         }
         if (!mounted.current) return;
         stage = "create";
+        setWriteStage(stage);
         const uploadedPdfId = source.kind === "library" ? source.file.id : attempt.uploadedPdfId!;
         const record = await createPdfKnowledgeDraft(platform, organizationId, { title: attempt.title, uploadedPdfId }, attempt.draftKey);
         saved.current = { record, details: "" };
@@ -137,10 +149,12 @@ export function NewSubmissionForm({ platform, organizationId, authorName, author
       }
       if (!submitting.current) {
         stage = "save";
+        setWriteStage(stage);
         const previous = saved.current;
-        const details = JSON.stringify([metadata, selection]);
+        const details = JSON.stringify([metadata, selection, departmentId]);
         if (details !== previous.details || documentTitle !== previous.record.title) {
-          const patch = { title: documentTitle, management: metadata, ...(selection ? { targetReaders: selection } : {}) };
+          const patch = { title: documentTitle, management: metadata, ...(selection ? { targetReaders: selection } : {}),
+            ...(chooseDepartment && departmentId ? { responsibleDepartmentId: departmentId } : {}) };
           const { id: draftId, currentVersion: { version } } = previous.record;
           const record = await saveKnowledgeDraft(platform, organizationId, draftId, version, patch);
           saved.current = { record, details };
@@ -150,6 +164,7 @@ export function NewSubmissionForm({ platform, organizationId, authorName, author
       const { record } = saved.current;
       if (intent === "draft") { onSaved(record); return; }
       stage = "submit";
+      setWriteStage(stage);
       const attempt = submitting.current ??= { key: crypto.randomUUID(), version: record.currentVersion.version };
       const submission = await submitKnowledgeDraft(platform, organizationId, record.id, attempt.version, attempt.key);
       if (mounted.current) onSaved({ ...record, hasPendingSubmission: submission.status === "PENDING_REVIEW" }, submission);
@@ -189,10 +204,12 @@ export function NewSubmissionForm({ platform, organizationId, authorName, author
       }
     } finally {
       working.current = false;
-      if (mounted.current) onBusy(false);
+      if (mounted.current) { setWriteStage(null); onBusy(false); }
     }
   }
 
+  const progressLabel = writeStage === "upload" ? "Uploading PDF…" : writeStage === "create" ? "Creating draft…"
+    : writeStage === "save" ? "Saving draft…" : "Submitting for review…";
   return <form ref={form} className="new-submission" noValidate onSubmit={event => { event.preventDefault(); void write("review"); }}>
     <header className="draft-details-header new-submission-header">
       <div className="draft-details-heading"><h1>New submission</h1></div>
@@ -208,12 +225,12 @@ export function NewSubmissionForm({ platform, organizationId, authorName, author
         </button>}
       </div>
     </header>
-    {busy && <p className="new-submission-state" role="status">{attempted === "review" ? "Submitting…" : "Saving draft…"}</p>}
+    {writeStage && <KnowledgeLoading label={progressLabel} className="new-submission-state knowledge-loading-notice" />}
     {error && <p className="new-submission-state field-error" role="alert">{error} {conflict && saved.current &&
       <button type="button" className="island-link-button" onClick={() => onOpenSaved(saved.current!.record.id)}>Open saved draft</button>}</p>}
     {!choosing && optionsError && <p className="new-submission-state" role="alert">Couldn’t load document options.{" "}
       <button type="button" className="island-link-button" onClick={onRetryOptions}>Retry options</button></p>}
-    {choosing ? <section className="island draft-document submission-source" aria-labelledby={`${id}-source`}>
+    {choosing ? <section className="island draft-document submission-source knowledge-flow-enter" aria-labelledby={`${id}-source`}>
       <header className="draft-document-toolbar"><h2 id={`${id}-source`}>Choose a PDF</h2></header>
       <div className={`knowledge-pdf-choose${dragging ? " is-drag-active" : ""}`}
         onDragOver={event => { event.preventDefault(); if (!locked) setDragging(true); }}
@@ -232,21 +249,22 @@ export function NewSubmissionForm({ platform, organizationId, authorName, author
         <span>PDF · Max 5 MB</span>
         {fileError && <small className="field-error" role="alert">{fileError}</small>}
       </div>
-      {showLibrary && <div className="submission-pdf-library">
+      {showLibrary && <div className="submission-pdf-library knowledge-flow-enter">
         <h3>My Documents</h3>
-        {sourceLoading ? <p role="status">Opening PDF…</p> : uploads.loading ? <p role="status">Loading PDFs…</p>
+        {sourceLoading && <KnowledgeLoading label="Opening PDF…" />}
+        {uploads.loading ? <KnowledgeLoading label="Loading PDFs…" />
           : uploads.error ? <p role="alert">Couldn’t load your PDFs.{" "}
             <button type="button" className="island-link-button" onClick={() => void uploads.refresh()}>Retry</button></p>
           : uploads.data?.length ? <>
             <SearchField value={libraryQuery} placeholder="Find a PDF…" onChange={setLibraryQuery} shortcutHint="" />
             {libraryFiles.length ? <ul>{libraryFiles.map(file => <li key={file.id}>
-              <button type="button" className="island-row-name submission-pdf-option" onClick={() => void selectExisting(file)}>
+              <button type="button" className="island-row-name submission-pdf-option" disabled={sourceLoading} onClick={() => void selectExisting(file)}>
                 <Icon name="pdf" size={16} />{file.name}
               </button>
             </li>)}</ul> : <p>No matching PDFs.</p>}
           </> : <p>No PDFs yet.</p>}
       </div>}
-    </section> : source && <div className="draft-workspace" data-details-open={detailsOpen}>
+    </section> : source && <div className="draft-workspace knowledge-flow-enter" data-details-open={detailsOpen}>
       <section className="island draft-document new-submission-content" aria-label="PDF">
         <header className="draft-document-toolbar">
           <h2 ref={previewHeading} tabIndex={-1} data-tooltip={fileName}>{fileName}</h2>
@@ -266,6 +284,9 @@ export function NewSubmissionForm({ platform, organizationId, authorName, author
           <h2 id={`${detailsId}-title`}>Document details</h2>
         </div></header>
         <DraftAuthorFields name={authorName} email={authorEmail} department={department?.name} loading={!options && !optionsError} />
+        {chooseDepartment && options && <ResponsibleDepartmentPicker departments={options.departments} value={departmentId}
+          memberCounts={departmentMemberCounts} disabled={locked} onChange={setChosenDepartment}
+          onOpenAdministration={() => onOpenAdministration?.()} />}
         <KnowledgeMetadataFields value={metadata} readers={selection} departments={options?.departments ?? []} busy={locked} isUpdate={false}
           platform={platform} organizationId={organizationId} readerDepartment={department} onChange={setMetadata} onReaders={setReaders}
           errors={{ type: typeError, readers: readerError }}

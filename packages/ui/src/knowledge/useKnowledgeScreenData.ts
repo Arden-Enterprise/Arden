@@ -10,17 +10,21 @@ type RequestState<T> = { status: "loading" } | { status: "ready"; data: T } | { 
 /** A screen owns its refresh. Late responses from an older refresh or an exited screen are ignored. */
 function useScreenRequest<T>(enabled: boolean, load: () => Promise<T>) {
   const [state, setState] = useState<RequestState<T>>({ status: "loading" });
+  const [refreshing, setRefreshing] = useState(false);
   const latest = useRef(0);
   const active = useRef(false);
   const refresh = useCallback(async () => {
     if (!enabled || !active.current) return;
     const request = ++latest.current;
+    setRefreshing(true);
     setState(current => current.status === "error" ? { status: "loading" } : current);
     try {
       const data = await load();
       if (request === latest.current) setState({ status: "ready", data });
     } catch (error) {
       if (request === latest.current) setState({ status: "error", error });
+    } finally {
+      if (request === latest.current) setRefreshing(false);
     }
   }, [enabled, load]);
   useEffect(() => {
@@ -32,6 +36,7 @@ function useScreenRequest<T>(enabled: boolean, load: () => Promise<T>) {
     data: state.status === "ready" ? state.data : undefined,
     error: state.status === "error" ? state.error : null,
     loading: state.status === "loading",
+    refreshing: enabled && refreshing,
     refresh,
   };
 }

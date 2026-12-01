@@ -10,7 +10,6 @@ import { newSessionExpiry, readSessionExpiry, sealSession } from "./auth/session
 import type { PrivateContentStorage } from "./private-notes/content-storage.js";
 import type { InvitationMailer } from "./email/smtp-mailer.js";
 import { allKnowledgeClassifications, defaultKnowledgeClassification, type KnowledgeClassification } from "./knowledge/policy.js";
-import { registerSystemAdministrationRoutes } from "./system-administration/routes.js";
 import { registerSystemConsoleRoutes } from "./system-console/routes.js";
 import { createSystemActorResolver, registerSystemAuthRoutes } from "./system-auth/routes.js";
 import { PasswordWorkLimiter } from "./system-auth/password.js";
@@ -144,7 +143,11 @@ export function buildApp(dependencies: AppDependencies) {
     return requireAuthenticatedActor(request, reply, dependencies.auth, dependencies.secureCookies, sessionKey,
       dependencies.testActor);
   };
-  registerKnowledgeCatalogRoutes(app, dependencies.repository.knowledgeCatalog, requestActor, uuidPattern);
+  registerKnowledgeCatalogRoutes(app, dependencies.repository.knowledgeCatalog, requestActor, uuidPattern,
+    async (userId, organizationId, reviewId) => {
+      const readers = (await dependencies.repository.getAssignedReview(userId, organizationId, reviewId))?.submission.proposedTargetReaders;
+      return readers?.mode === "DEPARTMENT" ? readers.departmentId : null;
+    });
   registerAnswerRoutes(app, dependencies.repository, dependencies.askArden ?? null, requestActor, uuidPattern,
     { useUiSurfaceV3: dependencies.useUiSurfaceV3 });
   registerReaderSummaryRoutes(app, dependencies.repository, dependencies.storage, dependencies.readerAi ?? null, requestActor, uuidPattern);
@@ -184,7 +187,6 @@ export function buildApp(dependencies: AppDependencies) {
   const reviewerAiOrganizations = dependencies.reviewerAiOrganizations ?? new Set<string>();
   registerReviewerAiRoutes(app, dependencies.repository, dependencies.storage, dependencies.askArden ?? null,
     requestActor, uuidPattern, reviewerAiOrganizations);
-  registerSystemAdministrationRoutes(app, systemServices?.administration, systemActor, uuidPattern, passwordWork);
   registerSystemConsoleRoutes(app, systemServices?.console, systemActor, uuidPattern,
     dependencies.systemHealthProbe ?? (async () => ({
       auth: { status: "not_configured", latencyMs: null }, ardenAi: { status: "not_configured", latencyMs: null } })));
@@ -2281,9 +2283,11 @@ export function buildApp(dependencies: AppDependencies) {
       try {
         const { organizationId, publishedVersionId } = request.params;
         // T1.3: unreadable and missing publications return the same 404 RESOURCE_NOT_AVAILABLE.
+        let readByRoot = false;
         const readablePublication = async () => {
           const actor = await dependencies.repository.getTargetReaderActor(context.userId, organizationId);
           if (!actor) return null;
+          readByRoot = actor.isRoot === true;
           const found = await dependencies.repository.getPublishedKnowledge(context.userId, organizationId, publishedVersionId);
           if (!found || !canRead(actor, { organizationId, readers: found.targetReaders })) return null;
           if (found.earlier) {
@@ -2319,6 +2323,8 @@ export function buildApp(dependencies: AppDependencies) {
           return reply.code(404).send(resourceNotAvailable(request.id));
         }
         if (stillAuthorized.expired) return expiredPublication(stillAuthorized);
+        // Decision 0041 B4: the author learns that Root opened the content; without the record, nothing is shown.
+        if (readByRoot) await dependencies.repository.recordRootDocumentView(context.userId, organizationId, publication.id);
         reply.header("Cache-Control", "no-store");
         return { id: publication.id, draftId: publication.draftId, title: publication.title,
           isAuthor: stillAuthorized.authoredByActor ?? false,

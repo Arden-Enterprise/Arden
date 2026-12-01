@@ -49,13 +49,13 @@ async function asRuntime<T>(actor: string, work: (client: import("pg").PoolClien
   }
 }
 
-async function submitAsAuthor(title: string) {
+async function submitAsAuthor(title: string, expirationDate: string | null = null) {
   const draft = await repository!.createNewKnowledgeDraft(author.account, organizationId, { actorMembershipId: author.membership,
     title, classification: "INTERNAL", idempotencyKey: randomUUID(), content: { sourceUri: `arden-private-object://${title}`,
       mimeType: "text/plain", contentHash: "a".repeat(64) }, requestId: "root-create" });
   if (draft.kind !== "created") throw new Error(`Draft fixture failed: ${draft.kind}`);
   const saved = await repository!.updateKnowledgeDraft(author.account, organizationId, draft.draft.id, 1, {
-    management: { type: "Guide", version: "1.0", expirationDate: null, changeNote: "" },
+    management: { type: "Guide", version: "1.0", expirationDate, changeNote: "" },
     targetReaders: { mode: "SELECTED_MEMBERS", memberIds: [author.membership, iamAdmin.membership] },
   }, null, "root-save");
   if (saved.kind !== "updated") throw new Error(`Save fixture failed: ${saved.kind}`);
@@ -63,6 +63,34 @@ async function submitAsAuthor(title: string) {
     saved.draft.currentVersion, randomUUID(), "root-submit");
   if (submitted.kind !== "submitted") throw new Error(`Submit fixture failed: ${submitted.kind}`);
   return submitted.submission;
+}
+
+/** The author's document, approved by Root and activated by the index worker. */
+async function publishAsAuthor(title: string, expirationDate: string | null = null) {
+  const submission = await submitAsAuthor(title, expirationDate);
+  const decided = await repository!.decideReview(rootId, organizationId, submission.id, "APPROVE",
+    submission.snapshotVersionId, submission.contentHash, null, randomUUID(), `approve-${title}`);
+  if (decided.kind !== "decided") throw new Error(`Approval fixture failed: ${decided.kind}`);
+  const indexing = new PgIndexGenerationStore(admin!);
+  const worker = randomUUID();
+  const job = await indexing.claim(worker, 90);
+  if (!job || job.submissionId !== submission.id) throw new Error("Unexpected index job");
+  const publishedId = await indexing.complete(job, worker, { contractVersion: 1, usageContractVersion: 1, usageEvents: [],
+    jobId: job.jobId, generationId: job.generationId, snapshotVersionId: job.snapshotVersionId,
+    snapshotContentHash: job.snapshotContentHash, compilerVersion: "semantic-markdown-v1",
+    chunkingVersion: "langchain-section-token-v1", embeddingModel: "text-embedding-3-small", embeddingDimensions: 1536,
+    markdownContentHash: "d".repeat(64), chunksDigest: "e".repeat(64), chunks: [{ chunkId: "f".repeat(64), ordinal: 0,
+      contentHash: "1".repeat(64), startOffset: 0, endOffset: 10, sourceBlockIds: ["body"], parentSectionBlockId: null }] });
+  const documentId = (await admin!.query<{ document_id: string }>(
+    "SELECT document_id FROM arden.published_version WHERE id = $1", [publishedId])).rows[0]!.document_id;
+  return { publishedId, documentId };
+}
+
+async function noticesFor(membershipId: string, type: string) {
+  return (await admin!.query<{ resource_id: string; shared_by_name: string; request_reason: string | null;
+    publication_title: string | null }>(`SELECT resource_id, shared_by_name, request_reason, publication_title
+      FROM arden.notification WHERE organization_id = $1 AND recipient_id = $2 AND event_type = $3
+     ORDER BY created_at, id`, [organizationId, membershipId, type])).rows;
 }
 
 describe.skipIf(!databaseUrl)("Root user with real PostgreSQL roles (decision 0041)", () => {
@@ -110,7 +138,8 @@ describe.skipIf(!databaseUrl)("Root user with real PostgreSQL roles (decision 00
         await client.query("DELETE FROM working_version WHERE document_id IN (SELECT id FROM company_document WHERE organization_id = $1)", [organizationId]);
         await client.query("DELETE FROM published_version WHERE document_id IN (SELECT id FROM company_document WHERE organization_id = $1)", [organizationId]);
         for (const table of ["current_publication", "index_generation", "review_submission", "company_document", "policy_reader",
-          "reader_policy", "knowledge_base", "audit_event", "reviewer_grant", "notification"]) {
+          "reader_policy", "knowledge_base", "audit_event", "reviewer_grant", "notification_outbox", "notification",
+          "inspection"]) {
           await client.query(`DELETE FROM ${table} WHERE organization_id = $1`, [organizationId]);
         }
         for (const table of ["department_membership", "role_assignment"]) {
@@ -253,6 +282,215 @@ describe.skipIf(!databaseUrl)("Root user with real PostgreSQL roles (decision 00
     }
     await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, [], "root-legacy-end");
     await repository!.withdrawKnowledgeSubmission(author.account, organizationId, submission.id, "legacy-withdraw");
+  });
+
+  it("tells the author when Root opens their document, once a day, and when an IAM admin inspects it (B4)", async () => {
+    const { publishedId, documentId } = await publishAsAuthor("Inspected guide");
+    await expect(repository!.recordRootDocumentView(rootId, organizationId, publishedId)).resolves.toBe(true);
+    await expect(repository!.recordRootDocumentView(rootId, organizationId, publishedId)).resolves.toBe(true);
+    // Only Root may write this record.
+    await expect(repository!.recordRootDocumentView(iamAdmin.account, organizationId, publishedId))
+      .rejects.toMatchObject({ code: "42501" });
+    const rootMembership = (await repository!.requireActiveMembership(rootId, organizationId))!.membershipId;
+    const opened = await admin!.query<{ count: number }>(`SELECT count(*)::int AS count FROM arden.audit_event
+      WHERE organization_id = $1 AND actor_id = $2 AND event_type = 'KNOWLEDGE_ROOT_DOCUMENT_OPENED'
+        AND details->>'publishedVersionId' = $3`, [organizationId, rootMembership, publishedId]);
+    expect(opened.rows[0]!.count).toBe(2);
+    expect(await noticesFor(author.membership, "DOCUMENT_INSPECTED")).toEqual([{ resource_id: documentId,
+      shared_by_name: "Root", request_reason: null, publication_title: "Inspected guide" }]);
+
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, ["DOCUMENT_GOVERNANCE"], "notice-iam");
+    const inspection = await repository!.openGovernanceInspection(iamAdmin.account, organizationId, documentId,
+      "Quarterly audit");
+    expect(inspection.kind).toBe("opened");
+    expect((await noticesFor(author.membership, "DOCUMENT_INSPECTED")).at(-1)).toEqual({ resource_id: documentId,
+      shared_by_name: "Ivy Admin", request_reason: "Quarterly audit", publication_title: "Inspected guide" });
+
+    // B4: a direct withdrawal carries its reason to the author.
+    await expect(repository!.withdrawPublicationDirectly(iamAdmin.account, organizationId, documentId, "Out of date"))
+      .resolves.toEqual({ kind: "withdrawn" });
+    expect(await noticesFor(author.membership, "PUBLICATION_WITHDRAWN")).toEqual([{ resource_id: documentId,
+      shared_by_name: "Ivy Admin", request_reason: "Out of date", publication_title: "Inspected guide" }]);
+    // Nobody is told about their own access.
+    expect(await noticesFor(iamAdmin.membership, "DOCUMENT_INSPECTED")).toEqual([]);
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, [], "notice-iam-end");
+  });
+
+  it("tells Root when an IAM admin changes their own department, not when they move someone else (B3)", async () => {
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, ["MEMBERS", "DEPARTMENTS"],
+      "b3-iam");
+    await expect(repository!.createDepartment(iamAdmin.account, organizationId, "Research", "b3-department"))
+      .resolves.toBe(true);
+    const research = (await admin!.query<{ id: string }>(
+      "SELECT id FROM arden.department WHERE organization_id = $1 AND name = 'Research'", [organizationId])).rows[0]!.id;
+    const rootMembership = (await repository!.requireActiveMembership(rootId, organizationId))!.membershipId;
+    await expect(repository!.changePrimaryDepartment(iamAdmin.account, organizationId, outsider.membership, research,
+      "b3-other")).resolves.toBe(true);
+    expect(await noticesFor(rootMembership, "ADMIN_DEPARTMENT_CHANGED")).toEqual([]);
+    await expect(repository!.changePrimaryDepartment(iamAdmin.account, organizationId, iamAdmin.membership, research,
+      "b3-self")).resolves.toBe(true);
+    expect(await noticesFor(rootMembership, "ADMIN_DEPARTMENT_CHANGED")).toEqual([{ resource_id: research,
+      shared_by_name: "Ivy Admin", request_reason: null, publication_title: null }]);
+    await repository!.changePrimaryDepartment(iamAdmin.account, organizationId, iamAdmin.membership, departmentId, "b3-back");
+    await repository!.changePrimaryDepartment(iamAdmin.account, organizationId, outsider.membership, departmentId, "b3-back-2");
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, [], "b3-iam-end");
+  });
+
+  it("lets Root renew on the author's behalf only while no IAM admin holds Document governance", async () => {
+    const soon = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+    const later = new Date(Date.now() + 90 * 86_400_000).toISOString().slice(0, 10);
+    const { documentId } = await publishAsAuthor("Expiring guide", soon);
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, ["DOCUMENT_GOVERNANCE"], "renew-iam");
+    const request = () => repository!.requestPublicationRenewal(rootId, organizationId, documentId,
+      { expirationDate: later, reason: "Still accurate", idempotencyKey: randomUUID() }, "root-renew");
+    await expect(request()).resolves.toEqual({ kind: "not-found" });
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, ["MEMBERS"], "renew-iam-2");
+    await expect(request()).resolves.toMatchObject({ kind: "requested" });
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, [], "renew-iam-end");
+  });
+
+  it("summarises each organization for the Root workspace without counting Root (RW-AC1, 0108)", async () => {
+    const summary = async () => (await store!.listOrganizations(rootId)).find((item) => item.id === organizationId)!;
+    const rootMembership = (await repository!.requireActiveMembership(rootId, organizationId))!.membershipId;
+    const before = await summary();
+    await expect(repository!.createDepartment(rootId, organizationId, `Summary ${suffix}`, "summary-department"))
+      .resolves.toBe(true);
+    const extra = { account: randomUUID(), membership: randomUUID() };
+    await admin!.query("INSERT INTO arden.account (id, email, full_name) VALUES ($1, $2, 'Summary Member')",
+      [extra.account, `${extra.account}@example.test`]);
+    await admin!.query("INSERT INTO arden.membership (id, organization_id, account_id) VALUES ($1, $2, $3)",
+      [extra.membership, organizationId, extra.account]);
+    const pending = await submitAsAuthor("Summary pending");
+    // The submission also sends Root a review request; count only the notices this test adds next.
+    const submitted = await summary();
+    for (const [recipient, key] of [[rootMembership, "summary-unread"], [rootMembership, "summary-read"],
+      [author.membership, "summary-member"]] as const) {
+      await admin!.query(`SELECT arden.insert_admin_notice($1, $2, $3, 'ADMIN_DEPARTMENT_CHANGED', 'DEPARTMENT', $4,
+        NULL, 'Ivy Admin', NULL)`, [organizationId, recipient, key, departmentId]);
+    }
+    await admin!.query("UPDATE arden.notification SET read_at = now() WHERE organization_id = $1 AND event_key = 'summary-read'",
+      [organizationId]);
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, ["MEMBERS"], "summary-iam");
+    const after = await summary();
+    expect({ members: after.memberCount - before.memberCount, departments: after.departmentCount - before.departmentCount,
+      pending: after.pendingReviewCount - before.pendingReviewCount,
+      unread: after.unreadNoticeCount - submitted.unreadNoticeCount, iamAdmins: after.iamAdminCount })
+      .toEqual({ members: 1, departments: 1, pending: 1, unread: 1, iamAdmins: 1 });
+    await repository!.withdrawKnowledgeSubmission(author.account, organizationId, pending.id, "summary-withdraw");
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, [], "summary-iam-end");
+    await admin!.query("DELETE FROM arden.notification WHERE organization_id = $1 AND event_key LIKE 'summary-%'", [organizationId]);
+    await admin!.query("DELETE FROM arden.membership WHERE id = $1", [extra.membership]);
+    await admin!.query("DELETE FROM arden.account WHERE id = $1", [extra.account]);
+    // Only arden_system_auth may run the summary.
+    await expect(asRuntime(author.account, (client) =>
+      client.query("SELECT * FROM arden_system.list_root_organizations($1)", [rootId]))).rejects.toMatchObject({ code: "42501" });
+  });
+
+  it("refuses Root's on-behalf renewal in PostgreSQL while an IAM admin holds Document governance (F05-AC9, 0108)", async () => {
+    const soon = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+    const later = new Date(Date.now() + 90 * 86_400_000).toISOString().slice(0, 10);
+    const forRoot = await publishAsAuthor("Database renewal guard", soon);
+    const forAdmin = await publishAsAuthor("Database renewal by IAM admin", soon);
+    const renew = (actor: string, documentId: string) => asRuntime(actor, async (client) => (await client.query<{
+      outcome: string }>("SELECT outcome FROM request_publication_renewal($1, $2::date, 'Still accurate', $3)",
+    [documentId, later, randomUUID()])).rows[0]!.outcome);
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, ["DOCUMENT_GOVERNANCE"], "guard-iam");
+    // Core is bypassed here: the routine itself must refuse Root.
+    await expect(renew(rootId, forRoot.documentId)).rejects.toMatchObject({ code: "42501" });
+    await expect(renew(iamAdmin.account, forAdmin.documentId)).resolves.toBe("REQUESTED");
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, ["MEMBERS"], "guard-iam-2");
+    await expect(renew(rootId, forRoot.documentId)).resolves.toBe("REQUESTED");
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, [], "guard-iam-end");
+  });
+
+  it("lets Root list the versions of a document whose readers exclude Root (RW-AC4)", async () => {
+    const { publishedId, documentId } = await publishAsAuthor("Version history guide");
+    const versions = (actor: string) => asRuntime(actor, async (client) => (await client.query<{ id: string }>(
+      "SELECT id FROM readable_document_versions($1)", [documentId])).rows.map((row) => row.id));
+    // The readers are the author and the IAM admin; Root reads through its ROOT membership, the outsider cannot.
+    await expect(versions(rootId)).resolves.toEqual([publishedId]);
+    await expect(versions(outsider.account)).resolves.toEqual([]);
+  });
+
+  it("keeps Root's own submissions out of Root's review queue and detail (RW-AC5, F05-AC5)", async () => {
+    const rootMembership = (await repository!.requireActiveMembership(rootId, organizationId))!.membershipId;
+    const own = await repository!.createNewKnowledgeDraft(rootId, organizationId, { actorMembershipId: rootMembership,
+      title: "Root queue guide", classification: "INTERNAL", idempotencyKey: randomUUID(), content: {
+        sourceUri: "arden-private-object://root-queue", mimeType: "text/plain", contentHash: "d".repeat(64) },
+      requestId: "root-queue" });
+    if (own.kind !== "created") throw new Error(`Root draft failed: ${own.kind}`);
+    const saved = await repository!.updateKnowledgeDraft(rootId, organizationId, own.draft.id, 1, {
+      management: { type: "Guide", version: "1.0", expirationDate: null, changeNote: "" },
+      targetReaders: { mode: "ORGANIZATION" }, responsibleDepartmentId: departmentId }, null, "root-queue-save");
+    if (saved.kind !== "updated") throw new Error(`Root save failed: ${saved.kind}`);
+    const rootSubmission = await repository!.submitKnowledgeDraft(rootId, organizationId, own.draft.id,
+      saved.draft.currentVersion, randomUUID(), "root-queue-submit");
+    if (rootSubmission.kind !== "submitted") throw new Error(`Root submit failed: ${rootSubmission.kind}`);
+    const memberSubmission = await submitAsAuthor("Queue member guide");
+    const queue = (await repository!.listAssignedReviews(rootId, organizationId))!.map((item) => item.submissionId);
+    expect(queue).toContain(memberSubmission.id);
+    expect(queue).not.toContain(rootSubmission.submission.id);
+    await expect(repository!.getAssignedReview(rootId, organizationId, rootSubmission.submission.id)).resolves.toBeNull();
+    await repository!.withdrawKnowledgeSubmission(rootId, organizationId, rootSubmission.submission.id, "root-queue-withdraw");
+    await repository!.withdrawKnowledgeSubmission(author.account, organizationId, memberSubmission.id, "member-queue-withdraw");
+  });
+
+  it("offers Root every active department when it contributes, and no primary department (RW-AC6)", async () => {
+    const active = (await admin!.query<{ id: string }>(
+      "SELECT id FROM arden.department WHERE organization_id = $1 AND status = 'ACTIVE' ORDER BY id", [organizationId]))
+      .rows.map((row) => row.id);
+    const options = await repository!.getKnowledgeOptions(rootId, organizationId);
+    expect(options?.departments.map((department) => department.id).sort()).toEqual(active);
+    expect(options?.primaryDepartmentId).toBeNull();
+    // A member still sees only the departments they belong to.
+    const member = await repository!.getKnowledgeOptions(author.account, organizationId);
+    expect(member?.departments.map((department) => department.id)).toEqual([departmentId]);
+  });
+
+  it("lets Ask Arden cite, for Root, publications whose readers exclude Root (RW-AC7)", async () => {
+    const { publishedId } = await publishAsAuthor("Ask Arden selected guide");
+    const eligible = (actor: string) => asRuntime(actor, async (client) => (await client.query<{ id: string }>(
+      "SELECT eligible_ai_publications() AS id")).rows.map((row) => row.id));
+    expect(await eligible(rootId)).toContain(publishedId);
+    expect(await eligible(outsider.account)).not.toContain(publishedId);
+    // Core rechecks cited versions before returning an answer; Root must pass that recheck too.
+    await expect(repository!.arePublishedVersionsAvailable(rootId, organizationId, [publishedId])).resolves.toBe(true);
+    await expect(repository!.arePublishedVersionsAvailable(outsider.account, organizationId, [publishedId])).resolves.toBe(false);
+  });
+
+  it("offers Root renewal on the author's behalf only while no IAM admin holds Document governance (RW-AC10)", async () => {
+    const soon = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+    const { documentId } = await publishAsAuthor("Renewal hint guide", soon);
+    const canRenew = async () => (await repository!.listPublicationRenewalState(rootId, organizationId, documentId))?.[0]?.canRenew;
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, ["DOCUMENT_GOVERNANCE"], "hint-iam");
+    await expect(canRenew()).resolves.toBe(false);
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, ["MEMBERS"], "hint-iam-2");
+    await expect(canRenew()).resolves.toBe(true);
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, [], "hint-iam-end");
+  });
+
+  it("names Root as Root, not by its synthetic sign-in address (0108)", async () => {
+    const rootMembership = (await repository!.requireActiveMembership(rootId, organizationId))!.membershipId;
+    const named = await admin!.query<{ name: string }>("SELECT arden.renewal_member_name($1) AS name", [rootMembership]);
+    expect(named.rows[0]?.name).toBe("Root");
+    const own = await repository!.createNewKnowledgeDraft(rootId, organizationId, { actorMembershipId: rootMembership,
+      title: "Root named guide", classification: "INTERNAL", idempotencyKey: randomUUID(), content: {
+        sourceUri: "arden-private-object://root-named", mimeType: "text/plain", contentHash: "c".repeat(64) },
+      requestId: "root-named" });
+    if (own.kind !== "created") throw new Error(`Root draft failed: ${own.kind}`);
+    const saved = await repository!.updateKnowledgeDraft(rootId, organizationId, own.draft.id, 1, {
+      management: { type: "Guide", version: "1.0", expirationDate: null, changeNote: "" },
+      targetReaders: { mode: "ORGANIZATION" }, responsibleDepartmentId: departmentId }, null, "root-named-save");
+    if (saved.kind !== "updated") throw new Error(`Root save failed: ${saved.kind}`);
+    const submitted = await repository!.submitKnowledgeDraft(rootId, organizationId, own.draft.id,
+      saved.draft.currentVersion, randomUUID(), "root-named-submit");
+    if (submitted.kind !== "submitted") throw new Error(`Root submit failed: ${submitted.kind}`);
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, ["MEMBERS"], "named-iam");
+    const authors = await asRuntime(iamAdmin.account, async (client) => (await client.query<{ display_name: string }>(
+      "SELECT display_name FROM review_submission_authors($1::uuid[])", [[submitted.submission.id]])).rows);
+    expect(authors).toEqual([{ display_name: "Root" }]);
+    await repository!.withdrawKnowledgeSubmission(rootId, organizationId, submitted.submission.id, "root-named-withdraw");
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, [], "named-iam-end");
   });
 
   it("manages IAM admins with audit and hides Root from the IAM list", async () => {

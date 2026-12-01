@@ -4,6 +4,8 @@ export const notificationTypes = [
   "PRIMARY_DEPARTMENT_CHANGED", "REVIEWER_GRANT_CREATED", "REVIEWER_GRANT_REVOKED",
   "PUBLICATION_EXPIRING", "PUBLICATION_RENEWAL_ON_BEHALF", "DOCUMENT_SHARED_DIRECT",
   "MAINTENANCE_CASE_UPDATED",
+  // Decision 0041 B3/B4: administrator access the author (or Root) is told about.
+  "DOCUMENT_INSPECTED", "PUBLICATION_WITHDRAWN", "ADMIN_DEPARTMENT_CHANGED",
 ] as const;
 
 export type NotificationType = typeof notificationTypes[number];
@@ -20,7 +22,7 @@ export type NotificationRecord = {
   sharedByName?: string;
   /** PUBLICATION_EXPIRING only (decision 0032): the Valid until the reminder is about. */
   expiresOn?: string;
-  /** PUBLICATION_RENEWAL_ON_BEHALF only: why the renewal was requested. */
+  /** PUBLICATION_RENEWAL_ON_BEHALF, PUBLICATION_WITHDRAWN and DOCUMENT_INSPECTED (IAM inspection): the stated reason. */
   requestReason?: string;
   maintenance?: { message: string; reporter: boolean };
   createdAt: string;

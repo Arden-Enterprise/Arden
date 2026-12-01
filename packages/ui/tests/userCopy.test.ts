@@ -2,7 +2,7 @@
 import { createElement, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installTestDialogs } from "./dialogTestSupport";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import * as api from "../src/shared/api-client";
 import { ContributePrivateNoteDialog, type ContributionAttempt } from "../src/personal-workspace/ContributePrivateNoteDialog";
 import { ServerKnowledgeFeaturePage } from "../src/knowledge/ServerKnowledgeFeaturePage";
@@ -105,8 +105,8 @@ describe("concise user-facing copy", () => {
     await screen.findByRole("button", { name: "Approve", exact: true });
     const boundary = screen.getByText("Within").parentElement;
     expect(boundary?.textContent).toBe(`Within${scope === "DEPARTMENT" ? "Engineering" : "Across departments"}`);
-    expect(screen.getByText("Readers", { exact: true }).parentElement?.textContent)
-      .toBe(`Readers${scope === "DEPARTMENT" ? "Engineering" : "Everyone in organization"}`);
+    expect(within(screen.getByRole("region", { name: "Read access" }))
+      .getByText(scope === "DEPARTMENT" ? "Engineering" : "Everyone in organization", { exact: true })).toBeTruthy();
     expect(screen.queryByText("private-hash")).toBeNull();
     const decide = vi.spyOn(api, "decideKnowledgeReview");
     fireEvent.change(screen.getByRole("textbox", { name: /Note to the author/ }), { target: { value: "Unsent review note" } });
