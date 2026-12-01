@@ -2,17 +2,18 @@
    and T6.3 (author sees why an approved version did not publish and may retry a temporary failure). */
 
 .review-approved-readers { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
-.review-approved-readers > legend { padding: 0; }
-.review-approved-choice { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: start; font-size: 13px; line-height: 1.4; cursor: pointer; }
-.review-approved-choice input { margin: 2px 0 0; accent-color: var(--arden-accent); }
-.review-approved-choice strong { display: block; color: var(--arden-text-primary); font-weight: 600; }
-.review-approved-choice small { display: block; overflow: hidden; color: var(--arden-text-secondary); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.review-approved-members { display: grid; gap: 4px; max-height: 220px; margin: 0 0 0 24px; padding: 0; overflow-y: auto; list-style: none; }
+.review-read-access-summary { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; }
+.review-read-access-value { margin: 0; min-width: 0; overflow-wrap: anywhere; color: var(--arden-text-primary); font-size: 13px; font-weight: 600; }
+.arden-app-shell .review-access-action { min-height: 28px; padding: 4px 8px; font-size: 12px; }
+.review-read-access-editor { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.review-read-access-editor[hidden] { display: none; }
+.review-access-edit-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.review-access-reset { margin-inline-end: auto; }
+.review-approved-members { display: grid; gap: 4px; max-height: 220px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
 .review-approved-members label { display: flex; gap: 8px; align-items: center; min-height: 28px; color: var(--arden-text-primary); font-size: 13px; cursor: pointer; }
 .review-approved-members input { margin: 0; accent-color: var(--arden-accent); }
 .review-approved-members span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.review-approved-readers .km-readers { margin-left: 24px; }
-.review-approved-readers > small { color: var(--arden-text-secondary); font-size: 11px; }
+.review-read-access-editor > small { color: var(--arden-text-secondary); font-size: 12px; }
 
 .publication-failure { display: grid; gap: 6px; justify-items: start; border-color: var(--arden-danger); }
 .publication-failure strong { color: var(--arden-danger); font-size: 13px; }

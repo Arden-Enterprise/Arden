@@ -20,7 +20,7 @@ export type KnowledgeReaderMatch = { id: string; name: string; email: string; de
 
 export interface KnowledgeCatalogStore {
   /** Decision 0021: active members of the caller's organization by name or email, with email and department. */
-  readers(userId: string, organizationId: string, query: string, ids: string[]): Promise<KnowledgeReaderMatch[]>;
+  readers(userId: string, organizationId: string, query: string, ids: string[], departmentId?: string): Promise<KnowledgeReaderMatch[]>;
   list(userId: string, organizationId: string): Promise<KnowledgeCatalog>;
   write(userId: string, organizationId: string, kind: CatalogKind, id: string | null, version: number | null,
     input: CatalogWrite, requestId: string): Promise<CatalogEntry>;
@@ -78,10 +78,16 @@ async function organizationPublications(client: PoolClient, userId: string, orga
 export class PgKnowledgeCatalogStore implements KnowledgeCatalogStore {
   constructor(private readonly withMember: MemberTransaction, private readonly withAdmin: AdminTransaction) {}
 
-  async readers(userId: string, organizationId: string, query: string, ids: string[]) {
+  async readers(userId: string, organizationId: string, query: string, ids: string[], departmentId?: string) {
     return this.withMember(userId, organizationId, async client => (await client.query<KnowledgeReaderMatch>(`
+      WITH candidates AS (SELECT * FROM knowledge_reader_directory($1, $2::uuid[]))
       SELECT membership_id AS id, display_name AS name, email, department_name AS department
-        FROM knowledge_reader_directory($1, $2::uuid[])`, [query, ids])).rows);
+        FROM candidates
+       WHERE $3::uuid IS NULL OR membership_id IN (
+         SELECT membership_id FROM reader_selection_member_facts(ARRAY(SELECT membership_id FROM candidates))
+          WHERE $3::uuid = ANY(department_ids)
+       )
+       ORDER BY display_name, membership_id`, [query, ids, departmentId ?? null])).rows);
   }
 
   async list(userId: string, organizationId: string): Promise<KnowledgeCatalog> {
