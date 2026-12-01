@@ -185,6 +185,11 @@ purpose-restricted hybrid path and reader UI; source identity and current access
 are rechecked. Selection explanation is not delivered. No general-chat history is
 imported into reader Q&A; no live-provider/release acceptance is implied.
 
+In the published reader, citations from Ask Arden and Reader AI open the source
+and highlight the passage in place. The reader toolbar shows a brief status only
+when the highlight is incomplete or unavailable. For PDFs, it still opens the
+cited page when the page is valid and the passage cannot be resolved.
+
 ### F13-RESIZE Resizable Ask Arden side panel
 
 - Spec revision/date: 1 / 2026-11-24. Originator and decision owner: requesting project maintainer, who asked whether the

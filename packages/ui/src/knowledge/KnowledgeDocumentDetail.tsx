@@ -98,6 +98,7 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
   const [compact, setCompact] = useState(false);
   const [informationCollapsed, setInformationCollapsed] = useState(readInformationCollapsed);
   const [informationOverlayOpen, setInformationOverlayOpen] = useState(false);
+  const [unhighlightedCitation, setUnhighlightedCitation] = useState<KnowledgeCitationReference | null>(null);
   const informationOverlays = compact || aiOpen;
   const informationHidden = informationOverlays ? !informationOverlayOpen : informationCollapsed;
   useLayoutEffect(() => {
@@ -156,9 +157,13 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
 
   useEffect(() => {
     const root = readerRef.current?.querySelector<HTMLElement>(".knowledge-reader-content");
-    const blockId = visibleFocus?.blockId;
-    // PDF block ids never match rendered elements; the PDF reader highlights its own text layer.
-    if (!root || !visibleFocus || !blockId) return;
+    if (!root || !visibleFocus) return;
+    const { blockId, excerpt } = visibleFocus;
+    const hasExcerpt = Boolean(excerpt.trim());
+    if (!blockId) {
+      if (hasExcerpt) setUnhighlightedCitation(visibleFocus);
+      return;
+    }
     let highlighted: HTMLElement | null = null;
     const reveal = () => {
       const candidates = root.querySelectorAll<HTMLElement>("[data-id], [data-source-block-id]");
@@ -166,17 +171,24 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
       if (!match) return false;
       // The rich-text view owns its DOM and reverts class or markup changes, so the quote is painted
       // with the CSS Custom Highlight API instead. The block outline is the fallback without that API.
-      const ranges = quoteRanges(match, visibleFocus.excerpt);
-      if (!paintHighlight(citationHighlightName, ranges)) { highlighted = match; match.classList.add("is-citation-source"); }
+      const ranges = hasExcerpt ? quoteRanges(match, excerpt) : [];
+      const exactHighlight = paintHighlight(citationHighlightName, ranges);
+      if (!exactHighlight) { highlighted = match; match.classList.add("is-citation-source"); }
+      setUnhighlightedCitation(hasExcerpt && !exactHighlight ? visibleFocus : null);
       const anchor = ranges[0]?.startContainer.parentElement ?? match;
       anchor.scrollIntoView?.({ block: "center", behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
       return true;
     };
     const clear = () => { clearHighlight(citationHighlightName); highlighted?.classList.remove("is-citation-source"); };
     if (reveal()) return clear;
-    const observer = new MutationObserver(() => { if (reveal()) observer.disconnect(); });
+    const observer = new MutationObserver(() => {
+      if (reveal()) { observer.disconnect(); window.clearTimeout(timeout); }
+    });
     observer.observe(root, { childList: true, subtree: true });
-    const timeout = window.setTimeout(() => observer.disconnect(), 15_000);
+    const timeout = window.setTimeout(() => {
+      observer.disconnect();
+      if (hasExcerpt) setUnhighlightedCitation(visibleFocus);
+    }, 15_000);
     return () => { observer.disconnect(); window.clearTimeout(timeout); clear(); };
     // A new citation request (even for the same passage) has a new identity and highlights again.
   }, [visibleFocus]);
@@ -200,18 +212,6 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
       <Icon name="warning" size={16} />
       <span><strong>This version has expired.</strong> {hasEffectiveVersion ? "Choose the current version." : ""}</span>
     </div>}
-
-    {visibleFocus && (() => {
-      const hasExcerpt = visibleFocus.excerpt.trim().length > 0;
-      return <div className="knowledge-citation-focus" role="status">
-        <span className="knowledge-citation-focus-icon"><Icon name="search" size={14} /></span>
-        <div>
-          <strong>{hasExcerpt ? "Cited passage" : visibleFocus.page ? `Page ${visibleFocus.page}` : "Focused section"}</strong>
-          {hasExcerpt && <mark>{visibleFocus.excerpt}</mark>}
-        </div>
-        {hasExcerpt && visibleFocus.page && <small>Page {visibleFocus.page}</small>}
-      </div>;
-    })()}
 
     <div className={`knowledge-reader-layout${informationHidden || informationOverlays ? " is-information-out-of-flow" : ""}${informationOverlays ? " is-information-overlay" : ""}${aiOpen ? " is-ai-open" : ""}`}>
       <aside id={informationId} hidden={informationHidden} className="island knowledge-reader-information" aria-labelledby={`${informationId}-title`}>
@@ -265,6 +265,9 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
               {surfaceActions}
             </div>}
           </div>
+          {visibleFocus && unhighlightedCitation === visibleFocus && <span role="status" className="island-meta">
+            Couldn’t highlight the exact passage.
+          </span>}
         </header>
         <div className="knowledge-reader-content">{content}</div>
       </article>

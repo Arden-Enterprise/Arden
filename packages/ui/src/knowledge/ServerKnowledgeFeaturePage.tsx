@@ -1765,7 +1765,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         </div>
       </> : screen === "document" && document ? <KnowledgeDocumentDetail
         key={document.id}
-        focusTarget={document.earlier ? null : openedCitation}
+        focusTarget={document.earlier || document.mimeType === "application/pdf" ? null : openedCitation}
         onVersionChange={id => void openPublished(id)}
         versionBusy={busy}
         versionError={readerVersionsError}

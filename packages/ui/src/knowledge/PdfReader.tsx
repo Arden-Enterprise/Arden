@@ -33,9 +33,13 @@ async function pageContainsQuote(document: PDFDocumentProxy, pageNumber: number,
   return findQuoteInSegments(content.items.map((item) => "str" in item ? item.str : ""), quote) !== null;
 }
 
+function citedPage(document: PDFDocumentProxy, page: number | undefined): number | null {
+  return page && Number.isInteger(page) && page >= 1 && page <= document.numPages ? page : null;
+}
+
 /** The cited page when it holds the quote, otherwise the first page that does, otherwise the cited page. */
 async function locateQuote(document: PDFDocumentProxy, focus: PdfReaderFocus): Promise<number | null> {
-  const cited = focus.page && focus.page <= document.numPages ? focus.page : null;
+  const cited = citedPage(document, focus.page);
   // Review citations come with the page from this exact submitted PDF. A repeated phrase elsewhere isn't the source.
   if (focus.samePage) return cited;
   if (cited && await pageContainsQuote(document, cited, focus.excerpt)) return cited;
@@ -69,7 +73,7 @@ export function PdfReader({ base64, file, title, focus, unavailableMessage }: Pd
     let present = true;
     let task: ReturnType<PdfRuntime["getDocument"]> | null = null;
     const destroy = () => { void task?.destroy().catch(() => undefined); };
-    setDocument(null); setSizes([]); setFailed(false); setTarget(null);
+    setDocument(null); setSizes([]); setFailed(false); setTarget(null); setMatch(null);
     void (async () => {
       const pdf = await import("./pdfRuntime");
       if (!present) return;
@@ -101,18 +105,18 @@ export function PdfReader({ base64, file, title, focus, unavailableMessage }: Pd
 
   useEffect(() => {
     if (!document || (!focus?.excerpt && !focus?.page)) { setTarget(null); return; }
+    const page = citedPage(document, focus.page);
     if (!focus.excerpt.trim()) {
-      const page = focus.page && focus.page >= 1 && focus.page <= document.numPages ? focus.page : null;
       setTarget(page ? { page, excerpt: "", request: focus } : null);
       if (!page && focus.samePage) setMatch({ request: focus, found: false, complete: false });
       return;
     }
     let present = true;
-    void locateQuote(document, focus).then((page) => {
+    void locateQuote(document, focus).catch(() => page).then((locatedPage) => {
       if (!present) return;
-      setTarget(page ? { page, excerpt: focus.excerpt, request: focus } : null);
-      if (!page && focus.samePage) setMatch({ request: focus, found: false, complete: false });
-    }).catch(() => { if (present) setTarget(null); });
+      setTarget(locatedPage ? { page: locatedPage, excerpt: focus.excerpt, request: focus } : null);
+      if (!locatedPage) setMatch({ request: focus, found: false, complete: false });
+    });
     return () => { present = false; };
   }, [document, focus]);
 
@@ -137,7 +141,7 @@ export function PdfReader({ base64, file, title, focus, unavailableMessage }: Pd
   const zoomIndex = zoomSteps.indexOf(zoom);
 
   const revealMark = (mark: HTMLElement | null, citation: Target, complete: boolean) => {
-    if (citation.request.samePage) setMatch({ request: citation.request, found: Boolean(mark), complete });
+    setMatch({ request: citation.request, found: Boolean(mark), complete });
     if (!mark) return;
     const container = scroller.current;
     if (!container) return;
@@ -151,13 +155,14 @@ export function PdfReader({ base64, file, title, focus, unavailableMessage }: Pd
 
   return <div className="pdf-reader">
     <div className="pdf-reader-toolbar">
-      <span className="island-meta">{document ? `${sizes.length} ${sizes.length === 1 ? "page" : "pages"}` : null}
-        {focus?.samePage && match?.request === focus && <span role="status" className={match.found && match.complete ? "sr-only" : ""}>
-          {match.complete ? `Cited text highlighted on page ${visibleTarget?.page}.`
-            : match.found ? ` · Part of the cited text could not be highlighted on page ${visibleTarget?.page}.`
-            : visibleTarget ? ` · Opened page ${visibleTarget.page}. Passage not found.` : " · Cited page unavailable."}
-        </span>}
-      </span>
+      <span className="island-meta">{document ? `${sizes.length} ${sizes.length === 1 ? "page" : "pages"}` : null}</span>
+      {match && match.request === focus && <span role="status" className={match.complete ? "sr-only" : "island-meta pdf-reader-citation-status"}>
+        {visibleTarget ? (
+          match.complete ? `Cited text highlighted on page ${visibleTarget.page}.`
+            : match.found ? `Part of the cited text could not be highlighted on page ${visibleTarget.page}.`
+            : `Opened page ${visibleTarget.page}. Couldn’t highlight the exact passage.`
+        ) : focus.page ? "Cited page unavailable." : "Couldn’t find the cited passage in this PDF."}
+      </span>}
       <div className="pdf-reader-zoom" role="group" aria-label="Zoom">
         <button type="button" className="island-icon-button" aria-label="Zoom out" disabled={!document || zoomIndex <= 0}
           onClick={() => setZoom(zoomSteps[Math.max(0, zoomIndex - 1)]!)}><Icon name="minus" size={13} /></button>

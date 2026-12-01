@@ -399,15 +399,6 @@ html:has(.uploaded-pdf-preview[open]),
 .knowledge-reader-version { font-variant-numeric: tabular-nums; }
 .knowledge-reader-status.is-expired { color: var(--arden-danger); border-color: color-mix(in srgb, var(--arden-danger) 34%, transparent); background: color-mix(in srgb, var(--arden-danger) 12%, transparent); }
 .knowledge-reader-expired { margin: 0; }
-.knowledge-citation-focus {
-  display: flex; align-items: flex-start; gap: 10px; min-width: 0; padding: 12px 14px; border: 1px solid var(--arden-accent-border);
-  border-radius: 12px; background: var(--arden-accent-subtle);
-}
-.knowledge-citation-focus-icon { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 8px; color: var(--arden-violet-hover); background: var(--arden-surface-raised); }
-.knowledge-citation-focus > div { display: grid; flex: 1; gap: 4px; min-width: 0; }
-.knowledge-citation-focus strong { font-size: 12px; }
-.knowledge-citation-focus mark { color: var(--arden-text-primary); background: transparent; font-size: 13px; line-height: 1.55; }
-.knowledge-citation-focus small { flex: none; color: var(--arden-text-muted); font-size: 11px; }
 .knowledge-reader-layout { position: relative; display: grid; grid-template-columns: clamp(200px, 24cqi, 248px) minmax(0, 1fr); gap: 12px; min-width: 0; align-items: start; }
 .knowledge-reader-layout.is-information-out-of-flow { grid-template-columns: minmax(0, 1fr); }
 .knowledge-reader-information { position: sticky; top: 0; display: grid; gap: 0; min-width: 0; padding: 0; overflow: hidden; }
@@ -547,6 +538,7 @@ html:has(.uploaded-pdf-preview[open]),
 .pdf-reader { display: grid; grid-template-rows: auto minmax(0, 1fr); height: calc(var(--arden-shell-height) - 110px); min-height: 480px; }
 .knowledge-reader-content > .pdf-reader { height: calc(var(--arden-shell-height) - 200px); min-height: 360px; }
 .pdf-reader-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px; padding: 0 10px 0 14px; border-bottom: 1px solid var(--arden-border); background: var(--arden-surface-base); }
+.pdf-reader-citation-status { margin-inline-end: auto; }
 .pdf-reader-zoom { display: flex; align-items: center; gap: 2px; }
 .pdf-reader-zoom-value { min-width: 52px; height: 28px; padding: 0 6px; border: 0; border-radius: 8px; color: var(--arden-text-secondary); background: transparent; font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; }
 .pdf-reader-zoom-value:hover:not(:disabled) { background: var(--arden-surface-raised); }
