@@ -15,8 +15,8 @@ const privateNoteQuestionPath = new RegExp(`^/api/v1/organizations/${uuid}/priva
 const privatePdfCreate = new RegExp(`^/api/v1/organizations/${uuid}/private-workspace/drafts/pdf$`);
 const privatePdfFile = new RegExp(`^/api/v1/organizations/${uuid}/private-workspace/drafts/${uuid}/pdf$`);
 /** Decision 0034: direct shares (owner list/share/revoke, recipient reads, organization setting). */
-const directShareCollection = new RegExp(`^/api/v1/organizations/${uuid}/private-workspace/drafts/${uuid}/shares$`);
-const directShareRevoke = new RegExp(`^/api/v1/organizations/${uuid}/private-workspace/drafts/${uuid}/shares/(${uuid}/revoke|revoke-all)$`);
+const directShareCollection = new RegExp(`^/api/v1/organizations/${uuid}/(private-workspace|knowledge)/drafts/${uuid}/shares$`);
+const directShareRevoke = new RegExp(`^/api/v1/organizations/${uuid}/(private-workspace|knowledge)/drafts/${uuid}/shares/(${uuid}/revoke|revoke-all)$`);
 const sharedWithMe = new RegExp(`^/api/v1/organizations/${uuid}/shared-with-me(?:/${uuid})?$`);
 const sharedWithMePdf = new RegExp(`^/api/v1/organizations/${uuid}/shared-with-me/${uuid}/pdf$`);
 const directSharingSetting = new RegExp(`^/api/v1/organizations/${uuid}/direct-sharing$`);
@@ -35,6 +35,7 @@ const knowledgeDraftItem = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/
 const knowledgeDraftVersions = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/versions(?:/${uuid})?$`);
 const knowledgeDraftVersionItem = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/versions/${uuid}$`);
 const knowledgeDraftSubmit = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/submit$`);
+const knowledgeDraftDelete = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/delete$`);
 const knowledgeSubmissionWithdraw = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/submissions/${uuid}/(withdraw|publication-retry)$`);
 const knowledgeChangeRequest = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/documents/${uuid}/change-requests$`);
 const knowledgeRenewals = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/renewals$`);
@@ -336,6 +337,8 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
     && Boolean(request.body) && Boolean(request.ifMatch) && !request.idempotencyKey;
   const knowledgeSubmit = knowledgeDraftSubmit.test(url.pathname) && request.method === "POST"
     && !request.body && Boolean(request.ifMatch) && Boolean(request.idempotencyKey);
+  const knowledgeDelete = knowledgeDraftDelete.test(url.pathname) && request.method === "POST"
+    && request.body === undefined && Boolean(request.ifMatch) && !request.idempotencyKey && !url.search;
   const knowledgeDecision = knowledgeReviewDecision.test(url.pathname) && request.method === "POST"
     && Boolean(request.body) && Boolean(request.idempotencyKey) && !request.ifMatch;
   // T5.1 withdrawal and T6.3 publication retry: bodyless author actions that are idempotent by state.
@@ -458,7 +461,7 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
   const maintenanceWrite = maintenanceCommand.test(url.pathname) && request.method === "POST"
     && Boolean(request.body) && Boolean(request.idempotencyKey) && !request.ifMatch && !url.search;
   return (privateOrganizationRequest || placementGet || placementPatch || catalogGet || catalogPost || catalogPatch || otherRequest || sharedDraftCreate || knowledgeGet || knowledgeGraphGet || knowledgeDocumentRelationshipCreate || knowledgeDocumentRelationshipRemove || knowledgeCreate || knowledgePdfCreate || knowledgePatch
-    || knowledgeSubmit || knowledgeDecision || knowledgeWithdraw || knowledgeChange || knowledgeRenewalsGet || knowledgeRenewalPost || governanceAllowed || grantCreate || grantDeactivate || aiAnswer || writingAction || reviewAi || aiConversationListGet || aiConversationItemGet || aiFeedback || readerSummary || adminGet
+    || knowledgeSubmit || knowledgeDelete || knowledgeDecision || knowledgeWithdraw || knowledgeChange || knowledgeRenewalsGet || knowledgeRenewalPost || governanceAllowed || grantCreate || grantDeactivate || aiAnswer || writingAction || reviewAi || aiConversationListGet || aiConversationItemGet || aiFeedback || readerSummary || adminGet
     || adminPost || adminAction || accountPost || invitationGet
     || maintenanceList || maintenanceCreate || maintenanceRead || maintenanceWrite
     || systemConsoleGet || systemAuthRequest || systemAiFeedback

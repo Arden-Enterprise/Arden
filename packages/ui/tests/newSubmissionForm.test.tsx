@@ -2,17 +2,12 @@
 import { useState } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { plainTextToSemanticDocument, serializeSemanticDocument } from "@arden/domain";
 import * as api from "../src/shared/api-client";
 import { NewSubmissionForm } from "../src/knowledge/NewSubmissionForm";
 
-vi.mock("../src/knowledge/ArdenRichTextEditor", () => ({
-  ArdenRichTextEditor: ({ onChange }: { onChange: (body: string) => void }) =>
-    <textarea aria-label="Write content" onChange={event => onChange(serializeSemanticDocument(
-      plainTextToSemanticDocument(event.target.value, () => "document-block"),
-    ))} />,
+vi.mock("../src/knowledge/PdfReader", () => ({
+  PdfReader: ({ title }: { title: string }) => <div role="document" aria-label={`PDF: ${title}`} />,
 }));
-
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const options = { departments: [{ id: "engineering", name: "Engineering" }],
@@ -120,19 +115,21 @@ describe("New submission", () => {
     expect(save).toHaveBeenCalledWith("web", "org", "draft", 1, expect.objectContaining({ title: "Revised equipment checkout" }));
   });
 
-  it("validates an incomplete text submission before writing anything", async () => {
+  it("previews the selected PDF and reopens the form when hidden details need validation", async () => {
     const { create, text, submit } = setup();
-    fireEvent.click(screen.getByRole("radio", { name: "Write a document" }));
-    const content = await screen.findByRole("textbox", { name: "Write content" });
+    expect(screen.queryByRole("radio", { name: "Write a document" })).toBeNull();
+    choosePdf(pdf);
+    const preview = await screen.findByRole("document", { name: `PDF: ${pdf.name}` });
+    fireEvent.click(button("Hide details"));
+    expect(button("Show details").getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull();
+    expect(screen.getByRole("document", { name: `PDF: ${pdf.name}` })).toBe(preview);
     fireEvent.click(button("Submit for review"));
-    await screen.findByText("Add text to the document.");
-    expect(text).not.toHaveBeenCalled();
-    completeDetails();
-    fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Text procedure" } });
-    fireEvent.change(content, { target: { value: "Return tools at the end of the shift." } });
-    fireEvent.click(button("Submit for review"));
-    await waitFor(() => expect(submit).toHaveBeenCalled());
-    expect(text).toHaveBeenCalledWith("web", "org", expect.objectContaining({ title: "Text procedure" }), expect.any(String));
+    expect(await screen.findByText("Choose a type.")).toBeTruthy();
+    expect(button("Hide details").getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("textbox", { name: "Title" })).toHaveProperty("value", "Equipment checkout");
     expect(create).not.toHaveBeenCalled();
+    expect(text).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
   });
 });

@@ -1353,6 +1353,34 @@ export function buildApp(dependencies: AppDependencies) {
       }
     });
 
+  app.post<{ Params: { organizationId: string; draftId: string } }>(
+    "/api/v1/organizations/:organizationId/knowledge/drafts/:draftId/delete", {
+      schema: {
+        params: { type: "object", required: ["organizationId", "draftId"], properties: {
+          organizationId: { type: "string", pattern: uuidPattern }, draftId: { type: "string", pattern: uuidPattern },
+        } },
+        headers: { type: "object", properties: { "if-match": { type: "string", maxLength: 64 } } },
+      },
+    }, async (request, reply) => {
+      const context = await requestActor(request, reply);
+      if (!context) return;
+      const expectedVersion = parseEtag(request.headers["if-match"]);
+      if (expectedVersion === "missing") return reply.code(428).send(safeError("PRECONDITION_REQUIRED", "Reload the draft before deleting.", request.id));
+      if (expectedVersion === null) return reply.code(400).send(safeError("INVALID_REQUEST", "The version precondition is invalid.", request.id));
+      try {
+        const result = await dependencies.repository.deleteKnowledgeDraft(context.userId,
+          request.params.organizationId, request.params.draftId, expectedVersion, request.id);
+        if (result.kind === "not-found") return reply.code(404).send(resourceNotAvailable(request.id));
+        if (result.kind === "conflict") return reply.code(412).send(safeError("VERSION_CONFLICT", "This draft changed. Refresh My Documents before deleting it.", request.id));
+        if (result.kind === "not-deletable") return reply.code(409).send(safeError("DRAFT_NOT_DELETABLE", "Only unfinished drafts can be deleted. Withdraw a pending request first; approved documents use the publication workflow.", request.id));
+        reply.header("Cache-Control", "no-store");
+        return { deleted: true };
+      } catch (error) {
+        request.log.error({ errorType: safeErrorType(error), requestId: request.id }, "Shared draft deletion failed");
+        return reply.code(500).send(safeError("INTERNAL_ERROR", "The request could not be completed.", request.id));
+      }
+    });
+
   app.patch<{ Params: { organizationId: string; draftId: string }; Body: SharedDraftPatch & { pdfBase64?: string } }>(
     "/api/v1/organizations/:organizationId/knowledge/drafts/:draftId", {
       bodyLimit: maxPdfBase64Length + maxBodyBytes,
@@ -2818,6 +2846,7 @@ function representSharedDraft(draft: SharedKnowledgeDraft, body: string) {
 
 function representSharedDraftSummary(draft: SharedKnowledgeDraft) {
   return {
+    canDelete: draft.canDelete ?? false,
     management: draft.management, hasPublishedVersion: draft.hasPublishedVersion,
     id: draft.id,
     organizationId: draft.organizationId,

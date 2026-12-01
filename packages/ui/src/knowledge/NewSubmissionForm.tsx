@@ -1,20 +1,18 @@
-import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
-import { emptyKnowledgeMetadata, expirationDateError, parseSemanticDocument, plainTextToSemanticDocument,
-  semanticDocumentHasText, serializeSemanticDocument } from "@arden/domain";
-import { ApiError, createNewKnowledgeDraft, createPdfKnowledgeDraft, replaceKnowledgePdf, saveKnowledgeDraft,
+import { useEffect, useId, useRef, useState } from "react";
+import { emptyKnowledgeMetadata, expirationDateError } from "@arden/domain";
+import { ApiError, createPdfKnowledgeDraft, replaceKnowledgePdf, saveKnowledgeDraft,
   submitKnowledgeDraft, type KnowledgeDraftRecord, type KnowledgeOptions, type KnowledgeSubmission, type TargetReaders } from "../shared/api-client";
 import { Icon } from "../shared/Icon";
 import type { Platform } from "../shared/types";
 import { todayIso } from "./KnowledgeLibraryBrowse";
 import { DraftAuthorFields, DraftReviewer, KnowledgeMetadataFields } from "./KnowledgeMetadataFields";
 import { pdfBytesLabel } from "./PdfDocument";
+import { PdfReader } from "./PdfReader";
 import { validatePdfFile } from "./knowledgeStatus";
 import { readerSelectionError } from "./TargetReadersField";
 
-const DocumentEditor = lazy(() => import("./ArdenRichTextEditor").then(module => ({ default: module.ArdenRichTextEditor })));
 const initialMetadata = { ...emptyKnowledgeMetadata(), version: "1.0" };
-type SourceMode = "pdf" | "text";
-type Content = { title: string; body: string; file: File | null };
+type Content = { title: string; file: File };
 type CreateAttempt = Content & { key: string };
 type SavedDraft = { record: KnowledgeDraftRecord; content: Content; details: string };
 type SubmitAttempt = { key: string; version: number };
@@ -27,10 +25,8 @@ export function NewSubmissionForm({ platform, organizationId, authorName, author
   onCancel: () => void; onSaved: (draft: KnowledgeDraftRecord, submission?: KnowledgeSubmission) => void;
   onOpenSaved: (id: string) => void;
 }) {
-  const [mode, setMode] = useState<SourceMode>("pdf");
+  const [detailsOpen, setDetailsOpen] = useState(true);
   const [title, setTitle] = useState("");
-  const [emptyBody] = useState(() => serializeSemanticDocument(plainTextToSemanticDocument("", () => crypto.randomUUID())));
-  const [body, setBody] = useState(emptyBody);
   const [file, setFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState("");
   const [dragging, setDragging] = useState(false);
@@ -54,12 +50,12 @@ export function NewSubmissionForm({ platform, organizationId, authorName, author
   const retrySubmission = Boolean(submitting.current);
   const locked = busy || retrySubmission || conflict;
   const titleError = attempted && !title.trim() ? "Enter a title." : "";
-  const pdfError = fileError || (attempted && mode === "pdf" ? validatePdfFile(file) : "");
-  const parsed = parseSemanticDocument(body);
-  const bodyError = attempted === "review" && mode === "text" && !(parsed.ok && semanticDocumentHasText(parsed.document));
+  const pdfError = fileError || (attempted ? validatePdfFile(file) : "");
+  const previewFile = fileError ? null : file;
+  const detailsId = `${id}-details`;
   const typeError = attempted === "review" && !metadata.type ? "Choose a type." : "";
   const readerError = attempted === "review" || (attempted && selection) ? readerSelectionError(selection) : "";
-  const dirty = Boolean(title || body !== emptyBody || file || readers || metadata !== initialMetadata);
+  const dirty = Boolean(title || file || readers || metadata !== initialMetadata);
   useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
   useEffect(() => {
     mounted.current = true;
@@ -82,11 +78,10 @@ export function NewSubmissionForm({ platform, organizationId, authorName, author
     if (working.current || busy || conflict || (intent === "draft" && submitting.current)) return;
     setAttempted(intent);
     setError("");
-    const invalidPdf = mode === "pdf" && validatePdfFile(file);
-    if (!submitting.current && (!title.trim() || invalidPdf || expirationDateError(metadata, todayIso())
+    if (!file || (!submitting.current && (!title.trim() || validatePdfFile(file) || expirationDateError(metadata, todayIso())
       || ((selection || intent === "review") && readerSelectionError(selection))
-      || (intent === "review" && (!departmentId || !metadata.type
-        || (mode === "text" && !(parsed.ok && semanticDocumentHasText(parsed.document))))))) {
+      || (intent === "review" && (!departmentId || !metadata.type))))) {
+      setDetailsOpen(true);
       requestAnimationFrame(() => form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
       return;
     }
@@ -94,13 +89,11 @@ export function NewSubmissionForm({ platform, organizationId, authorName, author
     onBusy(true);
     let stage: "create" | "save" | "submit" = "create";
     try {
-      const content = { title: title.trim(), body: mode === "text" ? body : "", file: mode === "pdf" ? file : null };
+      const content = { title: title.trim(), file };
       if (!saved.current) {
         // An uncertain create must replay the same file, title and key before applying subsequent edits.
         const attempt = creating.current ??= { ...content, key: crypto.randomUUID() };
-        const record = attempt.file
-          ? await createPdfKnowledgeDraft(platform, organizationId, { title: attempt.title, file: attempt.file }, attempt.key)
-          : await createNewKnowledgeDraft(platform, organizationId, { title: attempt.title, body: attempt.body }, attempt.key);
+        const record = await createPdfKnowledgeDraft(platform, organizationId, { title: attempt.title, file: attempt.file }, attempt.key);
         saved.current = { record, content: attempt, details: "" };
         if (!mounted.current) return;
       }
@@ -109,12 +102,10 @@ export function NewSubmissionForm({ platform, organizationId, authorName, author
         const previous = saved.current;
         const details = JSON.stringify([metadata, selection]);
         const changedFile = content.file !== previous.content.file;
-        const changedText = mode === "text" && content.body !== previous.content.body;
-        if (details !== previous.details || content.title !== previous.content.title || changedFile || changedText) {
-          const patch = { title: content.title, management: metadata, ...(selection ? { targetReaders: selection } : {}),
-            ...(changedText ? { body: content.body } : {}) };
+        if (details !== previous.details || content.title !== previous.content.title || changedFile) {
+          const patch = { title: content.title, management: metadata, ...(selection ? { targetReaders: selection } : {}) };
           const { id: draftId, currentVersion: { version } } = previous.record;
-          const record = changedFile && content.file
+          const record = changedFile
             ? await replaceKnowledgePdf(platform, organizationId, draftId, version, content.file, patch)
             : await saveKnowledgeDraft(platform, organizationId, draftId, version, patch);
           saved.current = { record, content, details };
@@ -158,6 +149,8 @@ export function NewSubmissionForm({ platform, organizationId, authorName, author
     <header className="draft-details-header new-submission-header">
       <div className="draft-details-heading"><h1>New submission</h1></div>
       <div className="draft-actions">
+        <button type="button" className="secondary-button" aria-controls={detailsId} aria-expanded={detailsOpen}
+          onClick={() => setDetailsOpen(open => !open)}><Icon name="sidebar" size={15} />{detailsOpen ? "Hide details" : "Show details"}</button>
         <button type="button" className="secondary-button" onClick={onCancel} disabled={busy}>Cancel</button>
         <button type="button" className="secondary-button" disabled={locked} onClick={() => void write("draft")}>Save draft</button>
         <button type="submit" className="primary-button" disabled={busy || conflict || !options || !departmentId}>
@@ -170,8 +163,32 @@ export function NewSubmissionForm({ platform, organizationId, authorName, author
       <button type="button" className="island-link-button" onClick={() => onOpenSaved(saved.current!.record.id)}>Open saved draft</button>}</p>}
     {optionsError && <p className="new-submission-state" role="alert">Couldn’t load document options.{" "}
       <button type="button" className="island-link-button" onClick={onRetryOptions}>Retry options</button></p>}
-    <div className="draft-workspace new-submission-workspace" data-content-mode={mode}>
-      <section className="island island-panel draft-details" aria-label="Document details">
+    <div className="draft-workspace" data-details-open={detailsOpen}>
+      <section className="island draft-document new-submission-content" aria-label="PDF">
+        <header className="draft-document-toolbar"><h2>PDF</h2></header>
+        <div className={`knowledge-pdf-choose${previewFile ? " is-file-selected" : ""}${dragging ? " is-drag-active" : ""}`}
+          onDragOver={event => { event.preventDefault(); if (!locked) setDragging(true); }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={event => { event.preventDefault(); setDragging(false); selectFile(event.dataTransfer.files[0] ?? null); }}>
+          {!file && <span className="new-submission-upload-icon"><Icon name="pdf" size={24} /></span>}
+          {!file && <span>PDF · Max 5 MB</span>}
+          <input ref={fileInput} className="knowledge-hidden-file-input" tabIndex={-1} type="file" accept=".pdf,application/pdf" disabled={locked}
+            aria-label="Choose PDF file" onChange={event => { selectFile(event.target.files?.[0] ?? null); event.target.value = ""; }} />
+          <button type="button" className="secondary-button" disabled={locked} aria-invalid={Boolean(pdfError) || undefined}
+            aria-describedby={pdfError ? `${id}-pdf` : undefined} onClick={() => fileInput.current?.click()}>{file ? "Replace PDF" : "Choose file"}</button>
+          {pdfError && <small id={`${id}-pdf`} className="field-error" role="alert">{pdfError}</small>}
+          {file && <div className="knowledge-selected-pdf"><strong>{file.name}</strong><span>{pdfBytesLabel(file.size)}</span>
+            <button type="button" disabled={locked} onClick={() => selectFile(null)}>Remove</button></div>}
+        </div>
+        {previewFile && <div className="draft-document-body draft-pdf-preview">
+          <PdfReader file={previewFile} title={previewFile.name} unavailableMessage="Couldn’t preview this PDF." />
+        </div>}
+      </section>
+      <section className="island island-panel draft-details" id={detailsId} hidden={!detailsOpen}
+        aria-labelledby={`${detailsId}-title`}>
+        <header className="draft-details-header"><div className="draft-details-heading">
+          <h2 id={`${detailsId}-title`}>Document details</h2>
+        </div></header>
         <DraftAuthorFields name={authorName} email={authorEmail} department={department?.name} loading={!options && !optionsError} />
         <KnowledgeMetadataFields value={metadata} readers={selection} departments={options?.departments ?? []} busy={locked} isUpdate={false}
           platform={platform} organizationId={organizationId} readerDepartment={department} onChange={setMetadata} onReaders={setReaders}
@@ -181,34 +198,6 @@ export function NewSubmissionForm({ platform, organizationId, authorName, author
             aria-describedby={titleError ? `${id}-title` : undefined} />
             {titleError && <small id={`${id}-title`} className="field-error" role="alert">{titleError}</small>}</label>}
           readersNote={<DraftReviewer readers={selection} department={department?.name} organizationReviewerAvailable={options?.organizationReviewerAvailable} />} />
-      </section>
-      <section className="island island-panel draft-document new-submission-content" aria-label="Content">
-        <fieldset className="knowledge-create-source" disabled={locked || Boolean(creating.current)}>
-          <legend>Content</legend>
-          <label className={mode === "pdf" ? "is-selected" : ""}><input type="radio" name={id} checked={mode === "pdf"} onChange={() => setMode("pdf")} />
-            <Icon name="pdf" size={16} /><strong>Upload a PDF</strong></label>
-          <label className={mode === "text" ? "is-selected" : ""}><input type="radio" name={id} checked={mode === "text"} onChange={() => setMode("text")} />
-            <Icon name="document" size={16} /><strong>Write a document</strong></label>
-        </fieldset>
-        {mode === "pdf" ? <div className={`knowledge-pdf-choose${dragging ? " is-drag-active" : ""}`}
-          onDragOver={event => { event.preventDefault(); if (!locked) setDragging(true); }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={event => { event.preventDefault(); setDragging(false); selectFile(event.dataTransfer.files[0] ?? null); }}>
-          {!file && <span className="new-submission-upload-icon"><Icon name="pdf" size={24} /></span>}
-          <span>PDF · Max 5 MB</span>
-          <input ref={fileInput} className="knowledge-hidden-file-input" tabIndex={-1} type="file" accept=".pdf,application/pdf" disabled={locked}
-            aria-label="Choose PDF file" onChange={event => { selectFile(event.target.files?.[0] ?? null); event.target.value = ""; }} />
-          <button type="button" className="secondary-button" disabled={locked} aria-invalid={Boolean(pdfError) || undefined}
-            aria-describedby={pdfError ? `${id}-pdf` : undefined} onClick={() => fileInput.current?.click()}>{file ? "Replace PDF" : "Choose file"}</button>
-          {pdfError && <small id={`${id}-pdf`} className="field-error" role="alert">{pdfError}</small>}
-          {file && <div className="knowledge-selected-pdf"><strong>{file.name}</strong><span>{pdfBytesLabel(file.size)}</span>
-            <button type="button" disabled={locked} onClick={() => selectFile(null)}>Remove</button></div>}
-        </div> : <div className="arden-document-field" role="group" aria-label="Document text" tabIndex={bodyError ? -1 : undefined}
-          aria-invalid={bodyError || undefined} aria-describedby={bodyError ? `${id}-body` : undefined}>
-          {bodyError && <small id={`${id}-body`} className="field-error" role="alert">Add text to the document.</small>}
-          <Suspense fallback={<p role="status">Loading document…</p>}><DocumentEditor body={body} instanceKey={id}
-            disabled={locked} platform={platform} organizationId={organizationId} onChange={setBody} /></Suspense>
-        </div>}
       </section>
     </div>
   </form>;

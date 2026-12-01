@@ -21,14 +21,32 @@ export function usePdfObjectUrl(base64: string | null | undefined): string | nul
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
     if (!base64) return;
-    const binary = atob(base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
-    const objectUrl = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+    const objectUrl = createPdfObjectUrl(base64);
     setUrl(objectUrl);
     return () => { URL.revokeObjectURL(objectUrl); setUrl(null); };
   }, [base64]);
   return url;
+}
+
+function createPdfObjectUrl(base64: string): string {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+  return URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+}
+
+export function downloadPdf(base64: string, title: string): void {
+  const link = document.createElement("a");
+  const url = createPdfObjectUrl(base64);
+  link.href = url;
+  link.download = pdfFileName(title);
+  document.body.append(link);
+  try { link.click(); }
+  finally {
+    link.remove();
+    // Keep the URL alive while Chromium takes ownership of the download.
+    window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+  }
 }
 
 /** The embedded browser PDF viewer only, for layouts that show the title and download elsewhere. */

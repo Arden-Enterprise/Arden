@@ -129,7 +129,10 @@ erDiagram
     direct_share {
         uuid id PK
         uuid organization_id FK
-        uuid document_id FK
+        uuid document_id FK "private item, nullable"
+        uuid company_document_id FK "Release Document, nullable"
+        uuid working_version_id FK "sealed PDF, nullable"
+        text shared_title "nullable"
         uuid owner_id FK
         uuid recipient_id FK
         uuid revoked_by_id FK "nullable"
@@ -189,8 +192,8 @@ erDiagram
     private_folder |o--o{ private_document : "groups"
     private_document ||--o{ private_version : "versions"
     membership ||--o{ private_version : "creates"
-    private_document ||--o{ direct_share : "shared via"
+    private_document |o--o{ direct_share : "shares current private item"
     membership ||--o{ direct_share : "shares or receives"
     arden_system__administrator ||--o{ arden_system__admin_session : "authenticates"
     arden_system__administrator |o--o{ arden_system__administration_event : "audits"
-    arden_system__administrator |o--o{ arden_system__administrator : "legacy grant columns (0102: one Root)"
+    arden_system__administrator |o--o{ arden_system__administrator : "legacy grant columns (0104: one Root)"

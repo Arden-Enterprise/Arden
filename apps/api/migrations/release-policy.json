@@ -603,13 +603,25 @@
     },
     {
       "id": "0101",
-      "filename": "0101_admin_access_notices.sql",
-      "sha256": "34f17a97f615983779380a7c54c611f4cf2ecd13df69f4dca20263d0a39d2330",
+      "filename": "0101_delete_unfinished_drafts.sql",
+      "sha256": "fd3c5778823f2fd4815bd6b72108688bd1afad2df9bda1a278cee4f18fcee266",
       "rollout": "operator"
     },
     {
       "id": "0102",
-      "filename": "0102_single_root_and_recovery.sql",
+      "filename": "0102_company_document_direct_shares.sql",
+      "sha256": "ec08b983c1b42a277cf061818772893e05f06032ac39d5ba9ad55901e1a50dd7",
+      "rollout": "operator"
+    },
+    {
+      "id": "0103",
+      "filename": "0103_admin_access_notices.sql",
+      "sha256": "34f17a97f615983779380a7c54c611f4cf2ecd13df69f4dca20263d0a39d2330",
+      "rollout": "operator"
+    },
+    {
+      "id": "0104",
+      "filename": "0104_single_root_and_recovery.sql",
       "sha256": "ebe4217c36818086a6f977f42032856059687a679a04178f431165e1290b5bf4",
       "rollout": "operator"
     }

@@ -1,5 +1,6 @@
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
+import type { DeleteKnowledgeDraftResult } from "./db/repository.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1909,6 +1910,34 @@ describe("API auth and private draft routes", () => {
     expect((await app.inject({ method: "GET", url: `/api/v1/organizations/${otherOrganizationId}/knowledge/drafts/${sharedDraftId}`, headers })).statusCode).toBe(404);
   });
 
+  it("deletes only an owned unfinished draft at the confirmed revision", async () => {
+    const owner = await desktopSession(app, "owner@example.test");
+    const other = await desktopSession(app, "reviewer@example.test");
+    const headers = { cookie: owner, origin: "http://localhost:5180", "idempotency-key": createKey };
+    const root = `/api/v1/organizations/${organizationId}/knowledge/drafts`;
+    await app.inject({ method: "POST", url: `${root}/new`, headers, payload: { title: "Unfinished", body: "Notes" } });
+    const url = `${root}/${sharedDraftId}/delete`;
+    const remove = vi.spyOn(repository, "deleteKnowledgeDraft");
+    expect((await app.inject({ method: "POST", url, headers })).statusCode).toBe(428);
+    expect((await app.inject({ method: "POST", url, headers: { ...headers, "if-match": "invalid" } })).statusCode).toBe(400);
+    expect(remove).not.toHaveBeenCalled();
+    expect((await app.inject({ method: "POST", url, headers: { origin: headers.origin, "if-match": '"1"' } })).statusCode).toBe(401);
+    expect((await app.inject({ method: "POST", url, headers: { ...headers, cookie: other, "if-match": '"1"' } })).statusCode).toBe(404);
+    expect((await app.inject({ method: "POST", url: url.replace(organizationId, otherOrganizationId), headers: { ...headers, "if-match": '"1"' } })).statusCode).toBe(404);
+    expect((await app.inject({ method: "POST", url, headers: { ...headers, "if-match": '"2"' } })).statusCode).toBe(412);
+    remove.mockResolvedValueOnce({ kind: "not-deletable" });
+    expect((await app.inject({ method: "POST", url, headers: { ...headers, "if-match": '"1"' } })).statusCode).toBe(409);
+    remove.mockRejectedValueOnce(new Error("private database detail"));
+    const failed = await app.inject({ method: "POST", url, headers: { ...headers, "if-match": '"1"' } });
+    expect(failed.statusCode).toBe(500);
+    expect(failed.body).not.toContain("private database detail");
+    const deleted = await app.inject({ method: "POST", url, headers: { ...headers, "if-match": '"1"' } });
+    expect(deleted.statusCode).toBe(200);
+    expect(deleted.json()).toEqual({ deleted: true });
+    expect(deleted.headers["cache-control"]).toBe("no-store");
+    expect((await app.inject({ method: "GET", url: `${root}/${sharedDraftId}`, headers })).statusCode).toBe(404);
+  });
+
   it("updates a shared draft as a new version only when If-Match is current", async () => {
     const session = await desktopSession(app, "owner@example.test");
     const headers = { cookie: session, origin: "http://localhost:5180", "idempotency-key": createKey };
@@ -3298,6 +3327,16 @@ class MemoryRepository implements ArdenDataRepository {
     requestedDraft: string, requestedVersion: string): Promise<KnowledgeDraftVersion | null> {
     if (!await this.getKnowledgeDraft(userId, requestedOrganization, requestedDraft)) return null;
     return this.sharedVersions.find((version) => version.id === requestedVersion) ?? null;
+  }
+
+  async deleteKnowledgeDraft(userId: string, requestedOrganization: string, requestedDraft: string,
+    expectedVersion: number): Promise<DeleteKnowledgeDraftResult> {
+    const draft = await this.getKnowledgeDraft(userId, requestedOrganization, requestedDraft);
+    if (!draft) return { kind: "not-found" };
+    if (draft.currentVersion !== expectedVersion) return { kind: "conflict" };
+    if (this.sharedSubmission && ["PENDING_REVIEW", "APPROVED"].includes(this.sharedSubmission.status)) return { kind: "not-deletable" };
+    this.sharedDraft = null;
+    return { kind: "deleted" };
   }
 
   async updateKnowledgeDraft(userId: string, requestedOrganization: string, requestedDraft: string,

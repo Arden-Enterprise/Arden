@@ -48,9 +48,9 @@ The current approved `Change readers` workflow is the event source. This change 
 | `PUBLICATION_RENEWAL_ON_BEHALF` | A renewal request was filed on behalf of the author. |
 | `DOCUMENT_SHARED_DIRECT` | A colleague shared a private note or PDF directly with the recipient (ADR 0034). |
 | `MAINTENANCE_CASE_UPDATED` | A Flow 4 Maintenance case was submitted, updated, or resolved (`0087`). |
-| `DOCUMENT_INSPECTED` | Root opened the author's document detail (once per document per day), or an IAM admin opened an inspection with a reason (ADR 0041 B4, `0101`). |
-| `PUBLICATION_WITHDRAWN` | An administrator withdrew the author's publication directly, with a reason (ADR 0041 B4, `0101`). |
-| `ADMIN_DEPARTMENT_CHANGED` | Root only: an IAM admin changed their own primary department (ADR 0041 B3, `0101`). Root reads it in the System Console's Notices tab. |
+| `DOCUMENT_INSPECTED` | Root opened the author's document detail (once per document per day), or an IAM admin opened an inspection with a reason (ADR 0041 B4, `0103`). |
+| `PUBLICATION_WITHDRAWN` | An administrator withdrew the author's publication directly, with a reason (ADR 0041 B4, `0103`). |
+| `ADMIN_DEPARTMENT_CHANGED` | Root only: an IAM admin changed their own primary department (ADR 0041 B3, `0103`). Root reads it in the System Console's Notices tab. |
 
 The API provides paged `all`/`unread` inbox reads with an unread count, mark-one-read, mark-all-read and a short-lived Realtime credential. Every request, item target and membership is checked using current server policy. A share notification names the person who requested the share and the published document title, without document body or excerpts. Core returns these details and a target only while the recipient can still read the current publication through PostgreSQL RLS; otherwise it returns generic unavailable text and no target.
 

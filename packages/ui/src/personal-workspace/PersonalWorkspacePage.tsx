@@ -88,9 +88,16 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, co
       .catch(() => { if (present) setDirectSharing({ enabled: false, recipientLimit: 0 }); });
     return () => { present = false; };
   }, [shareOpen, controller.serverBacked, platform, organizationId]);
-  const [discarding, setDiscarding] = useState(false);
+  const [discardingId, setDiscardingId] = useState<string | null>(null);
   const [dismissedNotice, setDismissedNotice] = useState(0);
   const { state, selectedNote, draft, isDirty, serverBacked, loading, saving, error, saveMessage, focus, collections, actionError, busyAction } = controller;
+  const canDiscard = Boolean(error && isDirty && !saving);
+  useEffect(() => {
+    if (discardingId && (discardingId !== selectedId || !canDiscard)) {
+      setDiscardingId(null);
+      focusNoteTitle();
+    }
+  }, [discardingId, selectedId, canDiscard]);
   const sourceVersionId = selectedNote?.sourceVersionId;
   const matchingAttempt = contributionAttempt?.sourceVersionId === sourceVersionId ? contributionAttempt : null;
   const collection = focus.kind === "collection" ? collections.find((entry) => entry.id === focus.id) ?? null : null;
@@ -195,7 +202,7 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, co
               <FavoriteToggle item={current} controller={controller} disabled={pending || busyAction === "favorite"} />
               <span className="private-state" aria-live="polite">{controller.autosaving ? "Saving…" : isDirty ? "Unsaved changes" : "Saved"}</span>
               <span className="note-toolbar-spacer" />
-              {isDirty && <button type="button" className="secondary-button" disabled={saving} onClick={() => setDiscarding(true)}>Discard changes</button>}
+              {canDiscard && <button type="button" className="secondary-button" onClick={() => setDiscardingId(current.id)}>Discard changes</button>}
               {shareButton}
               {headerMenu(current)}
               {/* Notes save themselves (decision 0030); a manual save is offered only to retry one that failed. */}
@@ -273,9 +280,9 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, co
           {view === "archive" && <PrivateNotesArchive controller={controller} />}
         </div>
       </WorkspacePageContent>
-      {discarding && <DiscardChangesDialog exiting={false} onCancel={() => setDiscarding(false)} onDiscard={() => {
+      {discardingId === selectedId && canDiscard && <DiscardChangesDialog exiting={false} onCancel={() => setDiscardingId(null)} onDiscard={() => {
         const wasNew = selectedNote ? controller.isPending(selectedNote) : false;
-        controller.discardSelected(); setDiscarding(false);
+        controller.discardSelected(); setDiscardingId(null);
         if (wasNew) {
           controller.openRoot();
           requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(".pn-root-new-note")?.focus());

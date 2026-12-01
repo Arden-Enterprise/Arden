@@ -1002,7 +1002,8 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
   const knowledgeView = isKnowledgeView ? activeView : "knowledge";
   const knowledgeLocation = knowledgeRoute.home.kind;
   const knowledgeSection: KnowledgeSection = knowledgeLocation === "create" ? "create"
-    : knowledgeLocation === "draft" || knowledgeLocation === "my-documents" ? "my-documents"
+    : knowledgeLocation === "my-contributions" ? "my-contributions"
+      : knowledgeLocation === "draft" || knowledgeLocation === "my-documents" ? "my-documents"
       : knowledgeLocation === "master-list" || knowledgeLocation === "master-document" ? "master-list" : "home";
   // Members need a private workspace in this organization.
   const canUsePrivateNotes = !isUnassignedMember && Boolean(activeMembership?.canUsePrivateWorkspace);
