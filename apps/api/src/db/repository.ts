@@ -1283,6 +1283,8 @@ export class ArdenRepository implements ArdenDataRepository {
         WHERE d.organization_id = $1 AND d.status = 'ACTIVE'
           AND (
             current_setting('arden.org_admin', true) = 'true'
+            -- Decision 0041: Root has no department and chooses any active one as responsible department.
+            OR iam_membership_has_permission($2, $1, 'ROOT')
             OR EXISTS (
               SELECT 1 FROM department_membership dm
                WHERE dm.department_id = d.id
