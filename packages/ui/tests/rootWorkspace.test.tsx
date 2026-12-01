@@ -128,6 +128,20 @@ describe("Root workspace shell", () => {
     } finally { window.matchMedia = original; }
   });
 
+  it("opens a newly created organization on its Administration page", async () => {
+    const created: RootOrganization = { ...acme, id: "44444444-4444-4444-8444-444444444444", name: "New Co" };
+    api.createRootOrganization.mockResolvedValue({ id: created.id, name: created.name });
+    renderWorkspace();
+    await screen.findByRole("heading", { name: "Organizations" });
+    api.listRootOrganizations.mockResolvedValue([acme, harbor, paused, created]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Create organization" })[0]!);
+    const dialog = screen.getByRole("dialog", { name: "Create organization" });
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "New Co" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    expect(await screen.findByText("Administration of New Co")).toBeTruthy();
+    expect(window.location.pathname).toBe(`/root/organizations/${created.id}/administration`);
+  });
+
   it("signs out through the system session", async () => {
     const { onSignOut } = renderWorkspace();
     await screen.findByRole("heading", { name: "Organizations" });

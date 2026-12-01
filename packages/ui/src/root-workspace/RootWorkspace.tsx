@@ -2,8 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { OrganizationAdminPage } from "../organization/OrganizationAdminPage";
 import { listRootOrganizations, setOrganizationApiScope, type RootOrganization } from "../shared/api-client";
 import type { Platform } from "../shared/types";
-import { IamAdminsPanel, RootNoticesPanel, RootOrganizations } from "../system-console/RootOrganizations";
+import { IamAdminsPanel, RootNoticesPanel } from "../system-console/RootOrganizations";
 import { SystemConsolePage } from "../system-console/SystemConsolePage";
+import { OrganizationsPage } from "./OrganizationsPage";
 import { isRootPath, parseRootPath, rootPath, type RootRoute } from "./rootRoute";
 import { RootUnsavedProvider, useRootUnsavedChanges } from "./rootUnsaved";
 
@@ -174,7 +175,13 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
       <header className="system-console-header"><h1>{titles[route.view]}</h1></header>
       {sessionEnding && <p className="root-session-warning" role="alert">Your session ends in 5 minutes. Save your work.</p>}
       {notice && <p className="root-notice">{notice}</p>}
-      {route.view === "organizations" && <RootOrganizations platform={platform} onOpen={openOrganization} />}
+      {route.view === "organizations" && <OrganizationsPage platform={platform} organizations={organizations}
+        onOpen={openOrganization} onCreated={async (created) => {
+          // The new organization must be in the list before its address passes the G13 check.
+          setOrganizations(await listRootOrganizations(platform));
+          setNotice(null);
+          navigate({ view: "administration", organizationId: created.id });
+        }} />}
       {route.view === "reports" && <SystemConsolePage platform={platform} embedded="reports" />}
       {route.view === "health" && <SystemConsolePage platform={platform} embedded="health" />}
       {organization && route.view === "notices" && <RootNoticesPanel platform={platform} organizationId={organization.id} />}
