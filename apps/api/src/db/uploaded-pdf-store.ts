@@ -4,8 +4,7 @@ import type { StoredContent } from "../private-notes/content-storage.js";
 
 type Transaction = <T>(userId: string, organizationId: string, action: (client: PoolClient) => Promise<T>) => Promise<T>;
 type PdfRow = { id: string; name: string; size_bytes: number | null; created_at: Date;
-  file_uri: string; content_hash: string; removed_at: Date | null; create_request_hash: string | null;
-  legacy_working_version_id: string | null };
+  file_uri: string; content_hash: string; removed_at: Date | null; create_request_hash: string | null };
 export type UploadedPdf = { id: string; name: string; sizeBytes: number | null; createdAt: Date };
 const metadata = (row: Pick<PdfRow, "id" | "name" | "size_bytes" | "created_at">): UploadedPdf => ({
   id: row.id, name: row.name, sizeBytes: row.size_bytes, createdAt: row.created_at,
@@ -65,12 +64,12 @@ export class UploadedPdfStore {
     });
   }
 
-  remove(userId: string, organizationId: string, id: string, requestId: string): Promise<{ eraseUri: string | null } | null> {
+  remove(userId: string, organizationId: string, id: string, requestId: string): Promise<{ eraseUri: string } | null> {
     return this.withActor(userId, organizationId, async client => {
-      const columns = "owner_id, file_uri, legacy_working_version_id, removed_at";
+      const columns = "owner_id, file_uri, removed_at";
       const sql = `SELECT ${columns} FROM uploaded_pdf WHERE id = $1 AND organization_id = $2`;
       const params = [id, organizationId];
-      type Removal = Pick<PdfRow, "file_uri" | "legacy_working_version_id" | "removed_at"> & { owner_id: string };
+      type Removal = Pick<PdfRow, "file_uri" | "removed_at"> & { owner_id: string };
       const row = (await client.query<Removal>(`${sql} AND removed_at IS NULL FOR UPDATE`, params)).rows[0]
         ?? (await client.query<Removal>(`${sql} AND removed_at IS NOT NULL`, params)).rows[0];
       if (!row) return null;
@@ -82,9 +81,7 @@ export class UploadedPdfStore {
           VALUES ($1, $2, 'UPLOADED_PDF_REMOVED', 'SUCCESS', $3::jsonb)`,
         [organizationId, row.owner_id, JSON.stringify({ uploadedPdfId: id, requestId })]);
       }
-      // Legacy originals reference sealed bytes still used by the old working
-      // version and possibly by a submitted/publication snapshot.
-      return { eraseUri: row.legacy_working_version_id ? null : row.file_uri };
+      return { eraseUri: row.file_uri };
     });
   }
 }

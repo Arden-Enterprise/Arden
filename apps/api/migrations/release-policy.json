@@ -630,6 +630,18 @@
       "filename": "0105_single_root_and_recovery.sql",
       "sha256": "41a04cb875c11ee882e18e2bc677daea956a19097d6a899f2ab891505c0667f1",
       "rollout": "operator"
+    },
+    {
+      "id": "0106",
+      "filename": "0106_remove_duplicate_pdf_share_index.sql",
+      "sha256": "ec4b242a76de5cc9871204b28bd546e4d03b7edaa78914c938afc2d32664dda5",
+      "rollout": "operator"
+    },
+    {
+      "id": "0107",
+      "filename": "0107_detach_uploaded_pdf_files.sql",
+      "sha256": "bfdde743f803d2600709bfccf97b3f83c28ac4385151ef33d9931382ab49fcff",
+      "rollout": "operator"
     }
   ]
 }
