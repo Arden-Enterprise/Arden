@@ -158,7 +158,7 @@ export function WritingActionPanel({
     {formatting && !expanded && <div className="writing-action-format" role="toolbar" aria-label="Text formatting">
       {formatButtons.map(({ format, label, shortcut, glyph }) => <button key={format} type="button"
         className={`writing-format-${format}${formatting.active[format] ? " is-active" : ""}`}
-        aria-label={label} aria-pressed={formatting.active[format]} title={`${label} (${shortcut})`}
+        aria-label={label} aria-pressed={formatting.active[format]} data-tooltip={`${label} (${shortcut})`}
         disabled={Boolean(pending) || clipboardPending} onClick={() => formatting.onToggle(format)}>{glyph}</button>)}
     </div>}
     {canWrite && <div className="writing-action-options writing-action-ai" role="group" aria-label="Writing actions">

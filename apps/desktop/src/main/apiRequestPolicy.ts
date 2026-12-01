@@ -15,8 +15,8 @@ const privateNoteQuestionPath = new RegExp(`^/api/v1/organizations/${uuid}/priva
 const privatePdfCreate = new RegExp(`^/api/v1/organizations/${uuid}/private-workspace/drafts/pdf$`);
 const privatePdfFile = new RegExp(`^/api/v1/organizations/${uuid}/private-workspace/drafts/${uuid}/pdf$`);
 /** Decision 0034: direct shares (owner list/share/revoke, recipient reads, organization setting). */
-const directShareCollection = new RegExp(`^/api/v1/organizations/${uuid}/(private-workspace|knowledge)/drafts/${uuid}/shares$`);
-const directShareRevoke = new RegExp(`^/api/v1/organizations/${uuid}/(private-workspace|knowledge)/drafts/${uuid}/shares/(${uuid}/revoke|revoke-all)$`);
+const directShareCollection = new RegExp(`^/api/v1/organizations/${uuid}/(?:private-workspace/drafts|knowledge/(?:drafts|uploaded-pdfs))/${uuid}/shares$`);
+const directShareRevoke = new RegExp(`^/api/v1/organizations/${uuid}/(?:private-workspace/drafts|knowledge/(?:drafts|uploaded-pdfs))/${uuid}/shares/(${uuid}/revoke|revoke-all)$`);
 const sharedWithMe = new RegExp(`^/api/v1/organizations/${uuid}/shared-with-me(?:/${uuid})?$`);
 const sharedWithMePdf = new RegExp(`^/api/v1/organizations/${uuid}/shared-with-me/${uuid}/pdf$`);
 const directSharingSetting = new RegExp(`^/api/v1/organizations/${uuid}/direct-sharing$`);
@@ -31,6 +31,9 @@ const knowledgeCollection = new RegExp(`^/api/v1/organizations/${uuid}/knowledge
 const reviewerGrantCollection = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/reviewer-grants$`);
 const newKnowledgeDraft = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/new$`);
 const pdfKnowledgeDraft = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/pdf$`);
+const uploadedPdfCollection = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/uploaded-pdfs$`);
+const uploadedPdfItem = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/uploaded-pdfs/${uuid}$`);
+const uploadedPdfDelete = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/uploaded-pdfs/${uuid}/delete$`);
 const knowledgeDraftItem = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}$`);
 const knowledgeDraftVersions = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/versions(?:/${uuid})?$`);
 const knowledgeDraftVersionItem = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/versions/${uuid}$`);
@@ -110,6 +113,7 @@ export function validateDesktopApiRequest(value: unknown): value is DesktopApiRe
   // A Root forward (decision 0041) carries the same body limits as the organization route it forwards to.
   const policyPath = request.path.replace(/^\/api\/v1\/root\/organizations\//, "/api/v1/organizations/");
   const pdfUpload = pdfKnowledgeDraft.test(policyPath)
+    || (request.method === "POST" && uploadedPdfCollection.test(policyPath))
     || (request.method === "PATCH" && knowledgeDraftItem.test(policyPath))
     || (request.method === "POST" && privatePdfCreate.test(policyPath))
     || (request.method === "PUT" && privatePdfFile.test(policyPath));
@@ -141,7 +145,8 @@ export function desktopApiResponseLimit(request: DesktopApiRequest): number {
     && (knowledgeDraftItem.test(pathname) || knowledgeDraftVersionItem.test(pathname)))
     || (request.method === "GET" && (knowledgeReviewItem.test(pathname)
       || publishedKnowledgeItem.test(pathname) || maintenanceVersionItem.test(pathname)));
-  if (pdfCreate || knowledgeDetail || privatePdfRead) return 7_100_000;
+  const readUpload = request.method === "GET" && uploadedPdfItem.test(pathname);
+  if (pdfCreate || knowledgeDetail || privatePdfRead || readUpload) return 7_100_000;
   if (request.method === "GET" && aiConversationItemPath.test(pathname)) return 2 * 1024 * 1024;
   return 1024 * 1024;
 }
@@ -336,6 +341,12 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
     && Boolean(request.body) && Boolean(request.idempotencyKey) && !request.ifMatch;
   const knowledgePdfCreate = pdfKnowledgeDraft.test(url.pathname) && request.method === "POST"
     && Boolean(request.body) && Boolean(request.idempotencyKey) && !request.ifMatch;
+  const uploadedPdfRequest = !request.ifMatch && !url.search && (
+    ((uploadedPdfCollection.test(url.pathname) || uploadedPdfItem.test(url.pathname))
+      && request.method === "GET" && request.body === undefined && !request.idempotencyKey)
+    || (uploadedPdfCollection.test(url.pathname) && request.method === "POST" && Boolean(request.body) && Boolean(request.idempotencyKey))
+    || (uploadedPdfItem.test(url.pathname) && request.method === "PATCH" && Boolean(request.body) && !request.idempotencyKey)
+    || (uploadedPdfDelete.test(url.pathname) && request.method === "POST" && request.body === undefined && !request.idempotencyKey));
   const knowledgePatch = knowledgeDraftItem.test(url.pathname) && request.method === "PATCH"
     && Boolean(request.body) && Boolean(request.ifMatch) && !request.idempotencyKey;
   const knowledgeSubmit = knowledgeDraftSubmit.test(url.pathname) && request.method === "POST"
@@ -471,7 +482,7 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
     && request.body === "{}";
   const maintenanceWrite = maintenanceCommand.test(url.pathname) && request.method === "POST"
     && Boolean(request.body) && Boolean(request.idempotencyKey) && !request.ifMatch && !url.search;
-  return (privateOrganizationRequest || placementGet || placementPatch || catalogGet || catalogPost || catalogPatch || otherRequest || sharedDraftCreate || knowledgeGet || knowledgeGraphGet || knowledgeDocumentRelationshipCreate || knowledgeDocumentRelationshipRemove || knowledgeCreate || knowledgePdfCreate || knowledgePatch
+  return (uploadedPdfRequest || privateOrganizationRequest || placementGet || placementPatch || catalogGet || catalogPost || catalogPatch || otherRequest || sharedDraftCreate || knowledgeGet || knowledgeGraphGet || knowledgeDocumentRelationshipCreate || knowledgeDocumentRelationshipRemove || knowledgeCreate || knowledgePdfCreate || knowledgePatch
     || knowledgeSubmit || knowledgeDelete || knowledgeDecision || knowledgeWithdraw || knowledgeChange || knowledgeRenewalsGet || knowledgeRenewalPost || governanceAllowed || grantCreate || grantDeactivate || aiAnswer || writingAction || reviewAi || aiConversationListGet || aiConversationItemGet || aiFeedback || readerSummary || adminGet
     || adminPost || adminAction || accountPost || invitationGet
     || maintenanceList || maintenanceCreate || maintenanceRead || maintenanceWrite

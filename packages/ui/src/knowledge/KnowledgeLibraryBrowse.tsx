@@ -113,10 +113,10 @@ export function DocumentRegister({ items, onOpen, onViewInGraph, showReaders = f
       const expiring = expiringLabel(item, today);
       const release = showRelease ? item.management?.releaseKind : undefined;
       const openButton = <button className="island-row-name library-row-name" type="button" data-publication-id={item.id} aria-label={`Read ${item.title}`}
-        title={item.title} onClick={() => onOpen(item.id)}>
+        data-tooltip={item.title} onClick={() => onOpen(item.id)}>
         <span className="library-row-icon"><Icon name="document" size={17} /></span><span className="library-row-copy">
           <span className="library-row-heading"><strong className="library-row-title">{item.title}</strong>
-            {expiring && <span className="library-row-expiring" role="img" aria-label={expiring} title={expiring}><ClockIcon /></span>}</span>
+            {expiring && <span className="library-row-expiring" role="img" aria-label={expiring} data-tooltip={expiring}><ClockIcon /></span>}</span>
           {/* The meta line exists only when it says something; an empty line would add height to every row. */}
           {(showReaders || release) && <span className="library-row-meta">
             {showReaders && (item.targetReaders?.mode === "DEPARTMENT" ? "Department readers" : "Selected readers")}
@@ -132,7 +132,7 @@ export function DocumentRegister({ items, onOpen, onViewInGraph, showReaders = f
                 type="button"
                 className="island-icon-button library-row-graph-btn"
                 aria-label={`View ${item.title} in Graph`}
-                title="View in Graph"
+                data-tooltip="View in Graph"
                 onClick={() => onViewInGraph(item.draftId)}
               >
                 <Icon name="graph" size={14} />

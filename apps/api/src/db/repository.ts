@@ -8,6 +8,7 @@ import type { ProviderUsageEvent } from "../answers/usage-contracts.js";
 import { insertAiUsageEvents } from "./ai-usage.js";
 import { PgNotificationStore, type NotificationStore } from "../notifications/store.js";
 import { PgMaintenanceStore } from "../maintenance/case-store.js";
+import { UploadedPdfStore } from "./uploaded-pdf-store.js";
 import { PgDirectShareStore, type DirectShareStore } from "../private-notes/direct-share-store.js";
 import { PgGraphStore, type GraphStore } from "../graph/graph-service.js";
 import { PgDocumentRelationshipStore, type DocumentRelationshipStore } from "../graph/relationship-service.js";
@@ -716,6 +717,7 @@ export type DeleteDepartmentResult =
   | { success: false; errorReason: "OWNS_PUBLICATIONS"; publicationCount: number };
 
 export interface ArdenDataRepository {
+  readonly uploadedPdfs?: UploadedPdfStore;
   readonly notifications?: NotificationStore;
   readonly readerSources?: ReaderSourceStore;
   readonly knowledgeCatalog?: KnowledgeCatalogStore;
@@ -882,6 +884,7 @@ export class ArdenRepository implements ArdenDataRepository {
   readonly maintenance: MaintenancePort;
   readonly privateOrganization: PgPrivateOrganizationStore;
   readonly directShares: PgDirectShareStore;
+  readonly uploadedPdfs: UploadedPdfStore;
   readonly graph: GraphStore;
   readonly graphRelationships: DocumentRelationshipStore;
   readonly uiSurfaceHydrator: UiSurfaceHydrator;
@@ -900,6 +903,7 @@ export class ArdenRepository implements ArdenDataRepository {
     this.privateOrganization = new PgPrivateOrganizationStore((user, org, work) => this.withActorContext(user, org, work),
       (work) => this.withPrivateTrashRetention(work));
     this.privateTrashRetention = this.privateOrganization;
+    this.uploadedPdfs = new UploadedPdfStore((user, org, work) => this.withActorContext(user, org, work));
     this.directShares = new PgDirectShareStore((user, org, work) => this.withActorContext(user, org, work),
       (user, org, work) => this.withOrganizationAdmin(user, org, "SHARING", work));
     this.graph = new PgGraphStore((user, org, work) => this.withActorContext(user, org, work));

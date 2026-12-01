@@ -30,7 +30,7 @@ export function MyReports({ items, loading, error, onOpen, onRetry }: {
           aria-label={`Open report for ${title}${item.unread ? ", unread" : ""}`}>
           <span className={`report-dot is-${item.reporterStatus === "Resolved" ? "done" : item.reporterStatus === "In Progress" ? "active" : "new"}`} aria-hidden="true" />
           <span className="report-main">
-            <strong title={title}>{title}</strong>
+            <strong data-tooltip={title}>{title}</strong>
             <span className="maintenance-id">{item.caseId}</span>
           </span>
           <span className="report-unread" data-unread={item.unread || undefined}>{item.unread && <span className="sr-only">Unread</span>}</span>

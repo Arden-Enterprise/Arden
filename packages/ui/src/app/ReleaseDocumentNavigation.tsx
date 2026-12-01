@@ -39,14 +39,14 @@ export function ReleaseDocumentNavigation({ label, variant, current, onSelect }:
       close();
     }}>
     <button ref={trigger} type="button" className={`${triggerClass}${active && (!sidebar || !expanded) ? " is-active" : ""}`}
-      aria-label={label} title={label} aria-expanded={expanded} aria-controls={listId} onClick={() => setExpanded(value => !value)}>
+      aria-label={label} data-tooltip={label} aria-expanded={expanded} aria-controls={listId} onClick={() => setExpanded(value => !value)}>
       <Icon name="document" size={18} />
       <span className={sidebar ? "sidebar-nav-label" : undefined}>{sidebar ? label : "Release"}</span>
       {sidebar && <span className="release-nav-chevron" aria-hidden="true"><Icon name="chevron" size={12} /></span>}
     </button>
     <ul id={listId} className="release-nav-list" aria-label={label} hidden={!expanded}>
       {sections.map(section => <li key={section.key}>
-        <button type="button" className="release-nav-link" aria-current={current === section.key ? "page" : undefined} aria-label={section.label} title={section.label}
+        <button type="button" className="release-nav-link" aria-current={current === section.key ? "page" : undefined} aria-label={section.label} data-tooltip={section.label}
           onClick={() => { if (!sidebar) close(); onSelect(section.key); }}>
           <Icon name={section.icon} size={15} /><span>{section.label}</span>
         </button>

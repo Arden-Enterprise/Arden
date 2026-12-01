@@ -1,5 +1,5 @@
-%% Flow 2 — Knowledge Lifecycle, Target Readers, Handbooks & Indexing (14 Flow 2 tables + Flow 1 anchors).
-%% Derived visual reference from SQL migrations through 0102. Direct share is a Flow 1 anchor.
+%% Flow 2 — Knowledge Lifecycle, Target Readers, Handbooks & Indexing (15 Flow 2 tables + Flow 1 anchors).
+%% Derived visual reference from SQL migrations through 0103. Direct share is a Flow 1 anchor.
 %% Specs and SQL migrations are the source of truth; this ERD is a derived view.
 %% Render monochrome PNG/SVG with ../mermaid-erd-style.json.
 erDiagram
@@ -21,12 +21,27 @@ erDiagram
     }
     direct_share {
         uuid id PK
-        uuid company_document_id FK "nullable"
+        uuid uploaded_pdf_id FK "nullable"
+        uuid company_document_id FK "legacy; nullable"
         uuid working_version_id FK "nullable"
         uuid recipient_id FK
         text shared_title "nullable"
     }
 
+    uploaded_pdf {
+        uuid id PK
+        uuid organization_id FK
+        uuid owner_id FK
+        text name
+        text file_uri
+        text content_hash
+        integer size_bytes "nullable for imported rows"
+        uuid legacy_working_version_id FK "nullable"
+        uuid create_request_id "nullable"
+        text create_request_hash "nullable"
+        timestamptz created_at
+        timestamptz removed_at "nullable"
+    }
     knowledge_base {
         uuid id PK
         uuid organization_id FK
@@ -168,7 +183,11 @@ erDiagram
     reader_policy |o--o{ company_document : "draft readers"
     private_version |o--o{ company_document : "contributed from"
     company_document ||--o{ working_version : "versions"
-    company_document |o--o{ direct_share : "shared with named people"
+    organization ||--o{ uploaded_pdf : "hosts"
+    membership ||--o{ uploaded_pdf : "owns"
+    working_version |o--o{ uploaded_pdf : "retains legacy file"
+    uploaded_pdf |o--o{ direct_share : "shares original"
+    company_document |o--o{ direct_share : "legacy working PDF share"
     working_version |o--o{ direct_share : "pins exact PDF"
     membership ||--o{ review_submission : "submits"
     reader_policy |o--o{ review_submission : "proposed or approved"

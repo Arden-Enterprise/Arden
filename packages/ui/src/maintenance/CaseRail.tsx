@@ -83,7 +83,7 @@ function RelatedCases({ relatedCases, busy, onOpenRelated, onLinkRelated }: Pick
       {relatedCases.map((related) => <li key={related.caseId}>
         <button type="button" className="maintenance-related-row" aria-label={`Open ${related.title || "related case"}, ${related.reporterStatus}`}
           onClick={() => onOpenRelated?.(related.caseId)}>
-          <span title={related.title || undefined}>{related.title || "Related case"}</span>
+          <span data-tooltip={related.title || undefined}>{related.title || "Related case"}</span>
           <MaintenanceStatus status={related.reporterStatus} />
         </button>
       </li>)}

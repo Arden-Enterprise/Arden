@@ -123,6 +123,9 @@ describe("ArdenShell invitation batch navigation", () => {
     await screen.findByRole("button", { name: /Workspace: Test Org/i });
     fireEvent.click(screen.getAllByRole("button", { name: "Release Document", exact: true })[0]);
     fireEvent.click(await screen.findByRole("button", { name: "New submission" }));
+    fireEvent.change(screen.getByLabelText("Choose PDF file"), {
+      target: { files: [new File(["%PDF-1.7"], "Draft.pdf", { type: "application/pdf" })] },
+    });
     fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Unsaved shared draft" } });
     const workspaceButton = screen.getByRole("button", { name: /Workspace: Test Org.*Switch or create workspace/i });
     fireEvent.click(workspaceButton);

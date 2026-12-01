@@ -163,11 +163,11 @@ describe("concise user-facing copy", () => {
     await screen.findByRole("heading", { name: "Document details" });
     expect(screen.queryByRole("button", { name: "Save changes", exact: true })).toBeNull();
     fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Unsaved title" } });
-    fireEvent.click(screen.getByRole("button", { name: "← My Documents", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "← My Contributions", exact: true }));
     fireEvent.click(await screen.findByRole("button", { name: "Keep working" }));
     expect((screen.getByRole("textbox", { name: "Title" }) as HTMLInputElement).value).toBe("Unsaved title");
     expect(screen.getByText("Couldn’t save changes.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "← My Documents", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "← My Contributions", exact: true }));
     fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
     expect(screen.queryByRole("heading", { name: "Document details" })).toBeNull();
     expect(save).toHaveBeenCalled();
@@ -182,11 +182,13 @@ describe("concise user-facing copy", () => {
       routeRequest: { location: { kind: "create" }, navigationId },
     });
     const page = render(openForm("first"));
+    const pdf = new File(["%PDF-1.7"], "Draft.pdf", { type: "application/pdf" });
+    fireEvent.change(screen.getByLabelText("Choose PDF file"), { target: { files: [pdf] } });
     fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Never saved" } });
     fireEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
     fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
     page.rerender(openForm("second"));
-    expect((screen.getByRole("textbox", { name: "Title" }) as HTMLInputElement).value).toBe("");
+    expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(create).not.toHaveBeenCalled();

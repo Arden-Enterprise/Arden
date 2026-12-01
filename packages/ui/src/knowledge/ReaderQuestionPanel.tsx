@@ -73,7 +73,7 @@ export function ReaderQuestionPanel({ id, labelledBy, options, access }: { id: s
           onKeyDown={event => {
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); }
           }} />
-        <button className="reader-ai-send" type="submit" aria-label="Send question" title="Send question" disabled={!query.trim() || waiting}>
+        <button className="reader-ai-send" type="submit" aria-label="Send question" data-tooltip="Send question" disabled={!query.trim() || waiting}>
           <Icon name="arrow-up" size={15} />
         </button>
       </div>
