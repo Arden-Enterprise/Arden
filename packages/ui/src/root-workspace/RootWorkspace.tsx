@@ -84,12 +84,21 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
   useEffect(() => { setAskDocumentId(null); }, [organizationKey]);
   const switcher = useRef<HTMLButtonElement>(null);
 
+  // Each Root history entry carries its position, so Back/Forward can be undone without rewriting an entry.
+  const historyIndex = useRef(0);
+  const ignorePop = useRef(false);
+  useEffect(() => {
+    try { window.history.replaceState({ rootIndex: 0 }, "", window.location.pathname + window.location.search); } catch { /* */ }
+  }, []);
   const navigate = useCallback((next: RootRoute, replace = false) => {
     setRoute(next);
     const path = rootPath(next);
     try {
-      if (replace) window.history.replaceState(null, "", path);
-      else if (window.location.pathname !== path) window.history.pushState(null, "", path);
+      if (replace) window.history.replaceState({ rootIndex: historyIndex.current }, "", path);
+      else if (window.location.pathname !== path) {
+        historyIndex.current += 1;
+        window.history.pushState({ rootIndex: historyIndex.current }, "", path);
+      }
     } catch { /* The address is a convenience; the screen still changes. */ }
   }, [setRoute]);
 
@@ -109,13 +118,31 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
   const routeRef = useRef(route);
   routeRef.current = route;
   useEffect(() => {
-    const onPopState = () => {
+    const onPopState = (event: PopStateEvent) => {
+      if (ignorePop.current) { ignorePop.current = false; return; }
       if (!isRootPath(window.location.pathname)) return;
       const target = currentRoute();
-      if (!unsaved.hasUnsaved()) { setNotice(null); setRoute(target); return; }
-      // Keep the current address without adding a history entry while Root decides.
-      try { window.history.replaceState(null, "", rootPath(routeRef.current)); } catch { /* best effort */ }
-      unsaved.requestLeave(() => { setNotice(null); navigate(target); });
+      const targetIndex = typeof event.state?.rootIndex === "number" ? event.state.rootIndex as number : null;
+      if (!unsaved.hasUnsaved()) {
+        if (targetIndex !== null) historyIndex.current = targetIndex;
+        setNotice(null); setRoute(target); return;
+      }
+      if (targetIndex === null) {
+        // An entry without a position (outside this workspace session): keep the address in place.
+        try { window.history.replaceState({ rootIndex: historyIndex.current }, "", rootPath(routeRef.current)); } catch { /* */ }
+        unsaved.requestLeave(() => { setNotice(null); navigate(target); });
+        return;
+      }
+      // Step back to the entry Root is on, without rewriting the destination; Discard completes the original move.
+      const delta = historyIndex.current - targetIndex;
+      ignorePop.current = true;
+      window.history.go(delta);
+      unsaved.requestLeave(() => {
+        ignorePop.current = true;
+        window.history.go(-delta);
+        historyIndex.current = targetIndex;
+        setNotice(null); setRoute(target);
+      });
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
@@ -226,7 +253,7 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
         <RootReviewsPage key={organization.id} platform={platform} organization={organization} /></div>}
       {organization && route.view === "contribute" && <div className="arden-app-shell arden-island-embedded">
         <RootContributePage key={organization.id} platform={platform} organization={organization} tab={route.tab ?? "new"}
-          onTab={(tab) => navigate({ view: "contribute", organizationId: organization.id, tab })}
+          onTab={(tab) => leaveTo({ view: "contribute", organizationId: organization.id, tab })}
           onOpenAdministration={() => leaveTo({ view: "administration", organizationId: organization.id })} /></div>}
       {organization && route.view === "ask" && <div className="arden-app-shell arden-island-embedded">
         {askDocumentId ? <RootDocumentReader platform={platform} organization={organization} publicationId={askDocumentId}

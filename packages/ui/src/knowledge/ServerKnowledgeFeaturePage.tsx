@@ -1337,6 +1337,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         onClick={() => { setNewlyPublishedOpen(true); void home.refresh("organization"); }}>
         <Icon name="calendar" size={16} /><span>Newly published</span>
       </button>} />}
+    {embedded && librarySearch && <div className="knowledge-embedded-search">{librarySearch}</div>}
     {showNewlyPublished && newlyPublishedOpen && <NewlyPublishedDialog
       state={home.views.organization} onClose={() => setNewlyPublishedOpen(false)}
       onRetry={() => void home.refresh("organization")} onOpen={id => {

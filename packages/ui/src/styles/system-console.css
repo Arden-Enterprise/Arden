@@ -218,3 +218,4 @@
 .root-expired-row strong { min-width: 0; flex: 1 1 220px; overflow-wrap: anywhere; }
 .root-expired-row > span { color: var(--arden-text-secondary); }
 .root-expired-note { color: var(--arden-text-muted); font-size: 12.5px; }
+.knowledge-embedded-search { display: flex; justify-content: flex-end; margin: 0 0 12px; }
