@@ -10,8 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "deploy" / "release
 from management import migration_role_name, migration_role_probe_sql, valid_migration_role_probe
 
 
-REVIEWED_FULL_SCHEMA_MIGRATION_COUNT = 103
-REVIEWED_BASELINE_DEFINER_COUNT = 46
+REVIEWED_FULL_SCHEMA_MIGRATION_COUNT = 105
+REVIEWED_BASELINE_DEFINER_COUNT = 48
 # Isolated System Admin executors (0072/0074). They stay superuser-owned and outside the transfer.
 REVIEWED_SYSTEM_DEFINERS = {
     "console_report(uuid, text, uuid, timestamp with time zone, timestamp with time zone, text, text, integer, integer)",
@@ -23,6 +23,8 @@ REVIEWED_SYSTEM_DEFINERS = {
     "list_iam_admins(uuid, uuid)",
     "set_iam_admin_permissions(uuid, uuid, uuid, text[], text)",
     "record_root_action(uuid, uuid, text, text, integer, text)",
+    # Decision 0041 slice F (0105): the server recovery command resets Root.
+    "recover_root(text, text, text, text)",
 }
 REVIEWED_GRAPH_DEFINERS = {
     "current_readable_document_ids()",

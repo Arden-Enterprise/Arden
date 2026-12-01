@@ -84,6 +84,33 @@ describe("notification routes", () => {
     expect(JSON.stringify(response.json())).not.toContain("Secret plan");
   });
 
+  it("tells the author who opened or withdrew their document and why, and tells Root about admin moves (0041)", async () => {
+    const documentId = "c4c4c4c4-c4c4-4c4c-8c4c-c4c4c4c4c4c4", departmentId = "c5c5c5c5-c5c5-4c5c-8c5c-c5c5c5c5c5c5";
+    const { app } = makeApp({ list: async () => ({ unreadCount: 4, nextCursor: null, items: [
+      { id: "51515151-5151-4515-8515-515151515151", type: "DOCUMENT_INSPECTED", resourceType: "DOCUMENT", resourceId: documentId,
+        publicationTitle: "Pay bands", sharedByName: "Ivy Admin", requestReason: "Quarterly audit",
+        createdAt: "2026-11-24T10:00:00.000Z", readAt: null },
+      { id: "61616161-6161-4616-8616-616161616161", type: "DOCUMENT_INSPECTED", resourceType: "DOCUMENT", resourceId: documentId,
+        publicationTitle: "Pay bands", sharedByName: "Root", createdAt: "2026-11-24T09:00:00.000Z", readAt: null },
+      { id: "71717171-7171-4717-8717-717171717171", type: "PUBLICATION_WITHDRAWN", resourceType: "DOCUMENT", resourceId: documentId,
+        publicationTitle: "Pay bands", sharedByName: "Ivy Admin", requestReason: "Out of date",
+        createdAt: "2026-11-24T08:00:00.000Z", readAt: null },
+      { id: "81818181-8181-4818-8818-818181818181", type: "ADMIN_DEPARTMENT_CHANGED", resourceType: "DEPARTMENT",
+        resourceId: departmentId, sharedByName: "Ivy Admin", createdAt: "2026-11-24T07:00:00.000Z", readAt: null },
+    ] }) });
+    const response = await app.inject(`/api/v1/organizations/${organizationId}/notifications`);
+    expect(response.statusCode).toBe(200);
+    expect(response.json().items).toEqual([
+      expect.objectContaining({ message: "Ivy Admin opened “Pay bands”. Reason: Quarterly audit",
+        target: { view: "contribution", documentId } }),
+      expect.objectContaining({ message: "Root opened “Pay bands”.", target: { view: "contribution", documentId } }),
+      expect.objectContaining({ message: "Ivy Admin withdrew “Pay bands”. Reason: Out of date",
+        target: { view: "contribution", documentId } }),
+      expect.objectContaining({ type: "ADMIN_DEPARTMENT_CHANGED",
+        message: "Ivy Admin changed their own primary department." }),
+    ]);
+  });
+
   it("returns generic messages and links only items currently visible to the actor", async () => {
     const { app, list, repository } = makeApp();
     const response = await app.inject(`/api/v1/organizations/${organizationId}/notifications?unreadOnly=true`);

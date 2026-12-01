@@ -84,9 +84,6 @@ const adminCreatePath = new RegExp(`^/api/v1/organizations/${uuid}/(departments|
 const adminMemberDepartmentPath = new RegExp(`^/api/v1/organizations/${uuid}/members/${uuid}/department$`);
 const adminInvitationActionPath = new RegExp(`^/api/v1/organizations/${uuid}/invitations/${uuid}/(resend|revoke)$`);
 const adminDepartmentActionPath = new RegExp(`^/api/v1/organizations/${uuid}/departments/${uuid}/delete$`);
-const systemAdministratorCollection = /^\/api\/v1\/system\/administrators$/;
-const systemAdministratorRevoke = new RegExp(`^/api/v1/system/administrators/${uuid}/revoke$`);
-const systemAdministratorCapability = new RegExp(`^/api/v1/system/administrators/${uuid}$`);
 const systemConsoleRead = new RegExp(`^/api/v1/system/(overview|organizations|organizations/${uuid}|reports/(knowledge|ai-usage|contributions|feedback|quality)|analytics/private-feedback|health)$`);
 const systemSetupStatusPath = /^\/api\/v1\/system\/setup\/status$/;
 // Decision 0041: Root's own routes, and Root's forwards of organization routes.
@@ -403,14 +400,6 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
     && !request.ifMatch && !request.idempotencyKey && request.timeoutMs === undefined;
   const adminGet = administrationPath.test(url.pathname) && request.method === "GET"
     && !request.body && !request.ifMatch && !request.idempotencyKey;
-  const systemAdministrationGet = systemAdministratorCollection.test(url.pathname) && request.method === "GET"
-    && !url.search && !request.body && !request.ifMatch && !request.idempotencyKey;
-  const systemAdministrationGrant = systemAdministratorCollection.test(url.pathname) && request.method === "POST"
-    && Boolean(request.body) && !request.ifMatch && !request.idempotencyKey;
-  const systemAdministrationRevoke = systemAdministratorRevoke.test(url.pathname) && request.method === "POST"
-    && request.body === "{}" && !request.ifMatch && !request.idempotencyKey;
-  const systemAdministrationCapability = systemAdministratorCapability.test(url.pathname) && request.method === "PATCH"
-    && Boolean(request.body) && !request.ifMatch && !request.idempotencyKey;
   const systemConsoleQueryKeys = new Set(["from", "to", "search", "status", "page", "pageSize", "organizationId"]);
   const systemConsoleGet = systemConsoleRead.test(url.pathname) && request.method === "GET"
     && !request.body && !request.ifMatch && !request.idempotencyKey
@@ -486,7 +475,6 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
     || knowledgeSubmit || knowledgeDelete || knowledgeDecision || knowledgeWithdraw || knowledgeChange || knowledgeRenewalsGet || knowledgeRenewalPost || governanceAllowed || grantCreate || grantDeactivate || aiAnswer || writingAction || reviewAi || aiConversationListGet || aiConversationItemGet || aiFeedback || readerSummary || adminGet
     || adminPost || adminAction || accountPost || invitationGet
     || maintenanceList || maintenanceCreate || maintenanceRead || maintenanceWrite
-    || systemAdministrationGet || systemAdministrationGrant || systemAdministrationRevoke || systemAdministrationCapability
     || systemConsoleGet || systemAuthRequest || systemAiFeedback
     || notificationsGet || notificationReadRequest || notificationReadAllRequest)
     && (!url.search || queryAllowed || catalogQuery || notificationsGet || publicationScopeQuery || maintenanceList || maintenanceRead

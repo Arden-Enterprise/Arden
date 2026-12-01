@@ -477,7 +477,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
         }
         if (isSystemSetupRoute) {
           if (setupStatus && !setupStatus.needsInitialSetup) {
-            setSystemSignInNotice("Initial System Admin setup has already been completed. Sign in below.");
+            setSystemSignInNotice("Root has already been created. Sign in below.");
             setEntryView("system-sign-in");
           } else {
             setEntryView("system-setup");
