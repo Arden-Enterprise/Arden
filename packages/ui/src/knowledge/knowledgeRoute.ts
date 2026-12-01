@@ -7,6 +7,7 @@ export type KnowledgeHomeLocation =
   | { kind: "draft"; id: string }
   | { kind: "create" }
   | { kind: "my-documents" }
+  | { kind: "my-contributions" }
   | { kind: "report"; caseId: string }
   /** Decision 0034: a private item shared directly with this member (read only, not reviewed). */
   | { kind: "shared"; id: string };

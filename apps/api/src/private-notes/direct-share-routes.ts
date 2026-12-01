@@ -23,7 +23,7 @@ function representSharedItem(item: SharedItemSummary) {
 }
 
 /**
- * Decision 0034 (spec F03-SHR) routes. Owners share and revoke under `private-workspace`; recipients read under
+ * Owners share and revoke under `private-workspace` or `knowledge`; recipients read under
  * `shared-with-me`; every member reads the organization setting and only an Organization Admin changes it.
  */
 export function registerDirectShareRoutes(app: FastifyInstance, input: {
@@ -34,7 +34,6 @@ export function registerDirectShareRoutes(app: FastifyInstance, input: {
 }) {
   const { store, storage, requestActor, uuidPattern } = input;
   const organization = "/api/v1/organizations/:organizationId";
-  const owned = `${organization}/private-workspace/drafts/:draftId/shares`;
   const uuid = { type: "string", pattern: uuidPattern } as const;
   const params = (...names: string[]) => ({
     type: "object", required: ["organizationId", ...names],
@@ -50,58 +49,65 @@ export function registerDirectShareRoutes(app: FastifyInstance, input: {
   };
   const noStore = (reply: FastifyReply) => reply.header("Cache-Control", "no-store");
 
-  app.get<{ Params: { organizationId: string; draftId: string } }>(owned, { schema: { params: params("draftId") } }, async (request, reply) => {
-    const actor = await requestActor(request, reply);
-    if (!actor) return;
-    try {
-      const shares = await store.listShares(actor.userId, request.params.organizationId, request.params.draftId);
-      return shares ? noStore(reply).send(representShares(shares)) : notFound(reply, request);
-    } catch (cause) { return failed(reply, request, cause, "list"); }
-  });
+  for (const source of ["private", "company"] as const) {
+    const company = source === "company";
+    const scope = company ? [source] as const : [] as const;
+    const owned = `${organization}/${company ? "knowledge" : "private-workspace"}/drafts/:draftId/shares`;
+    app.get<{ Params: { organizationId: string; draftId: string } }>(owned, { schema: { params: params("draftId") } }, async (request, reply) => {
+      const actor = await requestActor(request, reply);
+      if (!actor) return;
+      try {
+        const shares = await store.listShares(actor.userId, request.params.organizationId, request.params.draftId, ...scope);
+        return shares ? noStore(reply).send(representShares(shares)) : notFound(reply, request);
+      } catch (cause) { return failed(reply, request, cause, "list"); }
+    });
 
-  app.post<{ Params: { organizationId: string; draftId: string }; Body: { recipientMembershipIds: string[] } }>(owned, {
-    schema: { params: params("draftId"), body: { type: "object", additionalProperties: false, required: ["recipientMembershipIds"],
-      properties: { recipientMembershipIds: { type: "array", minItems: 1, maxItems: maxRecipientsPerRequest, items: uuid } } } },
-  }, async (request, reply) => {
-    const actor = await requestActor(request, reply);
-    if (!actor) return;
-    try {
-      const result = await store.share(actor.userId, request.params.organizationId, request.params.draftId,
-        request.body.recipientMembershipIds, request.id);
-      switch (result.kind) {
-        case "not-found": return notFound(reply, request);
-        case "disabled": return error(reply, request, 409, "DIRECT_SHARING_DISABLED",
-          "Sharing with people is turned off for this organization. Contribute a copy to share it.");
-        case "invalid-recipients": return error(reply, request, 400, "INVALID_RECIPIENTS",
-          "Choose active members of this organization other than yourself.");
-        case "limit": return error(reply, request, 409, "DIRECT_SHARE_LIMIT",
-          `This item can be shared with up to ${result.limit} people. Contribute a copy to reach more people.`);
-        case "shared": return noStore(reply).code(result.added ? 201 : 200).send(representShares(result.shares));
-      }
-    } catch (cause) { return failed(reply, request, cause, "creation"); }
-  });
+    app.post<{ Params: { organizationId: string; draftId: string }; Body: { recipientMembershipIds: string[] } }>(owned, {
+      schema: { params: params("draftId"), body: { type: "object", additionalProperties: false, required: ["recipientMembershipIds"],
+        properties: { recipientMembershipIds: { type: "array", minItems: 1, maxItems: maxRecipientsPerRequest, items: uuid } } } },
+    }, async (request, reply) => {
+      const actor = await requestActor(request, reply);
+      if (!actor) return;
+      try {
+        const result = await store.share(actor.userId, request.params.organizationId, request.params.draftId,
+          request.body.recipientMembershipIds, request.id, ...scope);
+        switch (result.kind) {
+          case "not-found": return notFound(reply, request);
+          case "disabled": return error(reply, request, 409, "DIRECT_SHARING_DISABLED",
+            company ? "Direct sharing is turned off for this organization."
+              : "Sharing with people is turned off for this organization. Contribute a copy to share it.");
+          case "invalid-recipients": return error(reply, request, 400, "INVALID_RECIPIENTS",
+            "Choose active members of this organization other than yourself.");
+          case "limit": return error(reply, request, 409, "DIRECT_SHARE_LIMIT",
+            company ? `This PDF can be shared with up to ${result.limit} people.`
+              : `This item can be shared with up to ${result.limit} people. Contribute a copy to reach more people.`);
+          case "shared": return noStore(reply).code(result.added ? 201 : 200).send(representShares(result.shares));
+        }
+      } catch (cause) { return failed(reply, request, cause, "creation"); }
+    });
 
-  app.post<{ Params: { organizationId: string; draftId: string; shareId: string } }>(`${owned}/:shareId/revoke`, {
-    schema: { params: params("draftId", "shareId") },
-  }, async (request, reply) => {
-    const actor = await requestActor(request, reply);
-    if (!actor) return;
-    try {
-      const shares = await store.revoke(actor.userId, request.params.organizationId, request.params.draftId, request.params.shareId, request.id);
-      return shares ? noStore(reply).send(representShares(shares)) : notFound(reply, request);
-    } catch (cause) { return failed(reply, request, cause, "revocation"); }
-  });
+    app.post<{ Params: { organizationId: string; draftId: string; shareId: string } }>(`${owned}/:shareId/revoke`, {
+      schema: { params: params("draftId", "shareId") },
+    }, async (request, reply) => {
+      const actor = await requestActor(request, reply);
+      if (!actor) return;
+      try {
+        const shares = await store.revoke(actor.userId, request.params.organizationId, request.params.draftId, request.params.shareId, request.id, ...scope);
+        return shares ? noStore(reply).send(representShares(shares)) : notFound(reply, request);
+      } catch (cause) { return failed(reply, request, cause, "revocation"); }
+    });
 
-  app.post<{ Params: { organizationId: string; draftId: string } }>(`${owned}/revoke-all`, {
-    schema: { params: params("draftId") },
-  }, async (request, reply) => {
-    const actor = await requestActor(request, reply);
-    if (!actor) return;
-    try {
-      const shares = await store.revoke(actor.userId, request.params.organizationId, request.params.draftId, null, request.id);
-      return shares ? noStore(reply).send(representShares(shares)) : notFound(reply, request);
-    } catch (cause) { return failed(reply, request, cause, "revocation"); }
-  });
+    app.post<{ Params: { organizationId: string; draftId: string } }>(`${owned}/revoke-all`, {
+      schema: { params: params("draftId") },
+    }, async (request, reply) => {
+      const actor = await requestActor(request, reply);
+      if (!actor) return;
+      try {
+        const shares = await store.revoke(actor.userId, request.params.organizationId, request.params.draftId, null, request.id, ...scope);
+        return shares ? noStore(reply).send(representShares(shares)) : notFound(reply, request);
+      } catch (cause) { return failed(reply, request, cause, "revocation"); }
+    });
+  }
 
   app.get<{ Params: { organizationId: string } }>(`${organization}/shared-with-me`, { schema: { params: params() } }, async (request, reply) => {
     const actor = await requestActor(request, reply);

@@ -17,15 +17,29 @@ export function validatePdfFile(file: Pick<File, "name" | "type" | "size"> | nul
 export function draftStatus(item: Pick<KnowledgeDraftSummary, "hasPendingSubmission" | "responsibleDepartmentId" | "targetReaders" | "versionId">, latest?: KnowledgeSubmission): { label: string; tone: string } {
   if (item.hasPendingSubmission) return { label: "Awaiting review", tone: "is-info" };
   if (!latest) return { label: item.responsibleDepartmentId && item.targetReaders ? "Draft" : "Draft · Details needed", tone: "" };
-  if (latest.status === "APPROVED" && latest.publicationState === "WITHDRAWN") return { label: "Withdrawn", tone: "" };
-  if (latest.status === "APPROVED" && latest.requestType && latest.requestType !== "CONTENT") {
-    return { label: reviewRequestPresentation(latest.requestType).success, tone: "is-info" };
+  const status = submissionStatus(latest);
+  if (status.label === "Published" && latest.snapshotVersionId !== item.versionId) {
+    return { label: "Edited after publication", tone: "is-info" };
   }
-  if (latest.status === "APPROVED" && latest.publicationState === "SUPERSEDED") return { label: "Newer version published", tone: "is-info" };
-  if (latest.status === "APPROVED" && latest.publicationState === "FAILED") return { label: "Publication failed", tone: "is-danger" };
-  if (latest.status === "APPROVED") return latest.publicationState === "ACTIVE"
-    ? (latest.snapshotVersionId === item.versionId
-      ? { label: "Published", tone: "is-success" } : { label: "Edited after publication", tone: "is-info" })
-    : { label: "Preparing publication", tone: "is-info" };
-  return { label: statusLabel(latest.status), tone: latest.status === "REJECTED" ? "is-danger" : "" };
+  return status;
 }
+
+export function submissionStatus(submission: KnowledgeSubmission): { label: string; tone: string } {
+  if (submission.status !== "APPROVED") {
+    const tone = submission.status === "PENDING_REVIEW" ? "is-info" : submission.status === "REJECTED" ? "is-danger" : "";
+    return { label: statusLabel(submission.status), tone };
+  }
+  if (submission.publicationState === "WITHDRAWN") return { label: "Withdrawn", tone: "" };
+  if (submission.requestType && submission.requestType !== "CONTENT") {
+    return { label: reviewRequestPresentation(submission.requestType).success, tone: "is-info" };
+  }
+  switch (submission.publicationState) {
+    case "SUPERSEDED": return { label: "Newer version published", tone: "is-info" };
+    case "FAILED": return { label: "Publication failed", tone: "is-danger" };
+    case "ACTIVE": return { label: "Published", tone: "is-success" };
+    default: return { label: "Preparing publication", tone: "is-info" };
+  }
+}
+
+const statusChipTone: Record<string, string> = { "is-info": "tone-info", "is-success": "tone-success", "is-danger": "tone-danger", "is-attention": "tone-warning" };
+export function chipTone(tone: string): string { return statusChipTone[tone] ?? ""; }

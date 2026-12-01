@@ -6,7 +6,6 @@ import { installTestDialogs } from "./dialogTestSupport";
 import * as api from "../src/shared/api-client";
 import { GovernanceDocumentsPanel, matchesValidityFilter } from "../src/knowledge/PublicationGovernance";
 import { OnBehalfRenewalDecision, RenewPublicationDialog, renewalStatus } from "../src/knowledge/RenewPublicationDialog";
-import { contributionStatus } from "../src/knowledge/ServerKnowledgeFeaturePage";
 
 vi.mock("../src/knowledge/ArdenRichTextEditor", () => ({ ArdenDocumentView: () => null }));
 
@@ -34,16 +33,6 @@ describe("decision 0032 validity for responsible people", () => {
     expect(matchesValidityFilter(state({ expirationDate: "2026-11-01" }), "EXPIRED")).toBe(true);
     expect(matchesValidityFilter(undefined, "EXPIRED")).toBe(false);
     expect(matchesValidityFilter(undefined, "")).toBe(true);
-  });
-
-  it("keeps the My Contributions status for drafts and shows validity for a current publication", () => {
-    const draft = { hasPendingSubmission: false, responsibleDepartmentId: "hr", targetScopeType: "ORGANIZATION" as const,
-      versionId: "v1" };
-    const latest = { status: "APPROVED", publicationState: "ACTIVE", snapshotVersionId: "v1", requestType: "CONTENT" } as api.KnowledgeSubmission;
-    expect(contributionStatus(draft, latest, undefined).label).toBe("Published");
-    expect(contributionStatus(draft, latest, state({ expirationDate: "2027-06-01" })).label).toBe("Published");
-    expect(contributionStatus(draft, latest, state({ expirationDate: "2026-11-01" })).label).toBe("Expired");
-    expect(contributionStatus(draft, latest, state()).label).toBe("Expires in 6 days");
   });
 
   it("filters Administration → Documents by Expiring soon and Expired and offers Renew where allowed", async () => {

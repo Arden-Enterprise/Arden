@@ -10,13 +10,13 @@ import {
   ApiError, decideKnowledgeReview, loadKnowledgeDraft,
   withdrawKnowledgeSubmission, retryKnowledgePublication,
   listPublishedVersions, type PublishedVersionChoice, loadKnowledgeReview, loadPublishedKnowledge, type PublicationRenewalState, saveKnowledgeDraft, replaceKnowledgePdf,
-  submitKnowledgeDraft, type KnowledgeDraftRecord, type KnowledgeReviewDetail,
+  submitKnowledgeDraft, type KnowledgeDraftRecord, type KnowledgeDraftSummary, type KnowledgeReviewDetail,
   type KnowledgeSubmission, type PublishedKnowledge, type TargetReaders,
   loadKnowledgeDraftVersion,
   type KnowledgeDraftVersionRecord,
 } from "../shared/api-client";
 import type { Platform } from "../shared/types";
-import { PdfDocument, pdfFileName, pdfSizeLabel, usePdfObjectUrl } from "./PdfDocument";
+import { PdfDocument, downloadPdf, pdfFileName, pdfSizeLabel, usePdfObjectUrl } from "./PdfDocument";
 import { PdfReader, type PdfReaderFocus } from "./PdfReader";
 import { clearHighlight, paintHighlight, quoteRanges } from "./citationHighlight";
 import { ReviewChangesSection } from "./ReviewChangesSection";
@@ -29,6 +29,7 @@ import { KnowledgeCatalogEditor } from "./KnowledgeCatalogEditor";
 import { emptyLibraryFilters, todayIso } from "./KnowledgeLibraryBrowse";
 import { KnowledgeHomeBrowse } from "./KnowledgeHomeBrowse";
 import { KnowledgeMasterList } from "./KnowledgeMasterList";
+import { MyContributions, releaseDocumentTableMin } from "./MyContributions";
 import { NewlyPublishedDialog } from "./NewlyPublishedDialog";
 import { useHomePublications, type HomeSource } from "./useHomePublications";
 import { useKnowledgeScreenData } from "./useKnowledgeScreenData";
@@ -39,10 +40,12 @@ import { readerSelectionError } from "./TargetReadersField";
 import { NewSubmissionForm } from "./NewSubmissionForm";
 import { ActionToast } from "../shared/ActionToast";
 import { DiscardChangesDialog } from "../shared/DiscardChangesDialog";
-import { draftStatus, statusLabel, validatePdfFile } from "./knowledgeStatus";
+import { chipTone, draftStatus, statusLabel, validatePdfFile } from "./knowledgeStatus";
 import { KnowledgeDocumentDetail } from "./KnowledgeDocumentDetail";
 import { ClosedPublicationReportsPanel } from "./PublicationGovernance";
 import { KnowledgeDialog } from "./KnowledgeDialog";
+import { DeleteDraftDialog } from "./DeleteDraftDialog";
+import { SharePeoplePanel } from "../personal-workspace/SharePeoplePanel";
 import { ReportIssueDialog } from "../maintenance/ReportIssueDialog";
 import { MyReports } from "../maintenance/MyReports";
 import { MaintenanceQueue } from "../maintenance/MaintenanceQueue";
@@ -55,7 +58,7 @@ import {
 } from "../maintenance/maintenance-client";
 import { ApprovedReadersField, approvedReadersReady } from "./ApprovedReadersField";
 import { PublicationChangeDialog, publicationChangeSentMessage, type PublicationChangeType } from "./PublicationChangeDialog";
-import { OnBehalfRenewalDecision, RenewPublicationDialog, renewalStatus } from "./RenewPublicationDialog";
+import { OnBehalfRenewalDecision, RenewPublicationDialog } from "./RenewPublicationDialog";
 import type { KnowledgeReaderTarget, KnowledgeCitationReference } from "./knowledgeCitation";
 import type { KnowledgeHomeLocation, KnowledgeReviewLocation, KnowledgeRoute, KnowledgeRouteRequest } from "./knowledgeRoute";
 import { useShellBridge } from "../app/ShellBridgeContext";
@@ -70,7 +73,6 @@ function isOrganizationPublication(item: PublishedKnowledge): boolean {
   return !item.earlier && matchesPublicationScope(item.targetReaders?.mode, "ORGANIZATION");
 }
 
-/** Reader status from the optional expiration date; publications are in force from approval. */
 /** Minimum time between window-focus refreshes of Home (deliberate Refresh and actions are not limited). */
 export const focusReloadIntervalMs = 30_000;
 const emptyRenewals = new Map<string, PublicationRenewalState>();
@@ -176,7 +178,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const [document, setDocument] = useState<PublishedKnowledge | null>(null);
   const [openedCitation, setOpenedCitation] = useState<(KnowledgeCitationReference & { navigationId: string }) | null>(null);
   const [creationDirty, setCreationDirty] = useState(false);
-  const [screen, setScreen] = useState<"library" | "master-list" | "my-documents" | "create" | "editor" | "document" | "shared">("library");
+  const [screen, setScreen] = useState<"library" | "master-list" | "my-documents" | "my-contributions" | "create" | "editor" | "document" | "shared">("library");
   const [readerBack, setReaderBack] = useState<"library" | "master-list" | "my-documents">("library");
   /** Decision 0034: the directly shared private item open in the read-only reader. */
   const [sharedItemId, setSharedItemId] = useState<string | null>(null);
@@ -227,12 +229,15 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const reassignKey = useRef<CommandKey | null>(null);
   const messageRequest = useRef<{ caseId: string; text: string; revision: number; key: string } | null>(null);
   const [selectedContributionId, setSelectedContributionId] = useState<string | null>(null);
+  const [selectedSubmissionId, setSelectedSubmissionId] = useState<string | null>(null);
+  const [documentAction, setDocumentAction] = useState<{ kind: "share" | "delete"; draft: KnowledgeDraftSummary } | null>(null);
+  useEffect(() => { setDocumentAction(null); }, [active, organizationId, screen]);
   const [viewedVersion, setViewedVersion] = useState<(KnowledgeDraftVersionRecord & { label: string }) | null>(null);
   const viewedVersionRequest = useRef(0);
-  const [queries, setQueries] = useState({ shared: "", other: "", "my-documents": "", "master-list": "" });
+  const [queries, setQueries] = useState({ shared: "", other: "", "my-documents": "", "my-contributions": "", "master-list": "" });
   const [masterFilters, setMasterFilters] = useState(emptyLibraryFilters);
   const listSource = libraryTab === "other" ? "other" : "shared";
-  const searchScope = screen === "my-documents" || screen === "master-list" ? screen
+  const searchScope = screen === "my-documents" || screen === "my-contributions" || screen === "master-list" ? screen
     : libraryTab === "shared" || libraryTab === "other" ? listSource : null;
   const query = searchScope ? queries[searchScope] : "";
   const setQuery = (value: string) => {
@@ -253,7 +258,6 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   /** T2.2: null approves the proposed readers as they are; otherwise the narrowed selection. */
   const [approvedReaders, setApprovedReaders] = useState<TargetReaders | null>(null);
   const [discardAction, setDiscardAction] = useState<(() => void) | null>(null);
-  const [withdrawConfirmId, setWithdrawConfirmId] = useState<string | null>(null);
   /** T6.4: the change the author is asking a reviewer to make to a published document. */
   const [changeRequest, setChangeRequest] = useState<PublicationChangeType | null>(null);
   const submitRequestKey = useRef<string | null>(null);
@@ -289,20 +293,24 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const homeBrowse = onLibrary && libraryTab !== "reports";
   const showNewlyPublished = onLibrary && !managingCatalog;
   const masterBrowse = homeActive && screen === "master-list" && (!incomingRoute || incomingRoute === "master-list");
-  const contributionList = homeActive && screen === "my-documents" && (!incomingRoute || incomingRoute === "my-documents");
+  const documentList = homeActive && screen === "my-documents" && (!incomingRoute || incomingRoute === "my-documents");
+  const submissionHistory = homeActive && screen === "my-contributions" && (!incomingRoute || incomingRoute === "my-contributions");
   const publicationReviews = active && view === "review-queue" && reviewSection === "publication"
     && incomingRoute !== "maintenance" && incomingRoute !== "maintenance-case";
-  const { reviewBoard, contributions, drafts: draftRequest, renewals: renewalRequest, catalog: catalogRequest, options: optionsRequest } =
+  const { reviewBoard, contributions, drafts: draftRequest, submissions: submissionRequest,
+    renewals: renewalRequest, catalog: catalogRequest, options: optionsRequest } =
     useKnowledgeScreenData(platform, organizationId, {
       reviews: publicationReviews,
-      contributions: contributionList || (homeActive && screen === "editor"),
+      contributions: documentList || (homeActive && screen === "editor"),
       documentOwnership: homeActive && screen === "document",
-      contributionList,
+      documentList,
+      submissionHistory,
       catalog: (homeBrowse && libraryTab === "organization") || masterBrowse,
       metadata: homeActive || (active && view === "review-queue" && (Boolean(review) || reviewSection === "maintenance")),
     });
-  const drafts = contributions.data?.drafts ?? [];
-  const submissions = contributions.data?.submissions ?? [];
+  const drafts = draftRequest.data ?? [];
+  const submissions = submissionRequest.data ?? [];
+  const selectedSubmission = submissions.find(item => item.id === selectedSubmissionId);
   const reviews = reviewBoard.data?.items ?? [];
   const decidedReviews = reviewBoard.data?.decided ?? [];
   const options = optionsRequest.data;
@@ -317,7 +325,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     await Promise.all([home.refresh("organization"), catalogRequest.refresh()]);
   }, [home.refresh, catalogRequest.refresh]);
   const refreshContributions = async () => {
-    await contributions.refresh();
+    if (submissionHistory) await submissionRequest.refresh();
+    else await contributions.refresh();
     void renewalRequest.refresh();
   };
   useEffect(() => { if (homeBrowse) void home.refresh(); }, [homeBrowse, home.refresh]);
@@ -629,7 +638,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
 
   const lastFocusRefresh = useRef(0);
   useEffect(() => {
-    if (!homeBrowse && !masterBrowse && !publicationReviews && !contributionList) return;
+    if (!homeBrowse && !masterBrowse && !publicationReviews && !documentList && !submissionHistory) return;
     lastFocusRefresh.current = Date.now();
     const onFocus = () => {
       if (Date.now() - lastFocusRefresh.current < focusReloadIntervalMs) return;
@@ -637,20 +646,24 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       if (homeBrowse) void refreshHome();
       if (masterBrowse) void refreshMasterList();
       if (publicationReviews) void refreshReviews();
-      if (contributionList) { void contributions.refresh(); void renewalRequest.refresh(); }
+      if (documentList) { void contributions.refresh(); void renewalRequest.refresh(); }
+      if (submissionHistory) void submissionRequest.refresh();
     };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [homeBrowse, masterBrowse, publicationReviews, contributionList, refreshHome, refreshMasterList, refreshReviews, contributions.refresh, renewalRequest.refresh]);
+  }, [homeBrowse, masterBrowse, publicationReviews, documentList, submissionHistory, refreshHome, refreshMasterList,
+    refreshReviews, contributions.refresh, renewalRequest.refresh, submissionRequest.refresh]);
 
   const historyDraftId = screen === "editor" ? draft?.id ?? null
-    : screen === "my-documents" ? selectedContributionId : null;
-  const historyContext = useRef({ active, organizationId, historyDraftId });
-  historyContext.current = { active, organizationId, historyDraftId };
+    : screen === "my-documents" ? selectedContributionId
+      : screen === "my-contributions" ? selectedSubmission?.draftId ?? null : null;
+  const historySubmissionId = screen === "my-contributions" ? selectedSubmission?.id ?? null : null;
+  const historyContext = useRef({ active, organizationId, historyDraftId, historySubmissionId });
+  historyContext.current = { active, organizationId, historyDraftId, historySubmissionId };
   useEffect(() => {
     viewedVersionRequest.current += 1;
     setViewedVersion(null);
-  }, [active, historyDraftId, organizationId]);
+  }, [active, historyDraftId, historySubmissionId, organizationId]);
 
   useEffect(() => {
     if (!active || !createdDraftId || openedCreatedDraftId.current === createdDraftId) return;
@@ -682,6 +695,14 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     setDraft(loaded); setEditor(valuesFromDraft(loaded)); setScreen("editor");
     setEditorEpoch(value => value + 1); setAutosave({ state: "idle" });
   });
+  const downloadDraft = (id: string) => void run(async () => {
+    const file = await loadKnowledgeDraft(platform, organizationId, id);
+    if (file.currentVersion.mimeType !== "application/pdf" || !file.pdfBase64) {
+      setError("This PDF is unavailable.");
+      return;
+    }
+    downloadPdf(file.pdfBase64, file.title);
+  });
   const openHistoryVersion = (draftId: string, versionId: string, label: string) => {
     const request = ++viewedVersionRequest.current;
     const requestedOrganizationId = organizationId;
@@ -689,14 +710,16 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       .then((loaded) => {
         const current = historyContext.current;
         if (request === viewedVersionRequest.current && current.active
-          && current.organizationId === requestedOrganizationId && current.historyDraftId === draftId) {
+          && current.organizationId === requestedOrganizationId && current.historyDraftId === draftId
+          && current.historySubmissionId === historySubmissionId) {
           setViewedVersion({ ...loaded, label });
         }
       })
       .catch((cause) => {
         const current = historyContext.current;
         if (request === viewedVersionRequest.current && current.active
-          && current.organizationId === requestedOrganizationId && current.historyDraftId === draftId) {
+          && current.organizationId === requestedOrganizationId && current.historyDraftId === draftId
+          && current.historySubmissionId === historySubmissionId) {
           setError(errorMessage(cause));
         }
       });
@@ -813,7 +836,6 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
 
   const withdrawSubmission = (submissionId: string) => void run(async () => {
     const withdrawn = await withdrawKnowledgeSubmission(platform, organizationId, submissionId);
-    setWithdrawConfirmId(null);
     setMessage(`Request ${statusLabel(withdrawn.status).toLowerCase()}`);
     await refreshContributions();
   });
@@ -990,6 +1012,12 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     if (changed) setDiscardAction(() => action); else action();
   };
   const showMyDocuments = () => { setError(""); setScreen("my-documents"); };
+  const showMyContributions = (submissionId: string | null = null) => {
+    setError("");
+    setSelectedSubmissionId(submissionId);
+    if (submissionId) setQueries(previous => ({ ...previous, "my-contributions": "" }));
+    setScreen("my-contributions");
+  };
   const cancelCreation = () => guardDiscard(creationDirty, showMyDocuments);
   const leaveEditor = () => {
     if (draft) setEditor(valuesFromDraft(draft));
@@ -1068,14 +1096,12 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
 
   const selectedContribution = drafts.find((item) => item.id === selectedContributionId) ?? null;
   const selectedContributionLatest = selectedContribution ? latestByDraft.get(selectedContribution.id) : undefined;
+  const selectedRenewal = selectedContribution ? renewals.get(selectedContribution.id) : undefined;
   // T6.4: only a document with a current publication and no open request can ask for a reader change or withdrawal.
   const selectedContributionPublished = Boolean(selectedContribution && submissions.some(item => item.draftId === selectedContribution.id
     && item.status === "APPROVED" && item.publicationState === "ACTIVE"));
   const canRequestPublicationChange = selectedContributionPublished && !selectedContribution?.hasPendingSubmission
     && selectedContributionLatest?.status !== "PENDING_REVIEW";
-  const pendingChangeRequest = selectedContributionLatest?.status === "PENDING_REVIEW"
-    && selectedContributionLatest.requestType && selectedContributionLatest.requestType !== "CONTENT"
-    ? selectedContributionLatest.requestType : null;
   const activeReview = review ? reviews.find((item) => item.submissionId === review.id) : undefined;
   const reviewIndex = review ? reviews.findIndex((item) => item.submissionId === review.id) : -1;
   const noteRequired = commentSubmitted && !comment.trim();
@@ -1142,7 +1168,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       kind: readerBack === "master-list" && isOrganizationPublication(document) ? "master-document" : "document", id: document.id,
     }
     : screen === "editor" && draft ? { kind: "draft", id: draft.id }
-      : screen === "create" || screen === "my-documents" || screen === "master-list" ? { kind: screen }
+      : screen === "create" || screen === "my-documents" || screen === "my-contributions" || screen === "master-list" ? { kind: screen }
         : libraryTab === "reports" && caseSurface === "reports" && maintenanceCase ? { kind: "report", caseId: maintenanceCase.caseId }
           : { kind: "home" };
   const reviewLocation: KnowledgeReviewLocation = reviewSection === "maintenance"
@@ -1198,6 +1224,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         }
         showMyDocuments();
       }, true);
+      case "my-contributions": return show(homeDirty, () => { closeHomeScreen(); showMyContributions(); }, true);
       case "shared": return show(homeDirty, () => { closeHomeScreen(); setLibraryTab("shared"); setSharedItemId(location.id); setScreen("shared"); }, true);
       case "create": return show(homeDirty, () => { if (screen !== "create") openCreate(); }, true);
       case "report": return show(homeDirty, async () => {
@@ -1242,19 +1269,22 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       })
       .catch((caught) => { if (caseLoad.current.request === request) setMaintenanceActionError(errorMessage(caught)); });
   };
-  const librarySearch = view === "knowledge" && (screen === "my-documents"
+  const librarySearch = view === "knowledge" && (screen === "my-documents" || screen === "my-contributions"
     || (screen === "library" && (libraryTab === "shared" || libraryTab === "other")))
-    ? <SearchField value={query} onChange={setQuery} placeholder={screen === "my-documents" ? "Filter my documents…" : "Search documents…"} /> : undefined;
+    ? <SearchField value={query} onChange={setQuery}
+      placeholder={screen === "my-contributions" ? "Filter submissions…" : screen === "my-documents" ? "Filter my documents…" : "Search documents…"} /> : undefined;
   const breadcrumb = view === "review-queue" ? `${organizationName} / Knowledge / Reviews${reviewSection === "maintenance" ? " / Maintenance" : ""}`
     : screen === "master-list" ? `${organizationName} / Master List`
       : screen === "library" ? `${organizationName} / Home${libraryTab === "reports" ? " / My reports" : ""}`
       : screen === "create" ? `${organizationName} / Release Document / New submission`
         : screen === "my-documents" ? `${organizationName} / Release Document / My Documents`
+          : screen === "my-contributions" ? `${organizationName} / Release Document / My Contributions`
           : screen === "editor" ? `${organizationName} / Release Document / ${draft?.title ?? "Draft"}`
         : screen === "shared" ? `${organizationName} / Home / Shared with me`
         : `${organizationName} / ${readerBack === "master-list" ? "Master List" : "Home"} / ${document?.title ?? "Publication"}`;
 
-  return <main id={active ? "arden-main" : undefined} className="workspace-page" tabIndex={-1}>
+  return <main id={active ? "arden-main" : undefined}
+    className={documentList || submissionHistory ? "workspace-page release-document-register-page" : "workspace-page"} tabIndex={-1}>
     <WorkspaceTopbar breadcrumb={breadcrumb} contextOpen={contextOpen} onToggleContext={onToggleContext}
       search={librarySearch} searchActive={Boolean(librarySearch && query)} chrome={screen === "document" && document ? "reader" : "full"}
       beforeNotifications={showNewlyPublished && <button type="button" className="secondary-button topbar-newly-published"
@@ -1724,79 +1754,85 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         query={query} onSearch={setQuery} filters={masterFilters} onFilters={setMasterFilters} busy={busy} onViewInGraph={viewInGraph}
         onRefresh={() => { setError(""); void refreshMasterList(); }}
         onOpen={id => void openPublished(id, "master-list")} />
+      : screen === "my-contributions" ? <section aria-labelledby="my-contributions-heading">
+        <header className="draft-details-header my-documents-header">
+          <h1 id="my-contributions-heading">My Contributions</h1>
+          <button type="button" className="island-icon-button" aria-label="Refresh submissions" title="Refresh"
+            disabled={busy} onClick={() => void submissionRequest.refresh()}><Icon name="refresh" size={16} /></button>
+        </header>
+        {submissionRequest.loading ? <div className="island island-empty" role="status">Loading submissions…</div>
+          : submissionRequest.error ? <div className="island island-empty">
+            <p role="alert">Couldn’t load your submissions.</p>
+            <button type="button" className="secondary-button" onClick={() => void submissionRequest.refresh()}>Retry</button>
+          </div> : <MyContributions items={submissions} selected={selectedSubmission} query={normalizedQuery}
+            busy={busy} departmentName={departmentName} onSelect={setSelectedSubmissionId} onOpenVersion={openHistoryVersion}
+            onWithdraw={withdrawSubmission} onRetryPublication={retryPublication} />}
+      </section>
       : screen === "my-documents" ? <section aria-labelledby="my-documents-heading">
         <header className="draft-details-header my-documents-header">
           <h1 id="my-documents-heading">My Documents</h1>
           <button type="button" className="island-icon-button" aria-label="Refresh my documents" title="Refresh"
             disabled={busy} onClick={() => void refreshContributions()}><Icon name="refresh" size={16} /></button>
         </header>
-        {contributions.loading
+        {draftRequest.loading
           ? <div className="island island-empty" role="status">Loading documents…</div>
-          : contributions.error ? <div className="island island-empty">
-            <p role="alert">{contributions.error instanceof ApiError ? contributions.error.message : "Couldn’t load your documents."}</p>
-            <button type="button" className="secondary-button" onClick={() => void refreshContributions()}>Retry</button>
-          </div> : filteredDrafts.length ? <div className="island-split">
-          <div className="island-main"><IslandTable label="My Documents" className="my-documents-table" minWidth={544}
-            columns="minmax(158px, 1.8fr) minmax(90px, 1fr) 92px minmax(142px, auto)"
-            headers={["DOCUMENT", "DEPARTMENT", "UPDATED", "STATUS"]}>
-            {filteredDrafts.map((item) => {
-              const status = contributionStatus(item, latestByDraft.get(item.id), renewals.get(item.id));
-              return <IslandRow key={item.id} selected={selectedContributionId === item.id} className="library-row">
+          : draftRequest.error ? <div className="island island-empty">
+            <p role="alert">{draftRequest.error instanceof ApiError ? draftRequest.error.message : "Couldn’t load your documents."}</p>
+            <button type="button" className="secondary-button" onClick={() => void draftRequest.refresh()}>Retry</button>
+          </div> : filteredDrafts.length ? <div className="island-split release-document-split">
+          <div className="island-main"><IslandTable label="My Documents" className="release-document-register"
+            minWidth={releaseDocumentTableMin} columns="minmax(200px, 1fr) minmax(104px, .24fr) minmax(104px, .22fr) 112px"
+            headers={["DOCUMENT", "DEPARTMENT", "UPDATED", "ACTIONS"]}>
+            {filteredDrafts.map((item) => <IslandRow key={item.id} selected={selectedContributionId === item.id} className="library-row">
                 <IslandCell className="island-row-cell is-name"><button type="button" className="island-row-name library-row-name" onClick={() => setSelectedContributionId(item.id)}
                   aria-label={`Open details for ${item.title}`} title={item.title}>
                   <span className="library-row-icon" aria-hidden="true"><Icon name={item.mimeType === "application/pdf" ? "pdf" : "document"} size={16} /></span>
                   <span className="library-row-copy">
                     <span className="library-row-heading"><strong className="library-row-title">{item.title}</strong>{item.management?.version && <span className="library-row-version">{item.management.version}</span>}</span>
-                    <span className="library-row-meta"><span className="library-row-audience">{targetReadersLabel(item.targetReaders, departmentName)}</span></span>
                   </span></button></IslandCell>
                 <IslandCell className="island-row-cell library-row-secondary">{departmentName(item.responsibleDepartmentId)}</IslandCell>
-                <IslandCell className="island-row-cell library-row-date">{libraryDateLabel(item.updatedAt)}</IslandCell>
-                <IslandCell><span className={`island-chip has-dot ${chipTone(status.tone)}`}>{status.label}</span></IslandCell>
-              </IslandRow>;
-            })}
+                <IslandCell className="island-row-cell library-row-date"><time dateTime={item.updatedAt}>{libraryDateLabel(item.updatedAt)}</time></IslandCell>
+                <IslandCell className="island-row-cell release-document-actions">
+                  {item.mimeType === "application/pdf" && <>
+                    <button type="button" className="island-icon-button" aria-label={`Share ${item.title}`} title="Share PDF"
+                      disabled={busy} onClick={() => setDocumentAction({ kind: "share", draft: item })}><Icon name="people" size={15} /></button>
+                    <button type="button" className="island-icon-button" aria-label={`Download PDF for ${item.title}`} title="Download PDF"
+                      disabled={busy} onClick={() => downloadDraft(item.id)}><Icon name="download" size={15} /></button>
+                  </>}
+                  {item.canDelete === true && <button type="button" className="island-icon-button"
+                    aria-label={`Delete draft ${item.title}`} title="Delete draft" disabled={busy}
+                    onClick={() => setDocumentAction({ kind: "delete", draft: item })}><Icon name="trash" size={15} /></button>}
+                </IslandCell>
+              </IslandRow>)}
           </IslandTable></div>
           {selectedContribution && <aside className="island island-panel island-side contribution-side" aria-labelledby="contribution-title">
             <div className="island-side-header"><div>
-              <span className="island-chip-row"><span className={`island-chip has-dot ${chipTone(contributionStatus(selectedContribution, selectedContributionLatest, renewals.get(selectedContribution.id)).tone)}`}>{contributionStatus(selectedContribution, selectedContributionLatest, renewals.get(selectedContribution.id)).label}</span><span className="island-meta">{selectedContribution.management?.version}</span></span>
               <h2 id="contribution-title">{selectedContribution.title}</h2></div>
-              <button type="button" className="island-icon-button" onClick={() => setSelectedContributionId(null)} aria-label="Close contribution details"><Icon name="close" size={14} /></button></div>
-            {selectedContributionLatest?.decisionComment && <blockquote className="island-box contribution-reason"><strong>Reviewer note</strong><p>{selectedContributionLatest.decisionComment}</p></blockquote>}
+              <button type="button" className="island-icon-button" onClick={() => setSelectedContributionId(null)} aria-label="Close document details"><Icon name="close" size={14} /></button></div>
             <dl className="island-kv">
               <dt>Type</dt><dd>{selectedContribution.management?.type ?? "—"}</dd>
               <dt>Department</dt><dd>{departmentName(selectedContribution.responsibleDepartmentId)}</dd>
-              <dt>Readers</dt><dd>{targetReadersLabel(selectedContribution.targetReaders, departmentName)}</dd>
-              {pendingChangeRequest && <><dt>Request</dt><dd>{reviewRequestPresentation(pendingChangeRequest).label} · awaiting review</dd></>}
+              <dt>Read access</dt><dd>{targetReadersLabel(selectedContribution.targetReaders, departmentName)}</dd>
+              {selectedRenewal?.expirationDate && <>
+                <dt>Expiration Date</dt><dd>{libraryDateLabel(selectedRenewal.expirationDate)}</dd>
+              </>}
             </dl>
-            {renewals.get(selectedContribution.id)?.pending?.canDecide
-              && <OnBehalfRenewalDecision key={renewals.get(selectedContribution.id)!.pending!.submissionId}
-                pending={renewals.get(selectedContribution.id)!.pending!} platform={platform} organizationId={organizationId}
+            {selectedRenewal?.pending?.canDecide
+              && <OnBehalfRenewalDecision key={selectedRenewal.pending.submissionId}
+                pending={selectedRenewal.pending} platform={platform} organizationId={organizationId}
                 onDecided={(action) => { setMessage(action === "APPROVE" ? "Renewal approved" : "Renewal rejected"); void refreshContributions(); }} />}
-            {selectedContributionLatest?.withdrawal && <blockquote className="island-box contribution-reason">
-              <strong>{selectedContributionLatest.withdrawal.by === "REVIEWER" ? "Withdrawn by a reviewer" : "Withdrawn by an administrator"}</strong>
-              <p>{selectedContributionLatest.withdrawal.reason}</p></blockquote>}
-            {selectedContributionLatest?.status === "APPROVED" && selectedContributionLatest.publicationState === "FAILED"
-              && <PublicationFailureNotice failure={selectedContributionLatest.publicationFailure ?? "SYSTEM"} busy={busy}
-                onRetry={() => retryPublication(selectedContributionLatest.id)} />}
             <section className="island-detail-section" aria-label="Versions"><h3>Versions</h3>
-              <DocumentVersions draftId={selectedContribution.id} submissions={submissions} busy={busy} onOpen={openHistoryVersion} />
+              {submissionRequest.loading ? <p className="island-meta" role="status">Loading versions…</p>
+                : submissionRequest.error ? <button type="button" className="island-link-button"
+                  onClick={() => void submissionRequest.refresh()}>Retry loading versions</button>
+                : <DocumentVersions draftId={selectedContribution.id} submissions={submissions} busy={busy} onOpen={openHistoryVersion} />}
             </section>
-            {selectedContributionLatest?.status === "PENDING_REVIEW" && withdrawConfirmId === selectedContributionLatest.id
-              && <div className="island-box contribution-withdraw" role="alertdialog" aria-labelledby="withdraw-title" aria-describedby="withdraw-body">
-                <strong id="withdraw-title">Withdraw this review request?</strong>
-                <p id="withdraw-body">{pendingChangeRequest
-                  ? "Reviewers will no longer see this request. The published document does not change."
-                  : "Reviewers will no longer see this version. Your draft stays, and you can submit it again."}</p>
-                <div className="contribution-withdraw-actions">
-                  <button type="button" className="secondary-button" disabled={busy} onClick={() => setWithdrawConfirmId(null)}>Keep request</button>
-                  <button type="button" className="secondary-button contribution-withdraw-confirm" disabled={busy} onClick={() => withdrawSubmission(selectedContributionLatest.id)}>{busy ? "Withdrawing…" : "Withdraw request"}</button>
-                </div>
-              </div>}
             <div className="island-side-footer contribution-actions"><button type="button" className="primary-button" disabled={busy} onClick={() => openDraft(selectedContribution.id)}>Open draft</button>
-              {selectedContributionLatest?.status === "PENDING_REVIEW" && withdrawConfirmId !== selectedContributionLatest.id
-                && <button type="button" className="secondary-button" disabled={busy} onClick={() => setWithdrawConfirmId(selectedContributionLatest.id)}>Withdraw request</button>}
-              {canRequestPublicationChange && renewals.get(selectedContribution.id)?.canRenew
+              {selectedContributionLatest && <button type="button" className="secondary-button" disabled={busy}
+                onClick={() => showMyContributions(selectedContributionLatest.id)}>View submissions</button>}
+              {canRequestPublicationChange && selectedRenewal?.canRenew
                 && <button type="button" className="secondary-button" disabled={busy}
-                  onClick={() => setRenewing(renewals.get(selectedContribution.id) ?? null)}>Renew</button>}
+                  onClick={() => setRenewing(selectedRenewal)}>Renew</button>}
               {canRequestPublicationChange && <>
                 <button type="button" className="secondary-button" disabled={busy} onClick={() => setChangeRequest("READER_CHANGE")}>Change readers</button>
                 <button type="button" className="secondary-button contribution-withdraw-confirm" disabled={busy} onClick={() => setChangeRequest("WITHDRAWAL")}>Withdraw document</button>
@@ -1885,6 +1921,22 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             key={viewedVersion.id} body={viewedVersion.body} instanceKey={viewedVersion.id} /></Suspense>}
       </div>
     </KnowledgeDialog>}
+    {active && screen === "my-documents" && documentAction?.draft.organizationId === organizationId && (
+      documentAction.kind === "share"
+        ? <KnowledgeDialog title="Share PDF" subtitle={documentAction.draft.title} compact onClose={() => setDocumentAction(null)}>
+          <SharePeoplePanel platform={platform} organizationId={organizationId} item={documentAction.draft}
+            scope="knowledge" authorEmail={authorEmail} onBack={() => setDocumentAction(null)} />
+        </KnowledgeDialog>
+        : <DeleteDraftDialog draft={documentAction.draft} platform={platform} organizationId={organizationId}
+          onClose={() => setDocumentAction(null)}
+          onRefresh={() => { setDocumentAction(null); void refreshContributions(); }}
+          onDeleted={() => {
+            setDocumentAction(null);
+            setSelectedContributionId(id => id === documentAction.draft.id ? null : id);
+            setMessage("Draft deleted");
+            void refreshContributions();
+          }} />
+    )}
     {changeRequest && selectedContribution && <PublicationChangeDialog type={changeRequest} documentTitle={selectedContribution.title}
       documentId={selectedContribution.id} platform={platform} organizationId={organizationId}
       departments={options?.departments ?? []} onClose={() => setChangeRequest(null)}
@@ -1907,24 +1959,6 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       discardAction(); setDiscardAction(null);
     }} />}
   </main>;
-}
-
-const publicationFailureCopy = {
-  TEMPORARY: "Arden couldn't prepare this approved version because a service was briefly unavailable. Try again; it won't need another review.",
-  CONTENT: "Arden couldn't read this file. Fix it in the draft and submit it again.",
-  SYSTEM: "Arden couldn't prepare this approved version because of a system problem. Trying again won't help; contact your administrator.",
-} as const;
-
-/** T6.3: why an approved version did not publish, and a retry only when trying again can help. */
-function PublicationFailureNotice({ failure, busy, onRetry }: {
-  failure: NonNullable<KnowledgeSubmission["publicationFailure"]>; busy: boolean; onRetry: () => void;
-}) {
-  return <div className="island-box publication-failure" role="status">
-    <strong>Not published</strong>
-    <p>{publicationFailureCopy[failure]}</p>
-    {failure === "TEMPORARY" && <button type="button" className="secondary-button" disabled={busy} onClick={onRetry}>
-      {busy ? "Trying again…" : "Try again"}</button>}
-  </div>;
 }
 
 const publicationLabels: Record<KnowledgeSubmission["publicationState"], string> = {
@@ -1966,16 +2000,3 @@ function approvedReadersLabel(readers: TargetReaders, departmentName: (id: strin
   const known = readers.memberIds.map(id => names.get(id)).filter((name): name is string => Boolean(name));
   return known.length === readers.memberIds.length && known.length <= 3 ? known.join(", ") : targetReadersLabel(readers, departmentName);
 }
-
-/** Decision 0032: My Documents shows validity for a current publication. */
-export function contributionStatus(item: Parameters<typeof draftStatus>[0], latest: KnowledgeSubmission | undefined,
-  renewal: PublicationRenewalState | undefined): { label: string; tone: string } {
-  const base = draftStatus(item, latest);
-  if (!renewal || item.hasPendingSubmission) return base;
-  if (latest?.status === "PENDING_REVIEW" && latest.requestType && latest.requestType !== "RENEWAL") return base;
-  const validity = renewalStatus(renewal);
-  return validity.label === "Current" ? base : validity;
-}
-
-const statusChipTone: Record<string, string> = { "is-info": "tone-info", "is-success": "tone-success", "is-danger": "tone-danger", "is-attention": "tone-warning" };
-function chipTone(tone: string): string { return statusChipTone[tone] ?? ""; }

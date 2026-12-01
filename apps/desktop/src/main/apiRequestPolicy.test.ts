@@ -438,15 +438,19 @@ describe("desktop API request allowlist", () => {
     assert.equal(validateDesktopApiRequest({ ...request, path: "https://other.invalid/api/v1/me" }), false);
   });
 
-  it("allows exactly the decision 0034 direct-share routes", () => {
+  it("allows the private and Release Document direct-share routes", () => {
     const organization = `/api/v1/organizations/${organizationId}`;
     const id = sourcePrivateVersionId;
     const shares = `${organization}/private-workspace/drafts/${id}/shares`;
+    const fileShares = `${organization}/knowledge/drafts/${id}/shares`;
     const allowed = [
       { path: shares, method: "GET" },
       { path: shares, method: "POST", body: JSON.stringify({ recipientMembershipIds: [id] }) },
       { path: `${shares}/${id}/revoke`, method: "POST" },
       { path: `${shares}/revoke-all`, method: "POST" },
+      { path: fileShares, method: "GET" },
+      { path: fileShares, method: "POST", body: JSON.stringify({ recipientMembershipIds: [id] }) },
+      { path: `${fileShares}/${id}/revoke`, method: "POST" },
       { path: `${organization}/shared-with-me`, method: "GET" },
       { path: `${organization}/shared-with-me/${id}`, method: "GET" },
       { path: `${organization}/shared-with-me/${id}/pdf`, method: "GET" },
@@ -461,8 +465,18 @@ describe("desktop API request allowlist", () => {
       { path: `${organization}/shared-with-me?all=1`, method: "GET" },
       { path: `${organization}/direct-sharing`, method: "POST", body: "{}" },
       { path: shares, method: "PUT", body: "{}" },
+      { path: `${fileShares}/${id}/revoke`, method: "POST", body: "{}" },
+      { path: `${fileShares}?member=1`, method: "GET" },
     ];
     for (const request of refused) assert.equal(validateDesktopApiRequest(request), false, `${request.method} ${request.path}`);
+  });
+
+  it("requires a revision for the bodyless Release Document draft delete", () => {
+    const request = { path: `/api/v1/organizations/${organizationId}/knowledge/drafts/${sourcePrivateVersionId}/delete`,
+      method: "POST", ifMatch: '"2"' };
+    assert.equal(validateDesktopApiRequest(request), true);
+    assert.equal(validateDesktopApiRequest({ ...request, ifMatch: undefined }), false);
+    assert.equal(validateDesktopApiRequest({ ...request, body: "{}" }), false);
   });
 
   it("allows exactly the decision 0034 private PDF routes and their size limits", () => {

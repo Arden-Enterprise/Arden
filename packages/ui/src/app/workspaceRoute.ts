@@ -70,7 +70,9 @@ export function parseWorkspacePath(pathname: string, search?: string): Workspace
       if (first === undefined) return { view: "knowledge", at: { kind: "master-list" } };
       return second === undefined && id(first) ? { view: "knowledge", at: { kind: "master-document", id: first } } : null;
     case "new": return only({ view: "knowledge", at: { kind: "create" } });
-    case "release-document": return only({ view: "knowledge", at: { kind: "my-documents" } });
+    case "release-document":
+      if (first === "contributions" && second === undefined) return { view: "knowledge", at: { kind: "my-contributions" } };
+      return only({ view: "knowledge", at: { kind: "my-documents" } });
     case "documents": return second === undefined && id(first) ? { view: "knowledge", at: { kind: "document", id: first! } } : null;
     case "drafts": return second === undefined && id(first) ? { view: "knowledge", at: { kind: "draft", id: first! } } : null;
     case "reports": return second === undefined && id(first) ? { view: "knowledge", at: { kind: "report", caseId: first! } } : null;
@@ -121,6 +123,7 @@ function homePath(at: KnowledgeHomeLocation): string {
     case "master-document": return `/master-list/${encodeURIComponent(at.id)}`;
     case "create": return "/new";
     case "my-documents": return "/release-document";
+    case "my-contributions": return "/release-document/contributions";
     case "document": return `/documents/${encodeURIComponent(at.id)}`;
     case "draft": return `/drafts/${encodeURIComponent(at.id)}`;
     case "report": return `/reports/${encodeURIComponent(at.caseId)}`;

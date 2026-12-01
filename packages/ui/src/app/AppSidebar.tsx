@@ -68,7 +68,7 @@ export function isNavigationItemActive(item: NavigationItem, view: WorkspaceView
 }
 
 export function activeReleaseSection(view: WorkspaceView, section: KnowledgeSection): ReleaseDocumentSection | undefined {
-  return view === "knowledge" && (section === "create" || section === "my-documents") ? section : undefined;
+  return view === "knowledge" && (section === "create" || section === "my-documents" || section === "my-contributions") ? section : undefined;
 }
 
 /** Server-backed sessions expose Ask Arden through the authenticated Core API and restrict destinations with connected server workflows. */

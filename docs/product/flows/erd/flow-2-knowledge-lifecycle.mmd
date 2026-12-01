@@ -1,5 +1,5 @@
 %% Flow 2 — Knowledge Lifecycle, Target Readers, Handbooks & Indexing (14 Flow 2 tables + Flow 1 anchors).
-%% Derived visual reference from SQL migrations 0001-0094 (staging 443fa31 + 0094 recorded review base and readable history, 2026-11-29).
+%% Derived visual reference from SQL migrations through 0102. Direct share is a Flow 1 anchor.
 %% Specs and SQL migrations are the source of truth; this ERD is a derived view.
 %% Render monochrome PNG/SVG with ../mermaid-erd-style.json.
 erDiagram
@@ -18,6 +18,13 @@ erDiagram
     }
     private_version {
         uuid id PK
+    }
+    direct_share {
+        uuid id PK
+        uuid company_document_id FK "nullable"
+        uuid working_version_id FK "nullable"
+        uuid recipient_id FK
+        text shared_title "nullable"
     }
 
     knowledge_base {
@@ -62,7 +69,7 @@ erDiagram
         text mime_type
         text content_hash
         bigint size_bytes
-        timestamptz sealed_at "nullable; set on submit"
+        timestamptz sealed_at "nullable; set on submission or PDF share"
     }
     review_submission {
         uuid id PK
@@ -161,6 +168,8 @@ erDiagram
     reader_policy |o--o{ company_document : "draft readers"
     private_version |o--o{ company_document : "contributed from"
     company_document ||--o{ working_version : "versions"
+    company_document |o--o{ direct_share : "shared with named people"
+    working_version |o--o{ direct_share : "pins exact PDF"
     membership ||--o{ review_submission : "submits"
     reader_policy |o--o{ review_submission : "proposed or approved"
     review_submission ||--o{ review_decision : "decided by"
