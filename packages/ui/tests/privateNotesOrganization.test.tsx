@@ -245,6 +245,7 @@ describe("Private tree in demo mode", () => {
     expect(within(toolbar).getByText("Unsaved changes")).toBeTruthy();
     expect(within(toolbar).queryByRole("button", { name: "Save" })).toBeNull();
     expect(within(toolbar).queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(within(toolbar).queryByRole("button", { name: "Discard changes" })).toBeNull();
   });
 
   it("opens a collection page listing its children with a New note in this collection action", async () => {
