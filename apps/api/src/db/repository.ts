@@ -2733,10 +2733,20 @@ export class ArdenRepository implements ArdenDataRepository {
                 author_window_until, can_decide, author_name FROM ${sourceSql}`,
         params,
       );
+      // F05-AC9: while another active IAM admin holds Document governance, Root renews only its own documents.
+      const rootBlocked = (await client.query<{ blocked: boolean }>(`
+        SELECT ${iamPermissionHeldSql("om.id", "om.organization_id", "'ROOT'")} AND EXISTS (
+                 SELECT 1 FROM membership gm JOIN account ga ON ga.id = gm.account_id AND ga.status = 'ACTIVE'
+                  WHERE gm.organization_id = om.organization_id AND gm.status = 'ACTIVE' AND gm.id <> om.id
+                    AND ${iamPermissionHeldSql("gm.id", "gm.organization_id", "'ORG_ADMIN'")}
+                    AND ${iamPermissionHeldSql("gm.id", "gm.organization_id", `'${iamPermissionRoleCodes.DOCUMENT_GOVERNANCE}'`)})
+               AS blocked
+          FROM membership om WHERE om.account_id = $1 AND om.organization_id = $2 AND om.status = 'ACTIVE'`,
+      [userId, organizationId])).rows[0]?.blocked === true;
       return result.rows.map((row) => ({ documentId: row.document_id, publishedVersionId: row.published_version_id,
         title: row.title, responsibleDepartmentId: row.responsible_department_id, expirationDate: row.expiration_date,
         renewalPending: row.renewal_pending, authorActive: row.author_active, isAuthor: row.is_author,
-        canRenew: row.can_renew, authorName: row.author_name,
+        canRenew: row.can_renew && !(rootBlocked && !row.is_author), authorName: row.author_name,
         pending: row.pending_submission_id && row.pending_snapshot_version_id && row.pending_content_hash && row.pending_requested_at
           ? { submissionId: row.pending_submission_id, snapshotVersionId: row.pending_snapshot_version_id,
             contentHash: row.pending_content_hash, onBehalfOfAuthor: row.pending_on_behalf === true,
