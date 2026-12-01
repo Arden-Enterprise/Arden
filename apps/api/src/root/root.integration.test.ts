@@ -361,6 +361,8 @@ describe.skipIf(!databaseUrl)("Root user with real PostgreSQL roles (decision 00
     await admin!.query("INSERT INTO arden.membership (id, organization_id, account_id) VALUES ($1, $2, $3)",
       [extra.membership, organizationId, extra.account]);
     const pending = await submitAsAuthor("Summary pending");
+    // The submission also sends Root a review request; count only the notices this test adds next.
+    const submitted = await summary();
     for (const [recipient, key] of [[rootMembership, "summary-unread"], [rootMembership, "summary-read"],
       [author.membership, "summary-member"]] as const) {
       await admin!.query(`SELECT arden.insert_admin_notice($1, $2, $3, 'ADMIN_DEPARTMENT_CHANGED', 'DEPARTMENT', $4,
@@ -372,7 +374,7 @@ describe.skipIf(!databaseUrl)("Root user with real PostgreSQL roles (decision 00
     const after = await summary();
     expect({ members: after.memberCount - before.memberCount, departments: after.departmentCount - before.departmentCount,
       pending: after.pendingReviewCount - before.pendingReviewCount,
-      unread: after.unreadNoticeCount - before.unreadNoticeCount, iamAdmins: after.iamAdminCount })
+      unread: after.unreadNoticeCount - submitted.unreadNoticeCount, iamAdmins: after.iamAdminCount })
       .toEqual({ members: 1, departments: 1, pending: 1, unread: 1, iamAdmins: 1 });
     await repository!.withdrawKnowledgeSubmission(author.account, organizationId, pending.id, "summary-withdraw");
     await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, [], "summary-iam-end");
