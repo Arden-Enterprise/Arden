@@ -23,14 +23,13 @@ export function readerSelectionError(readers: TargetReaders | null | undefined):
 
 /**
  * Target Readers picker: everyone, one department, or 2–100 members found by name or email (decision 0021).
- * `modes` limits the offered choices (for example when a reviewer may only narrow), and `memberFilter`
- * hides search results that the selection could not accept.
+ * `modes` limits the offered choices. A department-scoped lookup includes active secondary memberships.
  */
 export function TargetReadersField({ readers, departments, busy, platform, organizationId, onReaders,
-  legend = "Target Readers *", modes = ["ORGANIZATION", "DEPARTMENT", "SELECTED_MEMBERS"], memberFilter, fixedDepartment, validationError }: {
+  legend = "Target Readers *", modes = ["ORGANIZATION", "DEPARTMENT", "SELECTED_MEMBERS"], memberReviewId, fixedDepartment, validationError }: {
   readers: TargetReaders | null; departments: Array<{ id: string; name: string }>; busy: boolean;
   platform: Platform; organizationId: string; onReaders: (value: TargetReaders) => void;
-  legend?: string; modes?: ReadonlyArray<TargetReaders["mode"]>; memberFilter?: (member: KnowledgeReaderMatch) => boolean;
+  legend?: string; modes?: ReadonlyArray<TargetReaders["mode"]>; memberReviewId?: string;
   /** When set, Department readers are always this department and it cannot be changed. */
   fixedDepartment?: { id: string; name: string } | null;
   validationError?: string;
@@ -53,25 +52,27 @@ export function TargetReadersField({ readers, departments, busy, platform, organ
     if (query.trim().length < 2 && !ids.length) { setMatches([]); return; }
     const timer = window.setTimeout(() => {
       setSearching(true); setError("");
-      void findKnowledgeReaders(platform, organizationId, query, ids).then(items => {
+      const search = memberReviewId ? findKnowledgeReaders(platform, organizationId, query, ids, memberReviewId)
+        : findKnowledgeReaders(platform, organizationId, query, ids);
+      void search.then(items => {
         if (!present) return;
         setMatches(items); setKnown(previous => ({ ...previous, ...Object.fromEntries(items.map(item => [item.id, item])) }));
       }).catch(cause => { if (present) setError(cause instanceof ApiError ? cause.message : "Couldn’t load members."); })
         .finally(() => { if (present) setSearching(false); });
     }, 250);
     return () => { present = false; window.clearTimeout(timer); };
-  }, [platform, organizationId, query, memberKey, readers?.mode]);
-  const available = memberFilter ? matches.filter(memberFilter) : matches;
-  const offered = available.filter(member => readers?.mode === "SELECTED_MEMBERS" && !readers.memberIds.includes(member.id));
+  }, [platform, organizationId, query, memberKey, readers?.mode, memberReviewId]);
+  const offered = matches.filter(member => readers?.mode === "SELECTED_MEMBERS" && !readers.memberIds.includes(member.id));
+  const showMode = modes.length !== 1 || readers?.mode !== modes[0];
 
   return <fieldset className="km-readers" disabled={busy}><legend>{legend}</legend>
-    <select aria-label={legend.replace(/\s*\*$/, "")} value={readers?.mode ?? ""} {...(readers?.mode !== "SELECTED_MEMBERS" ? validationAttributes : {})} onChange={event => {
+    {showMode && <select aria-label={legend.replace(/\s*\*$/, "")} value={readers?.mode ?? ""} {...(readers?.mode !== "SELECTED_MEMBERS" ? validationAttributes : {})} onChange={event => {
       const mode = event.target.value as TargetReaders["mode"];
       onReaders({ mode, departmentId: mode === "DEPARTMENT" && fixedDepartment ? fixedDepartment.id : null, memberIds: [] });
       setQuery(""); setMatches([]);
     }}><option value="" disabled>Choose readers</option>
       {modes.map(mode => <option key={mode} value={mode}>{mode === "DEPARTMENT" && fixedDepartment !== undefined
-        ? "My department" : modeLabels[mode]}</option>)}</select>
+        ? "My department" : modeLabels[mode]}</option>)}</select>}
     {readers?.mode === "DEPARTMENT" && fixedDepartment !== undefined && <p className="km-fixed-department">
       {fixedDepartment ? <>Readers: everyone in <strong>{fixedDepartment.name}</strong></> : "Ask an admin to assign your department."}</p>}
     {readers?.mode === "DEPARTMENT" && fixedDepartment === undefined && <select aria-label="Reader department" value={readers.departmentId ?? ""} onChange={event => onReaders({ ...readers, departmentId: event.target.value || null })}>
@@ -89,8 +90,8 @@ export function TargetReadersField({ readers, departments, busy, platform, organ
         <span className="km-member-identity"><strong>{member.name}</strong>
           {(member.email || member.department) && <small>{[member.email, member.department].filter(Boolean).join(" · ")}</small>}</span>
         <Icon name="plus" size={12} /></button></li>)}</ul>}
-      <small role="status">{searching ? "Finding members…" : error || (query.trim().length >= 2 && !available.length
-        ? (query.includes("@") ? "No member with this email in this organization." : "No members found.")
+      <small role="status">{searching ? "Finding members…" : error || (query.trim().length >= 2 && !matches.length
+        ? (query.includes("@") && !memberReviewId ? "No member with this email in this organization." : "No members found.")
         : validationError ? "" : `${readers.memberIds.length} selected · choose 2–100`)}</small>
     </>}
     {validationError && <small id={validationId} className="field-error" role="alert">{validationError}</small>}

@@ -52,6 +52,8 @@ Paths: author/edit → persist a version → select exact snapshot → derive pr
 
 In desktop Reviews → Publications, reports and review groups share the page scroll. The review filter and display controls stay visible while the rows scroll. The submission detail has its own decision workspace.
 
+**Read access in Reviews.** The reviewer sees the proposed scope in the decision panel and can use **Edit** to narrow it. The approval confirmation highlights who will be able to read. Selecting a member summary opens a centered dialog with name tags and email tooltips. The reviewer can remove members from the approval list and apply that selection, with at least two readers kept. Cancel preserves the previous selection. The author's original list is read-only.
+
 The draft editor shows submission requirements beside the input that needs attention
 and moves focus to the first invalid input. An incomplete draft stays editable.
 Failed saves keep the text and selected PDF available for Retry. If another

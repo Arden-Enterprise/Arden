@@ -133,6 +133,37 @@ describe.skipIf(!pool)("KM catalog and immutable metadata with real runtime RLS"
     owner, member, memberId, colleague, colleagueId, approver, department }));
   registerLegacyMetadataVerification(() => ({ pool: pool!, publish: () => publishCollectionFixture({ mode: "ORGANIZATION" }) }));
 
+  it("includes active secondary department members in the review reader directory", async () => {
+    const catalog = repository!.knowledgeCatalog;
+    const secondary = randomUUID();
+    const fixture = await pool!.connect();
+    try {
+      await fixture.query("BEGIN");
+      await fixture.query("SET LOCAL search_path TO arden, public");
+      await fixture.query(`INSERT INTO arden.department (id, organization_id, code, name, default_role_id)
+        SELECT $1, organization_id, 'SECONDARY_QA', 'Secondary QA', default_role_id FROM arden.department WHERE id = $2`, [secondary, department]);
+      await fixture.query(`INSERT INTO arden.department_membership (department_id, membership_id, is_primary)
+        VALUES ($1, $2, false)`, [secondary, ownerMembership]);
+      await fixture.query("COMMIT");
+    } catch (error) {
+      await fixture.query("ROLLBACK");
+      throw error;
+    } finally {
+      fixture.release();
+    }
+    try {
+      const email = `${owner}@example.test`;
+      expect(await catalog.readers(member, org, email, [], secondary)).toEqual([
+        expect.objectContaining({ id: ownerMembership, department: "Engineering" }),
+      ]);
+      expect(await catalog.readers(member, org, `${colleague}@example.test`, [], secondary)).toEqual([]);
+      expect(await catalog.readers(foreign, org, email, [], secondary)).toEqual([]);
+    } finally {
+      await pool!.query("DELETE FROM arden.department_membership WHERE department_id = $1", [secondary]);
+      await pool!.query("DELETE FROM arden.department WHERE id = $1", [secondary]);
+    }
+  });
+
   it("enforces catalog ownership, stale writes, submit fields, frozen snapshots and reader-only curation", async () => {
     const repo = repository!, catalog = repo.knowledgeCatalog;
     await expect(catalog.write(member, org, "collections", null, null, { name: "Denied", description: "", status: "ACTIVE", allowedTypes: ["Guide"] }, "denied"))
