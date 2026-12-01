@@ -154,6 +154,15 @@ Migrations `0071_system_console_least_privilege.sql`, `0072_system_admin_isolate
 
 Under [decision 0010](../decisions/0010-audiences-and-system-administration.md) (2026-11-27 refinement), System Admins exist only in `arden_system.administrator`. Supabase-backed rows in the legacy `arden.system_administrator` table no longer open the Console or close setup. They are left in place and keep the database no-membership guard for those accounts. Each installation creates its one **Root** ([decision 0041](../decisions/0041-root-and-iam-administration.md)) through First-Time Setup at `/system/setup`; setup also adds Root to every existing active organization. The former `system-admin:bootstrap` command is retired, and migration `0105` removes the `/api/v1/system/administrators` grant lifecycle, backfills any surviving active Root's hidden memberships across all active organizations, and enforces at most one active administrator in PostgreSQL. On an existing installation with more than one active System Admin in `arden_system.administrator`, revoke the extra administrators through the existing `/api/v1/system/administrators` revoke routes **before** upgrading and applying `0105_single_root_and_recovery.sql` (otherwise `0105` raises `23514`, and this release removes those revoke routes).
 
+#### Root workspace migration 0108
+
+Migration `0108_root_workspace_summary_and_renewal_guard.sql` is operator-class. It drops and recreates
+`arden_system.list_root_organizations(uuid)` with the Root workspace counts (the first four columns are unchanged) and
+re-grants it to `arden_system_auth` only. It adds the `trg_guard_root_renewal_on_behalf` trigger on `review_submission`
+and replaces `renewal_member_name`, `review_submission_authors` and `list_publication_author_names` so Root is named
+"Root". No table is added and no SECURITY DEFINER owner changes. Apply it as the trusted superuser, like `0104` and
+`0105`.
+
 #### Recovering a lost Root
 
 Members and IAM admins use the normal email password-reset flow. Root uses the isolated `arden_system` identity rather than Supabase Auth and has no email reset, so a forgotten Root password or lost Root account must be reset with the server recovery command on the API host, using the same `ARDEN_SYSTEM_AUTH_DATABASE_URL` the API uses; holding that secret is the proof of owning the installation. Pass the new password on standard input so it stays out of the process list and shell history:

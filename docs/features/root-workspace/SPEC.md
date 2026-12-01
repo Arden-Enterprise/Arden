@@ -4,7 +4,7 @@
 - Decision state: **accepted** by the maintainer on 2026-12-01 after two cross-reviews and a grilling session (G1–G15). Implements accepted [ADR 0041](../../decisions/0041-root-and-iam-administration.md) without changing an accepted contract.
 - Originator and decision owner: requesting project maintainer, who on 2026-12-01 asked for designed Root screens and a full plan decided that "Needs Root" includes organizations with no IAM admin, and accepted grilling decisions G1–G15 (below). Record author: coding agent. Approval: given on 2026-12-01.
 - Baseline: `origin/staging` `03b2408` (slices A–F merged in `b75215a`; migrations `0001`–`0107`); `origin/main` `2b796c9`.
-- Delivery: not started. Plan: [PLAN.md](PLAN.md).
+- Delivery: implemented on PR #150 (draft, `feat/root-workspace-ui`) with migration `0108`. Browser and desktop walkthroughs, rehearsal and deployment remain (PLAN Task 15). Plan: [PLAN.md](PLAN.md).
 
 ## Goal
 
