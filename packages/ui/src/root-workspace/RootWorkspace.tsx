@@ -107,12 +107,14 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
     const onPopState = () => {
       if (!isRootPath(window.location.pathname)) return;
       const target = currentRoute();
-      try { window.history.pushState(null, "", rootPath(routeRef.current)); } catch { /* best effort */ }
+      if (!unsaved.hasUnsaved()) { setNotice(null); setRoute(target); return; }
+      // Keep the current address without adding a history entry while Root decides.
+      try { window.history.replaceState(null, "", rootPath(routeRef.current)); } catch { /* best effort */ }
       unsaved.requestLeave(() => { setNotice(null); navigate(target); });
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [unsaved, navigate]);
+  }, [unsaved, navigate, setRoute]);
 
   // G13: an organization from a saved address that can no longer be opened sends Root to the list.
   useEffect(() => {

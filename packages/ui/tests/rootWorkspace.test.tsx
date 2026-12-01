@@ -142,6 +142,24 @@ describe("Root workspace shell", () => {
     expect(window.location.pathname).toBe(`/root/organizations/${created.id}/administration`);
   });
 
+  it("guards unsaved IAM switches on sidebar and Back/Forward navigation within an organization", async () => {
+    api.loadOrganizationAdministration.mockResolvedValue({ members: [], invitations: [], departments: [] });
+    api.listIamAdmins.mockResolvedValue([{ membershipId: "55555555-5555-4555-8555-555555555555", fullName: "Ivy Tran",
+      email: "ivy@example.test", permissions: ["MEMBERS"] }]);
+    renderWorkspace(`/root/organizations/${acme.id}/iam`);
+    fireEvent.click(await screen.findByRole("switch", { name: "Sharing configuration for Ivy Tran" }));
+    fireEvent.click(screen.getByRole("button", { name: "Notices" }));
+    expect(screen.getByRole("alertdialog", { name: "You have unsaved changes in Acme" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Stay" }));
+    expect(window.location.pathname).toBe(`/root/organizations/${acme.id}/iam`);
+    window.history.pushState(null, "", "/root/reports");
+    act(() => { window.dispatchEvent(new PopStateEvent("popstate")); });
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    expect(window.location.pathname).toBe(`/root/organizations/${acme.id}/iam`);
+    fireEvent.click(screen.getByRole("button", { name: "Discard and switch" }));
+    expect(await screen.findByRole("tablist", { name: "Reports" })).toBeTruthy();
+  });
+
   it("offers a retry instead of an empty list when organizations fail to load", async () => {
     api.listRootOrganizations.mockRejectedValueOnce(new Error("offline"));
     renderWorkspace();

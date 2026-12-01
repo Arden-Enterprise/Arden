@@ -5,9 +5,12 @@ type RootUnsavedChanges = {
   setDirty(key: string, dirty: boolean): void;
   /** Runs `leave` now, or after Root chooses Discard when unsaved work exists (G6, G10). */
   requestLeave(leave: () => void): void;
+  /** Whether any screen holds unsaved work right now. */
+  hasUnsaved(): boolean;
 };
 
-const UnsavedContext = createContext<RootUnsavedChanges>({ setDirty() {}, requestLeave: (leave) => leave() });
+const UnsavedContext = createContext<RootUnsavedChanges>({ setDirty() {}, requestLeave: (leave) => leave(),
+  hasUnsaved: () => false });
 
 export function RootUnsavedProvider({ organizationName, children }: { organizationName: string | null; children: ReactNode }) {
   const dirty = useRef(new Set<string>());
@@ -25,6 +28,7 @@ export function RootUnsavedProvider({ organizationName, children }: { organizati
   const value = useMemo<RootUnsavedChanges>(() => ({
     setDirty(key, isDirty) { if (isDirty) dirty.current.add(key); else dirty.current.delete(key); },
     requestLeave(leave) { if (dirty.current.size === 0) leave(); else setPending({ leave }); },
+    hasUnsaved: () => dirty.current.size > 0,
   }), []);
   return <UnsavedContext.Provider value={value}>
     {children}
