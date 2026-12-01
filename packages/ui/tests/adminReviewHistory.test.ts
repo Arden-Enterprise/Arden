@@ -73,7 +73,7 @@ describe("organization administration fixes", () => {
 });
 
 describe("contribution version history", () => {
-  it("lists versions by the author's label and opens one read-only", async () => {
+  it("opens the exact submitted version read-only by the author's label", async () => {
     vi.mocked(api.listKnowledgeDrafts).mockResolvedValue([{
       id: "draft", organizationId: "org", title: "Runbook", classification: "INTERNAL",
       responsibleDepartmentId: "department", targetScopeType: "DEPARTMENT",
@@ -100,12 +100,11 @@ describe("contribution version history", () => {
     render(createElement(ServerKnowledgeFeaturePage, { platform: "web", organizationId: "org",
       organizationName: "Example", view: "knowledge", active: true, createdDraftId: null,
       contextOpen: false, onToggleContext: vi.fn(),
-      routeRequest: { location: { kind: "my-documents" }, navigationId: "my-documents" } }));
-    fireEvent.click(await screen.findByRole("button", { name: "Open details for Runbook" }));
-    // Saves are not versions, and a rejected submission is not a version.
-    expect(screen.queryByRole("button", { name: "View version 1.1" })).toBeNull();
-    expect(screen.queryByText(/^v\d/)).toBeNull();
-    fireEvent.click(await screen.findByRole("button", { name: "View version 1.0" }));
+      routeRequest: { location: { kind: "my-contributions" }, navigationId: "contributions" } }));
+    const publishedRow = (await screen.findAllByRole("row")).find(row => row.textContent?.includes("Published"));
+    expect(publishedRow).toBeTruthy();
+    fireEvent.click(publishedRow!.querySelector("button")!);
+    fireEvent.click(screen.getByRole("button", { name: "View submitted version" }));
     expect(await screen.findByRole("dialog", { name: "Version 1.0" })).toBeTruthy();
     expect(await screen.findByText("Previous content")).toBeTruthy();
     expect(api.loadKnowledgeDraftVersion).toHaveBeenCalledWith("web", "org", "draft", "v1");

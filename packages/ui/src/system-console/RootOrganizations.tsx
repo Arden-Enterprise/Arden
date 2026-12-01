@@ -147,7 +147,7 @@ function IamAdminsPanel({ platform, organizationId }: { platform: Platform; orga
         const draft = drafts[admin.membershipId] ?? [];
         return <fieldset key={admin.membershipId} className="root-iam-admin" disabled={busy}>
           <legend><strong>{admin.fullName}</strong> <small>{admin.email}</small></legend>
-          {iamPermissionOptions.map((option) => <label key={option.id} title={option.description}>
+          {iamPermissionOptions.map((option) => <label key={option.id} data-tooltip={option.description}>
             <input type="checkbox" checked={draft.includes(option.id)} onChange={() => toggle(admin.membershipId, option.id)} />
             {option.label}</label>)}
           <div className="root-iam-actions">

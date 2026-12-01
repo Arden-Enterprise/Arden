@@ -20,7 +20,7 @@ export function KnowledgeMasterList({ state, catalog, catalogError, query, onSea
 }) {
   return <section className="knowledge-master-list" aria-labelledby="master-list-title">
     <WorkspacePageHeader title="Master List" titleId="master-list-title" action={
-      <button type="button" className="island-icon-button" aria-label="Refresh Master List" title="Refresh"
+      <button type="button" className="island-icon-button" aria-label="Refresh Master List" data-tooltip="Refresh"
         disabled={busy || state.status === "loading"} onClick={onRefresh}><Icon name="refresh" size={16} /></button>
     } />
     {state.status === "ready" ? <KnowledgeLibraryBrowse items={state.items} catalog={catalog} catalogError={catalogError} showHandbookFilter

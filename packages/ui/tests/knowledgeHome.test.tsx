@@ -50,20 +50,20 @@ function navigate(page: ReturnType<typeof render>, location: KnowledgeHomeLocati
 }
 
 describe("Home source contract", () => {
-  it.each(["web", "desktop"] as const)("returns an author's notification or citation to My Documents on %s", async platform => {
+  it.each(["web", "desktop"] as const)("returns an author's notification or citation to My Contributions on %s", async platform => {
     setup();
     const own = { ...department, isAuthor: true };
     vi.mocked(api.loadPublishedKnowledge).mockResolvedValue(own);
     const page = render(createElement(ServerKnowledgeFeaturePage, { ...props, platform, citationTarget: {
       kind: "publication" as const, versionId: own.id, navigationId: "own-notification" } }));
     await screen.findByRole("heading", { name: "Document information" });
-    fireEvent.click(screen.getByRole("button", { name: "My Documents" }));
-    expect(screen.getByRole("heading", { name: "My Documents" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "My Contributions" }));
+    expect(screen.getByRole("heading", { name: "My Contributions" })).toBeTruthy();
     page.rerender(createElement(ServerKnowledgeFeaturePage, { ...props, platform, citationTarget: {
       documentId: own.draftId, versionId: own.id, excerpt: "Exact document content", navigationId: "own-citation" } }));
     await screen.findByRole("heading", { name: "Document information" });
-    fireEvent.click(screen.getByRole("button", { name: "My Documents" }));
-    expect(screen.getByRole("heading", { name: "My Documents" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "My Contributions" }));
+    expect(screen.getByRole("heading", { name: "My Contributions" })).toBeTruthy();
   });
   it("counts the API's Shared list while the author's publications remain readable elsewhere", async () => {
     const lists = setup();
@@ -86,6 +86,9 @@ describe("Home source contract", () => {
     setup();
     const page = render(createElement(ServerKnowledgeFeaturePage, { ...props,
       routeRequest: { location: { kind: "create" }, navigationId: "new-1" } }));
+    fireEvent.change(screen.getByLabelText("Choose PDF file"), {
+      target: { files: [new File(["%PDF-1.7"], "Draft.pdf", { type: "application/pdf" })] },
+    });
     fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Unsaved contribution" } });
     const target = { kind: "publication" as const, versionId: selected.id, navigationId: "guarded-share" };
     page.rerender(createElement(ServerKnowledgeFeaturePage, { ...props, citationTarget: target }));

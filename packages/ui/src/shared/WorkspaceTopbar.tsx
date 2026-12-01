@@ -108,8 +108,8 @@ export function WorkspaceTopbar({ breadcrumb, crumbs: crumbSteps, previewLabel, 
         {confirm && <div className="status-island-content status-island-confirm" role="alertdialog" aria-labelledby={confirmTitleId} aria-describedby={confirmDescriptionId}>
           <span className="status-island-confirm-mark" aria-hidden="true"><Icon name="warning" size={18} /></span>
           <span className="status-island-confirm-copy">
-            <strong id={confirmTitleId} title={confirm.title}>{confirm.title}</strong>
-            <span id={confirmDescriptionId} className={confirm.error ? "is-error" : ""} role={confirm.error ? "alert" : undefined} title={confirm.error || confirm.description}>{confirm.error || confirm.description}</span>
+            <strong id={confirmTitleId} data-tooltip={confirm.title}>{confirm.title}</strong>
+            <span id={confirmDescriptionId} className={confirm.error ? "is-error" : ""} role={confirm.error ? "alert" : undefined} data-tooltip={confirm.error || confirm.description}>{confirm.error || confirm.description}</span>
           </span>
           <button type="button" className="secondary-button" disabled={confirm.busy} onClick={confirm.onCancel}>Cancel</button>
           <button type="button" className="admin-danger-button" disabled={confirm.busy} onClick={confirm.onConfirm}>{confirm.busy ? "Working…" : confirm.actionLabel}</button>
@@ -124,7 +124,7 @@ export function WorkspaceTopbar({ breadcrumb, crumbs: crumbSteps, previewLabel, 
           <nav aria-label="Breadcrumb"><ol className="topbar-breadcrumb">{trail.map((crumb, index) =>
             <li key={`${index}:${crumb.label}`} aria-current={index === trail.length - 1 ? "page" : undefined}>
               {crumb.onSelect && index < trail.length - 1
-                ? <button type="button" className="topbar-crumb-link" title={crumb.label} onClick={crumb.onSelect}>{crumb.label}</button>
+                ? <button type="button" className="topbar-crumb-link" data-tooltip={crumb.label} onClick={crumb.onSelect}>{crumb.label}</button>
                 : crumb.label}
             </li>)}</ol></nav>
           {hasSearch && <button type="button" className="status-island-trigger" aria-label="Search (Ctrl K)" aria-keyshortcuts="Control+k Meta+k" onClick={() => setSearchOpen(true)}>
@@ -136,7 +136,7 @@ export function WorkspaceTopbar({ breadcrumb, crumbs: crumbSteps, previewLabel, 
         {previewLabel && <span className="preview-state">{previewLabel}</span>}
         {beforeNotifications}
         <NotificationBell />
-        <button type="button" className="context-toggle" onClick={onToggleContext} aria-expanded={contextOpen} aria-controls="arden-agent-panel" aria-label="Ask Arden" title="Ask Arden">
+        <button type="button" className="context-toggle" onClick={onToggleContext} aria-expanded={contextOpen} aria-controls="arden-agent-panel" aria-label="Ask Arden" data-tooltip="Ask Arden">
           <img className="context-toggle-mark" src={ardenMark} alt="" />
         </button>
       </div>}

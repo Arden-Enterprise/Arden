@@ -151,7 +151,7 @@ describe("Keeping a PDF in Private", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
 
-    fireEvent.click(screen.getByTitle("Click to rename"));
+    fireEvent.click(within(screen.getByRole("heading", { name: "scan" })).getByRole("button"));
     const field = screen.getByRole("textbox", { name: "Rename scan" });
     fireEvent.change(field, { target: { value: "Signed contract" } });
     fireEvent.keyDown(field, { key: "Enter" });

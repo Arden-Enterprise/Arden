@@ -73,7 +73,7 @@ export function PrivateNotesArchive({ controller }: { controller: PrivateNotesCo
                 <Icon name="unarchive" size={14} />Unarchive
               </button>
               <button type="button" className="secondary-button pn-danger-button" disabled={busy} aria-label={`Delete ${title}: move it to trash`}
-                title="Moves the note to Trash, where it stays for 30 days" onClick={() => void controller.trashArchived(item.id)}>
+                data-tooltip="Moves the note to Trash, where it stays for 30 days" onClick={() => void controller.trashArchived(item.id)}>
                 <Icon name="trash" size={14} />Delete
               </button>
             </span>

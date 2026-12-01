@@ -77,7 +77,7 @@ export function TargetReadersField({ readers, departments, busy, platform, organ
     {readers?.mode === "DEPARTMENT" && fixedDepartment === undefined && <select aria-label="Reader department" value={readers.departmentId ?? ""} onChange={event => onReaders({ ...readers, departmentId: event.target.value || null })}>
       <option value="">Choose department</option>{departments.map(department => <option key={department.id} value={department.id}>{department.name}</option>)}</select>}
     {readers?.mode === "SELECTED_MEMBERS" && <>
-      <div className="km-selected-readers">{readers.memberIds.map(id => <button key={id} type="button" title={known[id]?.email}
+      <div className="km-selected-readers">{readers.memberIds.map(id => <button key={id} type="button" data-tooltip={known[id]?.email}
         onClick={() => onReaders({ ...readers, memberIds: readers.memberIds.filter(member => member !== id) })}>
         {known[id]?.name ?? "Selected member"}<Icon name="close" size={11} /><span className="sr-only">Remove {known[id]?.name ?? "member"}</span></button>)}</div>
       {/* Decision 0021: add people by name or email, like sharing in Google Drive; only this organization's members. */}

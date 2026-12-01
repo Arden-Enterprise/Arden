@@ -36,12 +36,12 @@ function VersionTag({ label, pair }: { label: string; pair: VersionPair }) {
 
 function VersionPager({ pair, onVersionPair }: { pair: VersionPair; onVersionPair?: (action: "previous" | "next" | "current") => void }) {
   return <div className="maintenance-pager" role="group" aria-label="Version pair">
-    <button type="button" className="maintenance-pager-step is-previous" aria-label="Previous versions" title="Previous versions"
+    <button type="button" className="maintenance-pager-step is-previous" aria-label="Previous versions" data-tooltip="Previous versions"
       disabled={!pair.canPrevious} onClick={() => onVersionPair?.("previous")}><Icon name="chevron" size={12} /></button>
     <p className="maintenance-pager-label">
       {pair.earlierLabel}<VersionTag label={pair.earlierLabel} pair={pair} /> to {pair.laterLabel}<VersionTag label={pair.laterLabel} pair={pair} />
     </p>
-    <button type="button" className="maintenance-pager-step" aria-label="Next versions" title="Next versions"
+    <button type="button" className="maintenance-pager-step" aria-label="Next versions" data-tooltip="Next versions"
       disabled={!pair.canNext} onClick={() => onVersionPair?.("next")}><Icon name="chevron" size={12} /></button>
     <button type="button" className="maintenance-text-button maintenance-pager-current" disabled={!pair.canCompareCurrent}
       onClick={() => onVersionPair?.("current")}>Compare with current</button>

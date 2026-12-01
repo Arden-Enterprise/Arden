@@ -361,7 +361,7 @@ export function GraphRelationshipDialog({
                     return (
                       <li key={edge.relationshipId} className="graph-rel-item">
                         <span className="graph-rel-type-chip">{relationshipTypeLabel(edge.relationshipType)}</span>
-                        <span className="graph-rel-target" title={targetTitle}>{targetTitle}</span>
+                        <span className="graph-rel-target" data-tooltip={targetTitle}>{targetTitle}</span>
                         <button
                           type="button"
                           className="secondary-button graph-rel-remove"
@@ -390,7 +390,7 @@ export function GraphRelationshipDialog({
                     return (
                       <li key={edge.relationshipId} className="graph-rel-item">
                         <span className="graph-rel-type-chip">{relationshipTypeLabel(edge.relationshipType)}</span>
-                        <span className="graph-rel-target" title={sourceTitle}>{sourceTitle}</span>
+                        <span className="graph-rel-target" data-tooltip={sourceTitle}>{sourceTitle}</span>
                       </li>
                     );
                   })}

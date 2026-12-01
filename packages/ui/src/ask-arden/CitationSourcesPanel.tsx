@@ -46,7 +46,7 @@ export function CitationSourcesPanel({ id, citations, selected, hideOpenDocument
     <header className="ask-sources-header">
       <h2 id={`${id}-title`} tabIndex={-1}>Sources</h2>
       <span className="ask-sources-count">{documents.length} {documents.length === 1 ? "document" : "documents"}</span>
-      <button type="button" className="island-icon-button" aria-label="Close sources" title="Close sources" onClick={onClose}>
+      <button type="button" className="island-icon-button" aria-label="Close sources" data-tooltip="Close sources" onClick={onClose}>
         <Icon name="close" size={13} />
       </button>
     </header>

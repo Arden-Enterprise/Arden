@@ -24,7 +24,7 @@ export function CitedAnswer({ body, citations, onOpen }: {
     <Inline parts={segment.parts} />
     {onOpen && segment.sourceNumbers.map(number => {
       const citation = citations[number - 1]!;
-      return <button key={number} className="ask-citation-chip" type="button" title={citation.title}
+      return <button key={number} className="ask-citation-chip" type="button" data-tooltip={citation.title}
         aria-label={`Source ${number}: ${citation.title}`}
         onClick={(event) => onOpen(citation, event.currentTarget)}>{number}</button>;
     })}

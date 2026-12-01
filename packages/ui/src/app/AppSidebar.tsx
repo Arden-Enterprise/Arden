@@ -134,7 +134,7 @@ function SidebarAccountMenu({ memberName, memberRole, organizationName, trashCou
 
   return (
     <div className="sidebar-account" ref={rootRef}>
-      <button type="button" className="sidebar-member" title={`${memberName} · ${memberRole}`} ref={triggerRef}
+      <button type="button" className="sidebar-member" data-tooltip={`${memberName} · ${memberRole}`} ref={triggerRef}
         aria-label="Account menu" aria-expanded={open} aria-haspopup="menu" aria-controls={open ? menuId : undefined}
         onClick={() => setOpen((current) => !current)}>
         <span className="sidebar-avatar" aria-hidden="true">{initialsOf(memberName)}</span>
@@ -204,7 +204,7 @@ export function AppSidebar({
         disabled={disabled}
         aria-label={reviewCount !== undefined ? `${item.label}, ${reviewCount} assigned` : item.label}
         aria-current={active ? "page" : undefined}
-        title={unassignedNotice ?? item.label}
+        data-tooltip={unassignedNotice ?? item.label}
       >
         <Icon name={item.icon} size={18} />
         <span className="sidebar-nav-label"><span className="nav-label-full">{item.label}</span><span className="nav-label-short" aria-hidden="true">{item.shortLabel}</span></span>
@@ -224,14 +224,14 @@ export function AppSidebar({
 
       <div className="sidebar-workspace-row">
         <button type="button" className="access-card" disabled={!canSwitchWorkspace} tabIndex={collapsed && canSwitchWorkspace ? -1 : undefined} onClick={onSwitchWorkspace}
-          aria-label={`Workspace: ${organizationName}${canSwitchWorkspace ? ". Switch or create workspace" : ""}`} title={organizationName}>
+          aria-label={`Workspace: ${organizationName}${canSwitchWorkspace ? ". Switch or create workspace" : ""}`} data-tooltip={organizationName}>
           <span className="access-card-mark" aria-hidden="true">{initialsOf(organizationName)}</span>
           <span className="access-card-copy"><strong id="access-card-title">{organizationName}</strong>
             <span>{canSwitchWorkspace ? "Switch or create workspace" : "Organization workspace"} · {sessionLabel}</span></span>
           {canSwitchWorkspace && <span className="access-card-switch" aria-hidden="true"><Icon name="expand" size={14} /></span>}
         </button>
         {onToggleCollapsed && <button type="button" className="sidebar-nav-item sidebar-collapse" onClick={onToggleCollapsed}
-          aria-label={collapsed ? "Expand navigation" : "Collapse navigation"} aria-expanded={!collapsed} aria-controls="arden-primary-navigation" title={collapsed ? "Expand navigation" : "Collapse navigation"}>
+          aria-label={collapsed ? "Expand navigation" : "Collapse navigation"} aria-expanded={!collapsed} aria-controls="arden-primary-navigation" data-tooltip={collapsed ? "Expand navigation" : "Collapse navigation"}>
           <Icon name="sidebar" size={18} /><span className="sidebar-nav-label">Collapse</span>
         </button>}
       </div>

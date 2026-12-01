@@ -108,6 +108,7 @@ beforeEach(() => {
   } as unknown as apiClient.CurrentSession);
   vi.mocked(apiClient.apiRequest).mockResolvedValue({ items: [], nextCursor: null });
   vi.spyOn(apiClient, "listKnowledgeDrafts").mockResolvedValue([]);
+  vi.spyOn(apiClient, "listUploadedPdfs").mockResolvedValue([]);
   vi.spyOn(apiClient, "listKnowledgeSubmissions").mockResolvedValue([]);
   vi.spyOn(apiClient, "listPublishedKnowledge").mockResolvedValue([]);
   vi.spyOn(apiClient, "listKnowledgeReviewBoard").mockResolvedValue({ items: [], decided: [] });
@@ -189,12 +190,13 @@ describe("ArdenShell browser history", () => {
     const document = { id: "draft-1", organizationId: "org-1", title: "Equipment handover",
       classification: "INTERNAL" as const, responsibleDepartmentId: "dept-1", targetScopeType: null,
       hasPendingSubmission: false, createdAt: "2026-11-24T00:00:00Z", updatedAt: "2026-11-24T00:00:00Z" };
-    const version = { id: "draft-version", version: 1, mimeType: "text/plain" as const, contentHash: "hash" };
+    const version = { id: "draft-version", version: 1, mimeType: "application/pdf" as const, contentHash: "hash" };
     vi.mocked(apiClient.listKnowledgeDrafts).mockResolvedValue([{ ...document, ...version, id: document.id,
       currentVersion: version.version, versionId: version.id }]);
     const load = vi.spyOn(apiClient, "loadKnowledgeDraft").mockResolvedValue({
       ...document, currentVersion: version, status: "ACTIVE", body: "Return the equipment to the store.",
     });
+    vi.mocked(apiClient.listUploadedPdfs).mockResolvedValue([{ id: "file", name: document.title, sizeBytes: 100, createdAt: document.createdAt }]);
     await enterWorkspace();
     const nav = screen.getByRole("navigation", { name: "Workspace" });
     expect(screen.queryByRole("tab", { name: /My Contributions/ })).toBeNull();
@@ -210,7 +212,18 @@ describe("ArdenShell browser history", () => {
     await waitFor(() => expect(window.location.pathname).toBe("/release-document"));
     expect(sections.getByRole("button", { name: "My Documents" }).getAttribute("aria-current")).toBe("page");
     const documents = within(await screen.findByRole("table", { name: "My Documents" }));
-    expect(documents.getByRole("columnheader", { name: "ACTIONS" })).toBeTruthy();
+    expect(documents.getByRole("columnheader", { name: "Uploaded At" })).toBeTruthy();
+    const fileActions = documents.getByRole("button", { name: "Actions for Equipment handover" });
+    fireEvent.keyDown(fileActions, { key: "ArrowDown" });
+    const menu = within(documents.getByRole("menu", { name: "Actions for Equipment handover" }));
+    expect(menu.getAllByRole("menuitem")).toEqual(
+      ["Rename", "Share", "Download", "Delete"].map(name => menu.getByRole("menuitem", { name })));
+    expect(window.document.activeElement).toBe(menu.getByRole("menuitem", { name: "Rename" }));
+    fireEvent.keyDown(window.document.activeElement!, { key: "End" });
+    expect(window.document.activeElement).toBe(menu.getByRole("menuitem", { name: "Delete" }));
+    fireEvent.keyDown(window.document.activeElement!, { key: "Escape" });
+    expect(documents.queryByRole("menu")).toBeNull();
+    expect(window.document.activeElement).toBe(fileActions);
     expect(documents.queryByRole("columnheader", { name: "STATUS" })).toBeNull();
     fireEvent.click(sections.getByRole("button", { name: "My Contributions" }));
     await screen.findByRole("heading", { name: "My Contributions" });
@@ -224,13 +237,15 @@ describe("ArdenShell browser history", () => {
     await waitFor(() => expect(window.location.pathname).toBe("/new"));
     expect(sections.getByRole("button", { name: "New submission" }).getAttribute("aria-current")).toBe("page");
     window.history.back();
-    fireEvent.click(await screen.findByRole("button", { name: "Open details for Equipment handover" }));
-    fireEvent.click(screen.getByRole("button", { name: "Open draft" }));
+    await screen.findByRole("heading", { name: "My Documents" });
+    fireEvent.click(sections.getByRole("button", { name: "My Contributions" }));
+    const draftTable = within(await screen.findByRole("table", { name: "Drafts" }));
+    fireEvent.click(draftTable.getByRole("button", { name: "Equipment handover" }));
     await screen.findByDisplayValue("Equipment handover");
     await waitFor(() => expect(window.location.pathname).toBe("/drafts/draft-1"));
     expect(load).toHaveBeenLastCalledWith("web", "org-1", "draft-1");
     window.history.back();
-    await screen.findByRole("heading", { name: "My Documents" });
+    await screen.findByRole("heading", { name: "My Contributions" });
     window.history.forward();
     await screen.findByDisplayValue("Equipment handover");
     await waitFor(() => expect(window.location.pathname).toBe("/drafts/draft-1"));
@@ -243,7 +258,7 @@ describe("ArdenShell browser history", () => {
     expect(window.location.pathname).toBe("/release-document");
     const nav = screen.getByRole("navigation", { name: "Workspace" });
     await waitFor(() => expect(within(nav).getByRole("button", { name: "Release Document" }).getAttribute("aria-expanded")).toBe("true"));
-    expect(await screen.findByText("No documents yet")).toBeTruthy();
+    expect(await screen.findByText("No PDFs yet")).toBeTruthy();
   });
 
   it("opens My Contributions directly after a reload", async () => {

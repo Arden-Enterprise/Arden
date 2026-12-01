@@ -36,6 +36,7 @@ import { controlledAnalysisAdapter, httpAnalysisAdapter } from "./maintenance/an
 import { MaintenanceCaseService } from "./maintenance/case-service.js";
 import { registerMaintenanceRoutes } from "./maintenance/routes.js";
 import { registerPrivateOrganizationRoutes, representNoteSummary, representPrivateNote } from "./private-notes/organization-routes.js";
+import { registerUploadedPdfRoutes } from "./knowledge/uploaded-pdf-routes.js";
 import { registerDirectShareRoutes } from "./private-notes/direct-share-routes.js";
 import { isNormalizedEmail } from "./email-address.js";
 import { GraphProjectionService } from "./graph/graph-service.js";
@@ -165,6 +166,7 @@ export function buildApp(dependencies: AppDependencies) {
     // The same limits as the organization upload routes registered below.
     uploadRoutes: [
       { method: "POST", path: "knowledge/drafts/pdf", bodyLimit: maxPdfBase64Length + 4096 },
+      { method: "POST", path: "knowledge/uploaded-pdfs", bodyLimit: maxPdfBase64Length + 4096 },
       { method: "PATCH", path: "knowledge/drafts/:draftId", bodyLimit: maxPdfBase64Length + maxBodyBytes },
       { method: "POST", path: "private-workspace/drafts/pdf", bodyLimit: pdfItemBodyLimit },
       { method: "PUT", path: "private-workspace/drafts/:draftId/pdf", bodyLimit: pdfItemBodyLimit },
@@ -189,6 +191,8 @@ export function buildApp(dependencies: AppDependencies) {
     store: dependencies.repository.notifications, requestActor, realtime: dependencies.notificationRealtime ?? null });
   registerPrivateOrganizationRoutes(app, { store: dependencies.repository.privateOrganization,
     storage: dependencies.storage, requestActor, uuidPattern });
+  registerUploadedPdfRoutes(app, { repository: dependencies.repository, storage: dependencies.storage, requestActor,
+    uuidPattern, maxPdfBase64Length, decodePdf: decodePdfBase64 });
   if (dependencies.repository.directShares) {
     registerDirectShareRoutes(app, { store: dependencies.repository.directShares, storage: dependencies.storage, requestActor, uuidPattern });
   }
@@ -1180,7 +1184,7 @@ export function buildApp(dependencies: AppDependencies) {
       }
     });
 
-  app.post<{ Params: { organizationId: string }; Body: { title: string; pdfBase64: string; classification?: KnowledgeClassification } }>(
+  app.post<{ Params: { organizationId: string }; Body: { title: string; pdfBase64?: string; uploadedPdfId?: string; classification?: KnowledgeClassification } }>(
     "/api/v1/organizations/:organizationId/knowledge/drafts/pdf", {
       bodyLimit: maxPdfBase64Length + 4096,
       schema: {
@@ -1188,7 +1192,8 @@ export function buildApp(dependencies: AppDependencies) {
         headers: { type: "object", required: ["idempotency-key"], properties: {
           "idempotency-key": { type: "string", pattern: uuidPattern },
         } },
-        body: { type: "object", additionalProperties: false, required: ["title", "pdfBase64"], properties: {
+        body: { type: "object", additionalProperties: false, required: ["title"], properties: {
+          uploadedPdfId: { type: "string", pattern: uuidPattern },
           title: { type: "string", minLength: 1, maxLength: 800 },
           pdfBase64: { type: "string", minLength: 8, maxLength: maxPdfBase64Length },
           classification: classificationSchema,
@@ -1198,17 +1203,23 @@ export function buildApp(dependencies: AppDependencies) {
       const context = await requestActor(request, reply);
       if (!context) return;
       const title = request.body.title.trim();
-      const encoded = request.body.pdfBase64;
-      if (!title || !isValidText(title, 800, maxTitleCodePoints) || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
-        return reply.code(400).send(safeError("INVALID_PDF", "Choose a valid PDF file.", request.id));
+      const { pdfBase64: encoded, uploadedPdfId } = request.body;
+      if (!title || !isValidText(title, 800, maxTitleCodePoints) || Boolean(encoded) === Boolean(uploadedPdfId)) {
+        return reply.code(400).send(safeError("INVALID_PDF", "Choose one PDF source.", request.id));
       }
-      const bytes = decodePdfBase64(encoded);
-      if (!bytes) return reply.code(400).send(safeError("INVALID_PDF", "Choose a valid PDF file up to 5 MB.", request.id));
+      const uploadedBytes = encoded ? decodePdfBase64(encoded) : null;
+      if (encoded && !uploadedBytes) return reply.code(400).send(safeError("INVALID_PDF", "Choose a valid PDF file up to 5 MB.", request.id));
       let stored: Awaited<ReturnType<PrivateContentStorage["writePdf"]>> | null = null;
       let creationAttempted = false;
       try {
         const actor = await dependencies.repository.requireActiveMembership(context.userId, request.params.organizationId);
         if (!actor) return reply.code(404).send(resourceNotAvailable(request.id));
+        const bytes = uploadedPdfId
+          ? await dependencies.repository.uploadedPdfs?.read(context.userId, request.params.organizationId, uploadedPdfId,
+            (_file, uri, hash) => dependencies.storage.readPdf(uri, hash))
+          : uploadedBytes;
+        if (!bytes) return reply.code(404).send(resourceNotAvailable(request.id));
+        // The working version owns a separate object from the original upload.
         stored = await dependencies.storage.writePdf(bytes);
         creationAttempted = true;
         const result = await dependencies.repository.createNewKnowledgeDraft(context.userId, request.params.organizationId, {
@@ -1221,7 +1232,7 @@ export function buildApp(dependencies: AppDependencies) {
             : reply.code(409).send(safeError("IDEMPOTENCY_CONFLICT", "Use a new idempotency key for a different request.", request.id));
         }
         if (result.kind === "replayed") await dependencies.storage.remove(stored.sourceUri);
-        const pdfBase64 = result.kind === "created" ? encoded
+        const pdfBase64 = result.kind === "created" ? bytes.toString("base64")
           : (await dependencies.storage.readPdf(result.draft.sourceUri, result.draft.contentHash)).toString("base64");
         reply.header("Cache-Control", "no-store");
         reply.header("ETag", etag(result.draft.currentVersion));

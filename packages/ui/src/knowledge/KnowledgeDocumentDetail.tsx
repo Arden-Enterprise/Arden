@@ -219,7 +219,7 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
           <Icon name="document" size={14} />
           <h2 id={`${informationId}-title`}>Document information</h2>
           <button type="button" className="island-icon-button knowledge-reader-collapse" aria-expanded="true" aria-controls={informationId}
-            aria-label="Hide document information" title="Hide document information" onClick={() => toggleInformation(true)}><Icon name="sidebar" size={14} /></button>
+            aria-label="Hide document information" data-tooltip="Hide document information" onClick={() => toggleInformation(true)}><Icon name="sidebar" size={14} /></button>
         </div>
         <dl>
           {metadata.type && <div><dt>Type</dt><dd>{metadata.type}</dd></div>}
@@ -251,7 +251,7 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
           </div>
           <div className="knowledge-reader-toolbar">
             {informationHidden && <button type="button" className="island-icon-button knowledge-reader-expand" aria-expanded="false" aria-controls={informationId}
-              aria-label="Show document information" title="Show document information" onClick={() => toggleInformation(false)}><Icon name="sidebar" size={14} /></button>}
+              aria-label="Show document information" data-tooltip="Show document information" onClick={() => toggleInformation(false)}><Icon name="sidebar" size={14} /></button>}
             {canChooseVersion ? <label className="knowledge-reader-title-version"><span className="sr-only">Document version</span><select
               value={activeVersion.id} disabled={versionBusy} onChange={event => onVersionChange?.(event.target.value)}>
               {metadata.versions.map(version => <option key={version.id} value={version.id}>{version.label || "Not recorded"}{version.publishedAt ? ` · ${dateLabel(version.publishedAt)}` : ""}</option>)}
@@ -259,7 +259,7 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
             {(surfaceActions || summaryOptions) && <div className="knowledge-reader-surface-actions">
               {summaryOptions && <button ref={aiButton} type="button" className="reader-ai-trigger"
                 aria-expanded={aiOpen} aria-controls={aiOpen ? aiId : undefined} aria-keyshortcuts="Control+J"
-                title="Arden AI (Ctrl J)" onClick={toggleAi}>
+                data-tooltip="Arden AI (Ctrl J)" onClick={toggleAi}>
                 <img src={ardenAiMark} alt="" width={16} height={16} />Arden AI<kbd aria-hidden="true">Ctrl J</kbd>
               </button>}
               {surfaceActions}

@@ -55,7 +55,7 @@ export function MemberDetailIsland({ member, isAdmin, departmentName, department
     onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } }}>
     <div className="island-side-header">
       <span className="island-avatar is-large" aria-hidden="true">{memberInitials(member.name)}</span>
-      <div><h2 id={titleId} ref={heading} tabIndex={-1}>{member.name}</h2><p className="island-truncate" title={member.email}>{member.email}</p></div>
+      <div><h2 id={titleId} ref={heading} tabIndex={-1}>{member.name}</h2><p className="island-truncate" data-tooltip={member.email}>{member.email}</p></div>
       <button type="button" className="island-icon-button" onClick={onClose} aria-label="Close member details"><Icon name="close" size={16} /></button>
     </div>
     <div className="island-chip-row"><span className={`island-chip has-dot ${status.tone}`}>{status.label}</span>
@@ -104,7 +104,7 @@ export function DepartmentDetailIsland({ department, members, grants, busy, dele
     <section className="island-detail-section" aria-label="People">
       <h3>People</h3>
       {inDepartment.length ? <div className="island-avatar-row">
-        {inDepartment.slice(0, 8).map((member) => <span key={member.id} className="island-avatar is-small" title={member.name}>
+        {inDepartment.slice(0, 8).map((member) => <span key={member.id} className="island-avatar is-small" data-tooltip={member.name}>
           <span aria-hidden="true">{memberInitials(member.name)}</span><span className="sr-only">{member.name}</span></span>)}
         {inDepartment.length > 8 && <span className="island-meta">+{inDepartment.length - 8}</span>}
       </div> : <p className="island-meta">No members yet.</p>}

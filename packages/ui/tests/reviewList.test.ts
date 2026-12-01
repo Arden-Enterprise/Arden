@@ -49,7 +49,7 @@ describe("REV-02 review list", () => {
     fireEvent.click(screen.getByRole("button", { name: /Incident escalation runbook/ }));
     expect(onOpen).toHaveBeenCalledWith("s1");
     expect(screen.queryByRole("button", { name: /Information security policy/ })).toBeNull();
-    expect(screen.getByText("Information security policy").closest(".review-row")?.getAttribute("title"))
+    expect(screen.getByText("Information security policy").closest(".review-row")?.getAttribute("data-tooltip"))
       .toMatch(/^Approved .* · Published$/);
   });
 
@@ -72,7 +72,7 @@ describe("REV-02 review list", () => {
   it("labels a previously published version that has been withdrawn", () => {
     render(createElement(ReviewList, { pending: [], decided: [{ ...decided[0], publicationState: "WITHDRAWN" }],
       busy: false, onOpen: vi.fn(), onRefresh: vi.fn(), departmentName: () => "Security" }));
-    expect(screen.getByText("Information security policy").closest(".review-row")?.getAttribute("title"))
+    expect(screen.getByText("Information security policy").closest(".review-row")?.getAttribute("data-tooltip"))
       .toMatch(/ · Withdrawn$/);
   });
 });
