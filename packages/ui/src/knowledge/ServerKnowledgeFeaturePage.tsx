@@ -112,6 +112,8 @@ type Props = ContextControlProps & {
   onDirtyChange?: (dirty: boolean) => void;
   awaitingAssignment?: boolean;
   isAdmin?: boolean;
+  /** Root workspace (RW-AC5): Reviews groups pending submissions by department. */
+  groupReviewsByDepartment?: boolean;
 };
 
 type EditorValues = Pick<KnowledgeDraftRecord, "title" | "body" | "classification" | "responsibleDepartmentId"> & {
@@ -154,7 +156,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   view, active, createdDraftId, citationTarget, requestedReviewId, onReviewTargetHandled,
   routeRequest, onRouteChange, onRouteSettled,
   onAssignedReviewCount, onDirtyChange, awaitingAssignment = false,
-  contextOpen, onToggleContext, onOpenReviews }: Props) {
+  contextOpen, onToggleContext, onOpenReviews, groupReviewsByDepartment = false }: Props) {
   const shellBridge = useShellBridge();
   const [manageLinksOpen, setManageLinksOpen] = useState(false);
   const home = useHomePublications(platform, organizationId);
@@ -1450,7 +1452,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             <button type="button" className="secondary-button" onClick={() => void refreshReviews()}>Retry</button>
           </div> : <>
             <ClosedPublicationReportsPanel key={organizationId} platform={platform} organizationId={organizationId} />
-            <ReviewList pending={reviews} decided={decidedReviews}
+            <ReviewList pending={reviews} decided={decidedReviews} groupByDepartment={groupReviewsByDepartment}
               departmentName={departmentName} busy={busy} onOpen={openReview}
               onRefresh={() => { setError(""); void refreshReviews(); }} />
           </>}</>

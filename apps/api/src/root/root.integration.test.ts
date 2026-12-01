@@ -412,6 +412,29 @@ describe.skipIf(!databaseUrl)("Root user with real PostgreSQL roles (decision 00
     await expect(versions(outsider.account)).resolves.toEqual([]);
   });
 
+  it("keeps Root's own submissions out of Root's review queue and detail (RW-AC5, F05-AC5)", async () => {
+    const rootMembership = (await repository!.requireActiveMembership(rootId, organizationId))!.membershipId;
+    const own = await repository!.createNewKnowledgeDraft(rootId, organizationId, { actorMembershipId: rootMembership,
+      title: "Root queue guide", classification: "INTERNAL", idempotencyKey: randomUUID(), content: {
+        sourceUri: "arden-private-object://root-queue", mimeType: "text/plain", contentHash: "d".repeat(64) },
+      requestId: "root-queue" });
+    if (own.kind !== "created") throw new Error(`Root draft failed: ${own.kind}`);
+    const saved = await repository!.updateKnowledgeDraft(rootId, organizationId, own.draft.id, 1, {
+      management: { type: "Guide", version: "1.0", expirationDate: null, changeNote: "" },
+      targetReaders: { mode: "ORGANIZATION" }, responsibleDepartmentId: departmentId }, null, "root-queue-save");
+    if (saved.kind !== "updated") throw new Error(`Root save failed: ${saved.kind}`);
+    const rootSubmission = await repository!.submitKnowledgeDraft(rootId, organizationId, own.draft.id,
+      saved.draft.currentVersion, randomUUID(), "root-queue-submit");
+    if (rootSubmission.kind !== "submitted") throw new Error(`Root submit failed: ${rootSubmission.kind}`);
+    const memberSubmission = await submitAsAuthor("Queue member guide");
+    const queue = (await repository!.listAssignedReviews(rootId, organizationId))!.map((item) => item.submissionId);
+    expect(queue).toContain(memberSubmission.id);
+    expect(queue).not.toContain(rootSubmission.submission.id);
+    await expect(repository!.getAssignedReview(rootId, organizationId, rootSubmission.submission.id)).resolves.toBeNull();
+    await repository!.withdrawKnowledgeSubmission(rootId, organizationId, rootSubmission.submission.id, "root-queue-withdraw");
+    await repository!.withdrawKnowledgeSubmission(author.account, organizationId, memberSubmission.id, "member-queue-withdraw");
+  });
+
   it("names Root as Root, not by its synthetic sign-in address (0108)", async () => {
     const rootMembership = (await repository!.requireActiveMembership(rootId, organizationId))!.membershipId;
     const named = await admin!.query<{ name: string }>("SELECT arden.renewal_member_name($1) AS name", [rootMembership]);
