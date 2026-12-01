@@ -83,7 +83,9 @@ export function ReviewList({ pending, decided, departmentName, busy, onOpen, onR
   const normalized = query.trim().toLocaleLowerCase();
   const matches = (row: Row) => !normalized || [row.title, departmentName(row.departmentId), row.authorName ?? ""]
     .some((value) => value.toLocaleLowerCase().includes(normalized));
-  const byDepartment = (a: Row, b: Row) => departmentName(a.departmentId).localeCompare(departmentName(b.departmentId));
+  // Names are not unique, so the id keeps each department's rows together under one heading.
+  const byDepartment = (a: Row, b: Row) => departmentName(a.departmentId).localeCompare(departmentName(b.departmentId))
+    || (a.departmentId ?? "").localeCompare(b.departmentId ?? "");
   const groups = (["pending", "approved", "rejected"] as const).map((key) => {
     const groupRows = rows.filter((row) => row.status === key && matches(row));
     // A stable sort keeps the submission order inside each department.

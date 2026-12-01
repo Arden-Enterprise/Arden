@@ -1,0 +1,1761 @@
+import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-runtime";
+import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
+import { emptyKnowledgeMetadata, expirationDateError, matchesPublicationScope, submittableVersion, validKnowledgeMetadata, validityStatus, parseSemanticDocument, semanticDocumentHasText } from "@arden/domain";
+import { WorkspaceTopbar } from "../shared/WorkspaceTopbar";
+import { SearchField } from "../shared/SearchField";
+import { KnowledgeHeading, KnowledgeNotice } from "./KnowledgePrimitives";
+import { Icon } from "../shared/Icon";
+import { IslandCell, IslandRow, IslandTable } from "../shared/IslandTable";
+import { ApiError, decideKnowledgeReview, loadKnowledgeDraft, withdrawKnowledgeSubmission, retryKnowledgePublication, listPublishedVersions, loadKnowledgeReview, loadPublishedKnowledge, saveKnowledgeDraft, replaceKnowledgePdf, submitKnowledgeDraft, loadKnowledgeDraftVersion, } from "../shared/api-client";
+import { downloadPdf, pdfFileName, pdfSizeLabel, usePdfObjectUrl } from "./PdfDocument";
+import { PdfReader } from "./PdfReader";
+import { clearHighlight, paintHighlight, quoteRanges } from "./citationHighlight";
+import { ReviewChangesSection } from "./ReviewChangesSection";
+import { ReviewList, initialsOf } from "./ReviewList";
+import { SubmissionReviewAi } from "./SubmissionReviewAi";
+import { reviewRequestPresentation } from "./reviewRequest";
+import { libraryDateLabel } from "./libraryDisplay";
+import { ownerDepartment, ownerPrimaryDepartment } from "./readerSelection";
+import { ResponsibleDepartmentPicker } from "./ResponsibleDepartmentPicker";
+import { KnowledgeCatalogEditor } from "./KnowledgeCatalogEditor";
+import { emptyLibraryFilters, todayIso } from "./KnowledgeLibraryBrowse";
+import { KnowledgeHomeBrowse } from "./KnowledgeHomeBrowse";
+import { KnowledgeMasterList } from "./KnowledgeMasterList";
+import { MyContributions } from "./MyContributions";
+import { UploadedPdfLibrary } from "./UploadedPdfLibrary";
+import { NewlyPublishedDialog } from "./NewlyPublishedDialog";
+import { useHomePublications } from "./useHomePublications";
+import { useKnowledgeScreenData } from "./useKnowledgeScreenData";
+import { KnowledgeHomeNavigation } from "./KnowledgeHomeNavigation";
+import { DirectSharesSection, SharedItemReader } from "./DirectShares";
+import { DraftAuthorFields, DraftReviewer, KnowledgeMetadataFields, editableKnowledgeMetadata, effectiveVersion, minimumVersion } from "./KnowledgeMetadataFields";
+import { readerSelectionError } from "./TargetReadersField";
+import { NewSubmissionForm } from "./NewSubmissionForm";
+import { ActionToast } from "../shared/ActionToast";
+import { DiscardChangesDialog } from "../shared/DiscardChangesDialog";
+import { statusLabel, submissionStatus, validatePdfFile } from "./knowledgeStatus";
+import { KnowledgeDocumentDetail } from "./KnowledgeDocumentDetail";
+import { ClosedPublicationReportsPanel } from "./PublicationGovernance";
+import { KnowledgeDialog } from "./KnowledgeDialog";
+import { DeleteDraftDialog } from "./DeleteDraftDialog";
+import { ReportIssueDialog } from "../maintenance/ReportIssueDialog";
+import { MyReports } from "../maintenance/MyReports";
+import { MaintenanceQueue } from "../maintenance/MaintenanceQueue";
+import { MaintenanceCaseScreen } from "../maintenance/MaintenanceCaseScreen";
+import { caseLoadVisible, startCaseLoad } from "../maintenance/case-load";
+import { describeVersionPair } from "../maintenance/version-pair";
+import { cancelMaintenanceAnalysis, claimMaintenanceCase, compareMaintenanceCase, confirmMaintenancePublication, createMaintenanceCase, getMaintenanceCase, linkMaintenanceCase, linkMaintenancePublication, listEligibleReviewers, listMaintenanceCases, listMaintenanceHistory, listMaintenanceLinks, listMaintenanceVersions, postMaintenanceMessage, readMaintenanceAnalysis, readMaintenanceOriginal, reassignMaintenanceCase, resolveMaintenanceCase, startMaintenanceAnalysis, } from "../maintenance/maintenance-client";
+import { ApprovedReadersField, reviewReadAccessLabel } from "./ApprovedReadersField";
+import { ReviewReadAccessValue } from "./ReviewReadAccessValue";
+import { PublicationChangeDialog, publicationChangeSentMessage } from "./PublicationChangeDialog";
+import { OnBehalfRenewalDecision, RenewPublicationDialog } from "./RenewPublicationDialog";
+import { useShellBridge } from "../app/ShellBridgeContext";
+import { GraphRelationshipDialog } from "../graph/GraphRelationshipDialog";
+const ArdenRichTextEditor = lazy(() => import("./ArdenRichTextEditor")
+    .then((module) => ({ default: module.ArdenRichTextEditor })));
+const ArdenDocumentView = lazy(() => import("./ArdenRichTextEditor")
+    .then((module) => ({ default: module.ArdenDocumentView })));
+function isOrganizationPublication(item) {
+    return !item.earlier && matchesPublicationScope(item.targetReaders?.mode, "ORGANIZATION");
+}
+/** Minimum time between window-focus refreshes of Home (deliberate Refresh and actions are not limited). */
+export const focusReloadIntervalMs = 30_000;
+const emptyRenewals = new Map();
+function readerValidity(item) {
+    const { status, daysLeft } = validityStatus(item.management, new Date().toLocaleDateString("en-CA"));
+    if (status === "Expiring soon")
+        return { status: "EXPIRING", expiresInDays: daysLeft ?? 0 };
+    return { status: status === "Current" ? "EFFECTIVE" : "EXPIRED" };
+}
+function DocumentSurfaceLoading() {
+    return _jsx("div", { className: "arden-document-loading", role: "status", children: "Loading document\u2026" });
+}
+function valuesFromDraft(draft) {
+    return {
+        title: draft.title, body: draft.body, classification: draft.classification,
+        responsibleDepartmentId: draft.responsibleDepartmentId,
+        management: editableKnowledgeMetadata(draft.management ?? emptyKnowledgeMetadata()), targetReaders: draft.targetReaders ?? null,
+    };
+}
+function errorMessage(error) {
+    return error instanceof ApiError ? error.message : "Couldn’t complete this action.";
+}
+/** A failed case action keeps the case on screen, so the message says what changed and that notes are kept. */
+function caseActionError(error) {
+    if (error instanceof ApiError && error.code === "MAINTENANCE_STALE") {
+        return "This case changed while you were working. It now shows the latest state, and your notes are kept.";
+    }
+    return errorMessage(error);
+}
+/** One idempotency key per exact command: an identical retry replays it; a new revision, payload or case gets a new key. */
+function commandKey(slot, ...payload) {
+    const text = JSON.stringify(payload);
+    if (slot.current?.payload !== text)
+        slot.current = { payload: text, key: crypto.randomUUID() };
+    return slot.current.key;
+}
+export function ServerKnowledgeFeaturePage(props) {
+    return _jsx(ConnectedKnowledgePage, { ...props }, `${props.platform}:${props.organizationId}`);
+}
+function ConnectedKnowledgePage({ platform, organizationId, organizationName, authorName = "", authorEmail = "", view, active, createdDraftId, citationTarget, requestedReviewId, onReviewTargetHandled, routeRequest, onRouteChange, onRouteSettled, onAssignedReviewCount, onDirtyChange, awaitingAssignment = false, contextOpen, onToggleContext, onOpenReviews, groupReviewsByDepartment = false, chooseResponsibleDepartment = false, departmentMemberCounts, onOpenAdministration, embedded = false }) {
+    const shellBridge = useShellBridge();
+    const [manageLinksOpen, setManageLinksOpen] = useState(false);
+    const home = useHomePublications(platform, organizationId);
+    const [managingCatalog, setManagingCatalog] = useState(false);
+    const [filtersBySource, setFiltersBySource] = useState(() => ({
+        shared: emptyLibraryFilters(), other: emptyLibraryFilters(),
+    }));
+    const [draft, setDraft] = useState(null);
+    const [editor, setEditor] = useState(null);
+    const [replacementPdf, setReplacementPdf] = useState(null);
+    const [replacementError, setReplacementError] = useState("");
+    const [draftDetailsOpen, setDraftDetailsOpen] = useState(true);
+    const [submitAttempted, setSubmitAttempted] = useState(false);
+    const [submitError, setSubmitError] = useState(null);
+    const draftWorkspace = useRef(null);
+    const draftFieldId = useId();
+    const draftDetailsId = `${draftFieldId}-details`;
+    const [review, setReview] = useState(null);
+    const [readerVersions, setReaderVersions] = useState([]);
+    const [readerVersionsError, setReaderVersionsError] = useState(false);
+    const [readerVersionsAttempt, setReaderVersionsAttempt] = useState(0);
+    const [reviewContentTab, setReviewContentTab] = useState("document");
+    const [document, setDocument] = useState(null);
+    const [openedCitation, setOpenedCitation] = useState(null);
+    const [creationDirty, setCreationDirty] = useState(false);
+    const [screen, setScreen] = useState("library");
+    useEffect(() => { setDraftDetailsOpen(true); }, [screen, draft?.id]);
+    const [readerBack, setReaderBack] = useState("library");
+    /** Decision 0034: the directly shared private item open in the read-only reader. */
+    const [sharedItemId, setSharedItemId] = useState(null);
+    const [directShareRefresh, setDirectShareRefresh] = useState(0);
+    const [libraryTab, setLibraryTab] = useState("organization");
+    const [newlyPublishedOpen, setNewlyPublishedOpen] = useState(false);
+    const [reportOpen, setReportOpen] = useState(false);
+    const [reviewOpen, setReviewOpen] = useState(false);
+    const [reports, setReports] = useState([]);
+    const [reportsLoading, setReportsLoading] = useState(false);
+    const [reportsError, setReportsError] = useState("");
+    const [reviewSection, setReviewSection] = useState("publication");
+    const [maintenanceQueue, setMaintenanceQueue] = useState([]);
+    const [maintenanceFocus, setMaintenanceFocus] = useState(null);
+    const [maintenanceQueueLoading, setMaintenanceQueueLoading] = useState(false);
+    const [maintenanceQueueError, setMaintenanceQueueError] = useState("");
+    const [maintenanceCase, setMaintenanceCase] = useState(null);
+    const [reviewerChoices, setReviewerChoices] = useState([]);
+    const [maintenanceHistory, setMaintenanceHistory] = useState(null);
+    const [relatedCases, setRelatedCases] = useState([]);
+    const [analysisRun, setAnalysisRun] = useState(null);
+    const analysisKey = useRef(null);
+    const analysisEpoch = useRef(0);
+    const caseLoad = useRef({ request: 0 });
+    const [maintenanceOriginal, setMaintenanceOriginal] = useState(null);
+    const linkKey = useRef(null);
+    const [maintenanceComparison, setMaintenanceComparison] = useState(null);
+    const [versionPair, setVersionPair] = useState(null);
+    const maintenanceVersions = useRef([]);
+    const maintenancePairIndex = useRef(0);
+    const maintenancePairTo = useRef(1);
+    // The case the reader asked for, kept even when its first read fails, so Retry reopens that case.
+    const requestedCaseId = useRef(null);
+    const historyEpoch = useRef(0);
+    const comparisonRequest = useRef(0);
+    const originalRequest = useRef(0);
+    const [maintenanceLoading, setMaintenanceLoading] = useState(false);
+    const [maintenanceError, setMaintenanceError] = useState("");
+    // A failed load replaces the case; a failed action stays inline so the case and typed notes remain.
+    const [maintenanceActionError, setMaintenanceActionError] = useState("");
+    // Reviews and Home → My reports share the case state; each shows only a case opened from it.
+    const [caseSurface, setCaseSurface] = useState("reviews");
+    const claimKey = useRef(null);
+    const decisionKey = useRef(null);
+    const publicationKey = useRef(null);
+    const publicationLinkKey = useRef(null);
+    const publicationRequestKey = useRef(null);
+    const reassignKey = useRef(null);
+    const messageRequest = useRef(null);
+    const [focusContributionDocumentId, setFocusContributionDocumentId] = useState(null);
+    const [selectedSubmissionId, setSelectedSubmissionId] = useState(null);
+    const [draftToDelete, setDraftToDelete] = useState(null);
+    useEffect(() => { setDraftToDelete(null); }, [active, organizationId, screen]);
+    const [viewedVersion, setViewedVersion] = useState(null);
+    const viewedVersionRequest = useRef(0);
+    const [queries, setQueries] = useState({ shared: "", other: "", "my-documents": "", "my-contributions": "", "master-list": "" });
+    const [masterFilters, setMasterFilters] = useState(emptyLibraryFilters);
+    const listSource = libraryTab === "other" ? "other" : "shared";
+    const searchScope = screen === "my-documents" || screen === "my-contributions" || screen === "master-list" ? screen
+        : libraryTab === "shared" || libraryTab === "other" ? listSource : null;
+    const query = searchScope ? queries[searchScope] : "";
+    const setQuery = (value) => {
+        if (searchScope)
+            setQueries(previous => ({ ...previous, [searchScope]: value }));
+    };
+    const source = libraryTab === "reports" ? "organization" : libraryTab;
+    const viewInGraph = shellBridge
+        ? (documentId) => shellBridge.dispatchGraphIntent({ type: "focus_nodes", documentIds: [documentId] }) : undefined;
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState("");
+    const [message, setMessage] = useState("");
+    const [autosave, setAutosave] = useState({ state: "idle" });
+    /** Changes only when a draft is loaded, so the text editor is not rebuilt by its own saves. */
+    const [editorEpoch, setEditorEpoch] = useState(0);
+    const [comment, setComment] = useState("");
+    const [commentSubmitted, setCommentSubmitted] = useState(false);
+    const [decisionToConfirm, setDecisionToConfirm] = useState(null);
+    /** T2.2: null approves the proposed readers as they are; otherwise the narrowed selection. */
+    const [approvedReaders, setApprovedReaders] = useState(null);
+    const [editingReadAccess, setEditingReadAccess] = useState(false);
+    const [discardAction, setDiscardAction] = useState(null);
+    /** T6.4: the change the author is asking a reviewer to make to a published document. */
+    const [changeRequest, setChangeRequest] = useState(null);
+    const submitRequestKey = useRef(null);
+    const decisionRequest = useRef(null);
+    const openedCreatedDraftId = useRef(null);
+    const openedCitationId = useRef(null);
+    const requestedReviewHandled = useRef(null);
+    const handledRoute = useRef(null);
+    const decisionReason = useRef(null);
+    const approveReviewButton = useRef(null);
+    const rejectReviewButton = useRef(null);
+    const cancelReviewButton = useRef(null);
+    const reviewBodyRef = useRef(null);
+    const [reviewSource, setReviewSource] = useState(null);
+    const [missingReviewSource, setMissingReviewSource] = useState(null);
+    const pendingNextReview = useRef(null);
+    const readerReturnId = useRef(null);
+    const replaceRoute = useRef(false);
+    useEffect(() => {
+        if ((screen !== "library" && screen !== "master-list") || !readerReturnId.current)
+            return;
+        const id = readerReturnId.current;
+        readerReturnId.current = null;
+        const opener = [...window.document.querySelectorAll("button[data-publication-id]")]
+            .find(button => button.dataset.publicationId === id);
+        (opener ?? window.document.getElementById("arden-main"))?.focus();
+    }, [screen]);
+    const [renewing, setRenewing] = useState(null);
+    const incomingRoute = routeRequest?.navigationId !== handledRoute.current ? routeRequest?.location.kind : undefined;
+    const homeActive = active && view === "knowledge";
+    const openingCreatedDraft = Boolean(createdDraftId && openedCreatedDraftId.current !== createdDraftId);
+    const onLibrary = homeActive && screen === "library" && !openingCreatedDraft
+        && (!incomingRoute || incomingRoute === "home");
+    const homeBrowse = onLibrary && libraryTab !== "reports";
+    const showNewlyPublished = onLibrary && !managingCatalog;
+    const masterBrowse = homeActive && screen === "master-list" && (!incomingRoute || incomingRoute === "master-list");
+    const documentList = homeActive && screen === "my-documents" && (!incomingRoute || incomingRoute === "my-documents");
+    const submissionHistory = homeActive && screen === "my-contributions" && (!incomingRoute || incomingRoute === "my-contributions");
+    const publicationReviews = active && view === "review-queue" && reviewSection === "publication"
+        && incomingRoute !== "maintenance" && incomingRoute !== "maintenance-case";
+    const { reviewBoard, contributions, drafts: draftRequest, submissions: submissionRequest, renewals: renewalRequest, uploads: uploadRequest, catalog: catalogRequest, options: optionsRequest } = useKnowledgeScreenData(platform, organizationId, {
+        reviews: publicationReviews,
+        contributions: homeActive && screen === "editor",
+        documentOwnership: submissionHistory || (homeActive && screen === "document"),
+        uploadedPdfs: documentList || (homeActive && screen === "create"),
+        publicationManagement: submissionHistory && Boolean(selectedSubmissionId || focusContributionDocumentId),
+        submissionHistory,
+        catalog: (homeBrowse && libraryTab === "organization") || masterBrowse,
+        metadata: homeActive || (active && view === "review-queue" && (Boolean(review) || reviewSection === "maintenance")),
+    });
+    const drafts = draftRequest.data ?? [];
+    const submissions = submissionRequest.data ?? [];
+    const latestByDraft = new Map();
+    let latestContent;
+    for (const submission of submissions) {
+        const previous = latestByDraft.get(submission.draftId);
+        if (!previous || Date.parse(submission.submittedAt) > Date.parse(previous.submittedAt))
+            latestByDraft.set(submission.draftId, submission);
+        if (submission.draftId === draft?.id && (submission.requestType ?? "CONTENT") === "CONTENT"
+            && (!latestContent || Date.parse(submission.submittedAt) > Date.parse(latestContent.submittedAt)))
+            latestContent = submission;
+    }
+    const selectedSubmission = focusContributionDocumentId ? latestByDraft.get(focusContributionDocumentId)
+        : submissions.find(item => item.id === selectedSubmissionId);
+    const selectSubmission = (id) => {
+        setFocusContributionDocumentId(null);
+        setSelectedSubmissionId(id);
+    };
+    const reviews = reviewBoard.data?.items ?? [];
+    const decidedReviews = reviewBoard.data?.decided ?? [];
+    const options = optionsRequest.data;
+    const catalog = catalogRequest.data ?? null;
+    const catalogError = catalogRequest.error ? "Couldn’t load handbooks." : "";
+    const renewals = renewalRequest.data ?? emptyRenewals;
+    const refreshReviews = reviewBoard.refresh;
+    const refreshHome = useCallback(async () => {
+        await Promise.all([home.refresh(), catalogRequest.refresh()]);
+    }, [home.refresh, catalogRequest.refresh]);
+    const refreshMasterList = useCallback(async () => {
+        await Promise.all([home.refresh("organization"), catalogRequest.refresh()]);
+    }, [home.refresh, catalogRequest.refresh]);
+    const refreshContributions = async () => {
+        await Promise.all([contributions.refresh(), renewalRequest.refresh()]);
+    };
+    useEffect(() => { if (homeBrowse)
+        void home.refresh(); }, [homeBrowse, home.refresh]);
+    useEffect(() => { if (masterBrowse)
+        void home.refresh("organization"); }, [masterBrowse, home.refresh]);
+    useEffect(() => { if (!showNewlyPublished)
+        setNewlyPublishedOpen(false); }, [showNewlyPublished]);
+    useEffect(() => {
+        if (publicationReviews && reviewBoard.data)
+            onAssignedReviewCount?.(reviewBoard.data.items.length);
+        if (publicationReviews && reviewBoard.error)
+            onAssignedReviewCount?.(0);
+    }, [publicationReviews, reviewBoard.data, reviewBoard.error, onAssignedReviewCount]);
+    useEffect(() => {
+        if (managingCatalog && !catalogRequest.loading && !catalog?.canManage)
+            setManagingCatalog(false);
+    }, [managingCatalog, catalogRequest.loading, catalog?.canManage]);
+    const loadReports = useCallback(async () => {
+        setReportsLoading(true);
+        setReportsError("");
+        try {
+            setReports(await listMaintenanceCases(platform, organizationId, "mine"));
+        }
+        catch (caught) {
+            setReportsError(errorMessage(caught));
+        }
+        finally {
+            setReportsLoading(false);
+        }
+    }, [platform, organizationId]);
+    const loadMaintenanceQueue = useCallback(async () => {
+        setMaintenanceQueueLoading(true);
+        setMaintenanceQueueError("");
+        try {
+            setMaintenanceQueue(await listMaintenanceCases(platform, organizationId, "queue"));
+        }
+        catch (caught) {
+            setMaintenanceQueueError(errorMessage(caught));
+        }
+        finally {
+            setMaintenanceQueueLoading(false);
+        }
+    }, [platform, organizationId]);
+    const applyVersionPair = useCallback(async (caseId, items, index, request, reportedVersionId, toIndex = index + 1) => {
+        if (caseLoad.current.request !== request)
+            return;
+        const pair = describeVersionPair(items, index, reportedVersionId, toIndex);
+        const from = items[index];
+        const to = items[toIndex];
+        if (!pair || !from || !to) {
+            maintenancePairIndex.current = Math.max(0, index);
+            maintenancePairTo.current = Math.max(0, index);
+            setVersionPair(null);
+            setMaintenanceComparison(null);
+            return;
+        }
+        maintenancePairIndex.current = index;
+        maintenancePairTo.current = toIndex;
+        const comparing = ++comparisonRequest.current;
+        originalRequest.current += 1;
+        const current = () => caseLoad.current.request === request && comparisonRequest.current === comparing;
+        setMaintenanceOriginal(null);
+        setMaintenanceComparison(null);
+        setVersionPair(pair);
+        try {
+            const comparison = await compareMaintenanceCase(platform, organizationId, caseId, from.publishedVersionId, to.publishedVersionId);
+            if (current())
+                setMaintenanceComparison(comparison);
+        }
+        catch {
+            if (current())
+                setMaintenanceComparison({ unavailable: true });
+        }
+    }, [platform, organizationId]);
+    const moveVersionPair = useCallback((action) => {
+        if (!maintenanceCase)
+            return;
+        const items = maintenanceVersions.current;
+        const request = caseLoad.current.request;
+        if (action === "current") {
+            // The reported version against the applicable current version, even when they are not adjacent.
+            const reportedIndex = items.findIndex((version) => version.publishedVersionId === maintenanceCase.publishedVersionId);
+            const currentIndex = items.findIndex((version) => version.current);
+            void applyVersionPair(maintenanceCase.caseId, items, reportedIndex, request, maintenanceCase.publishedVersionId, currentIndex);
+            return;
+        }
+        const index = action === "previous" ? maintenancePairIndex.current - 1 : maintenancePairIndex.current + 1;
+        void applyVersionPair(maintenanceCase.caseId, items, index, request, maintenanceCase.publishedVersionId);
+    }, [maintenanceCase, applyVersionPair]);
+    const openExactOriginal = useCallback((versionId, label) => {
+        if (!maintenanceCase)
+            return;
+        const request = caseLoad.current.request;
+        const opening = ++originalRequest.current;
+        const caseId = maintenanceCase.caseId;
+        const current = () => caseLoad.current.request === request && originalRequest.current === opening;
+        void readMaintenanceOriginal(platform, organizationId, caseId, versionId)
+            .then((result) => {
+            if (!current())
+                return;
+            if (result.unavailable) {
+                setMaintenanceOriginal({ unavailable: true, label });
+                return;
+            }
+            if (result.mimeType === "application/pdf" && result.pdfBase64) {
+                setMaintenanceOriginal({ unavailable: false, label, mimeType: "application/pdf", pdfBase64: result.pdfBase64 });
+                return;
+            }
+            setMaintenanceOriginal({ unavailable: false, label, text: result.text ?? "" });
+        })
+            .catch(() => { if (current())
+            setMaintenanceOriginal({ unavailable: true, label }); });
+    }, [maintenanceCase, organizationId, platform]);
+    const openOriginal = (which) => {
+        const version = maintenanceVersions.current[which === "later" ? maintenancePairTo.current : maintenancePairIndex.current];
+        if (version)
+            openExactOriginal(version.publishedVersionId, `Version ${version.versionNo}`);
+    };
+    const openReported = () => {
+        const pinned = maintenanceCase?.publishedVersionId;
+        if (!pinned)
+            return;
+        const version = maintenanceVersions.current.find((item) => item.publishedVersionId === pinned);
+        openExactOriginal(pinned, version ? `Version ${version.versionNo}` : "Reported version");
+    };
+    const openCitation = (versionId) => {
+        const version = maintenanceVersions.current.find((item) => item.publishedVersionId === versionId);
+        openExactOriginal(versionId, version ? `Version ${version.versionNo}` : "Cited version");
+    };
+    /** Reads a queued or running analysis until it settles; a newer start, another case or leaving stops it. */
+    const followAnalysis = useCallback(async (caseId, request, waitFirst = false) => {
+        for (let attempt = 0; attempt < 40; attempt += 1) {
+            if (waitFirst || attempt > 0) {
+                await new Promise((resolve) => setTimeout(resolve, 1500));
+                if (analysisEpoch.current !== request)
+                    return;
+            }
+            const next = await readMaintenanceAnalysis(platform, organizationId, caseId);
+            if (analysisEpoch.current !== request)
+                return;
+            setAnalysisRun(next);
+            if (next?.state !== "queued" && next?.state !== "running")
+                return;
+        }
+    }, [platform, organizationId]);
+    const clearMaintenanceCaseView = useCallback(() => {
+        historyEpoch.current += 1;
+        const request = startCaseLoad(caseLoad.current);
+        analysisEpoch.current += 1;
+        originalRequest.current += 1;
+        setMaintenanceCase(null);
+        setMaintenanceHistory(null);
+        setRelatedCases([]);
+        setAnalysisRun(null);
+        setMaintenanceComparison(null);
+        setMaintenanceOriginal(null);
+        setVersionPair(null);
+        maintenanceVersions.current = [];
+        setReviewerChoices([]);
+        return request;
+    }, []);
+    const openMaintenanceCase = useCallback(async (caseId, surface) => {
+        requestedCaseId.current = caseId;
+        setCaseSurface(surface);
+        const request = clearMaintenanceCaseView();
+        const analysisRequest = analysisEpoch.current;
+        setMaintenanceLoading(true);
+        setMaintenanceError("");
+        setMaintenanceActionError("");
+        claimKey.current = null;
+        decisionKey.current = null;
+        publicationKey.current = null;
+        reassignKey.current = null;
+        messageRequest.current = null;
+        publicationLinkKey.current = null;
+        publicationRequestKey.current = null;
+        linkKey.current = null;
+        try {
+            const [item, history] = await Promise.all([
+                getMaintenanceCase(platform, organizationId, caseId),
+                listMaintenanceHistory(platform, organizationId, caseId),
+            ]);
+            const loaded = caseLoadVisible(caseLoad.current, request, item, history);
+            if (!loaded)
+                return;
+            setMaintenanceCase(loaded.item);
+            setMaintenanceHistory(loaded.history);
+            if (loaded.item.kind === "minimal")
+                return;
+            if (loaded.item.kind === "queue" || loaded.item.kind === "assigned") {
+                try {
+                    const links = await listMaintenanceLinks(platform, organizationId, loaded.item.caseId);
+                    if (caseLoad.current.request !== request)
+                        return;
+                    setRelatedCases(links.items);
+                }
+                catch {
+                    if (caseLoad.current.request !== request)
+                        return;
+                    setRelatedCases([]);
+                }
+                if (loaded.item.kind === "assigned") {
+                    try {
+                        const run = await readMaintenanceAnalysis(platform, organizationId, loaded.item.caseId);
+                        if (caseLoad.current.request !== request)
+                            return;
+                        setAnalysisRun(run);
+                        if (run?.state === "queued" || run?.state === "running") {
+                            void followAnalysis(loaded.item.caseId, analysisRequest, true).catch(() => undefined);
+                        }
+                    }
+                    catch {
+                        if (caseLoad.current.request !== request)
+                            return;
+                        setAnalysisRun(null);
+                    }
+                }
+                try {
+                    const versions = await listMaintenanceVersions(platform, organizationId, loaded.item.caseId);
+                    if (caseLoad.current.request !== request)
+                        return;
+                    maintenanceVersions.current = versions.items;
+                    const reported = versions.items.findIndex((version) => version.publishedVersionId === loaded.item.publishedVersionId);
+                    const start = reported >= 0 && reported < versions.items.length - 1 ? reported : Math.max(0, reported - 1);
+                    await applyVersionPair(loaded.item.caseId, versions.items, start, request, loaded.item.publishedVersionId);
+                }
+                catch {
+                    if (caseLoad.current.request !== request)
+                        return;
+                    setVersionPair(null);
+                    setMaintenanceComparison({ unavailable: true });
+                }
+            }
+            if (caseLoad.current.request !== request)
+                return;
+            if (!loaded.item.canReassign)
+                setReviewerChoices([]);
+            else {
+                try {
+                    const choices = await listEligibleReviewers(platform, organizationId, loaded.item.caseId);
+                    if (caseLoad.current.request !== request)
+                        return;
+                    setReviewerChoices(choices);
+                }
+                catch {
+                    if (caseLoad.current.request !== request)
+                        return;
+                    setReviewerChoices([]);
+                }
+            }
+        }
+        catch (caught) {
+            if (caseLoad.current.request === request)
+                setMaintenanceError(errorMessage(caught));
+        }
+        finally {
+            if (caseLoad.current.request === request)
+                setMaintenanceLoading(false);
+        }
+    }, [platform, organizationId, applyVersionPair, followAnalysis, clearMaintenanceCaseView]);
+    /** Applies a write's result only while its own case is still open; `request` is captured when the write starts. */
+    const refreshMaintenance = useCallback(async (next, request) => {
+        if (caseLoad.current.request !== request || next.caseId !== requestedCaseId.current)
+            return;
+        const history = await listMaintenanceHistory(platform, organizationId, next.caseId);
+        const loaded = caseLoadVisible(caseLoad.current, request, next, history);
+        if (!loaded)
+            return;
+        historyEpoch.current += 1;
+        setMaintenanceCase(loaded.item);
+        setMaintenanceHistory(loaded.history);
+    }, [platform, organizationId]);
+    /**
+     * After a failed action, shows the case as it is now without unmounting it, so typed notes survive. When the
+     * caller's access changed, for example a removed reviewer grant, the case reopens so no loaded source stays.
+     */
+    const reloadMaintenanceInPlace = async (request, message) => {
+        setMaintenanceActionError(message);
+        const caseId = requestedCaseId.current;
+        const previous = maintenanceCase;
+        if (!caseId || caseLoad.current.request !== request)
+            return;
+        try {
+            const [item, history] = await Promise.all([
+                getMaintenanceCase(platform, organizationId, caseId),
+                listMaintenanceHistory(platform, organizationId, caseId),
+            ]);
+            const loaded = caseLoadVisible(caseLoad.current, request, item, history);
+            if (!loaded)
+                return;
+            if (!previous || previous.kind !== loaded.item.kind
+                || Boolean(previous.needsReassignment) !== Boolean(loaded.item.needsReassignment)) {
+                await openMaintenanceCase(caseId, caseSurface);
+                if (requestedCaseId.current === caseId)
+                    setMaintenanceActionError(message);
+                return;
+            }
+            historyEpoch.current += 1;
+            setMaintenanceCase(loaded.item);
+            setMaintenanceHistory(loaded.history);
+        }
+        catch (caught) {
+            if (caseLoad.current.request !== request)
+                return;
+            if (caught instanceof ApiError && [401, 403, 404].includes(caught.status)) {
+                clearMaintenanceCaseView();
+                setMaintenanceLoading(false);
+                setMaintenanceActionError("");
+                setMaintenanceError(errorMessage(caught));
+            }
+            // A temporary reload failure keeps the current view and inline error.
+        }
+    };
+    const leaveMaintenanceCase = () => {
+        clearMaintenanceCaseView();
+        requestedCaseId.current = null;
+        setMaintenanceError("");
+        setMaintenanceActionError("");
+        setMaintenanceLoading(false);
+    };
+    const retryMaintenanceCase = (fallback) => {
+        if (requestedCaseId.current)
+            void openMaintenanceCase(requestedCaseId.current, caseSurface);
+        else
+            void fallback();
+    };
+    /** One case write: stale results and errors never reach a different case opened meanwhile. */
+    const runCaseWrite = (write, after) => {
+        const request = caseLoad.current.request;
+        setBusy(true);
+        setMaintenanceActionError("");
+        void write()
+            .then(async (next) => { await refreshMaintenance(next, request); await after?.(next, request); })
+            .catch((caught) => {
+            if (caseLoad.current.request === request)
+                void reloadMaintenanceInPlace(request, caseActionError(caught));
+        })
+            .finally(() => setBusy(false));
+    };
+    const sendMaintenanceMessage = useCallback(async (text) => {
+        if (!maintenanceCase?.revision)
+            return;
+        const { caseId, revision } = maintenanceCase;
+        const request = caseLoad.current.request;
+        if (messageRequest.current?.text !== text || messageRequest.current.caseId !== caseId) {
+            messageRequest.current = { caseId, text, revision, key: crypto.randomUUID() };
+        }
+        const command = messageRequest.current;
+        setBusy(true);
+        setMaintenanceActionError("");
+        try {
+            const next = await postMaintenanceMessage(platform, organizationId, caseId, {
+                expectedRevision: command.revision, message: text,
+            }, command.key);
+            if (caseLoad.current.request !== request)
+                return;
+            await refreshMaintenance(next, request);
+            if (messageRequest.current === command)
+                messageRequest.current = null;
+        }
+        catch (caught) {
+            // Only a definite stale rejection lets us rebase without risking a duplicate message.
+            if (messageRequest.current === command && caught instanceof ApiError && caught.code === "MAINTENANCE_STALE") {
+                messageRequest.current = null;
+            }
+            if (caseLoad.current.request === request)
+                void reloadMaintenanceInPlace(request, caseActionError(caught));
+            throw caught;
+        }
+        finally {
+            setBusy(false);
+        }
+    }, [maintenanceCase, platform, organizationId, refreshMaintenance, reloadMaintenanceInPlace]);
+    useEffect(() => { setReportOpen(false); setMaintenanceCase(null); setMaintenanceHistory(null); setRelatedCases([]); setMaintenanceComparison(null); setVersionPair(null); setReviewerChoices([]); }, [organizationId]);
+    useEffect(() => { if (onLibrary && libraryTab === "reports")
+        void loadReports(); }, [onLibrary, libraryTab, loadReports]);
+    useEffect(() => {
+        if (active && view === "review-queue" && reviewSection === "maintenance" && (!maintenanceCase || caseSurface !== "reviews"))
+            void loadMaintenanceQueue();
+    }, [active, view, reviewSection, maintenanceCase, caseSurface, loadMaintenanceQueue]);
+    const lastFocusRefresh = useRef(0);
+    useEffect(() => {
+        if (!homeBrowse && !masterBrowse && !publicationReviews && !documentList && !submissionHistory)
+            return;
+        lastFocusRefresh.current = Date.now();
+        const onFocus = () => {
+            if (Date.now() - lastFocusRefresh.current < focusReloadIntervalMs)
+                return;
+            lastFocusRefresh.current = Date.now();
+            if (homeBrowse)
+                void refreshHome();
+            if (masterBrowse)
+                void refreshMasterList();
+            if (publicationReviews)
+                void refreshReviews();
+            if (documentList)
+                void uploadRequest.refresh();
+            if (submissionHistory) {
+                void contributions.refresh();
+                void renewalRequest.refresh();
+            }
+        };
+        window.addEventListener("focus", onFocus);
+        return () => window.removeEventListener("focus", onFocus);
+    }, [homeBrowse, masterBrowse, publicationReviews, documentList, submissionHistory, refreshHome, refreshMasterList,
+        refreshReviews, contributions.refresh, renewalRequest.refresh, uploadRequest.refresh]);
+    const historyDraftId = screen === "editor" ? draft?.id ?? null
+        : screen === "my-contributions" ? selectedSubmission?.draftId ?? null : null;
+    const historySubmissionId = screen === "my-contributions" ? selectedSubmission?.id ?? null : null;
+    const historyContext = useRef({ active, organizationId, historyDraftId, historySubmissionId });
+    historyContext.current = { active, organizationId, historyDraftId, historySubmissionId };
+    useEffect(() => {
+        viewedVersionRequest.current += 1;
+        setViewedVersion(null);
+    }, [active, historyDraftId, historySubmissionId, organizationId]);
+    useEffect(() => {
+        if (!active || !createdDraftId || openedCreatedDraftId.current === createdDraftId)
+            return;
+        openedCreatedDraftId.current = createdDraftId;
+        let present = true;
+        void loadKnowledgeDraft(platform, organizationId, createdDraftId)
+            .then((loaded) => {
+            if (!present)
+                return;
+            setReplacementPdf(null);
+            setReplacementError("");
+            setSubmitAttempted(false);
+            setSubmitError(null);
+            setDraft(loaded);
+            setEditor(valuesFromDraft(loaded));
+            setScreen("editor");
+            setEditorEpoch(value => value + 1);
+            setAutosave({ state: "idle" });
+            setMessage("Draft created");
+        })
+            .catch((cause) => { if (present)
+            setError(errorMessage(cause)); });
+        return () => { present = false; };
+    }, [active, createdDraftId, organizationId, platform]);
+    const run = async (action) => {
+        setBusy(true);
+        setError("");
+        setMessage("");
+        try {
+            await action();
+        }
+        catch (cause) {
+            setError(errorMessage(cause));
+        }
+        finally {
+            setBusy(false);
+        }
+    };
+    const openDraft = (id) => run(async () => {
+        const loaded = await loadKnowledgeDraft(platform, organizationId, id);
+        setReplacementPdf(null);
+        setReplacementError("");
+        setSubmitAttempted(false);
+        setSubmitError(null);
+        submitRequestKey.current = null;
+        setDraft(loaded);
+        setEditor(valuesFromDraft(loaded));
+        setScreen("editor");
+        setEditorEpoch(value => value + 1);
+        setAutosave({ state: "idle" });
+    });
+    const openHistoryVersion = (draftId, versionId, label) => {
+        const request = ++viewedVersionRequest.current;
+        const requestedOrganizationId = organizationId;
+        void loadKnowledgeDraftVersion(platform, requestedOrganizationId, draftId, versionId)
+            .then((loaded) => {
+            const current = historyContext.current;
+            if (request === viewedVersionRequest.current && current.active
+                && current.organizationId === requestedOrganizationId && current.historyDraftId === draftId
+                && current.historySubmissionId === historySubmissionId) {
+                setViewedVersion({ ...loaded, label });
+            }
+        })
+            .catch((cause) => {
+            const current = historyContext.current;
+            if (request === viewedVersionRequest.current && current.active
+                && current.organizationId === requestedOrganizationId && current.historyDraftId === draftId
+                && current.historySubmissionId === historySubmissionId) {
+                setError(errorMessage(cause));
+            }
+        });
+    };
+    const finishCreation = (saved, submission) => {
+        replaceRoute.current = true;
+        setReplacementPdf(null);
+        setReplacementError("");
+        setSubmitAttempted(false);
+        setSubmitError(null);
+        submitRequestKey.current = null;
+        savedValues.current = null;
+        setDraft(saved);
+        setEditor(valuesFromDraft(saved));
+        setScreen("editor");
+        setEditorEpoch(value => value + 1);
+        setAutosave({ state: "idle" });
+        setMessage(submission ? statusLabel(submission.status) : "Draft saved");
+    };
+    // Decision 0040: the editor saves itself and Submit is the author's only action. A save overwrites the
+    // draft's open version, so frequent saves add no versions; a save never resets what was typed meanwhile.
+    const latestDraft = useRef(draft);
+    latestDraft.current = draft;
+    const latestEditor = useRef(editor);
+    latestEditor.current = editor;
+    const latestPdf = useRef(replacementPdf);
+    latestPdf.current = replacementPdf;
+    const savingDraft = useRef(null);
+    /** What the server last accepted for a draft revision, so normalised server values never look unsaved. */
+    const savedValues = useRef(null);
+    /** The values and file whose save failed: autosave waits for a new change (or Retry) instead of repeating it. */
+    const failedValues = useRef(null);
+    const persistDraft = (force = false) => {
+        if (savingDraft.current)
+            return savingDraft.current.then(saved => saved ? persistDraft() : null);
+        const current = latestDraft.current;
+        const values = latestEditor.current;
+        const pdf = latestPdf.current;
+        if (!current || !values)
+            return Promise.resolve(null);
+        if (!values.title.trim()) {
+            failedValues.current = { values, pdf };
+            setAutosave({ state: "error" });
+            return Promise.resolve(null);
+        }
+        const sent = withVersion(values);
+        const sentJson = JSON.stringify(sent);
+        if (!force && !pdf && savedValues.current?.key === `${current.id}:${current.currentVersion.version}`
+            && savedValues.current.json === sentJson)
+            return Promise.resolve(current);
+        // With a derived owner the client sends no department; the server applies the author's primary department.
+        const outgoing = ownerPrimaryDepartment(options, chooseResponsibleDepartment) !== undefined
+            ? { ...sent, responsibleDepartmentId: null } : sent;
+        const { body, targetReaders, ...metadata } = outgoing;
+        const patch = { ...metadata, ...(targetReaders ? { targetReaders } : {}),
+            ...(current.currentVersion.mimeType === "application/pdf" ? {} : { body }) };
+        setAutosave({ state: "saving" });
+        const request = (pdf
+            ? replaceKnowledgePdf(platform, organizationId, current.id, current.currentVersion.version, pdf, patch)
+            : saveKnowledgeDraft(platform, organizationId, current.id, current.currentVersion.version, patch))
+            .then((saved) => {
+            submitRequestKey.current = null;
+            savedValues.current = { key: `${saved.id}:${saved.currentVersion.version}`, json: sentJson };
+            latestDraft.current = saved;
+            setDraft(saved);
+            if (latestPdf.current === pdf) {
+                latestPdf.current = null;
+                setReplacementPdf(null);
+            }
+            setAutosave({ state: "saved" });
+            void refreshContributions();
+            return saved;
+        }, (cause) => {
+            failedValues.current = { values, pdf };
+            setAutosave(cause instanceof ApiError && cause.status === 412
+                ? { state: "conflict", message: "This draft changed in another window." }
+                : { state: "error" });
+            return null;
+        })
+            .finally(() => { savingDraft.current = null; });
+        savingDraft.current = request;
+        return request;
+    };
+    const submitDraft = () => {
+        if (!draft || !editor)
+            return;
+        setSubmitError(null);
+        setSubmitAttempted(true);
+        if (!ownerDepartmentId || invalidMetadata || dateError || titleError || typeError || versionError || changeNoteError || readerError || !hasContent || replacementError) {
+            setDraftDetailsOpen(true);
+            requestAnimationFrame(() => {
+                const invalid = draftWorkspace.current?.querySelector('[aria-invalid="true"], [data-draft-invalid]');
+                (invalid?.querySelector('[contenteditable="true"]') ?? invalid)?.focus();
+            });
+            return;
+        }
+        void run(async () => {
+            let current = draft;
+            if (dirty || detailsOutOfSync || savingDraft.current) {
+                const saved = await persistDraft(detailsOutOfSync);
+                if (!saved)
+                    return;
+                current = saved;
+            }
+            const key = submitRequestKey.current ?? crypto.randomUUID();
+            submitRequestKey.current = key;
+            try {
+                const submission = await submitKnowledgeDraft(platform, organizationId, current.id, current.currentVersion.version, key);
+                submitRequestKey.current = null;
+                setSubmitAttempted(false);
+                setDraft({ ...current, hasPendingSubmission: true });
+                setMessage(statusLabel(submission.status));
+                await refreshContributions();
+            }
+            catch (cause) {
+                if (cause instanceof ApiError && (cause.code === "SUBMISSION_CONFLICT" || cause.status === 412)) {
+                    setAutosave({ state: "conflict", message: "This draft changed in another window." });
+                }
+                else if (cause instanceof ApiError && cause.code === "DRAFT_NOT_READY") {
+                    setSubmitError({ message: "Check the document details and try again.", recovery: "edit" });
+                }
+                else if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403 || cause.status === 404)) {
+                    setSubmitError({ message: cause.status === 401 ? "Sign in again to continue." : "This draft is unavailable.", recovery: "blocked" });
+                }
+                else {
+                    setSubmitError({ message: "Couldn’t submit this draft.", recovery: "retry" });
+                }
+            }
+        });
+    };
+    const withdrawSubmission = (submissionId) => void run(async () => {
+        const withdrawn = await withdrawKnowledgeSubmission(platform, organizationId, submissionId);
+        setMessage(`Request ${statusLabel(withdrawn.status).toLowerCase()}`);
+        await refreshContributions();
+    });
+    const retryPublication = (submissionId) => void run(async () => {
+        await retryKnowledgePublication(platform, organizationId, submissionId);
+        setMessage("Publication restarted");
+        await refreshContributions();
+    });
+    const openReview = (id) => guardDiscard(Boolean(comment.trim()), () => {
+        void run(async () => {
+            const loaded = await loadKnowledgeReview(platform, organizationId, id);
+            setReview(loaded);
+            setComment("");
+            setCommentSubmitted(false);
+            decisionRequest.current = null;
+        });
+    });
+    useEffect(() => {
+        if (!requestedReviewId) {
+            requestedReviewHandled.current = null;
+            return;
+        }
+        if (!active || view !== "review-queue" || requestedReviewHandled.current === requestedReviewId)
+            return;
+        requestedReviewHandled.current = requestedReviewId;
+        onReviewTargetHandled?.();
+        openReview(requestedReviewId);
+    }, [active, view, requestedReviewId, onReviewTargetHandled]);
+    const requireDecisionReason = () => {
+        setCommentSubmitted(true);
+        if (comment.trim())
+            return true;
+        decisionReason.current?.focus();
+        return false;
+    };
+    const closeReviewConfirmation = () => {
+        const trigger = decisionToConfirm === "APPROVE" ? approveReviewButton : rejectReviewButton;
+        setDecisionToConfirm(null);
+        requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
+    };
+    useEffect(() => {
+        if (decisionToConfirm)
+            cancelReviewButton.current?.focus({ preventScroll: true });
+    }, [decisionToConfirm]);
+    const confirmsReadAccess = decisionToConfirm === "APPROVE" && Boolean(review?.proposedTargetReaders)
+        && review?.requestType !== "WITHDRAWAL" && review?.requestType !== "RENEWAL";
+    const decide = (action) => void run(async () => {
+        if (!review)
+            return;
+        const readers = action === "APPROVE" ? approvedReaders : null;
+        const signature = readers ? JSON.stringify(readers) : "";
+        // A retry reuses the key only for the same decision; changed readers are a different request.
+        const existing = decisionRequest.current;
+        const key = existing?.action === action && existing.readers === signature ? existing.key : crypto.randomUUID();
+        decisionRequest.current = { action, readers: signature, key };
+        const result = await decideKnowledgeReview(platform, organizationId, review, action, comment.trim() || null, key, readers ?? undefined);
+        replaceRoute.current = true;
+        decisionRequest.current = null;
+        setReview(null);
+        setDecisionToConfirm(null);
+        await refreshReviews();
+        setMessage(result.status === "APPROVED"
+            ? reviewRequestPresentation(result.requestType ?? review.requestType).success
+            : "Submission rejected");
+    });
+    // A newly opened submission starts at the top of its document, and a pending confirmation never carries over to it.
+    useEffect(() => {
+        setReviewContentTab("document");
+        reviewBodyRef.current?.scrollTo?.({ top: 0 });
+        setDecisionToConfirm(null);
+        setApprovedReaders(null);
+        setEditingReadAccess(false);
+    }, [review?.id]);
+    // After a decision clears the submission and the queue refreshes, open its neighbour if it is still listed.
+    useEffect(() => {
+        if (busy)
+            return;
+        const next = pendingNextReview.current;
+        if (review) {
+            pendingNextReview.current = null;
+            return;
+        }
+        if (!next)
+            return;
+        pendingNextReview.current = null;
+        if (!reviews.some((item) => item.submissionId === next))
+            return;
+        // Loaded directly rather than through run(), which would clear the decision's status-island message.
+        let present = true;
+        void loadKnowledgeReview(platform, organizationId, next).then((loaded) => {
+            if (!present)
+                return;
+            replaceRoute.current = true;
+            setReview(loaded);
+            setComment("");
+            setCommentSubmitted(false);
+            decisionRequest.current = null;
+        }).catch((cause) => { if (present)
+            setError(errorMessage(cause)); });
+        return () => { present = false; };
+    }, [busy, review, reviews, platform, organizationId]);
+    useEffect(() => {
+        setReaderVersions([]);
+        setReaderVersionsError(false);
+        if (!document || screen !== "document")
+            return;
+        let present = true;
+        void listPublishedVersions(platform, organizationId, document.draftId).then(result => {
+            if (present)
+                setReaderVersions(result.items);
+        }, () => { if (present)
+            setReaderVersionsError(true); });
+        return () => { present = false; };
+    }, [platform, organizationId, document?.id, screen, readerVersionsAttempt]);
+    const publicationRequest = useRef(0);
+    useEffect(() => () => { publicationRequest.current += 1; }, [screen, active, organizationId, view]);
+    const openPublished = (id, source) => {
+        const request = ++publicationRequest.current;
+        const organizationOnly = source === "master-list" || source === "newly-published";
+        return run(async () => {
+            try {
+                const loaded = await loadPublishedKnowledge(platform, organizationId, id);
+                if (request !== publicationRequest.current)
+                    return;
+                if (organizationOnly && (loaded.id !== id || !isOrganizationPublication(loaded))) {
+                    const viewLabel = source === "master-list" ? "Master List" : "Newly published";
+                    throw new ApiError(404, `This document is unavailable in ${viewLabel}.`);
+                }
+                if (source)
+                    setReaderBack(source === "master-list" ? "master-list" : "library");
+                setOpenedCitation(null);
+                setDocument(loaded);
+                setScreen("document");
+            }
+            catch (cause) {
+                if (request !== publicationRequest.current)
+                    return;
+                const unavailable = cause instanceof ApiError && [401, 403, 404, 410].includes(cause.status);
+                if (unavailable)
+                    home.forget(id);
+                if (source === "master-list") {
+                    if (screen === "master-list" && unavailable)
+                        void home.refresh("organization");
+                    setScreen("master-list");
+                }
+                else if (unavailable) {
+                    void home.refresh(source === "newly-published" ? "organization" : undefined);
+                }
+                throw cause;
+            }
+        });
+    };
+    useEffect(() => {
+        if (!active || view !== "knowledge" || !citationTarget || openedCitationId.current === citationTarget.navigationId)
+            return;
+        publicationRequest.current += 1;
+        openedCitationId.current = citationTarget.navigationId;
+        let present = true;
+        let loading = false;
+        const open = () => {
+            if (!present)
+                return;
+            loading = true;
+            setBusy(true);
+            setError("");
+            void loadPublishedKnowledge(platform, organizationId, citationTarget.versionId)
+                .then((loaded) => {
+                if (!present)
+                    return;
+                if (loaded.id !== citationTarget.versionId)
+                    throw new Error("citation-version-mismatch");
+                setReaderBack(loaded.isAuthor ? "my-contributions" : "library");
+                setLibraryTab(loaded.targetReaders?.mode === "ORGANIZATION" ? "organization" : loaded.targetReaders == null ? "other" : "shared");
+                setOpenedCitation("documentId" in citationTarget ? citationTarget : null);
+                setDocument(loaded);
+                setScreen("document");
+            })
+                .catch((cause) => {
+                if (!present)
+                    return;
+                setOpenedCitation(null);
+                setError(cause instanceof ApiError && cause.status === 410 ? cause.message : "Source unavailable.");
+            })
+                .finally(() => { loading = false; if (present)
+                setBusy(false); });
+        };
+        if ("kind" in citationTarget && unsaved)
+            setDiscardAction(() => open);
+        else
+            open();
+        return () => {
+            present = false;
+            if (loading) {
+                openedCitationId.current = null;
+                setBusy(false);
+            }
+        };
+    }, [active, citationTarget, organizationId, platform, view]);
+    // Versions step by 0.1 from 1.0, or from 0.1 above the highest published label of this document.
+    const publishedOfDraft = draft ? submissions.filter(item => item.draftId === draft.id
+        && ["PREPARING", "ACTIVE", "SUPERSEDED", "WITHDRAWN"].includes(item.publicationState)) : [];
+    const publishedLabels = publishedOfDraft.map(item => item.management?.version);
+    const versionFloor = minimumVersion(publishedLabels);
+    const publishedVersion = publishedOfDraft.find(item => item.publicationState === "ACTIVE")?.management?.version ?? null;
+    // Decision 0014: a server that reports the member's primary department derives the responsible department itself.
+    const { derived: ownerDerived, departmentId: ownerDepartmentId } = ownerDepartment(ownerPrimaryDepartment(options, chooseResponsibleDepartment), editor?.responsibleDepartmentId ?? null);
+    // Department readers are always the author's department (maintainer rule, 28 November 2026).
+    const withVersion = (values) => ({ ...values,
+        management: { ...values.management, version: effectiveVersion(values.management.version, versionFloor) },
+        targetReaders: values.targetReaders?.mode === "DEPARTMENT" && ownerDepartmentId
+            ? { ...values.targetReaders, departmentId: ownerDepartmentId } : values.targetReaders });
+    const savedJson = draft ? (savedValues.current?.key === `${draft.id}:${draft.currentVersion.version}`
+        ? savedValues.current.json : JSON.stringify(withVersion(valuesFromDraft(draft)))) : "";
+    const dirty = Boolean(replacementPdf || (draft && editor && JSON.stringify(withVersion(editor)) !== savedJson));
+    const savedVersion = draft?.management?.version ?? "";
+    // A stale saved label (or a missing one on an otherwise saved draft) must be saved before submitting.
+    const versionOutOfSync = Boolean(draft && savedVersion !== effectiveVersion(savedVersion, versionFloor)
+        && (savedVersion.trim() || (draft.management?.type && draft.targetReaders)));
+    const readersOutOfSync = Boolean(draft?.targetReaders?.mode === "DEPARTMENT" && ownerDepartmentId
+        && draft.targetReaders.departmentId !== ownerDepartmentId);
+    const unsaved = (screen === "create" && creationDirty) || (screen === "editor" && dirty) || Boolean(review && comment.trim());
+    useEffect(() => { onDirtyChange?.(unsaved); }, [unsaved, onDirtyChange]);
+    useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+    const guardDiscard = (changed, action) => {
+        if (busy)
+            return;
+        if (changed)
+            setDiscardAction(() => action);
+        else
+            action();
+    };
+    const showMyDocuments = () => { setError(""); setScreen("my-documents"); };
+    const showMyContributions = (documentId = null) => {
+        setError("");
+        setSelectedSubmissionId(null);
+        setFocusContributionDocumentId(documentId);
+        if (documentId)
+            setQueries(previous => ({ ...previous, "my-contributions": "" }));
+        setScreen("my-contributions");
+    };
+    const cancelCreation = () => guardDiscard(creationDirty, showMyDocuments);
+    const leaveEditor = () => {
+        if (draft)
+            setEditor(valuesFromDraft(draft));
+        setReplacementPdf(null);
+        setAutosave({ state: "idle" });
+        setError("");
+        setScreen("my-contributions");
+        void refreshContributions();
+    };
+    const cancelEditing = () => {
+        if (busy)
+            return;
+        if (!dirty && !savingDraft.current) {
+            leaveEditor();
+            return;
+        }
+        void run(async () => {
+            const saved = await persistDraft();
+            if (saved)
+                leaveEditor();
+            else
+                setDiscardAction(() => leaveEditor);
+        });
+    };
+    const snapshotAlreadySubmitted = Boolean(latestContent && draft && latestContent.snapshotVersionId === draft.currentVersion.id);
+    // A draft saved before decision 0014 (or before the author changed department) must be saved once to adopt it.
+    const ownerOutOfSync = Boolean(ownerDerived && ownerDepartmentId && draft && draft.responsibleDepartmentId !== ownerDepartmentId);
+    const detailsOutOfSync = ownerOutOfSync || versionOutOfSync || readersOutOfSync;
+    const alreadySubmitted = snapshotAlreadySubmitted && !dirty && !detailsOutOfSync;
+    const submissionHint = draft?.hasPendingSubmission ? "Awaiting review"
+        : alreadySubmitted && latestContent ? submissionStatus(latestContent).label : "";
+    const submittedValues = editor ? withVersion(editor) : null;
+    const invalidMetadata = Boolean(submittedValues && !validKnowledgeMetadata(submittedValues.management));
+    const dateError = submittedValues ? expirationDateError(submittedValues.management, todayIso()) : null;
+    const typeError = editor && !editor.management.type ? "Choose a type." : "";
+    const changeNoteError = draft?.hasPublishedVersion && !editor?.management.changeNote.trim() ? "Add a change note." : "";
+    const titleError = editor && !editor.title.trim() ? "Enter a title." : "";
+    const versionError = submittedValues && !submittableVersion(submittedValues.management.version, publishedLabels)
+        ? "Choose a newer version." : "";
+    const readers = submittedValues?.targetReaders ?? null;
+    const readerError = readerSelectionError(readers);
+    const parsedEditor = editor ? parseSemanticDocument(editor.body) : null;
+    const hasContent = Boolean(draft?.currentVersion.mimeType === "application/pdf" || (parsedEditor?.ok ? semanticDocumentHasText(parsedEditor.document) : editor?.body.trim()));
+    const saveFailed = autosave.state === "error" && failedValues.current?.values === editor
+        && failedValues.current.pdf === replacementPdf;
+    const showTitleError = Boolean(titleError && (submitAttempted || saveFailed));
+    const showBodyError = submitAttempted && !hasContent;
+    const departmentName = (id) => options?.departments.find((item) => item.id === id)?.name ?? "Unassigned";
+    const publicationDepartmentName = (item) => item.responsibleDepartmentName?.trim() || departmentName(item.responsibleDepartmentId);
+    /** Plain-language readers; member identities are never sent to the reader. */
+    const publishedReadersLabel = (item) => {
+        const readers = item.targetReaders;
+        if (!readers)
+            return undefined;
+        if (readers.mode === "ORGANIZATION")
+            return "Whole organization";
+        if (readers.mode === "SELECTED_MEMBERS")
+            return "Selected members";
+        const name = readers.departmentId === item.responsibleDepartmentId ? publicationDepartmentName(item)
+            : options?.departments.find((entry) => entry.id === readers.departmentId)?.name;
+        return name ? `${name} department` : "One department";
+    };
+    const normalizedQuery = query.trim().toLocaleLowerCase();
+    const unsubmittedDrafts = drafts.filter(item => !latestByDraft.has(item.id)
+        && item.title.toLocaleLowerCase().includes(normalizedQuery));
+    const autosaveLabel = !draft || draft.hasPendingSubmission ? ""
+        : saveFailed ? (titleError ? "" : "Couldn’t save changes.")
+            : autosave.state === "conflict" ? autosave.message ?? ""
+                : autosave.state === "saving" || dirty || detailsOutOfSync ? "Saving…"
+                    : autosave.state === "saved" ? "All changes saved" : "";
+    // Save shortly after the author stops typing. A failed save waits for the next change or Retry.
+    useEffect(() => {
+        if (!active || screen !== "editor" || !draft || !editor || draft.hasPendingSubmission || busy)
+            return;
+        if (!(dirty || detailsOutOfSync) || autosave.state === "conflict" || autosave.state === "saving")
+            return;
+        // A new title, field or chosen PDF is a new change, so it is saved even after a failed attempt.
+        if (saveFailed)
+            return;
+        // Typing waits for a pause; choosing a replacement PDF is a single deliberate action and saves at once.
+        const timer = window.setTimeout(() => { void persistDraft(detailsOutOfSync); }, replacementPdf ? 0 : 1200);
+        return () => window.clearTimeout(timer);
+        // persistDraft reads the latest values through refs.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [active, screen, draft, editor, replacementPdf, dirty, detailsOutOfSync, busy, autosave.state, saveFailed]);
+    const selectedDocument = drafts.find(item => item.id === selectedSubmission?.draftId);
+    const selectedRenewal = selectedDocument ? renewals.get(selectedDocument.id) : undefined;
+    const isCurrentPublication = Boolean(selectedDocument && selectedSubmission?.status === "APPROVED"
+        && selectedSubmission.publicationState === "ACTIVE"
+        && (selectedSubmission.requestType ?? "CONTENT") === "CONTENT");
+    const canRequestPublicationChange = isCurrentPublication && selectedDocument && !selectedDocument.hasPendingSubmission
+        && latestByDraft.get(selectedDocument.id)?.status !== "PENDING_REVIEW";
+    const activeReview = review ? reviews.find((item) => item.submissionId === review.id) : undefined;
+    // Grouped Reviews (Root workspace) navigate in the order they are shown.
+    const orderedReviews = groupReviewsByDepartment ? [...reviews].sort((a, b) => departmentName(a.departmentId).localeCompare(departmentName(b.departmentId))
+        || a.departmentId.localeCompare(b.departmentId)) : reviews;
+    const reviewIndex = review ? orderedReviews.findIndex((item) => item.submissionId === review.id) : -1;
+    const noteRequired = commentSubmitted && !comment.trim();
+    /** Decides, then opens the neighbouring submission once the queue has refreshed. */
+    const decideAndAdvance = (action) => {
+        const neighbour = orderedReviews[reviewIndex + 1] ?? orderedReviews[reviewIndex - 1];
+        pendingNextReview.current = neighbour?.submissionId ?? null;
+        decide(action);
+    };
+    const openCreate = () => { setError(""); setScreen("create"); };
+    const readerPdfUrl = usePdfObjectUrl(screen === "document" && !document?.earlier && document?.mimeType === "application/pdf" ? document.pdfBase64 : null);
+    const reviewPdfUrl = usePdfObjectUrl(view === "review-queue" && review?.mimeType === "application/pdf" ? review.pdfBase64 : null);
+    const reviewKey = review && view === "review-queue" ? `${organizationId}:${review.id}:${review.snapshotVersionId}` : null;
+    const activeReviewSource = reviewSource?.key === reviewKey ? reviewSource : null;
+    const reviewTextFocus = review?.mimeType === "text/plain" ? activeReviewSource?.focus : null;
+    useEffect(() => {
+        setReviewSource(null);
+        setMissingReviewSource(null);
+    }, [reviewKey]);
+    useEffect(() => {
+        const body = reviewBodyRef.current;
+        if (!reviewTextFocus || !body)
+            return;
+        const highlightName = "arden-review-source";
+        let fallback = null;
+        const reveal = () => {
+            const content = body.querySelector(".arden-blocknote-document");
+            if (!content?.textContent?.trim())
+                return false;
+            const ranges = quoteRanges(content, reviewTextFocus.excerpt);
+            const anchor = ranges[0]?.startContainer.parentElement;
+            if (!anchor) {
+                setMissingReviewSource(reviewTextFocus);
+                return true;
+            }
+            if (!paintHighlight(highlightName, ranges)) {
+                fallback = anchor;
+                fallback.classList.add("is-review-source");
+            }
+            anchor.scrollIntoView?.({ block: "center", behavior: "instant" });
+            return true;
+        };
+        const clear = () => { clearHighlight(highlightName); fallback?.classList.remove("is-review-source"); };
+        if (reveal())
+            return clear;
+        const timeout = window.setTimeout(() => {
+            observer.disconnect();
+            setMissingReviewSource(reviewTextFocus);
+        }, 5_000);
+        const observer = new MutationObserver(() => {
+            if (reveal()) {
+                observer.disconnect();
+                window.clearTimeout(timeout);
+            }
+        });
+        observer.observe(body, { childList: true, subtree: true, characterData: true });
+        return () => { observer.disconnect(); window.clearTimeout(timeout); clear(); };
+    }, [reviewTextFocus]);
+    const openReviewSource = (citation, additionalExcerpts) => {
+        if (!reviewKey)
+            return;
+        setReviewSource({ key: reviewKey, citation, focus: {
+                page: citation.page ?? undefined, excerpt: citation.excerpt, additionalExcerpts, samePage: review?.mimeType === "application/pdf",
+            } });
+        if (review?.mimeType === "application/pdf")
+            reviewBodyRef.current?.scrollIntoView?.({ block: "nearest", behavior: "instant" });
+    };
+    /** REV-03/04 breadcrumb "Reviews": back to the REV-02 list, keeping an unsent note behind the discard guard. */
+    const backToAllReviews = () => guardDiscard(Boolean(comment.trim()), () => {
+        setReview(null);
+        setComment("");
+        setCommentSubmitted(false);
+        decisionRequest.current = null;
+    });
+    // Full-page screens have their own address; tabs, filters and dialogs stay in memory.
+    const homeLocation = screen === "shared" && sharedItemId ? { kind: "shared", id: sharedItemId }
+        : screen === "document" && document ? {
+            kind: readerBack === "master-list" && isOrganizationPublication(document) ? "master-document" : "document", id: document.id,
+        }
+            : screen === "editor" && draft ? { kind: "draft", id: draft.id }
+                : screen === "create" || screen === "my-documents" || screen === "my-contributions" || screen === "master-list" ? { kind: screen }
+                    : libraryTab === "reports" && caseSurface === "reports" && maintenanceCase ? { kind: "report", caseId: maintenanceCase.caseId }
+                        : { kind: "home" };
+    const reviewLocation = reviewSection === "maintenance"
+        ? caseSurface === "reviews" && maintenanceCase ? { kind: "maintenance-case", caseId: maintenanceCase.caseId } : { kind: "maintenance" }
+        : review ? { kind: "review", id: review.id } : { kind: "reviews" };
+    const routeKey = JSON.stringify([homeLocation, reviewLocation]);
+    useEffect(() => {
+        // A screen that replaces the one before it (a created draft, the next review after a decision) takes its history entry.
+        onRouteChange?.({ home: homeLocation, reviews: reviewLocation }, { replace: replaceRoute.current });
+        replaceRoute.current = false;
+    }, [routeKey, onRouteChange]);
+    const closeHomeScreen = (destination = "library") => {
+        publicationRequest.current += 1;
+        if (screen === "document" && document)
+            readerReturnId.current = document.id;
+        if (screen === "editor") {
+            if (draft)
+                setEditor(valuesFromDraft(draft));
+            setReplacementPdf(null);
+        }
+        if (caseSurface === "reports" && maintenanceCase)
+            leaveMaintenanceCase();
+        setOpenedCitation(null);
+        setError("");
+        setScreen(destination);
+    };
+    const closeReview = () => { setReview(null); setComment(""); setCommentSubmitted(false); decisionRequest.current = null; };
+    const showLocation = ({ location, focusDocumentId, navigationId, history }) => {
+        const settle = () => onRouteSettled?.(history);
+        const homeDirty = screen === "create" && creationDirty;
+        const reviewDirty = Boolean(review && comment.trim());
+        // Unsaved work keeps its screen behind the discard dialog; the shell restores the address meanwhile.
+        const show = (changed, action, leavingEditor = false) => {
+            if (busy) {
+                settle();
+                return;
+            }
+            if (leavingEditor && screen === "editor" && (dirty || savingDraft.current)) {
+                void run(async () => {
+                    const saved = await persistDraft();
+                    if (saved)
+                        await action();
+                    else
+                        setDiscardAction(() => () => { void action(); });
+                }).finally(settle);
+                return;
+            }
+            if (changed) {
+                setDiscardAction(() => () => { void action(); });
+                settle();
+                return;
+            }
+            void Promise.resolve(action()).finally(settle);
+        };
+        switch (location.kind) {
+            case "home": return show(homeDirty, closeHomeScreen, true);
+            case "master-list": return show(homeDirty, () => closeHomeScreen("master-list"), true);
+            case "master-document": return show(homeDirty, () => openPublished(location.id, "master-list"), true);
+            case "document": return show(homeDirty, () => openPublished(location.id, "library"), true);
+            case "draft": return show(homeDirty, () => openDraft(location.id), true);
+            case "my-documents": return show(homeDirty, () => { closeHomeScreen(); showMyDocuments(); }, true);
+            case "my-contributions": return show(homeDirty, () => {
+                closeHomeScreen();
+                showMyContributions(focusDocumentId ?? null);
+            }, true);
+            case "shared": return show(homeDirty, () => { closeHomeScreen(); setLibraryTab("shared"); setSharedItemId(location.id); setScreen("shared"); }, true);
+            case "create": return show(homeDirty, () => { if (screen !== "create")
+                openCreate(); }, true);
+            case "report": return show(homeDirty, async () => {
+                closeHomeScreen();
+                setLibraryTab("reports");
+                await openMaintenanceCase(location.caseId, "reports");
+            }, true);
+            case "reviews": return show(reviewDirty, () => { closeReview(); setReviewSection("publication"); leaveMaintenanceCase(); });
+            case "review": return show(reviewDirty, () => run(async () => {
+                const loaded = await loadKnowledgeReview(platform, organizationId, location.id);
+                setReviewSection("publication");
+                leaveMaintenanceCase();
+                setReview(loaded);
+                setComment("");
+                setCommentSubmitted(false);
+                decisionRequest.current = null;
+            }));
+            case "maintenance": return show(reviewDirty, () => {
+                closeReview();
+                setReviewSection("maintenance");
+                setMaintenanceFocus(focusDocumentId && navigationId ? { documentId: focusDocumentId, navigationId } : null);
+                if (caseSurface === "reviews")
+                    leaveMaintenanceCase();
+            });
+            case "maintenance-case": return show(false, async () => {
+                setReviewSection("maintenance");
+                await openMaintenanceCase(location.caseId, "reviews");
+            });
+        }
+    };
+    useEffect(() => {
+        if (!routeRequest || handledRoute.current === routeRequest.navigationId)
+            return;
+        handledRoute.current = routeRequest.navigationId;
+        showLocation(routeRequest);
+    }, [routeRequest]);
+    const loadMoreHistory = () => {
+        if (!maintenanceCase || !maintenanceHistory?.nextCursor)
+            return;
+        const request = caseLoad.current.request;
+        const epoch = historyEpoch.current;
+        const caseId = maintenanceCase.caseId;
+        const cursor = maintenanceHistory.nextCursor;
+        const current = maintenanceHistory.items;
+        void listMaintenanceHistory(platform, organizationId, caseId, cursor)
+            .then((page) => {
+            // A refresh while this page loaded already has newer history; drop the stale page.
+            if (caseLoad.current.request !== request || historyEpoch.current !== epoch)
+                return;
+            setMaintenanceHistory({ items: [...current, ...page.items], nextCursor: page.nextCursor });
+        })
+            .catch((caught) => { if (caseLoad.current.request === request)
+            setMaintenanceActionError(errorMessage(caught)); });
+    };
+    const librarySearch = view === "knowledge" && (screen === "my-documents" || screen === "my-contributions"
+        || (screen === "library" && (libraryTab === "shared" || libraryTab === "other")))
+        ? _jsx(SearchField, { value: query, onChange: setQuery, placeholder: screen === "my-contributions" ? "Filter contributions…" : screen === "my-documents" ? "Filter my documents…" : "Search documents…" }) : undefined;
+    const breadcrumb = view === "review-queue" ? `${organizationName} / Knowledge / Reviews${reviewSection === "maintenance" ? " / Maintenance" : ""}`
+        : screen === "master-list" ? `${organizationName} / Master List`
+            : screen === "library" ? `${organizationName} / Home${libraryTab === "reports" ? " / My reports" : ""}`
+                : screen === "create" ? `${organizationName} / Release Document / New submission`
+                    : screen === "my-documents" ? `${organizationName} / Release Document / My Documents`
+                        : screen === "my-contributions" ? `${organizationName} / Release Document / My Contributions`
+                            : screen === "editor" ? `${organizationName} / Release Document / ${draft?.title ?? "Draft"}`
+                                : screen === "shared" ? `${organizationName} / Home / Shared with me`
+                                    : `${organizationName} / ${readerBack === "master-list" ? "Master List" : "Home"} / ${document?.title ?? "Publication"}`;
+    const Wrapper = embedded ? "div" : "main";
+    return _jsxs(Wrapper, { id: active && !embedded ? "arden-main" : undefined, className: documentList || submissionHistory ? "workspace-page release-document-register-page" : "workspace-page", tabIndex: -1, children: [!embedded && _jsx(WorkspaceTopbar, { breadcrumb: breadcrumb, contextOpen: contextOpen, onToggleContext: onToggleContext, search: librarySearch, searchActive: Boolean(librarySearch && query), chrome: screen === "document" && document ? "reader" : "full", beforeNotifications: showNewlyPublished && _jsxs("button", { type: "button", className: "secondary-button topbar-newly-published", "aria-label": "Newly published", "data-tooltip": "Newly published", "aria-haspopup": "dialog", disabled: busy, onClick: () => { setNewlyPublishedOpen(true); void home.refresh("organization"); }, children: [_jsx(Icon, { name: "calendar", size: 16 }), _jsx("span", { children: "Newly published" })] }) }), showNewlyPublished && newlyPublishedOpen && _jsx(NewlyPublishedDialog, { state: home.views.organization, onClose: () => setNewlyPublishedOpen(false), onRetry: () => void home.refresh("organization"), onOpen: id => {
+                    setNewlyPublishedOpen(false);
+                    void openPublished(id, "newly-published");
+                } }), _jsxs("div", { className: `knowledge-feature-page knowledge-live-page${screen === "editor" || screen === "create" ? " is-draft-workspace" : ""}${view === "review-queue" ? " is-review" : ""}${publicationReviews && !review ? " is-publication-review-list" : ""}`, children: [error && _jsx("p", { role: "alert", className: "knowledge-live-error", children: error }), view === "review-queue" && reviewSection === "maintenance" ? _jsxs(_Fragment, { children: [_jsxs("div", { className: "island-seg maintenance-section-switch", role: "group", "aria-label": "Review sections", children: [_jsx("button", { type: "button", "aria-pressed": false, onClick: () => { setReviewSection("publication"); leaveMaintenanceCase(); }, children: "Publications" }), _jsx("button", { type: "button", "aria-pressed": true, onClick: () => setReviewSection("maintenance"), children: "Maintenance" })] }), (maintenanceCase || maintenanceLoading || maintenanceError) && caseSurface === "reviews" ? _jsx(MaintenanceCaseScreen, { item: maintenanceCase, history: maintenanceHistory, comparison: maintenanceComparison, versionPair: versionPair, onVersionPair: moveVersionPair, original: maintenanceOriginal, onOpenOriginal: openOriginal, onOpenReported: openReported, loading: maintenanceLoading, error: maintenanceError, actionError: maintenanceActionError, busy: busy, reviewers: reviewerChoices, analysis: analysisRun, onStartAnalysis: () => {
+                                    if (!maintenanceCase?.publishedVersionId)
+                                        return;
+                                    const request = ++analysisEpoch.current;
+                                    const pinnedVersion = maintenanceCase.publishedVersionId;
+                                    const pairStart = maintenancePairIndex.current;
+                                    const pairEnd = maintenancePairTo.current;
+                                    const versionIds = maintenanceVersions.current
+                                        .filter((version, index) => version.publishedVersionId === pinnedVersion
+                                        || (versionPair && (index === pairStart || index === pairEnd)))
+                                        .map((version) => version.publishedVersionId);
+                                    if (!versionIds.includes(pinnedVersion))
+                                        versionIds.unshift(pinnedVersion);
+                                    const evidence = [maintenanceCase.caseId, ...versionIds].join(":");
+                                    if (analysisKey.current?.evidence !== evidence)
+                                        analysisKey.current = { evidence, key: crypto.randomUUID() };
+                                    setBusy(true);
+                                    setMaintenanceActionError("");
+                                    void startMaintenanceAnalysis(platform, organizationId, maintenanceCase.caseId, versionIds, analysisKey.current.key)
+                                        .then(async (queued) => {
+                                        if (analysisEpoch.current !== request)
+                                            return;
+                                        analysisKey.current = null;
+                                        setAnalysisRun(queued);
+                                        setBusy(false);
+                                        await followAnalysis(maintenanceCase.caseId, request);
+                                    })
+                                        .catch((caught) => { if (analysisEpoch.current === request)
+                                        setMaintenanceActionError(errorMessage(caught)); setBusy(false); });
+                                }, onOpenCitation: openCitation, onCancelAnalysis: () => {
+                                    if (!maintenanceCase)
+                                        return;
+                                    const request = ++analysisEpoch.current;
+                                    const key = crypto.randomUUID();
+                                    setBusy(true);
+                                    setMaintenanceActionError("");
+                                    void cancelMaintenanceAnalysis(platform, organizationId, maintenanceCase.caseId, key)
+                                        .then((next) => { if (analysisEpoch.current === request)
+                                        setAnalysisRun(next); })
+                                        .catch((caught) => { if (analysisEpoch.current === request)
+                                        setMaintenanceActionError(errorMessage(caught)); })
+                                        .finally(() => setBusy(false));
+                                }, relatedCases: relatedCases, onOpenRelated: (caseId) => void openMaintenanceCase(caseId, "reviews"), onLinkRelated: (relatedCaseId) => {
+                                    if (!maintenanceCase)
+                                        return;
+                                    const caseId = maintenanceCase.caseId;
+                                    const key = commandKey(linkKey, caseId, relatedCaseId);
+                                    runCaseWrite(async () => {
+                                        const next = await linkMaintenanceCase(platform, organizationId, caseId, relatedCaseId, key);
+                                        linkKey.current = null;
+                                        return next;
+                                    }, async (next, request) => {
+                                        const links = await listMaintenanceLinks(platform, organizationId, next.caseId);
+                                        if (caseLoad.current.request === request)
+                                            setRelatedCases(links.items);
+                                    });
+                                }, onBack: leaveMaintenanceCase, onRetry: () => retryMaintenanceCase(loadMaintenanceQueue), onMoreHistory: loadMoreHistory, onAsk: (message) => sendMaintenanceMessage(message), onClaim: () => {
+                                    if (!maintenanceCase?.revision)
+                                        return;
+                                    const { caseId, revision } = maintenanceCase;
+                                    const key = commandKey(claimKey, caseId, revision);
+                                    runCaseWrite(async () => {
+                                        const next = await claimMaintenanceCase(platform, organizationId, caseId, revision, key);
+                                        claimKey.current = null;
+                                        return next;
+                                    });
+                                }, onLinkPublicationRequest: (submissionId) => {
+                                    if (!maintenanceCase?.revision)
+                                        return;
+                                    const { caseId, revision } = maintenanceCase;
+                                    const key = commandKey(publicationRequestKey, caseId, revision, submissionId);
+                                    runCaseWrite(async () => {
+                                        const next = await linkMaintenancePublication(platform, organizationId, caseId, {
+                                            expectedRevision: revision, submissionId, reason: "The author request applies to this report.",
+                                        }, key);
+                                        publicationRequestKey.current = null;
+                                        return next;
+                                    });
+                                }, onLinkPublication: () => {
+                                    const evidence = maintenanceCase?.publicationProof?.publishedVersionId;
+                                    if (!maintenanceCase?.revision || !evidence)
+                                        return;
+                                    const { caseId, revision } = maintenanceCase;
+                                    const key = commandKey(publicationLinkKey, caseId, revision, evidence);
+                                    runCaseWrite(async () => {
+                                        const next = await linkMaintenancePublication(platform, organizationId, caseId, {
+                                            expectedRevision: revision, publishedVersionId: evidence, reason: "The current publication applies to this report.",
+                                        }, key);
+                                        publicationLinkKey.current = null;
+                                        return next;
+                                    });
+                                }, onConfirmPublication: (explanation, rationale) => {
+                                    const evidence = maintenanceCase?.publicationProof?.publishedVersionId;
+                                    if (!maintenanceCase?.revision || !evidence)
+                                        return;
+                                    const { caseId, revision } = maintenanceCase;
+                                    const key = commandKey(publicationKey, caseId, revision, evidence, explanation, rationale);
+                                    runCaseWrite(async () => {
+                                        const next = await confirmMaintenancePublication(platform, organizationId, caseId, {
+                                            expectedRevision: revision, reporterExplanation: explanation, reviewerRationale: rationale,
+                                            evidencePublishedVersionId: evidence,
+                                        }, key);
+                                        publicationKey.current = null;
+                                        return next;
+                                    });
+                                }, onResolve: (explanation, rationale) => {
+                                    if (!maintenanceCase?.revision)
+                                        return;
+                                    const { caseId, revision } = maintenanceCase;
+                                    const key = commandKey(decisionKey, caseId, revision, explanation, rationale);
+                                    runCaseWrite(async () => {
+                                        const next = await resolveMaintenanceCase(platform, organizationId, caseId, {
+                                            expectedRevision: revision, reporterExplanation: explanation, reviewerRationale: rationale,
+                                        }, key);
+                                        decisionKey.current = null;
+                                        return next;
+                                    });
+                                }, onReassign: (membershipId, reason) => {
+                                    if (!maintenanceCase?.revision)
+                                        return;
+                                    const { caseId, revision } = maintenanceCase;
+                                    const key = commandKey(reassignKey, caseId, revision, membershipId, reason);
+                                    runCaseWrite(async () => {
+                                        const next = await reassignMaintenanceCase(platform, organizationId, caseId, {
+                                            expectedRevision: revision, membershipId, reason,
+                                        }, key);
+                                        reassignKey.current = null;
+                                        return next;
+                                    });
+                                } }, maintenanceCase?.caseId ?? "maintenance-case") : _jsx(MaintenanceQueue, { focusDocumentId: maintenanceFocus?.documentId, items: maintenanceQueue, loading: maintenanceQueueLoading, error: maintenanceQueueError, onOpen: (caseId) => void openMaintenanceCase(caseId, "reviews"), onRetry: () => void loadMaintenanceQueue() }, maintenanceFocus?.navigationId)] }) : view === "review-queue" && !review ? _jsxs(_Fragment, { children: [_jsxs("div", { className: "island-seg maintenance-section-switch", role: "group", "aria-label": "Review sections", children: [_jsx("button", { type: "button", "aria-pressed": true, children: "Publications" }), _jsx("button", { type: "button", "aria-pressed": false, onClick: () => { setMaintenanceFocus(null); setReviewSection("maintenance"); }, children: "Maintenance" })] }), reviewBoard.loading ? _jsx("div", { className: "island island-empty", role: "status", children: "Loading reviews\u2026" })
+                                : reviewBoard.error ? _jsxs("div", { className: "island island-empty", children: [_jsx("p", { role: "alert", children: reviewBoard.error instanceof ApiError ? reviewBoard.error.message : "Couldn’t load reviews." }), _jsx("button", { type: "button", className: "secondary-button", onClick: () => void refreshReviews(), children: "Retry" })] }) : _jsxs(_Fragment, { children: [_jsx(ClosedPublicationReportsPanel, { platform: platform, organizationId: organizationId }, organizationId), _jsx(ReviewList, { pending: orderedReviews, decided: decidedReviews, groupByDepartment: groupReviewsByDepartment, departmentName: departmentName, busy: busy, onOpen: openReview, onRefresh: () => { setError(""); void refreshReviews(); } })] })] })
+                        : view === "review-queue" && review ? _jsxs("section", { className: "island review-detail", "aria-labelledby": "review-detail-title", children: [_jsxs("header", { className: "review-detail-bar", children: [_jsxs("nav", { className: "review-detail-crumbs", "aria-label": "Breadcrumb", children: [_jsx("button", { type: "button", className: "review-crumb-link", disabled: busy, onClick: backToAllReviews, children: "Reviews" }), _jsx("span", { className: "review-crumb-separator", "aria-hidden": "true", children: _jsx(Icon, { name: "chevron", size: 11 }) }), _jsx("span", { className: "review-crumb-current", "aria-current": "page", "data-tooltip": review.title, children: _jsx("span", { children: review.title }) })] }), reviewIndex >= 0 && _jsxs("span", { className: "review-detail-position", children: [reviewIndex + 1, " / ", reviews.length] }), _jsxs("span", { className: "review-detail-nav", children: [_jsx("button", { type: "button", className: "island-icon-button", "aria-label": "Next submission", disabled: busy || reviewIndex < 0 || reviewIndex >= reviews.length - 1, onClick: () => { const next = orderedReviews[reviewIndex + 1]; if (next)
+                                                        openReview(next.submissionId); }, children: _jsx(Icon, { name: "arrow-down", size: 14 }) }), _jsx("button", { type: "button", className: "island-icon-button", "aria-label": "Previous submission", disabled: busy || reviewIndex <= 0, onClick: () => { const previous = orderedReviews[reviewIndex - 1]; if (previous)
+                                                        openReview(previous.submissionId); }, children: _jsx(Icon, { name: "arrow-up", size: 14 }) })] })] }), (!review.requestType || review.requestType === "CONTENT") && _jsxs("div", { className: "review-content-switch", role: "group", "aria-label": "Review content", children: [_jsx("button", { type: "button", className: "secondary-button", "aria-pressed": reviewContentTab === "document", onClick: () => setReviewContentTab("document"), children: "Document" }), _jsx("button", { type: "button", className: "secondary-button", "aria-pressed": reviewContentTab === "changes", onClick: () => setReviewContentTab("changes"), children: "Changes" })] }), _jsxs("div", { className: "review-detail-body", children: [reviewContentTab === "changes" ? _jsxs("div", { className: "review-detail-document review-changes-document", children: [_jsx("h1", { id: "review-detail-title", children: review.title }), _jsx(ReviewChangesSection, { platform: platform, organizationId: organizationId, submissionId: review.id, title: review.title }, review.id)] }) : review.mimeType === "application/pdf" && review.pdfBase64
+                                            ? _jsxs("div", { ref: reviewBodyRef, className: "review-detail-document is-pdf", "aria-label": `Submitted PDF: ${review.title}`, children: [_jsx("h1", { id: "review-detail-title", className: "sr-only", children: review.title }), _jsxs("div", { className: "review-pdf-toolbar", children: [_jsx("span", { className: "review-pdf-icon", "aria-hidden": "true", children: _jsx(Icon, { name: "pdf", size: 14 }) }), _jsx("span", { className: "review-pdf-name", "data-tooltip": pdfFileName(review.title), children: pdfFileName(review.title) }), _jsx("span", { className: "review-pdf-size", children: pdfSizeLabel(review.pdfBase64) }), _jsx("span", { className: "review-pdf-spacer" }), reviewPdfUrl && _jsxs(_Fragment, { children: [_jsx("a", { className: "island-icon-button", href: reviewPdfUrl, download: pdfFileName(review.title), "aria-label": "Download PDF", "data-tooltip": "Download PDF", children: _jsx(Icon, { name: "download", size: 14 }) }), _jsx("a", { className: "island-icon-button", href: reviewPdfUrl, target: "_blank", rel: "noopener noreferrer", "aria-label": "Open PDF in a new tab", "data-tooltip": "Open in a new tab", children: _jsx(Icon, { name: "open-external", size: 14 }) })] })] }), _jsx("div", { className: "review-pdf-canvas", children: _jsx(PdfReader, { base64: review.pdfBase64, title: review.title, focus: activeReviewSource?.focus }, reviewKey) })] })
+                                            : _jsx("div", { ref: reviewBodyRef, className: "review-detail-document", tabIndex: 0, "aria-label": `Submitted document: ${review.title}`, children: _jsxs("article", { className: "review-detail-text", children: [_jsx("h1", { id: "review-detail-title", children: review.title }), _jsx(Suspense, { fallback: _jsx(DocumentSurfaceLoading, {}), children: _jsx(ArdenDocumentView, { body: review.body, instanceKey: `review:${review.id}:${review.snapshotVersionId}` }, `review:${review.id}:${review.snapshotVersionId}`) })] }) }), _jsxs("aside", { className: "review-detail-side", "aria-label": "Review decision", children: [_jsxs("div", { className: "review-detail-side-body", children: [_jsxs("section", { "aria-labelledby": "review-properties-title", children: [_jsx("h2", { id: "review-properties-title", className: "review-properties-label", children: "Properties" }), _jsxs("ul", { className: "review-properties", children: [_jsxs("li", { children: [_jsx(Icon, { name: "branch", size: 13 }), _jsx("span", { children: review.management?.version
+                                                                                        ? `Version ${review.management.version}${review.management.releaseKind === "NEW" ? " · new document" : review.management.releaseKind === "UPDATED" ? " · update" : ""}`
+                                                                                        : "Submitted version" })] }), _jsx("li", { children: activeReview?.authorName
+                                                                                ? _jsxs(_Fragment, { children: [_jsx("span", { className: "review-row-avatar", "aria-hidden": "true", children: initialsOf(activeReview.authorName) }), _jsx("span", { children: activeReview.authorName })] })
+                                                                                : _jsxs(_Fragment, { children: [_jsx(Icon, { name: "people", size: 13 }), _jsx("span", { className: "review-property-muted", children: "Author unavailable" })] }) }), _jsxs("li", { children: [_jsx(Icon, { name: "calendar", size: 13 }), _jsxs("span", { children: ["Submitted ", libraryDateLabel(review.submittedAt)] })] })] })] }), _jsxs("section", { "aria-labelledby": "review-frozen-title", children: [_jsx("h3", { id: "review-frozen-title", className: "review-section-label", children: "SUBMITTED DETAILS" }), _jsxs("dl", { className: "review-frozen", children: [review.requestType && review.requestType !== "CONTENT" && _jsxs(_Fragment, { children: [_jsxs("div", { children: [_jsx("dt", { children: "Request" }), _jsx("dd", { children: reviewRequestPresentation(review.requestType).label })] }), _jsxs("div", { children: [_jsx("dt", { children: "Reason" }), _jsx("dd", { children: review.requestReason || "—" })] })] }), _jsxs("div", { children: [_jsx("dt", { children: "Department" }), _jsx("dd", { "data-tooltip": departmentName(review.responsibleDepartmentId), children: departmentName(review.responsibleDepartmentId) })] }), review.management ? _jsxs(_Fragment, { children: [_jsxs("div", { children: [_jsx("dt", { children: "Type" }), _jsx("dd", { children: review.management.type ?? "—" })] }), _jsxs("div", { children: [_jsx("dt", { children: "Version" }), _jsx("dd", { children: review.management.version })] }), review.management.expirationDate && _jsxs("div", { children: [_jsx("dt", { children: "Expiration Date" }), _jsx("dd", { children: review.management.expirationDate })] }), review.management.changeNote && _jsxs("div", { children: [_jsx("dt", { children: "Change Note" }), _jsx("dd", { children: review.management.changeNote })] })] }) : (_jsxs("div", { children: [_jsx("dt", { children: "Within" }), _jsx("dd", { children: review.targetScopeType === "DEPARTMENT" ? departmentName(review.targetDepartmentId ?? review.responsibleDepartmentId) : "Across departments" })] }))] })] }), review.reviewAiAvailable && _jsx(SubmissionReviewAi, { review: review, platform: platform, organizationId: organizationId, disabled: busy, activeSource: activeReviewSource?.citation, onOpenSource: openReviewSource, sourceMessage: reviewTextFocus && missingReviewSource === reviewTextFocus
+                                                                ? "The cited passage could not be highlighted in this preview." : "" }, reviewKey), _jsx(ApprovedReadersField, { review: review, value: approvedReaders, departments: options?.departments ?? [], departmentName: departmentName, busy: busy, platform: platform, organizationId: organizationId, editing: editingReadAccess, onEditing: editing => {
+                                                                setEditingReadAccess(editing);
+                                                                if (editing)
+                                                                    setDecisionToConfirm(null);
+                                                            }, onChange: setApprovedReaders }, review.id), activeReview?.approvalBlocked && _jsxs("p", { className: "island-note is-warning review-blocked-note", role: "note", children: [_jsx(Icon, { name: "warning", size: 14 }), _jsx("span", { children: "Reader selection is no longer valid. You can still reject." })] }), _jsxs("label", { className: "review-note", children: [_jsxs("span", { className: "review-note-label", children: [_jsx("span", { children: "Note to the author" }), noteRequired ? _jsx("small", { className: "is-required", children: "Required to reject" }) : _jsx("small", { children: "Optional to approve" })] }), _jsx("textarea", { ref: decisionReason, rows: 5, maxLength: 2000, value: comment, disabled: busy, "aria-invalid": noteRequired, "aria-describedby": "knowledge-decision-help", onChange: (event) => setComment(event.target.value), placeholder: "Explain what needs to change" })] })] }), _jsx("footer", { className: "review-decision-footer", role: "group", "aria-label": "Review decision", onKeyDown: (event) => { if (event.key === "Escape" && decisionToConfirm && !busy) {
+                                                        event.stopPropagation();
+                                                        closeReviewConfirmation();
+                                                    } }, children: decisionToConfirm ? _jsxs("div", { className: "review-confirm", role: "alertdialog", "aria-labelledby": "review-confirm-title", "aria-describedby": "review-confirm-body", children: [_jsx("strong", { id: "review-confirm-title", children: decisionToConfirm === "APPROVE" ? reviewRequestPresentation(review.requestType).title : "Reject this submission?" }), _jsx("div", { id: "review-confirm-body", children: confirmsReadAccess ? _jsxs(_Fragment, { children: [_jsxs("dl", { className: "review-confirm-access", children: [_jsx("dt", { children: review.requestType === "READER_CHANGE" ? "Who can read after this change" : "Who can read after publication" }), _jsx("dd", { children: _jsx(ReviewReadAccessValue, { label: reviewReadAccessLabel(review, approvedReaders ?? review.proposedTargetReaders, departmentName), readers: approvedReaders ?? review.proposedTargetReaders, platform: platform, organizationId: organizationId, listLabel: "Approved readers", onApply: setApprovedReaders, disabled: busy }) })] }), approvedReaders && _jsxs("div", { className: "review-confirm-requested", children: [_jsx("span", { children: "Originally requested for " }), _jsx(ReviewReadAccessValue, { label: reviewReadAccessLabel(review, review.proposedTargetReaders, departmentName), readers: review.proposedTargetReaders, platform: platform, organizationId: organizationId, listLabel: "Originally requested readers" })] })] }) : _jsx("p", { children: decisionToConfirm === "APPROVE"
+                                                                        ? reviewRequestPresentation(review.requestType).effect
+                                                                        : "Your note will be sent to the author." }) }), error && _jsx("p", { role: "alert", className: "knowledge-live-error", children: error }), _jsxs("div", { className: "review-decision-actions", children: [_jsx("button", { ref: cancelReviewButton, type: "button", className: "secondary-button", disabled: busy, onClick: closeReviewConfirmation, children: "Cancel" }), _jsx("button", { type: "button", className: decisionToConfirm === "REJECT" ? "admin-danger-button review-confirm-action" : "primary-button review-confirm-action", disabled: busy, onClick: () => decideAndAdvance(decisionToConfirm), children: busy ? "Saving…" : decisionToConfirm === "APPROVE" ? "Approve" : "Reject" })] })] }) : _jsxs(_Fragment, { children: [_jsxs("div", { className: "review-decision-actions", children: [_jsx("button", { ref: rejectReviewButton, type: "button", className: "secondary-button review-reject", disabled: busy, onClick: () => { if (requireDecisionReason())
+                                                                            setDecisionToConfirm("REJECT"); }, children: "Reject" }), _jsxs("button", { ref: approveReviewButton, type: "button", className: "primary-button review-approve", disabled: busy || activeReview?.approvalBlocked || editingReadAccess, onClick: () => setDecisionToConfirm("APPROVE"), children: [_jsx(Icon, { name: "check", size: 14 }), "Approve"] })] }), _jsx("small", { id: "knowledge-decision-help", className: "field-error", role: noteRequired ? "alert" : undefined, children: noteRequired ? "Enter a reason." : "" })] }) })] })] })] }) : screen === "create" ?
+                            _jsx(NewSubmissionForm, { platform: platform, organizationId: organizationId, authorName: authorName, authorEmail: authorEmail, chooseDepartment: chooseResponsibleDepartment, departmentMemberCounts: departmentMemberCounts, onOpenAdministration: onOpenAdministration, options: options, optionsError: Boolean(optionsRequest.error), onRetryOptions: () => void optionsRequest.refresh(), busy: busy, onBusy: setBusy, onDirty: setCreationDirty, onCancel: cancelCreation, uploads: uploadRequest, onSaved: finishCreation, onOpenSaved: id => guardDiscard(creationDirty, () => { void openDraft(id); }) })
+                            : screen === "editor" && draft && editor ? _jsxs(_Fragment, { children: [_jsxs("header", { className: "draft-editor-header", children: [_jsx("button", { type: "button", className: "knowledge-back-button knowledge-live-back", disabled: busy, onClick: cancelEditing, children: "\u2190 My Contributions" }), _jsx("h1", { className: "sr-only", children: draft.title }), _jsxs("div", { className: "draft-actions", role: "group", "aria-label": "Draft actions", children: [_jsxs("button", { type: "button", className: "secondary-button", "aria-controls": draftDetailsId, "aria-expanded": draftDetailsOpen, onClick: () => setDraftDetailsOpen(open => !open), children: [_jsx(Icon, { name: "sidebar", size: 15 }), draftDetailsOpen ? "Hide details" : "Show details"] }), _jsx("button", { type: "button", className: "primary-button", disabled: busy || draft.hasPendingSubmission
+                                                            || !options || !contributions.data || !ownerDepartmentId || autosave.state === "conflict"
+                                                            || submitError?.recovery === "blocked" || alreadySubmitted, "aria-describedby": submitError ? `${draftFieldId}-submit` : undefined, onClick: submitDraft, children: submitError?.recovery === "retry" ? "Retry submission" : "Submit for review" })] }), (autosaveLabel || submissionHint) && _jsxs("p", { className: "island-meta draft-details-hint", "aria-live": "polite", children: [submissionHint && _jsx("span", { children: submissionHint }), autosaveLabel && _jsx("span", { className: `draft-save-state is-${autosave.state}`, children: autosaveLabel }), saveFailed && !titleError && _jsx("button", { type: "button", className: "island-link-button", onClick: () => void persistDraft(), children: "Retry" }), autosave.state === "conflict" && _jsx("button", { type: "button", className: "island-link-button", onClick: () => guardDiscard(dirty, () => { void openDraft(draft.id); }), children: "Reload" })] }), submitError && _jsx("p", { id: `${draftFieldId}-submit`, className: "field-error", role: "alert", children: submitError.message })] }), _jsxs("div", { ref: draftWorkspace, className: "draft-workspace", "data-details-open": draftDetailsOpen, children: [_jsxs("article", { className: "island draft-document", "aria-label": "Draft", children: [_jsxs("div", { className: "draft-document-toolbar", children: [_jsx("h2", { children: draft.currentVersion.mimeType === "application/pdf" ? "PDF" : "Document text" }), draft.currentVersion.mimeType === "application/pdf" && draft.pdfBase64 && _jsxs("button", { type: "button", className: "secondary-button", onClick: () => downloadPdf(draft.pdfBase64, draft.title), children: [_jsx(Icon, { name: "download", size: 14 }), "Download PDF"] }), draft.currentVersion.mimeType === "application/pdf" && _jsxs("label", { className: "km-replace-pdf secondary-button", children: [replacementPdf ? replacementPdf.name : "Replace PDF", _jsx("input", { type: "file", accept: ".pdf,application/pdf", disabled: busy, "aria-label": "Replace PDF", "aria-invalid": Boolean(replacementError) || undefined, "aria-describedby": replacementError ? `${draftFieldId}-pdf` : undefined, onChange: event => {
+                                                                            const file = event.target.files?.[0];
+                                                                            if (!file)
+                                                                                return;
+                                                                            const validation = validatePdfFile(file);
+                                                                            setReplacementError(validation);
+                                                                            if (!validation)
+                                                                                setReplacementPdf(file);
+                                                                            event.target.value = "";
+                                                                        } })] }), replacementError && _jsxs(_Fragment, { children: [_jsx("small", { id: `${draftFieldId}-pdf`, className: "field-error", role: "alert", children: replacementError }), _jsx("button", { type: "button", className: "island-link-button", onClick: () => setReplacementError(""), children: replacementPdf ? "Keep selected PDF" : "Keep current PDF" })] })] }), latestContent?.status === "REJECTED" && latestContent.decisionComment && _jsx(KnowledgeNotice, { title: "Reviewer note", tone: "danger", children: latestContent.decisionComment }), _jsx("div", { className: `draft-document-body knowledge-live-form${draft.currentVersion.mimeType === "application/pdf" ? " draft-pdf-preview" : ""}`, children: draft.currentVersion.mimeType === "application/pdf"
+                                                            ? replacementPdf ? _jsx(PdfReader, { file: replacementPdf, title: replacementPdf.name, unavailableMessage: "Couldn\u2019t preview the replacement PDF." })
+                                                                : draft.pdfBase64 ? _jsx(PdfReader, { base64: draft.pdfBase64, title: draft.title })
+                                                                    : _jsx("p", { className: "island-meta", children: "PDF unavailable." })
+                                                            : _jsxs("div", { className: "arden-document-field", role: "group", "aria-label": "Document text", "data-draft-invalid": showBodyError || undefined, tabIndex: showBodyError ? -1 : undefined, "aria-describedby": showBodyError ? `${draftFieldId}-body` : undefined, children: [showBodyError && _jsx("small", { id: `${draftFieldId}-body`, className: "field-error", role: "alert", children: "Add text to the document." }), _jsx(Suspense, { fallback: _jsx(DocumentSurfaceLoading, {}), children: _jsx(ArdenRichTextEditor, { body: editor.body, instanceKey: `${draft.id}:${editorEpoch}`, disabled: busy, platform: platform, organizationId: organizationId, onChange: (body) => setEditor({ ...editor, body }) }, `${draft.id}:${editorEpoch}`) })] }) })] }), _jsxs("section", { id: draftDetailsId, hidden: !draftDetailsOpen, className: "island island-panel draft-details knowledge-live-form", "aria-labelledby": `${draftDetailsId}-title`, children: [_jsx("header", { className: "draft-details-header", children: _jsx("div", { className: "draft-details-heading", children: _jsx("h2", { id: `${draftDetailsId}-title`, children: "Document details" }) }) }), _jsx(DraftAuthorFields, { name: authorName, email: authorEmail, department: ownerDepartmentId ? departmentName(ownerDepartmentId) : undefined }), chooseResponsibleDepartment && _jsx(ResponsibleDepartmentPicker, { departments: options?.departments ?? [], value: editor.responsibleDepartmentId, memberCounts: departmentMemberCounts, disabled: busy, onChange: (departmentId) => setEditor((value) => value && { ...value, responsibleDepartmentId: departmentId }), onOpenAdministration: () => onOpenAdministration?.() }), _jsx(KnowledgeMetadataFields, { value: editor.management, readers: editor.targetReaders, departments: options?.departments ?? [], busy: busy, isUpdate: draft.hasPublishedVersion ?? false, platform: platform, organizationId: organizationId, versionFloor: versionFloor, publishedVersion: publishedVersion, documentFields: _jsxs("label", { className: "island-field", children: [_jsx("span", { className: "sr-only", children: "Title" }), _jsx("span", { "aria-hidden": "true", children: "Title *" }), _jsx("input", { "aria-label": "Title", maxLength: 160, disabled: busy, value: editor.title, "aria-invalid": showTitleError || undefined, "aria-describedby": showTitleError ? `${draftFieldId}-title` : undefined, onChange: (event) => setEditor({ ...editor, title: event.target.value }) }), showTitleError && _jsx("small", { id: `${draftFieldId}-title`, className: "field-error", role: "alert", children: titleError })] }), errors: submitAttempted ? {
+                                                            type: typeError || undefined,
+                                                            version: versionError || undefined,
+                                                            changeNote: changeNoteError || undefined,
+                                                            readers: readerError || undefined,
+                                                        } : undefined, readerDepartment: ownerDepartmentId ? { id: ownerDepartmentId, name: departmentName(ownerDepartmentId) } : null, readersNote: _jsx(DraftReviewer, { readers: editor.targetReaders, department: ownerDepartmentId ? departmentName(ownerDepartmentId) : undefined, organizationReviewerAvailable: options?.organizationReviewerAvailable }), onChange: management => setEditor({ ...editor, management }), onReaders: targetReaders => setEditor({ ...editor, targetReaders }) }), Boolean(optionsRequest.error) && _jsxs("p", { role: "alert", children: ["Couldn\u2019t load document options. ", _jsx("button", { type: "button", className: "island-link-button", onClick: () => void optionsRequest.refresh(), children: "Retry options" })] }), Boolean(contributions.error) && _jsxs("p", { role: "alert", children: ["Couldn\u2019t load submission history. ", _jsx("button", { type: "button", className: "island-link-button", onClick: () => void refreshContributions(), children: "Retry history" })] }), _jsxs("section", { className: "km-form-section", "aria-label": "Versions", children: [_jsx("h3", { children: "Versions" }), _jsx("div", { children: _jsx(DocumentVersions, { draftId: draft.id, submissions: submissions, busy: busy, onOpen: openHistoryVersion }) })] })] })] })] }) : screen === "document" && document ? _jsx(KnowledgeDocumentDetail, { focusTarget: document.earlier ? null : openedCitation, onVersionChange: id => void openPublished(id), versionBusy: busy, versionError: readerVersionsError, onRetryVersions: () => setReaderVersionsAttempt(value => value + 1), summaryOptions: document.earlier ? undefined : { platform, active: active && view === "knowledge", context: { organizationId,
+                                        documentId: document.draftId, versionId: document.id, contentHash: document.contentHash },
+                                    onCitation: citation => setOpenedCitation(previous => citation ? { ...citation, navigationId: `reader-summary:${crypto.randomUUID()}` }
+                                        : previous?.navigationId.startsWith("reader-summary:") ? null : previous),
+                                    onAccessLost: () => {
+                                        home.forget(document.id);
+                                        if (readerBack !== "master-list")
+                                            void home.refresh();
+                                        setOpenedCitation(null);
+                                        setManageLinksOpen(false);
+                                        setDocument(null);
+                                        setScreen(readerBack === "master-list" ? "master-list" : "library");
+                                        setError("This document is unavailable.");
+                                    } }, metadata: {
+                                    title: document.title,
+                                    ownerDepartment: publicationDepartmentName(document),
+                                    summary: document.summary ?? "",
+                                    type: document.management?.type ?? undefined,
+                                    publishedDate: document.publishedAt, expirationDate: document.management?.expirationDate ?? undefined,
+                                    readers: publishedReadersLabel(document),
+                                    earlier: document.earlier, currentPublishedVersionId: document.currentPublishedVersionId,
+                                    activeVersionId: document.id,
+                                    versions: readerVersions.length ? readerVersions.map(version => ({ id: version.publishedVersionId,
+                                        label: version.label || "", publishedAt: version.publishedAt,
+                                        ...(version.publishedVersionId === document.id && !document.earlier ? readerValidity(document)
+                                            : { status: version.current ? "PUBLISHED" : "EARLIER" }) }))
+                                        : [{ id: document.id, label: document.management?.version || document.versionLabel || "", publishedAt: document.publishedAt,
+                                                ...(document.earlier ? { status: "EARLIER" } : readerValidity(document)) }],
+                                }, backLabel: readerBack === "master-list" ? "Master List" : readerBack === "my-contributions" ? "My Contributions" : "Home", onBack: () => {
+                                    publicationRequest.current += 1;
+                                    if (readerBack === "my-contributions")
+                                        showMyContributions(document.draftId);
+                                    else
+                                        readerReturnId.current = document.id;
+                                    setOpenedCitation(null);
+                                    setManageLinksOpen(false);
+                                    setScreen(readerBack);
+                                }, informationActions: !document.earlier && (shellBridge || document.canEditRelationships) ? _jsxs(_Fragment, { children: [shellBridge && _jsxs("button", { type: "button", className: "secondary-button", onClick: () => shellBridge.dispatchGraphIntent({ type: "focus_nodes", documentIds: [document.draftId] }), children: [_jsx(Icon, { name: "graph", size: 13 }), "View in Graph"] }), document.canEditRelationships && _jsxs("button", { type: "button", className: "secondary-button", onClick: () => setManageLinksOpen(true), children: [_jsx(Icon, { name: "branch", size: 13 }), "Manage links"] })] }) : undefined, surfaceActions: document.earlier ? undefined : _jsxs(_Fragment, { children: [readerPdfUrl && _jsxs("a", { className: "secondary-button", href: readerPdfUrl, download: pdfFileName(document.title), children: [_jsx(Icon, { name: "download", size: 13 }), "Download"] }), _jsxs("button", { type: "button", className: "secondary-button", onClick: () => setReportOpen(true), children: [_jsx(Icon, { name: "flag", size: 13 }), "Report an issue"] }), draftRequest.data && !draftRequest.data.some(draft => draft.id === document.draftId)
+                                            && _jsx("button", { type: "button", className: "secondary-button", onClick: () => setReviewOpen(true), children: "Start review" })] }), content: document.mimeType === "application/pdf" && document.pdfBase64
+                                    ? _jsx(PdfReader, { base64: document.pdfBase64, title: document.title, focus: document.earlier ? null : openedCitation })
+                                    : _jsx(Suspense, { fallback: _jsx(DocumentSurfaceLoading, {}), children: _jsx(ArdenDocumentView, { body: document.body ?? "", instanceKey: `published:${document.id}:${document.contentHash}` }, `published:${document.id}:${document.contentHash}`) }) }, document.id) : screen === "shared" && sharedItemId ? _jsx(SharedItemReader, { platform: platform, organizationId: organizationId, itemId: sharedItemId, onBack: () => { setSharedItemId(null); setScreen("library"); setLibraryTab("shared"); }, onLost: () => setDirectShareRefresh((value) => value + 1), 
+                                // Private notes are plain text unless they hold an Arden document; show them as the owner wrote them.
+                                renderText: (item) => item.body.startsWith("arden-document:")
+                                    ? _jsx(Suspense, { fallback: _jsx(DocumentSurfaceLoading, {}), children: _jsx(ArdenDocumentView, { body: item.body, instanceKey: `shared:${item.id}:${item.version}` }, `shared:${item.id}:${item.version}`) })
+                                    : _jsx("div", { className: "shared-item-text", children: item.body.trim() ? item.body : "Nothing is written in this note yet." }) }, sharedItemId)
+                                : screen === "master-list" ? _jsx(KnowledgeMasterList, { state: { ...home.views.organization, items: home.views.organization.items.filter(isOrganizationPublication).map(item => ({
+                                            ...item, responsibleDepartmentName: publicationDepartmentName(item),
+                                        })) }, catalog: catalog, catalogError: catalogError, query: query, onSearch: setQuery, filters: masterFilters, onFilters: setMasterFilters, busy: busy, onViewInGraph: viewInGraph, onRefresh: () => { setError(""); void refreshMasterList(); }, onOpen: id => void openPublished(id, "master-list") })
+                                    : screen === "my-contributions" ? _jsxs("section", { "aria-labelledby": "my-contributions-heading", children: [_jsxs("header", { className: "draft-details-header my-documents-header", children: [_jsx("h1", { id: "my-contributions-heading", children: "My Contributions" }), _jsx("button", { type: "button", className: "island-icon-button", "aria-label": "Refresh submissions", "data-tooltip": "Refresh", disabled: busy, onClick: () => void refreshContributions(), children: _jsx(Icon, { name: "refresh", size: 16 }) })] }), submissionRequest.loading ? _jsx("div", { className: "island island-empty", role: "status", children: "Loading submissions\u2026" })
+                                                : submissionRequest.error ? _jsxs("div", { className: "island island-empty", children: [_jsx("p", { role: "alert", children: "Couldn\u2019t load your submissions." }), _jsx("button", { type: "button", className: "secondary-button", onClick: () => void submissionRequest.refresh(), children: "Retry" })] }) : _jsx(MyContributions, { items: submissions, selected: selectedSubmission, query: normalizedQuery, busy: busy, departmentName: departmentName, onSelect: selectSubmission, onOpenVersion: openHistoryVersion, onWithdraw: withdrawSubmission, onRetryPublication: retryPublication, documentActions: selectedDocument && _jsxs(_Fragment, { children: [_jsx("button", { type: "button", className: "secondary-button", disabled: busy, onClick: () => void openDraft(selectedDocument.id), children: "Open draft" }), selectedDocument.canDelete && (_jsx("button", { type: "button", className: "secondary-button contribution-withdraw-confirm", disabled: busy, onClick: () => setDraftToDelete(selectedDocument), children: "Delete draft" })), selectedRenewal?.pending?.canDecide && (isCurrentPublication || selectedSubmission?.id === selectedRenewal.pending.submissionId) &&
+                                                                _jsx(OnBehalfRenewalDecision, { pending: selectedRenewal.pending, platform: platform, organizationId: organizationId, onDecided: action => { setMessage(action === "APPROVE" ? "Renewal approved" : "Renewal rejected"); void refreshContributions(); } }, selectedRenewal.pending.submissionId), canRequestPublicationChange && selectedRenewal?.canRenew &&
+                                                                _jsx("button", { type: "button", className: "secondary-button", disabled: busy, onClick: () => setRenewing(selectedRenewal), children: "Renew" }), canRequestPublicationChange && _jsxs(_Fragment, { children: [_jsx("button", { type: "button", className: "secondary-button", disabled: busy, onClick: () => setChangeRequest({ type: "READER_CHANGE", id: selectedDocument.id, title: selectedDocument.title }), children: "Change readers" }), _jsx("button", { type: "button", className: "secondary-button contribution-withdraw-confirm", disabled: busy, onClick: () => setChangeRequest({ type: "WITHDRAWAL", id: selectedDocument.id, title: selectedDocument.title }), children: "Withdraw document" })] })] }) }), Boolean(draftRequest.error || renewalRequest.error) && _jsxs("p", { className: "island-note", role: "status", children: ["Couldn\u2019t load document actions. ", _jsx("button", { type: "button", className: "island-link-button", onClick: () => void refreshContributions(), children: "Retry" })] }), submissionRequest.data && unsubmittedDrafts.length > 0 && _jsxs("section", { className: "contribution-drafts", "aria-labelledby": "contribution-drafts-heading", children: [_jsx("h2", { id: "contribution-drafts-heading", children: "Drafts" }), _jsx(IslandTable, { label: "Drafts", className: "release-document-register", minWidth: 370, columns: "minmax(160px, 1fr) minmax(104px, .28fr) 40px", headers: ["DOCUMENT", "UPDATED", "ACTIONS"], children: unsubmittedDrafts.map(item => _jsxs(IslandRow, { className: "library-row", children: [_jsx(IslandCell, { className: "island-row-cell is-name", children: _jsx("button", { type: "button", className: "island-row-name library-row-name", disabled: busy, onClick: () => void openDraft(item.id), children: item.title }) }), _jsx(IslandCell, { className: "island-row-cell library-row-date", children: _jsx("time", { dateTime: item.updatedAt, children: libraryDateLabel(item.updatedAt) }) }), _jsx(IslandCell, { className: "island-row-cell", children: item.canDelete && _jsx("button", { type: "button", className: "island-icon-button", "aria-label": `Delete draft ${item.title}`, "data-tooltip": "Delete draft", disabled: busy, onClick: () => setDraftToDelete(item), children: _jsx(Icon, { name: "trash", size: 15 }) }) })] }, item.id)) })] })] })
+                                        : screen === "my-documents" ? _jsx(UploadedPdfLibrary, { platform: platform, organizationId: organizationId, authorEmail: authorEmail, state: uploadRequest, query: normalizedQuery, onMessage: setMessage }) : _jsxs(_Fragment, { children: [awaitingAssignment && _jsx("p", { className: "island-note knowledge-awaiting-assignment", role: "status", children: "Waiting for an admin to assign your department. You can read documents shared with the whole organization." }), _jsx(KnowledgeHeading, { eyebrow: "KNOWLEDGE", title: libraryTab === "reports" ? "My reports" : "Home", action: !managingCatalog && _jsxs("div", { className: "knowledge-live-actions", children: [_jsx("button", { type: "button", className: "island-icon-button", "aria-label": "Refresh", "data-tooltip": "Refresh", disabled: busy, onClick: () => {
+                                                                    setError("");
+                                                                    if (libraryTab === "reports")
+                                                                        void loadReports();
+                                                                    else
+                                                                        void refreshHome();
+                                                                    if (libraryTab === "shared")
+                                                                        setDirectShareRefresh(value => value + 1);
+                                                                }, children: _jsx(Icon, { name: "refresh", size: 16 }) }), catalog?.canManage && libraryTab === "organization" && home.views.organization.status !== "ready"
+                                                                && _jsx("button", { type: "button", className: "secondary-button", onClick: () => setManagingCatalog(true), children: "Manage handbooks" })] }) }), !managingCatalog && _jsx(KnowledgeHomeNavigation, { tab: libraryTab, onTab: setLibraryTab, views: home.views }), managingCatalog && catalog?.canManage ? _jsx(KnowledgeCatalogEditor, { platform: platform, organizationId: organizationId, catalog: catalog, publications: home.views.organization.items, publicationsUnavailable: home.views.organization.status === "error", onSaved: refreshHome, onClose: () => setManagingCatalog(false) })
+                                                    : libraryTab !== "reports" && _jsx(KnowledgeHomeBrowse, { source: source, state: { ...home.views[source],
+                                                            items: home.views[source].items.map(item => ({ ...item, responsibleDepartmentName: publicationDepartmentName(item) })) }, catalog: catalog, catalogError: catalogError, catalogLoading: catalogRequest.loading, query: query, filters: filtersBySource[listSource], onFilters: filters => setFiltersBySource(previous => ({ ...previous, [listSource]: filters })), onBrowseMasterList: filters => {
+                                                            setMasterFilters(filters);
+                                                            setQueries(previous => ({ ...previous, "master-list": "" }));
+                                                            setError("");
+                                                            setScreen("master-list");
+                                                        }, onOpen: id => openPublished(id, "library"), onViewInGraph: viewInGraph, onManage: () => setManagingCatalog(true), onRetry: () => void home.refresh() }), !managingCatalog && libraryTab === "shared" && _jsx(DirectSharesSection, { platform: platform, organizationId: organizationId, refreshKey: directShareRefresh, onOpen: (itemId) => { setSharedItemId(itemId); setScreen("shared"); } }), !managingCatalog && libraryTab === "reports" && _jsx("section", { role: "tabpanel", "aria-labelledby": "home-tab-reports", children: (maintenanceCase || maintenanceLoading || maintenanceError) && caseSurface === "reports"
+                                                        ? _jsx(MaintenanceCaseScreen, { item: maintenanceCase, history: maintenanceHistory, loading: maintenanceLoading, error: maintenanceError, actionError: maintenanceActionError, busy: busy, onBack: leaveMaintenanceCase, onRetry: () => retryMaintenanceCase(loadReports), reviewers: reviewerChoices, onAsk: (message) => sendMaintenanceMessage(message), onMoreHistory: loadMoreHistory, onClaim: () => undefined, onResolve: () => undefined, onReassign: () => undefined }, maintenanceCase?.caseId ?? "report-case")
+                                                        : _jsx(MyReports, { items: reports, loading: reportsLoading, error: reportsError, onOpen: (caseId) => void openMaintenanceCase(caseId, "reports"), onRetry: () => void loadReports() }) })] })] }), _jsx(ActionToast, { message: message, onDismiss: () => setMessage("") }), reportOpen && document && _jsx(ReportIssueDialog, { title: document.title, versionLabel: document.management?.version || document.versionLabel || "Published version", busy: busy, onClose: () => setReportOpen(false), onViewReports: () => { setReportOpen(false); setScreen("library"); setLibraryTab("reports"); }, onSubmit: async (description, requestKey, anchor) => {
+                    setBusy(true);
+                    try {
+                        const created = await createMaintenanceCase(platform, organizationId, {
+                            documentId: document.draftId, publishedVersionId: document.id, description, anchor,
+                        }, requestKey);
+                        return created.caseId;
+                    }
+                    finally {
+                        setBusy(false);
+                    }
+                } }), reviewOpen && document && _jsx(ReportIssueDialog, { purpose: "review", title: document.title, versionLabel: document.management?.version || document.versionLabel || "Published version", busy: busy, onClose: () => setReviewOpen(false), onViewReports: (caseId) => {
+                    setReviewOpen(false);
+                    setReviewSection("maintenance");
+                    onOpenReviews?.();
+                    void openMaintenanceCase(caseId, "reviews");
+                }, onSubmit: async (description, requestKey, anchor) => {
+                    setBusy(true);
+                    try {
+                        const created = await createMaintenanceCase(platform, organizationId, {
+                            origin: "REVIEWER_INTAKE", documentId: document.draftId, publishedVersionId: document.id, description, anchor,
+                        }, requestKey);
+                        return created.caseId;
+                    }
+                    finally {
+                        setBusy(false);
+                    }
+                } }), viewedVersion && _jsxs(KnowledgeDialog, { title: `Version ${viewedVersion.label}`, onClose: () => setViewedVersion(null), children: [_jsx("p", { className: "island-meta", children: "Read only" }), _jsx("div", { className: "knowledge-version-preview", children: viewedVersion.mimeType === "application/pdf" && viewedVersion.pdfBase64
+                            ? _jsx(PdfReader, { base64: viewedVersion.pdfBase64, title: `Version ${viewedVersion.label}`, unavailableMessage: "Couldn\u2019t preview the submitted PDF." })
+                            : _jsx(Suspense, { fallback: _jsx(DocumentSurfaceLoading, {}), children: _jsx(ArdenDocumentView, { body: viewedVersion.body, instanceKey: viewedVersion.id }, viewedVersion.id) }) })] }), active && screen === "my-contributions" && draftToDelete?.organizationId === organizationId &&
+                _jsx(DeleteDraftDialog, { draft: draftToDelete, platform: platform, organizationId: organizationId, onClose: () => setDraftToDelete(null), onRefresh: () => { setDraftToDelete(null); void refreshContributions(); }, onDeleted: () => { setDraftToDelete(null); setMessage("Draft deleted"); void refreshContributions(); } }), changeRequest && _jsx(PublicationChangeDialog, { type: changeRequest.type, documentTitle: changeRequest.title, documentId: changeRequest.id, platform: platform, organizationId: organizationId, departments: options?.departments ?? [], onClose: () => setChangeRequest(null), onSent: submission => { setChangeRequest(null); setMessage(publicationChangeSentMessage(changeRequest.type)); selectSubmission(submission.id); void refreshContributions(); } }), renewing && _jsx(RenewPublicationDialog, { target: renewing, platform: platform, organizationId: organizationId, departmentName: departmentName, onClose: () => setRenewing(null), onSent: () => { setRenewing(null); setMessage("Renewal sent for review"); void refreshContributions(); } }), manageLinksOpen && document && _jsx(GraphRelationshipDialog, { platform: platform, organizationId: organizationId, sourceDocument: {
+                    documentId: document.draftId,
+                    title: document.title,
+                    version: document.management?.version || document.versionLabel || undefined,
+                }, onClose: () => setManageLinksOpen(false) }), discardAction && _jsx(DiscardChangesDialog, { exiting: false, onCancel: () => setDiscardAction(null), onDiscard: () => {
+                    discardAction();
+                    setDiscardAction(null);
+                } })] });
+}
+const publicationLabels = {
+    NONE: "", PREPARING: "Preparing publication", ACTIVE: "Current", FAILED: "Not published",
+    SUPERSEDED: "Replaced", WITHDRAWN: "Withdrawn",
+};
+/**
+ * A document's versions are its approved submissions, named by the author's label, plus the one awaiting review.
+ * Saves are not versions; rejected and withdrawn requests are not versions either.
+ */
+function DocumentVersions({ draftId, submissions, busy, onOpen }) {
+    const versions = submissions
+        .filter(item => item.draftId === draftId && (item.requestType ?? "CONTENT") === "CONTENT"
+        && (item.status === "PENDING_REVIEW" || item.status === "APPROVED"))
+        .sort((left, right) => Date.parse(right.submittedAt) - Date.parse(left.submittedAt));
+    if (!versions.length)
+        return _jsx("p", { className: "island-meta", children: "No versions yet." });
+    return _jsx("ol", { className: "island-timeline", children: versions.map((item) => {
+            const label = item.management?.version?.trim() || "Not recorded";
+            const state = item.status === "PENDING_REVIEW" ? statusLabel(item.status) : publicationLabels[item.publicationState] || statusLabel(item.status);
+            return _jsx("li", { children: _jsxs("button", { type: "button", className: "knowledge-version-link", disabled: busy, onClick: () => onOpen(draftId, item.snapshotVersionId, label), "aria-label": `View version ${label}`, children: [_jsx("strong", { children: label }), _jsxs("small", { children: [state, " \u00B7 Submitted ", new Date(item.submittedAt).toLocaleDateString()] })] }) }, item.id);
+        }) });
+}

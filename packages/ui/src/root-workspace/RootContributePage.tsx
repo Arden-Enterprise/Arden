@@ -4,7 +4,7 @@ import { ServerKnowledgeFeaturePage } from "../knowledge/ServerKnowledgeFeatureP
 import { ApiError, createNewKnowledgeDraft, loadOrganizationAdministration, type RootOrganization } from "../shared/api-client";
 import type { Platform } from "../shared/types";
 import type { ContributeTab } from "./rootRoute";
-import { useRootUnsavedChanges } from "./rootUnsaved";
+import { moveBetweenTabs, useRootUnsavedChanges } from "./rootUnsaved";
 
 type Props = { platform: Platform; organization: RootOrganization; tab: ContributeTab;
   onTab: (tab: ContributeTab) => void; onOpenAdministration: () => void };
@@ -59,7 +59,7 @@ export function RootContributePage({ platform, organization, tab, onTab, onOpenA
   };
 
   return <section className="root-contribute" aria-label="Contribute">
-    <div role="tablist" aria-label="Contribute" className="system-console-report-tabs">
+    <div role="tablist" aria-label="Contribute" className="system-console-report-tabs" onKeyDown={moveBetweenTabs}>
       {([["new", "New contribution"], ["mine", "My contributions"]] as const).map(([id, label]) =>
         <button type="button" role="tab" key={id} aria-selected={tab === id} className={tab === id ? "is-active" : ""}
           onClick={() => onTab(id)}>{label}</button>)}

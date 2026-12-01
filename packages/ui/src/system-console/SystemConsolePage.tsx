@@ -3,6 +3,7 @@ import { ApiError, getSystemConsoleOrganization, getSystemConsoleReport, type Sy
   type SystemConsoleReport, type SystemConsoleReportName } from "../shared/api-client";
 import type { Platform } from "../shared/types";
 import { RootOrganizations } from "./RootOrganizations";
+import { moveBetweenTabs } from "../root-workspace/rootUnsaved";
 
 type Section = SystemConsoleReportName | "manage";
 /** Sections whose report returns a bounded page of rows (at most 50). */
@@ -158,7 +159,8 @@ export function SystemConsolePage({ platform, onSignOut, embedded }: Props) {
       <button type="button" className="system-console-signout" onClick={onSignOut}>Sign out</button>
     </aside>}
     <div className="system-console-main">
-      {embedded === "reports" && <div role="tablist" aria-label="Reports" className="system-console-report-tabs">
+      {embedded === "reports" && <div role="tablist" aria-label="Reports" className="system-console-report-tabs"
+        onKeyDown={moveBetweenTabs}>
         {reportTabs.map((item) => <button type="button" role="tab" key={item.id} aria-selected={section === item.id}
           className={section === item.id ? "is-active" : ""}
           onClick={() => { setSection(item.id); setSelectedOrganization(null); setPage(1); }}>{item.label}</button>)}

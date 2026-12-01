@@ -1119,7 +1119,8 @@ export class PgSurfaceHydrator implements UiSurfaceHydrator {
         }),
         canReportIssue: !isExpired,
         canOpenMaintenance,
-        canRenew: canRenewByDocument.get(row.document_id) === true,
+        // F05-AC9: reviewer or admin eligibility does not let Root renew another author's document while blocked.
+        canRenew: canRenewByDocument.get(row.document_id) === true && !(actor.rootRenewalBlocked && !row.is_author),
       });
     }
     return result;

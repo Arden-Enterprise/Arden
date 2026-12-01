@@ -38,6 +38,7 @@ function footnote(item: RootOrganization): string {
   if (item.status === "ARCHIVED") return "Archived";
   if (item.iamAdminCount === 0) return "No IAM admin — only you manage it";
   if (item.pendingReviewCount > 0) return `${plural(item.pendingReviewCount, "review", "reviews")} waiting`;
+  if (item.unreadNoticeCount > 0) return `${plural(item.unreadNoticeCount, "unread notice", "unread notices")}`;
   return "Nothing waiting for Root";
 }
 

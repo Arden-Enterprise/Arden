@@ -1138,11 +1138,15 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const canRequestPublicationChange = isCurrentPublication && selectedDocument && !selectedDocument.hasPendingSubmission
     && latestByDraft.get(selectedDocument.id)?.status !== "PENDING_REVIEW";
   const activeReview = review ? reviews.find((item) => item.submissionId === review.id) : undefined;
-  const reviewIndex = review ? reviews.findIndex((item) => item.submissionId === review.id) : -1;
+  // Grouped Reviews (Root workspace) navigate in the order they are shown.
+  const orderedReviews = groupReviewsByDepartment ? [...reviews].sort((a, b) =>
+    departmentName(a.departmentId).localeCompare(departmentName(b.departmentId))
+      || a.departmentId.localeCompare(b.departmentId)) : reviews;
+  const reviewIndex = review ? orderedReviews.findIndex((item) => item.submissionId === review.id) : -1;
   const noteRequired = commentSubmitted && !comment.trim();
   /** Decides, then opens the neighbouring submission once the queue has refreshed. */
   const decideAndAdvance = (action: "APPROVE" | "REJECT") => {
-    const neighbour = reviews[reviewIndex + 1] ?? reviews[reviewIndex - 1];
+    const neighbour = orderedReviews[reviewIndex + 1] ?? orderedReviews[reviewIndex - 1];
     pendingNextReview.current = neighbour?.submissionId ?? null;
     decide(action);
   };
@@ -1484,7 +1488,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             <button type="button" className="secondary-button" onClick={() => void refreshReviews()}>Retry</button>
           </div> : <>
             <ClosedPublicationReportsPanel key={organizationId} platform={platform} organizationId={organizationId} />
-            <ReviewList pending={reviews} decided={decidedReviews} groupByDepartment={groupReviewsByDepartment}
+            <ReviewList pending={orderedReviews} decided={decidedReviews} groupByDepartment={groupReviewsByDepartment}
               departmentName={departmentName} busy={busy} onOpen={openReview}
               onRefresh={() => { setError(""); void refreshReviews(); }} />
           </>}</>
@@ -1500,9 +1504,9 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
           {reviewIndex >= 0 && <span className="review-detail-position">{reviewIndex + 1} / {reviews.length}</span>}
           <span className="review-detail-nav">
             <button type="button" className="island-icon-button" aria-label="Next submission" disabled={busy || reviewIndex < 0 || reviewIndex >= reviews.length - 1}
-              onClick={() => { const next = reviews[reviewIndex + 1]; if (next) openReview(next.submissionId); }}><Icon name="arrow-down" size={14} /></button>
+              onClick={() => { const next = orderedReviews[reviewIndex + 1]; if (next) openReview(next.submissionId); }}><Icon name="arrow-down" size={14} /></button>
             <button type="button" className="island-icon-button" aria-label="Previous submission" disabled={busy || reviewIndex <= 0}
-              onClick={() => { const previous = reviews[reviewIndex - 1]; if (previous) openReview(previous.submissionId); }}><Icon name="arrow-up" size={14} /></button>
+              onClick={() => { const previous = orderedReviews[reviewIndex - 1]; if (previous) openReview(previous.submissionId); }}><Icon name="arrow-up" size={14} /></button>
           </span>
         </header>
         {(!review.requestType || review.requestType === "CONTENT") && <div className="review-content-switch" role="group" aria-label="Review content">

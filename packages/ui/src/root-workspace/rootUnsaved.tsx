@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 type RootUnsavedChanges = {
   /** A screen reports whether it holds unsaved work under its own key. */
@@ -33,7 +33,7 @@ export function RootUnsavedProvider({ organizationName, children }: { organizati
   return <UnsavedContext.Provider value={value}>
     {children}
     {pending && <div className="root-overlay">
-      <div role="alertdialog" aria-modal="true" aria-labelledby={titleId} className="root-confirm">
+      <div role="alertdialog" aria-modal="true" aria-labelledby={titleId} className="root-confirm" onKeyDown={trapFocus}>
         <h2 id={titleId}>You have unsaved changes in {organizationName ?? "this organization"}</h2>
         <p>Leaving now discards them.</p>
         <div>
@@ -51,4 +51,27 @@ export function RootUnsavedProvider({ organizationName, children }: { organizati
 
 export function useRootUnsavedChanges(): RootUnsavedChanges {
   return useContext(UnsavedContext);
+}
+
+/** Keeps Tab and Shift+Tab inside a modal dialog. */
+export function trapFocus(event: KeyboardEvent<HTMLElement>): void {
+  if (event.key !== "Tab") return;
+  const focusable = [...event.currentTarget.querySelectorAll<HTMLElement>(
+    "button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])")];
+  if (focusable.length === 0) return;
+  const first = focusable[0]!, last = focusable[focusable.length - 1]!;
+  if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+}
+
+/** Left and Right arrows move between the tabs of a tablist and select the focused tab. */
+export function moveBetweenTabs(event: KeyboardEvent<HTMLElement>): void {
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+  const tabs = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("[role='tab']:not(:disabled)")];
+  const index = tabs.indexOf(document.activeElement as HTMLButtonElement);
+  if (index < 0) return;
+  event.preventDefault();
+  const next = tabs[(index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length]!;
+  next.focus();
+  next.click();
 }

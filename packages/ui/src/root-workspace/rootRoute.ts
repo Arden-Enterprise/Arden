@@ -27,7 +27,7 @@ export function parseRootPath(pathname: string): RootRoute | null {
   if (parts.length === 0) return { view: "organizations" };
   if (parts.length === 1 && (parts[0] === "reports" || parts[0] === "health")) return { view: parts[0] };
   if (parts[0] !== "organizations" || !parts[1] || !uuid.test(parts[1])) return null;
-  const organizationId = parts[1];
+  const organizationId = parts[1].toLowerCase();
   // Opening an organization lands on its Administration page (ADR 0041 "Root sign-in").
   if (parts.length === 2) return { view: "administration", organizationId };
   const view = parts[2] as RootOrganizationView;

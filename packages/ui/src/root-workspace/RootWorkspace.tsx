@@ -12,7 +12,7 @@ import { RootDocumentReader } from "./RootDocumentReader";
 import { RootLibraryPage } from "./RootLibraryPage";
 import { RootReviewsPage } from "./RootReviewsPage";
 import { isRootPath, parseRootPath, rootPath, type RootRoute } from "./rootRoute";
-import { RootUnsavedProvider, useRootUnsavedChanges } from "./rootUnsaved";
+import { RootUnsavedProvider, trapFocus, useRootUnsavedChanges } from "./rootUnsaved";
 
 type Props = { platform: Platform; sessionExpiresAt: string; onSignOut: () => void };
 type OrganizationRoute = Extract<RootRoute, { organizationId: string }>;
@@ -55,18 +55,23 @@ export function RootWorkspace(props: Props) {
   const [route, setRoute] = useState<RootRoute>(currentRoute);
   const organization = "organizationId" in route
     ? organizations?.find((item) => item.id === route.organizationId) ?? null : null;
-  if (narrow) return <main className="system-console root-workspace root-narrow" id="arden-main">
-    <p>Use a larger screen for the Root workspace.</p>
-  </main>;
-  return <RootUnsavedProvider organizationName={organization?.name ?? null}>
-    <RootWorkspaceShell {...props} route={route} setRoute={setRoute} organizations={organizations}
-      setOrganizations={setOrganizations} organization={organization} />
-  </RootUnsavedProvider>;
+  // The shell stays mounted (hidden) below 768px, so unsaved work survives a narrow window.
+  return <>
+    {narrow && <main className="system-console root-workspace root-narrow" id="arden-main">
+      <p>Use a larger screen for the Root workspace.</p>
+    </main>}
+    <div hidden={narrow} className="root-workspace-frame">
+      <RootUnsavedProvider organizationName={organization?.name ?? null}>
+        <RootWorkspaceShell {...props} route={route} setRoute={setRoute} organizations={organizations}
+          setOrganizations={setOrganizations} organization={organization} landmark={!narrow} />
+      </RootUnsavedProvider>
+    </div>
+  </>;
 }
 
 function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setRoute, organizations, setOrganizations,
-  organization }: Props & { route: RootRoute; setRoute: (route: RootRoute) => void; organizations: RootOrganization[] | null;
-  setOrganizations: (items: RootOrganization[]) => void; organization: RootOrganization | null }) {
+  organization, landmark }: Props & { route: RootRoute; setRoute: (route: RootRoute) => void; organizations: RootOrganization[] | null;
+  setOrganizations: (items: RootOrganization[]) => void; organization: RootOrganization | null; landmark: boolean }) {
   const unsaved = useRootUnsavedChanges();
   const [notice, setNotice] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -172,7 +177,7 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
     {titles[view]}
   </button>;
 
-  return <main className="system-console root-workspace" id="arden-main">
+  return <main className="system-console root-workspace" id={landmark ? "arden-main" : undefined}>
     <aside className="system-console-sidebar">
       <div className="system-console-brand"><span className="system-console-mark">A</span>
         <div><strong>Arden</strong><small><span className="root-chip">ROOT</span> Root workspace</small></div></div>
@@ -203,9 +208,14 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
       {route.view === "organizations" && !listFailed && <OrganizationsPage platform={platform} organizations={organizations}
         onOpen={openOrganization} onCreated={async (created) => {
           // The new organization must be in the list before its address passes the G13 check.
-          setOrganizations(await listRootOrganizations(platform));
-          setNotice(null);
-          navigate({ view: "administration", organizationId: created.id });
+          try {
+            setOrganizations(await listRootOrganizations(platform));
+            setNotice(null);
+            navigate({ view: "administration", organizationId: created.id });
+          } catch {
+            setNotice(`${created.name} was created, but the organization list couldn't refresh.`);
+            setListFailed(true);
+          }
         }} />}
       {route.view === "reports" && <SystemConsolePage platform={platform} embedded="reports" />}
       {route.view === "health" && <SystemConsolePage platform={platform} embedded="health" />}
@@ -223,7 +233,7 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
           onBack={() => setAskDocumentId(null)} />
           : <RootAskPage key={organization.id} platform={platform} organization={organization} onOpenDocument={setAskDocumentId} />}
       </div>}
-      {organization && route.view === "notices" && <RootNoticesPanel platform={platform} organizationId={organization.id} />}
+      {organization && route.view === "notices" && <RootNoticesPanel key={organization.id} platform={platform} organizationId={organization.id} />}
       {organization && route.view === "iam" && <IamMatrix key={organization.id} platform={platform} organization={organization} />}
       {organization && route.view === "administration" && <div className="arden-app-shell arden-island-embedded">
         <OrganizationAdminPage platform={platform} embedded
@@ -245,20 +255,25 @@ function OrganizationPalette({ organizations, onClose, onChoose }: { organizatio
   const [active, setActive] = useState(0);
   const matches = useMemo(() => organizations.filter((item) => item.status === "ACTIVE"
     && item.name.toLowerCase().includes(query.trim().toLowerCase())), [organizations, query]);
-  const onKeyDown = (event: ReactKeyboardEvent) => {
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
     if (event.key === "Escape") { event.preventDefault(); onClose(); }
     else if (event.key === "ArrowDown") { event.preventDefault(); setActive((index) => Math.min(index + 1, matches.length - 1)); }
     else if (event.key === "ArrowUp") { event.preventDefault(); setActive((index) => Math.max(index - 1, 0)); }
-    else if (event.key === "Enter" && matches[active]) { event.preventDefault(); onChoose(matches[active]); }
+    // Enter picks the highlighted match only from the search box; a focused option button activates itself.
+    else if (event.key === "Enter" && event.target instanceof HTMLInputElement && matches[active]) {
+      event.preventDefault(); onChoose(matches[active]);
+    } else trapFocus(event);
   };
   return <div className="root-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <div role="dialog" aria-modal="true" aria-label="Switch organization" className="root-palette" onKeyDown={onKeyDown}>
       <input role="combobox" aria-expanded="true" aria-controls="root-palette-list" aria-label="Find an organization"
+        aria-activedescendant={matches[active] ? `root-palette-option-${matches[active].id}` : undefined}
         autoFocus value={query} placeholder="Find an organization…"
         onChange={(event) => { setQuery(event.target.value); setActive(0); }} />
       <ul id="root-palette-list" role="listbox" aria-label="Organizations">
         {matches.map((item, index) => <li key={item.id}>
-          <button type="button" role="option" aria-selected={index === active} onClick={() => onChoose(item)}>{item.name}</button>
+          <button type="button" role="option" id={`root-palette-option-${item.id}`} aria-selected={index === active}
+            onClick={() => onChoose(item)}>{item.name}</button>
         </li>)}
         {matches.length === 0 && <li className="system-console-empty">No matching organizations.</li>}
       </ul>

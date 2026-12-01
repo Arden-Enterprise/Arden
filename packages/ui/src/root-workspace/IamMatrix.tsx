@@ -61,7 +61,11 @@ export function IamMatrix({ platform, organization }: Props) {
   const run = async (work: () => Promise<void>, done: string, fallback: string, keepExcept?: string) => {
     setBusy(true); setError(null); setMessage(null);
     try { await work(); setMessage(done); await load(keepExcept); }
-    catch (cause) { setError(failure(cause, fallback)); }
+    catch (cause) {
+      setError(failure(cause, fallback));
+      // Some saves may have landed; refresh the server values and keep every staged switch.
+      await load("").catch(() => undefined);
+    }
     finally { setBusy(false); }
   };
   const saveChanges = () => void run(async () => {

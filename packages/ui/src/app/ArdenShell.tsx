@@ -667,7 +667,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
   }, [serverSession?.sessionExpiresAt]);
 
   const finishSystemSignOut = (notice: string | null = null) => {
-    if (typeof window !== "undefined" && notice) rememberRootReturnPath(window.location.pathname);
+    if (typeof window !== "undefined") rememberRootReturnPath(window.location.pathname);
     void apiSystemSignOut(platform).catch(() => undefined);
     setSystemSession(null);
     setSystemSignInNotice(notice);
