@@ -186,3 +186,6 @@
 .responsible-department.is-empty { padding: 12px; border: 1px solid var(--arden-border); border-radius: 10px; }
 .responsible-department.is-empty p { margin: 0 0 8px; color: var(--arden-text-secondary); font-size: 13px; }
 .responsible-department-notice { margin: 0; padding: 9px 11px; border: 1px solid rgb(227 178 107 / 30%); border-radius: 10px; color: #f0d5a8; background: rgb(227 178 107 / 12%); font-size: 12.5px; }
+.root-scope-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: -6px 0 10px; padding: 9px 12px; border: 1px solid var(--arden-border); border-radius: 10px; color: var(--arden-text-secondary); background: var(--arden-bg-sidebar); font-size: 12.5px; }
+.root-scope-bar .root-status-tag { margin-left: auto; }
+.root-ask .root-notice-info { margin: 0 0 12px; }

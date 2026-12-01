@@ -764,9 +764,10 @@ export function removeDocumentRelationship(
 export function askArden(platform: Platform, organizationId: string, query: string, conversation?: {
   conversationId: string; requestId: string; expectedRevision: number; scopeFilter?: AnswerScopeFilter;
 }): Promise<AskArdenAnswer> {
+  // Answers can take up to the AI service's 120-second limit; on desktop the main process owns that deadline.
   return request(platform, `/api/v1/organizations/${organizationId}/ai/answers`, {
     method: "POST", body: JSON.stringify({ query, ...conversation }),
-  });
+  }, platform === "web" ? 120_000 : undefined);
 }
 export function submitAiAnswerFeedback(platform: Platform, organizationId: string, requestId: string,
   rating: "POSITIVE" | "NEGATIVE"): Promise<void> {

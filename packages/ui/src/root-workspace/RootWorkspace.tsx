@@ -5,7 +5,9 @@ import type { Platform } from "../shared/types";
 import { IamAdminsPanel, RootNoticesPanel } from "../system-console/RootOrganizations";
 import { SystemConsolePage } from "../system-console/SystemConsolePage";
 import { OrganizationsPage } from "./OrganizationsPage";
+import { RootAskPage } from "./RootAskPage";
 import { RootContributePage } from "./RootContributePage";
+import { RootDocumentReader } from "./RootDocumentReader";
 import { RootLibraryPage } from "./RootLibraryPage";
 import { RootReviewsPage } from "./RootReviewsPage";
 import { isRootPath, parseRootPath, rootPath, type RootRoute } from "./rootRoute";
@@ -21,7 +23,7 @@ const titles: Record<RootRoute["view"], string> = {
   administration: "Administration",
 };
 // Screens appear here as each one ships (docs/features/root-workspace/PLAN.md).
-const organizationNav: Array<OrganizationRoute["view"]> = ["library", "reviews", "contribute", "notices"];
+const organizationNav: Array<OrganizationRoute["view"]> = ["library", "reviews", "contribute", "ask", "notices"];
 const governNav: Array<OrganizationRoute["view"]> = ["iam", "administration"];
 const installationNav: Array<{ view: "organizations" | "reports" | "health"; label: string }> = [
   { view: "organizations", label: "All organizations" }, { view: "reports", label: "Overview & reports" },
@@ -70,6 +72,7 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
   const [sessionEnding, setSessionEnding] = useState(false);
   const [sendingInvitations, setSendingInvitations] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
+  const [askDocumentId, setAskDocumentId] = useState<string | null>(null);
   const switcher = useRef<HTMLButtonElement>(null);
 
   const navigate = useCallback((next: RootRoute, replace = false) => {
@@ -196,6 +199,11 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
         <RootContributePage key={organization.id} platform={platform} organization={organization} tab={route.tab ?? "new"}
           onTab={(tab) => navigate({ view: "contribute", organizationId: organization.id, tab })}
           onOpenAdministration={() => leaveTo({ view: "administration", organizationId: organization.id })} /></div>}
+      {organization && route.view === "ask" && <div className="arden-app-shell arden-island-embedded">
+        {askDocumentId ? <RootDocumentReader platform={platform} organization={organization} publicationId={askDocumentId}
+          onBack={() => setAskDocumentId(null)} />
+          : <RootAskPage key={organization.id} platform={platform} organization={organization} onOpenDocument={setAskDocumentId} />}
+      </div>}
       {organization && route.view === "notices" && <RootNoticesPanel platform={platform} organizationId={organization.id} />}
       {organization && route.view === "iam" && <IamAdminsPanel platform={platform} organizationId={organization.id} />}
       {organization && route.view === "administration" && <OrganizationAdminPage platform={platform}
