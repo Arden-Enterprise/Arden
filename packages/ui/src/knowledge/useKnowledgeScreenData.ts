@@ -40,7 +40,8 @@ export function useKnowledgeScreenData(platform: Platform, organizationId: strin
   reviews: boolean;
   contributions: boolean;
   documentOwnership: boolean;
-  contributionList: boolean;
+  submissionHistory: boolean;
+  documentList: boolean;
   catalog: boolean;
   metadata: boolean;
 }) {
@@ -49,7 +50,7 @@ export function useKnowledgeScreenData(platform: Platform, organizationId: strin
   ));
   const drafts = useScreenRequest(scopes.contributions || scopes.documentOwnership,
     useCallback(() => listKnowledgeDrafts(platform, organizationId), [platform, organizationId]));
-  const submissions = useScreenRequest(scopes.contributions, useCallback(
+  const submissions = useScreenRequest(scopes.contributions || scopes.submissionHistory, useCallback(
     () => listKnowledgeSubmissions(platform, organizationId), [platform, organizationId],
   ));
   const refreshContributions = useCallback(async () => {
@@ -61,7 +62,7 @@ export function useKnowledgeScreenData(platform: Platform, organizationId: strin
     loading: (drafts.loading || submissions.loading) && !(drafts.error || submissions.error),
     refresh: refreshContributions,
   };
-  const renewals = useScreenRequest(scopes.contributionList, useCallback(async () => {
+  const renewals = useScreenRequest(scopes.documentList, useCallback(async () => {
     const items = await listPublicationRenewals(platform, organizationId);
     return new Map(items.filter(item => item.isAuthor).map(item => [item.documentId, item]));
   }, [platform, organizationId]));
@@ -71,5 +72,5 @@ export function useKnowledgeScreenData(platform: Platform, organizationId: strin
   // Department labels can arrive after the board. A slow lookup must not block the review queue.
   const options = useScreenRequest(scopes.metadata || (scopes.reviews && Boolean(reviewBoard.data)),
     useCallback(() => loadKnowledgeOptions(platform, organizationId), [platform, organizationId]));
-  return { reviewBoard, contributions, drafts, renewals, catalog, options };
+  return { reviewBoard, contributions, drafts, submissions, renewals, catalog, options };
 }

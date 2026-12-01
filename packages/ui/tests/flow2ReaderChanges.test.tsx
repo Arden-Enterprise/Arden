@@ -210,6 +210,11 @@ describe("T6.4 author requests a reader change or withdrawal", () => {
     return list;
   }
 
+  async function openSubmission() {
+    fireEvent.click(screen.getByRole("button", { name: "View submissions" }));
+    return within(await screen.findByRole("complementary", { name: "Leave policy" }));
+  }
+
   it("requires a reason, then sends a withdrawal request and refreshes", async () => {
     const list = await openContribution([published]);
     const send = vi.spyOn(api, "requestPublicationChange").mockResolvedValue({ ...published, id: "request",
@@ -228,8 +233,11 @@ describe("T6.4 author requests a reader change or withdrawal", () => {
     expect(send.mock.calls[0]!.slice(0, 4)).toEqual(["web", "org", "draft", { type: "WITHDRAWAL", reason: "Outdated" }]);
     await screen.findByText("Withdrawal sent for review");
     expect(screen.queryByRole("dialog", { name: "Request withdrawal" })).toBeNull();
-    await screen.findByText("Withdrawal · awaiting review");
-    expect(screen.queryByRole("button", { name: "Withdraw document" })).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Withdraw document" })).toBeNull());
+    const submission = await openSubmission();
+    expect(submission.getByText("Awaiting review")).toBeTruthy();
+    expect(submission.getByText("Withdrawal")).toBeTruthy();
+    expect(submission.getByText("Outdated")).toBeTruthy();
   });
 
   it("requires new readers and reuses the idempotency key when retrying the same request", async () => {
@@ -282,7 +290,8 @@ describe("T6.4 author requests a reader change or withdrawal", () => {
     it("restarts a temporary failure without a new review and refreshes", async () => {
       const list = await openContribution([failed("TEMPORARY")]);
       const retry = vi.spyOn(api, "retryKnowledgePublication").mockResolvedValue({ ...failed(null), publicationState: "PREPARING" });
-      expect(screen.getByText(/briefly unavailable/)).toBeTruthy();
+      const submission = await openSubmission();
+      expect(submission.getByText(/Publication was interrupted/)).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Change readers" })).toBeNull();
       list.mockResolvedValue([{ ...failed(null), publicationState: "PREPARING" }]);
       fireEvent.click(screen.getByRole("button", { name: "Try again" }));
@@ -293,11 +302,11 @@ describe("T6.4 author requests a reader change or withdrawal", () => {
     });
 
     it.each([
-      { failure: "CONTENT" as const, copy: /Fix it in the draft and submit it again/ },
-      { failure: "SYSTEM" as const, copy: /contact your administrator/ },
+      { failure: "CONTENT" as const, copy: /Replace it in the draft and submit again/ },
+      { failure: "SYSTEM" as const, copy: /Contact your administrator/ },
     ])("explains a $failure failure without offering a retry", async ({ failure, copy }) => {
       await openContribution([failed(failure)]);
-      expect(screen.getByText(copy)).toBeTruthy();
+      expect((await openSubmission()).getByText(copy)).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     });
   });
@@ -308,8 +317,9 @@ describe("T6.4 author requests a reader change or withdrawal", () => {
   ])("shows the author who withdrew the document and why (decision 0023, $by)", async ({ by, heading }) => {
     await openContribution([{ ...published, publicationState: "WITHDRAWN",
       withdrawal: { by, reason: "Figures are out of date", at: "2026-11-16T00:00:00Z" } }]);
-    expect(screen.getByText(heading)).toBeTruthy();
-    expect(screen.getByText("Figures are out of date")).toBeTruthy();
+    const submission = await openSubmission();
+    expect(submission.getByText(heading)).toBeTruthy();
+    expect(submission.getByText("Figures are out of date")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Withdraw document" })).toBeNull();
   });
 });

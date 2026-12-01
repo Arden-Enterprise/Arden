@@ -3,6 +3,7 @@ import { Icon } from "../shared/Icon";
 
 const sections = [
   { key: "my-documents", label: "My Documents", icon: "folder" },
+  { key: "my-contributions", label: "My Contributions", icon: "work" },
   { key: "create", label: "New submission", icon: "plus" },
 ] as const;
 

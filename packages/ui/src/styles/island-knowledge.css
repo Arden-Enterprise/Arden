@@ -510,8 +510,8 @@
   .knowledge-reader-content .is-citation-source, .pdf-reader-page .textLayer mark.pdf-citation-mark { animation: none; }
 }
 
-/* My Documents keeps a wider detail island than administration for reviewer notes and history. */
-.island-split > .island-side.contribution-side { flex: 1 1 360px; max-width: 400px; }
+/* Leave space for the four table columns beside the detail panel. */
+.island-split > .island-side.contribution-side { flex: 1 1 320px; max-width: 400px; }
 
 /* Compact back link and a collapsible information panel so the document can take the full width. */
 .arden-app-shell .knowledge-reader-back {
@@ -545,7 +545,16 @@
 .island-row.library-row > .island-row-cell.is-name { padding-right: 32px; }
 
 /* My Documents puts the version beside the title. */
-.my-documents-table .island-row.library-row > .island-row-cell.is-name { padding-right: 12px; }
+.release-document-split > .island-main { flex-basis: 670px; }
+.release-document-register-page .status-island .topbar-breadcrumb li:not(:last-child) { max-width: 48%; }
+.release-document-register .island-row { column-gap: 16px; padding-inline: 14px; }
+.release-document-register .island-row.library-row > .island-row-cell.is-name { padding-right: 4px; }
+.release-document-register .library-row-secondary { overflow-wrap: anywhere; }
+.release-document-register .library-row-date { white-space: nowrap; }
+.release-document-register .island-row-cell > .island-chip { max-width: 100%; white-space: normal; }
+.release-document-register .release-document-actions { display: flex; align-items: center; gap: 6px; }
+.release-file-share { display: grid; gap: 14px; padding: 16px 20px 20px; }
+.release-file-share .dialog-actions { margin-top: 0; }
 .library-row-heading { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .library-row-heading > .library-row-title { min-width: 0; }
 .library-row-version { flex: none; color: var(--arden-text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }

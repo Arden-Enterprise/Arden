@@ -121,6 +121,7 @@ export type KnowledgeDraftVersionSummary = {
 };
 export type KnowledgeDraftVersionRecord = KnowledgeDraftVersionSummary & { body: string; pdfBase64?: string };
 export type KnowledgeDraftSummary = {
+  canDelete?: boolean;
   management?: KnowledgeMetadata | null;
   hasPublishedVersion?: boolean;
   targetReaders?: TargetReaders | null;
@@ -377,6 +378,13 @@ export function loadKnowledgeOptions(platform: Platform, organizationId: string)
 
 export async function listKnowledgeDrafts(platform: Platform, organizationId: string): Promise<KnowledgeDraftSummary[]> {
   return (await request<{ items: KnowledgeDraftSummary[] }>(platform, `${knowledgePath(organizationId)}/drafts`)).items;
+}
+
+export function deleteKnowledgeDraft(platform: Platform, organizationId: string,
+  draftId: string, version: number): Promise<{ deleted: true }> {
+  return request(platform, `${knowledgePath(organizationId)}/drafts/${draftId}/delete`, {
+    method: "POST", headers: { "If-Match": `"${version}"` },
+  });
 }
 
 export function loadKnowledgeDraft(platform: Platform, organizationId: string, draftId: string): Promise<KnowledgeDraftRecord> {

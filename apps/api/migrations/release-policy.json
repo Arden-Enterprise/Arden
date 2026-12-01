@@ -600,6 +600,18 @@
       "filename": "0100_root_review_and_iam_validity_fixes.sql",
       "sha256": "efe3d9a133181acb291f75b724fa7b9a96040f80774127a45c7775234f2bf20c",
       "rollout": "operator"
+    },
+    {
+      "id": "0101",
+      "filename": "0101_delete_unfinished_drafts.sql",
+      "sha256": "fd3c5778823f2fd4815bd6b72108688bd1afad2df9bda1a278cee4f18fcee266",
+      "rollout": "operator"
+    },
+    {
+      "id": "0102",
+      "filename": "0102_company_document_direct_shares.sql",
+      "sha256": "ec08b983c1b42a277cf061818772893e05f06032ac39d5ba9ad55901e1a50dd7",
+      "rollout": "operator"
     }
   ]
 }

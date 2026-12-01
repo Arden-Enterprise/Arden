@@ -209,6 +209,16 @@ describe("ArdenShell browser history", () => {
     await screen.findByRole("heading", { name: "My Documents" });
     await waitFor(() => expect(window.location.pathname).toBe("/release-document"));
     expect(sections.getByRole("button", { name: "My Documents" }).getAttribute("aria-current")).toBe("page");
+    const documents = within(await screen.findByRole("table", { name: "My Documents" }));
+    expect(documents.getByRole("columnheader", { name: "ACTIONS" })).toBeTruthy();
+    expect(documents.queryByRole("columnheader", { name: "STATUS" })).toBeNull();
+    fireEvent.click(sections.getByRole("button", { name: "My Contributions" }));
+    await screen.findByRole("heading", { name: "My Contributions" });
+    await waitFor(() => expect(window.location.pathname).toBe("/release-document/contributions"));
+    expect(await screen.findByText("No submissions yet")).toBeTruthy();
+    expect(sections.getByRole("button", { name: "My Contributions" }).getAttribute("aria-current")).toBe("page");
+    window.history.back();
+    await screen.findByRole("heading", { name: "My Documents" });
     fireEvent.click(sections.getByRole("button", { name: "New submission" }));
     await screen.findByRole("heading", { name: "New submission" });
     await waitFor(() => expect(window.location.pathname).toBe("/new"));
@@ -234,6 +244,15 @@ describe("ArdenShell browser history", () => {
     const nav = screen.getByRole("navigation", { name: "Workspace" });
     await waitFor(() => expect(within(nav).getByRole("button", { name: "Release Document" }).getAttribute("aria-expanded")).toBe("true"));
     expect(await screen.findByText("No documents yet")).toBeTruthy();
+  });
+
+  it("opens My Contributions directly after a reload", async () => {
+    window.history.replaceState(null, "", "/release-document/contributions");
+    await enterWorkspace();
+    await screen.findByRole("heading", { name: "My Contributions" });
+    expect(window.location.pathname).toBe("/release-document/contributions");
+    const nav = screen.getByRole("navigation", { name: "Workspace" });
+    expect((await within(nav).findByRole("button", { name: "My Contributions" })).getAttribute("aria-current")).toBe("page");
   });
 
   it("gives each screen an address so Back and Forward move between screens instead of leaving Arden", async () => {

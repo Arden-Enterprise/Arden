@@ -1,9 +1,8 @@
 import type { PoolClient } from "pg";
 
 /**
- * Decision 0034 (spec F03-SHR): unreviewed, view-only sharing of one private note or PDF item with named
- * members of the same organization. Database RLS (migration 0070) decides who may read; this store adds the
- * owner's limits, audit and the shapes the routes return.
+ * View-only sharing with named members of the organization. Private items follow their latest saved
+ * version (F03-SHR). Release Document PDFs keep the version shared by the owner (F07-AC9).
  */
 export type DirectShareSettings = { enabled: boolean; recipientLimit: number };
 export type DirectShareRecipient = { shareId: string; membershipId: string; name: string; email: string | null;
@@ -14,16 +13,17 @@ export type SharedItemSummary = { id: string; title: string; kind: "note" | "pdf
 export type SharedItem = SharedItemSummary & { version: number; sourceUri: string; mimeType: string; contentHash: string };
 export type ShareResult = { kind: "not-found" } | { kind: "disabled" } | { kind: "invalid-recipients" }
   | { kind: "limit"; limit: number } | { kind: "shared"; shares: OwnerShares; added: number };
+export type DirectShareSource = "private" | "company";
 
 export interface DirectShareStore {
   settings(userId: string, organizationId: string): Promise<DirectShareSettings | null>;
   /** Organization Admin only; null when the actor is not one. */
   updateSettings(userId: string, organizationId: string, input: DirectShareSettings, requestId: string): Promise<DirectShareSettings | null>;
   /** The owner's view of one item's shares; null when the actor does not own an active item with this id. */
-  listShares(userId: string, organizationId: string, draftId: string): Promise<OwnerShares | null>;
-  share(userId: string, organizationId: string, draftId: string, recipientMembershipIds: string[], requestId: string): Promise<ShareResult>;
+  listShares(userId: string, organizationId: string, draftId: string, source?: DirectShareSource): Promise<OwnerShares | null>;
+  share(userId: string, organizationId: string, draftId: string, recipientMembershipIds: string[], requestId: string, source?: DirectShareSource): Promise<ShareResult>;
   /** Revokes one share, or every share of the item when `shareId` is null. */
-  revoke(userId: string, organizationId: string, draftId: string, shareId: string | null, requestId: string): Promise<OwnerShares | null>;
+  revoke(userId: string, organizationId: string, draftId: string, shareId: string | null, requestId: string, source?: DirectShareSource): Promise<OwnerShares | null>;
   listSharedWithMe(userId: string, organizationId: string): Promise<SharedItemSummary[] | null>;
   getSharedItem(userId: string, organizationId: string, draftId: string): Promise<SharedItem | null>;
 }
@@ -34,6 +34,11 @@ type AdminTransaction = <T>(userId: string, organizationId: string, work: (clien
 export const defaultDirectShareSettings: DirectShareSettings = { enabled: true, recipientLimit: 10 };
 /** Shared-with-me lists show at most this many items, newest share first. */
 export const maxListedSharedItems = 200;
+const shareDocumentColumn = { private: "document_id", company: "company_document_id" } as const;
+const shareEvent = {
+  private: { grant: "PRIVATE_ITEM_SHARED", revoke: "PRIVATE_ITEM_SHARE_REVOKED" },
+  company: { grant: "COMPANY_FILE_SHARED", revoke: "COMPANY_FILE_SHARE_REVOKED" },
+} as const;
 
 export class PgDirectShareStore implements DirectShareStore {
   constructor(private readonly withActor: Transaction, private readonly withAdmin: AdminTransaction) {}
@@ -52,17 +57,17 @@ export class PgDirectShareStore implements DirectShareStore {
     });
   }
 
-  async listShares(userId: string, organizationId: string, draftId: string): Promise<OwnerShares | null> {
+  async listShares(userId: string, organizationId: string, draftId: string, source: DirectShareSource = "private"): Promise<OwnerShares | null> {
     return this.withActor(userId, organizationId, async (client) => {
-      const owner = await ownedItem(client, userId, organizationId, draftId, false);
-      return owner ? ownerShares(client, organizationId, draftId) : null;
+      const owner = await ownedItem(client, userId, organizationId, draftId, source, false);
+      return owner ? ownerShares(client, organizationId, draftId, source) : null;
     });
   }
 
-  async share(userId: string, organizationId: string, draftId: string, recipientMembershipIds: string[], requestId: string): Promise<ShareResult> {
+  async share(userId: string, organizationId: string, draftId: string, recipientMembershipIds: string[], requestId: string, source: DirectShareSource = "private"): Promise<ShareResult> {
     return this.withActor(userId, organizationId, async (client) => {
       // Locking the item serializes concurrent shares of it, so the limit holds.
-      const owner = await ownedItem(client, userId, organizationId, draftId, true);
+      const owner = await ownedItem(client, userId, organizationId, draftId, source, true);
       if (!owner) return { kind: "not-found" };
       const settings = await readSettings(client, organizationId);
       if (!settings.enabled) return { kind: "disabled" };
@@ -73,39 +78,47 @@ export class PgDirectShareStore implements DirectShareStore {
         "SELECT membership_id FROM knowledge_reader_directory('', $1::uuid[])", [requested]);
       if (known.rowCount !== requested.length) return { kind: "invalid-recipients" };
       const existing = new Set((await client.query<{ recipient_membership_id: string }>(`SELECT recipient_id AS recipient_membership_id
-        FROM direct_share WHERE document_id = $1 AND revoked_at IS NULL`, [draftId])).rows.map((row) => row.recipient_membership_id));
+        FROM direct_share WHERE ${shareDocumentColumn[source]} = $1 AND owner_id = $2 AND revoked_at IS NULL`,
+      [draftId, owner.membershipId])).rows.map((row) => row.recipient_membership_id));
       const added = requested.filter((id) => !existing.has(id));
       if (existing.size + added.length > settings.recipientLimit) return { kind: "limit", limit: settings.recipientLimit };
+      if (owner.pdf && added.length) {
+        await client.query("UPDATE working_version SET sealed_at = now() WHERE id = $1 AND sealed_at IS NULL", [owner.pdf.versionId]);
+      }
       for (const recipient of added) {
-        const inserted = await client.query<{ share_id: string }>(`INSERT INTO direct_share
+        const inserted = owner.pdf ? await client.query<{ share_id: string }>(`INSERT INTO direct_share
+            (organization_id, company_document_id, owner_id, recipient_id, working_version_id, shared_title)
+          VALUES ($1, $2, $3, $4, $5, $6)
+          RETURNING id AS share_id`, [organizationId, draftId, owner.membershipId, recipient, owner.pdf.versionId, owner.pdf.title])
+          : await client.query<{ share_id: string }>(`INSERT INTO direct_share
             (organization_id, document_id, owner_id, recipient_id)
           VALUES ($1, $2, $3, $4)
           ON CONFLICT (document_id, recipient_id) WHERE revoked_at IS NULL DO NOTHING
           RETURNING id AS share_id`, [organizationId, draftId, owner.membershipId, recipient]);
         const shareId = inserted.rows[0]?.share_id;
         if (shareId) {
-          await audit(client, organizationId, owner.membershipId, "PRIVATE_ITEM_SHARED",
+          await audit(client, organizationId, owner.membershipId, shareEvent[source].grant,
             { draftId, shareId, recipientMembershipId: recipient, requestId });
         }
       }
-      return { kind: "shared", shares: await ownerShares(client, organizationId, draftId), added: added.length };
+      return { kind: "shared", shares: await ownerShares(client, organizationId, draftId, source), added: added.length };
     });
   }
 
-  async revoke(userId: string, organizationId: string, draftId: string, shareId: string | null, requestId: string): Promise<OwnerShares | null> {
+  async revoke(userId: string, organizationId: string, draftId: string, shareId: string | null, requestId: string, source: DirectShareSource = "private"): Promise<OwnerShares | null> {
     return this.withActor(userId, organizationId, async (client) => {
-      const owner = await ownedItem(client, userId, organizationId, draftId, true);
+      const owner = await ownedItem(client, userId, organizationId, draftId, source, true);
       if (!owner) return null;
       const revoked = await client.query<{ share_id: string }>(`UPDATE direct_share
           SET revoked_at = now(), revoked_by_id = $2
-        WHERE document_id = $1 AND owner_id = $2 AND revoked_at IS NULL AND ($3::uuid IS NULL OR id = $3)
+        WHERE ${shareDocumentColumn[source]} = $1 AND owner_id = $2 AND revoked_at IS NULL AND ($3::uuid IS NULL OR id = $3)
         RETURNING id AS share_id`, [draftId, owner.membershipId, shareId]);
       if (shareId && !revoked.rowCount) return null;
       if (revoked.rowCount) {
-        await audit(client, organizationId, owner.membershipId, "PRIVATE_ITEM_SHARE_REVOKED",
+        await audit(client, organizationId, owner.membershipId, shareEvent[source].revoke,
           { draftId, revokedCount: revoked.rowCount, ...(shareId ? { shareId } : {}), requestId });
       }
-      return ownerShares(client, organizationId, draftId);
+      return ownerShares(client, organizationId, draftId, source);
     });
   }
 
@@ -130,7 +143,7 @@ type SharedRow = { draft_id: string; title: string; mime_type: string; source_ur
 /** Items shared with the actor, as RLS lets the recipient read them; titles and owners only, never other items. */
 async function sharedItems(client: PoolClient, draftId: string | null): Promise<SharedItem[]> {
   const rows = (await client.query<SharedRow>(`
-    SELECT DISTINCT ON (d.id) d.id AS draft_id, d.title, v.mime_type, v.file_uri AS source_uri, v.content_hash, d.current_version_no,
+    (SELECT DISTINCT ON (d.id) d.id AS draft_id, d.title, v.mime_type, v.file_uri AS source_uri, v.content_hash, d.current_version_no,
            s.owner_id AS owner_membership_id, s.created_at AS shared_at, d.updated_at
       FROM direct_share s
       JOIN private_document d ON d.id = s.document_id AND d.status = 'ACTIVE' AND d.trashed_at IS NULL
@@ -138,8 +151,9 @@ async function sharedItems(client: PoolClient, draftId: string | null): Promise<
      WHERE s.revoked_at IS NULL AND actor_owns_private_membership(s.recipient_id)
        AND actor_can_read_direct_share(d.id)
        AND ($1::uuid IS NULL OR d.id = $1)
-     ORDER BY d.id, s.created_at DESC`, [draftId])).rows
-    .sort((left, right) => right.shared_at.getTime() - left.shared_at.getTime()).slice(0, maxListedSharedItems);
+     ORDER BY d.id, s.created_at DESC)
+    UNION ALL SELECT * FROM list_shared_company_files($1)
+    ORDER BY shared_at DESC, draft_id DESC LIMIT $2`, [draftId, maxListedSharedItems])).rows;
   const owners = await directory(client, [...new Set(rows.map((row) => row.owner_membership_id))]);
   return rows.flatMap((row) => {
     const owner = owners.get(row.owner_membership_id);
@@ -152,10 +166,11 @@ async function sharedItems(client: PoolClient, draftId: string | null): Promise<
   });
 }
 
-async function ownerShares(client: PoolClient, organizationId: string, draftId: string): Promise<OwnerShares> {
+async function ownerShares(client: PoolClient, organizationId: string, draftId: string, source: DirectShareSource): Promise<OwnerShares> {
   const rows = (await client.query<{ share_id: string; recipient_membership_id: string; created_at: Date }>(`
     SELECT id AS share_id, recipient_id AS recipient_membership_id, created_at FROM direct_share
-     WHERE document_id = $1 AND revoked_at IS NULL ORDER BY created_at, share_id`, [draftId])).rows;
+     WHERE ${shareDocumentColumn[source]} = $1 AND actor_owns_private_membership(owner_id) AND revoked_at IS NULL
+     ORDER BY created_at, share_id`, [draftId])).rows;
   const people = await directory(client, rows.map((row) => row.recipient_membership_id));
   return {
     settings: await readSettings(client, organizationId),
@@ -168,10 +183,14 @@ async function ownerShares(client: PoolClient, organizationId: string, draftId: 
 }
 
 async function directory(client: PoolClient, ids: string[]): Promise<Map<string, { name: string; email: string | null }>> {
-  if (ids.length === 0) return new Map();
-  const rows = (await client.query<{ membership_id: string; display_name: string; email: string | null }>(
-    "SELECT membership_id, display_name, email FROM knowledge_reader_directory('', $1::uuid[])", [ids])).rows;
-  return new Map(rows.map((row) => [row.membership_id, { name: row.display_name, email: row.email }]));
+  const people = new Map<string, { name: string; email: string | null }>();
+  // The reader directory admits at most 100 IDs per call, and the inbox can show up to 200 owners.
+  for (let offset = 0; offset < ids.length; offset += 100) {
+    const { rows } = await client.query<{ membership_id: string; display_name: string; email: string | null }>(
+      "SELECT membership_id, display_name, email FROM knowledge_reader_directory('', $1::uuid[])", [ids.slice(offset, offset + 100)]);
+    for (const row of rows) people.set(row.membership_id, { name: row.display_name, email: row.email });
+  }
+  return people;
 }
 
 async function readSettings(client: PoolClient, organizationId: string): Promise<DirectShareSettings> {
@@ -191,9 +210,20 @@ async function activeMembership(client: PoolClient, userId: string, organization
 
 /** The actor's own active, untrashed item; optionally locked against concurrent shares and saves. */
 async function ownedItem(client: PoolClient, userId: string, organizationId: string, draftId: string,
-  lock: boolean): Promise<{ membershipId: string } | null> {
+  source: DirectShareSource, lock: boolean): Promise<{ membershipId: string; pdf?: { versionId: string; title: string } } | null> {
   const membershipId = await activeMembership(client, userId, organizationId);
   if (!membershipId) return null;
+  if (source === "company") {
+    // Compare the current revision only after taking the same parent lock used by autosave.
+    const document = (await client.query<{ title: string; current_version_no: number }>(`
+      SELECT title, current_version_no FROM company_document
+      WHERE id = $1 AND organization_id = $2 AND author_id = $3 AND status = 'ACTIVE'
+      ${lock ? "FOR UPDATE" : ""}`, [draftId, organizationId, membershipId])).rows[0];
+    if (!document) return null;
+    const pdf = (await client.query<{ id: string }>(`SELECT id FROM working_version
+      WHERE document_id = $1 AND version_no = $2 AND mime_type = 'application/pdf'`, [draftId, document.current_version_no])).rows[0];
+    return pdf ? { membershipId, pdf: { versionId: pdf.id, title: document.title } } : null;
+  }
   const row = await client.query(`SELECT d.id AS draft_id FROM private_document d
     JOIN private_workspace w ON w.id = d.workspace_id
     WHERE d.id = $1 AND w.membership_id = $2 AND w.status = 'ACTIVE' AND d.status = 'ACTIVE' AND d.trashed_at IS NULL
