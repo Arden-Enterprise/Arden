@@ -700,7 +700,6 @@ type PgHydratorActorRow = {
   department_ids: string[];
   is_org_admin: boolean;
   is_root: boolean;
-  governance_admin_present: boolean;
   utc_today: string;
 };
 
@@ -892,11 +891,6 @@ export class PgSurfaceHydrator implements UiSurfaceHydrator {
              ) AS department_ids,
              maintenance_actor_is_admin($2) AS is_org_admin,
              ${iamPermissionHeldSql("om.id", "om.organization_id", "'ROOT'")} AS is_root,
-             EXISTS (SELECT 1 FROM membership gm JOIN account ga ON ga.id = gm.account_id AND ga.status = 'ACTIVE'
-                      WHERE gm.organization_id = om.organization_id AND gm.status = 'ACTIVE' AND gm.id <> om.id
-                        AND ${iamPermissionHeldSql("gm.id", "gm.organization_id", "'ORG_ADMIN'")}
-                        AND ${iamPermissionHeldSql("gm.id", "gm.organization_id", `'${iamPermissionRoleCodes.DOCUMENT_GOVERNANCE}'`)})
-               AS governance_admin_present,
              to_char((now() AT TIME ZONE 'UTC')::date, 'YYYY-MM-DD') AS utc_today
         FROM membership om
         JOIN account ua ON ua.id = om.account_id AND ua.status = 'ACTIVE'
@@ -906,6 +900,17 @@ export class PgSurfaceHydrator implements UiSurfaceHydrator {
          AND om.status = 'ACTIVE'`, [userId, organizationId]);
     const row = result.rows[0];
     if (!row) return null;
+    // F05-AC9: Root (an org admin) may see other members' role assignments once the org-admin flag is set.
+    let governanceAdminPresent = false;
+    if (row.is_root) {
+      await client.query("SELECT set_config('arden.org_admin', 'true', true)");
+      governanceAdminPresent = (await client.query<{ present: boolean }>(`
+        SELECT EXISTS (SELECT 1 FROM membership gm JOIN account ga ON ga.id = gm.account_id AND ga.status = 'ACTIVE'
+                        WHERE gm.organization_id = $1 AND gm.status = 'ACTIVE' AND gm.id <> $2
+                          AND ${iamPermissionHeldSql("gm.id", "gm.organization_id", "'ORG_ADMIN'")}
+                          AND ${iamPermissionHeldSql("gm.id", "gm.organization_id", `'${iamPermissionRoleCodes.DOCUMENT_GOVERNANCE}'`)})
+               AS present`, [organizationId, row.membership_id])).rows[0]?.present === true;
+    }
     return {
       readerActor: {
         membershipId: row.membership_id,
@@ -916,7 +921,7 @@ export class PgSurfaceHydrator implements UiSurfaceHydrator {
       },
       isOrgAdmin: row.is_org_admin,
       // F05-AC9: Root renews on the author's behalf only while no IAM admin holds Document governance.
-      rootRenewalBlocked: row.is_root && row.governance_admin_present,
+      rootRenewalBlocked: row.is_root && governanceAdminPresent,
       utcToday: row.utc_today,
     };
   }

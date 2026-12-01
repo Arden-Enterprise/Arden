@@ -2734,7 +2734,9 @@ export class ArdenRepository implements ArdenDataRepository {
         params,
       );
       // F05-AC9: while another active IAM admin holds Document governance, Root renews only its own documents.
-      const rootBlocked = (await client.query<{ blocked: boolean }>(`
+      // The review context sets the org-admin flag that lets an admin see other members' role assignments.
+      const review = await this.activeActorReviewContext(client, userId, organizationId);
+      const rootBlocked = review?.isRoot === true && (await client.query<{ blocked: boolean }>(`
         SELECT ${iamPermissionHeldSql("om.id", "om.organization_id", "'ROOT'")} AND EXISTS (
                  SELECT 1 FROM membership gm JOIN account ga ON ga.id = gm.account_id AND ga.status = 'ACTIVE'
                   WHERE gm.organization_id = om.organization_id AND gm.status = 'ACTIVE' AND gm.id <> om.id
