@@ -3,6 +3,7 @@ import { findKnowledgeReaders, type KnowledgeReaderMatch, type TargetReaders } f
 import type { Platform } from "../shared/types";
 import { Icon } from "../shared/Icon";
 import { KnowledgeDialog } from "./KnowledgeDialog";
+import { KnowledgeLoading } from "./KnowledgeLoading";
 import { targetReadersComplete } from "./TargetReadersField";
 
 type MemberLookup = { status: "loading" | "failed" } | { status: "ready"; members: KnowledgeReaderMatch[] };
@@ -55,7 +56,7 @@ function ReviewMemberDialog({ memberIds, platform, organizationId, title, onClos
   return <div onKeyDown={event => { if (event.key === "Escape") event.stopPropagation(); }}>
     <KnowledgeDialog title={title} subtitle={`${draftIds.length} selected members`} className="review-member-dialog" compact onClose={onClose}>
       <div className="review-member-dialog-body">
-        {members ? <ul className="review-member-tags" aria-label={title}>
+        {members ? <ul className="review-member-tags knowledge-flow-enter" aria-label={title}>
           {draftIds.map(id => {
             const member = members.get(id);
             const name = member?.name ?? "Member unavailable";
@@ -67,9 +68,9 @@ function ReviewMemberDialog({ memberIds, platform, organizationId, title, onClos
               </button>}
             </li>;
           })}
-        </ul> : <p className="review-member-status" role="status">
-          {lookup.status === "failed" ? "Couldn’t load members. Close the list and try again." : "Loading members…"}
-        </p>}
+        </ul> : lookup.status === "failed"
+          ? <p className="review-member-status" role="alert">Couldn’t load members. Close the list and try again.</p>
+          : <KnowledgeLoading label="Loading members…" />}
         {onApply && members && !canRemove && <p className="review-member-status" role="status">Keep at least 2 readers.</p>}
       </div>
       {onApply && <div className="reason-dialog-footer">
