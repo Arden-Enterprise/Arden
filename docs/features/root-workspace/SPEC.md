@@ -1,0 +1,168 @@
+# Root workspace — screens for the installation Root (ADR 0041)
+
+- Spec revision/date: 3 / 2026-12-01. Revision 2 applied a first independent cross-review; revision 3 applies a second one and folds every change into the body.
+- Decision state: **accepted** by the maintainer on 2026-12-01 after two cross-reviews and a grilling session (G1–G15). Implements accepted [ADR 0041](../../decisions/0041-root-and-iam-administration.md) without changing an accepted contract.
+- Originator and decision owner: requesting project maintainer, who on 2026-12-01 asked for designed Root screens and a full plan decided that "Needs Root" includes organizations with no IAM admin, and accepted grilling decisions G1–G15 (below). Record author: coding agent. Approval: given on 2026-12-01.
+- Baseline: `origin/staging` `03b2408` (slices A–F merged in `b75215a`; migrations `0001`–`0107`); `origin/main` `2b796c9`.
+- Delivery: not started. Plan: [PLAN.md](PLAN.md).
+
+## Goal
+
+From one calm, audited workspace, Root can:
+
+- pick an organization;
+- read every publication in it;
+- review anyone else's submission;
+- contribute under a responsible department it chooses, and manage its own contributions;
+- ask Arden across the organization;
+- govern IAM admins and read its notices.
+
+Before Root does anything that notifies someone, the screen says who will be told.
+
+Out of scope:
+
+- several Roots, or Root on member routes;
+- notifying authors when Ask Arden cites their documents (B5);
+- an Arden Cloud operator role;
+- new tables.
+
+Deferred, with reasons:
+
+- Root Private notes: ADR 0041 allows them, but the handoff has no Root use case for them.
+- Maintenance cases inside Root Reviews: they belong to the separate Flow 4 surface.
+- Suspending, archiving and restoring organizations (G9, Linear ARD-89): needs its own rules for members, pending work and undo.
+
+## Approach
+
+| Option | What it is | Verdict |
+| --- | --- | --- |
+| **A. Root workspace inside the System Console (chosen)** | A Root shell renders the existing member feature components with `setOrganizationApiScope("root")`, so every request uses the audited `/api/v1/root/organizations/:id/*` forward | One permission rule per action, no member-session bridge, reuses tested screens |
+| B. Mount the member `ArdenShell` for Root | Give Root a synthetic member session | Rejected: ADR 0041 rejects Root on member routes; `/me`, Realtime and session code would need a Root branch |
+| C. Dedicated Root-only pages | New components per screen | Rejected: duplicates Library, Review, Draft and Ask logic and tests |
+
+A `RootOrganizationContext` adapter supplies what member screens read from the member session today:
+
+- the organization;
+- every active department;
+- `isRoot: true`;
+- `primaryDepartmentId: null`;
+- no notification bell or Realtime.
+
+## Information architecture
+
+- **Sidebar.**
+  - Top: the brand with a `ROOT` chip, then an organization switcher that opens a `Ctrl K` / `Cmd K` palette.
+  - **Organization** group: Library, Reviews (pending count), Contribute, Ask Arden, Notices (unread count). These stay disabled, using the disabled text token with `aria-disabled` and no container opacity, until an organization is chosen.
+  - **Govern** group: IAM admins, Administration.
+  - **Installation** group: All organizations, Overview & reports, Service health. Service health shows a visible status label.
+  - Footer: Root's account and **Sign out**.
+- **Views.** `rootView` takes one of these values:
+  - `"organizations"`
+  - `"library"`
+  - `"reviews"`
+  - `"contribute"` (with tabs `"new"` and `"mine"`)
+  - `"ask"`
+  - `"notices"`
+  - `"iam"`
+  - `"administration"`
+  - `"reports"`
+  - `"health"`
+
+  `"reports"` hosts all nine existing System Console report sections with their date filters and organization detail.
+- **Landing.** After Root signs in, the workspace opens **Organizations** (ADR 0041 "Root sign-in"), unless G13 returns it to the screen it was using. Opening or creating an organization lands on its **Administration** view, as ADR 0041 states.
+- **Status island.**
+  - Position: bottom centre, the DESIGN.md morphing island.
+  - Copy: `Root in <organization> · Every action is audited`, with a Switch action.
+  - Behaviour: `role="status"`, polite. It never covers controls, because content keeps 70px of bottom padding.
+- **Visual system.**
+  - DESIGN.md Island tokens only.
+  - Violet only for the active place, the primary action, AI work and focus. "New" tags and unread counts are neutral.
+  - Status uses labelled sage/amber/coral/blue tags.
+  - Readable text uses the muted token or brighter, never the disabled token.
+  - No gradients and no decorative analytics.
+- **Shared styles.** Tokens and shared component descendant selectors move from `.arden-app-shell` to one theme class, `.arden-island-theme`, applied by both `ArdenShell` and `RootWorkspace`. Member grid and sidebar layout rules stay on `.arden-app-shell`.
+- **One `<main id="arden-main">`.** Embedded member pages render a `<div>`. Embedded `OrganizationAdminPage` omits `WorkspaceTopbar`, and with it the dead Ask toggle and its `Ctrl K` listener.
+
+## Screens and acceptance
+
+| ID | Screen | Observable requirement | Reuses | Link |
+| --- | --- | --- | --- | --- |
+| RW-AC1 | Organizations | Cards show status, members (excluding Root), active departments, pending reviews, unread Root notices and IAM admins. Filters: All, Needs Root (pending reviews, unread notices, or no IAM admin), No IAM admin, Suspended, Archived. Archived organizations are hidden until the Archived filter is chosen. Suspended and archived cards are read-only and cannot be opened. Arrow keys move between cards; Enter opens. Empty state offers Create organization; creation opens the new organization's Administration | `listRootOrganizations` (extended), `createRootOrganization` | F02-AC8, Root sign-in |
+| RW-AC2 | Organization switcher | The palette searches by name; Enter switches; Escape closes and returns focus. Switching clears per-organization state and drops late responses. Disabled while invitations are sending | — | F06-AC9 |
+| RW-AC3 | Library | Lists every current publication (`GET /knowledge/published` with `scope` omitted) plus expired ones from the renewal list. Department chips with counts; Readers and Status filters. The Readers column labels Organization, Department, Selected members and unknown. Expired rows resolve the department name from context, show `Expired <date>`, and show `—` for fields the renewal list lacks. The detail island says, before opening, that opening the full text or an earlier version sends another author one notice per document per UTC day (none for Root's own documents) | `KnowledgeLibraryBrowse`, `listPublicationRenewals` | F06-AC10, B4 |
+| RW-AC4 | Document and versions | Open document uses the forwarded detail route, which records the Root view. Any 5xx shows "Couldn't open the document" and no content; 410 shows the expired notice. Version history lists earlier versions, view only | `KnowledgeDocumentDetail`, `listPublishedVersions` | F06-AC10, F05-AC8, ADR 0040 rule 4 |
+| RW-AC5 | Reviews | Pending submissions grouped by department, plus a Decided tab. Root's own submissions never appear (F05-AC5). Detail shows changes with visible `+` / `−` prefixes, review assist, a comment, and Reject / **Approve** (publication follows indexing). 409 shows a reload prompt | `ReviewList`, review detail, `ReviewChangesSection` | F05-AC5, F06-AC12, B1 |
+| RW-AC6 | Contribute → New | Two paths: a rich-text draft (shared draft editor) and a PDF submission (`NewSubmissionForm`). A required Responsible department picker lists every active department, with member counts computed client-side from active members' primary `departmentId`. `responsibleDepartmentId` is always sent for Root. Target readers, type, version, expiry. A notice says Root cannot approve its own submission. With zero departments, a message links to Administration | draft editor, `NewSubmissionForm` | F06-AC11 |
+| RW-AC7 | Ask Arden | Scope bar: "Answering from all N current publications". Tag: "Requests audited · authors aren't notified when cited". The sources panel warns that opening a source's full text notifies another author once per document per UTC day. Graph and workflow hand-off buttons that the Root workspace cannot serve are hidden | `AskArdenPage`, `CitationSourcesPanel` | F06-AC10, B5 |
+| RW-AC8 | IAM admins | A matrix of admins × five permissions. Each toggle is a `<button role="switch" aria-checked aria-label>`. Changes are staged (amber ring) and committed with one Save / Discard bar; a failed save keeps them staged. A Make IAM admin picker; removal from the row menu | `listIamAdmins`, `setIamAdminPermissions` | F02-AC6 |
+| RW-AC9 | Notices | A timeline of the notices Root actually receives: IAM admin own-department changes, review requests, maintenance-case updates, and notices about Root's own contributions (expiry, renewal on behalf, inspections or withdrawals of documents Root authored). Every notification type has a labelled tag, with a fallback. Selecting a notice opens its target inside the workspace when supported. Mark all read; Load older notices | `listNotifications` (paginated) | F05-AC7, F05-AC8 |
+| RW-AC10 | Renewal on behalf | Library offers Request renewal for another author's expired document only when no active IAM admin holds Document governance. PostgreSQL enforces the same rule | renewal routes | F05-AC9 |
+| RW-AC11 | Contribute → My contributions | Root's unsubmitted drafts (reopen, delete), submissions (pending, rejected, approved; withdraw pending) and published documents (update, change readers, withdraw, renew). An update keeps or lets Root re-pick the responsible department | `listKnowledgeDrafts`, `listKnowledgeSubmissions`, `MyContributions`, document actions | F06-AC11, B1 |
+
+## Grilling decisions (maintainer, 2026-12-01)
+
+| ID | Decision |
+| --- | --- |
+| G1 | The surface is called the **Root workspace** everywhere; "System Console" is retired from the interface and the report screens become **Overview & reports** |
+| G2 | Authors see who decided: "Approved by Root" / "Rejected by Root", with Root's comment, in notices and history |
+| G3 | Archived organizations are hidden by default, shown under an **Archived** filter, read-only and not openable (as Suspended) |
+| G4 | In the Root workspace, `Ctrl K` / `Cmd K` opens the organization switcher and `/` focuses search |
+| G5 | Contribute with zero departments shows a short message and a **Go to Administration** button; departments are never created inside the draft form |
+| G6 | Switching organization with unsaved changes (draft fields, staged IAM toggles) asks first: "You have unsaved changes in <organization>" with **Stay** and **Discard and switch** |
+| G7 | Root's Ask Arden history is per organization; switching shows only that organization's conversations |
+| G8 | Supported sizes: Windows desktop at 1024px and wider, web at 768px and wider; below 768px the workspace shows "Use a larger screen for the Root workspace." |
+| G9 | Suspending, archiving and restoring organizations is out of this release; the workspace only shows status. Tracked as Linear ARD-89 |
+| G10 | The G6 unsaved-changes prompt (Stay / Discard) also guards Sign out and closing the desktop window or browser tab |
+| G11 | Five minutes before the session ends, Root sees "Your session ends in 5 minutes. Save your work." Unsaved text is never stored on the device as a backup |
+| G12 | Removing an organization's last IAM admin asks first: "Nobody else will be able to manage <organization>. It will appear under Needs Root." with Cancel / Remove |
+| G13 | After signing in again, Root returns to the organization and screen it was using. If that organization can no longer be opened (suspended, archived or unavailable), Root lands on Organizations with a short notice |
+| G14 | The session cannot be extended: after 24 hours Root always signs in again; the G11 warning only asks Root to save |
+| G15 | Every Root screen has its own address (for example `/root/organizations/<id>/reviews`), so reload, Back and Forward keep the screen, matching the member app's addresses (Linear ARD-86) |
+
+## States every screen covers
+
+- **Loading:** skeleton rows with no layout shift.
+- **Empty:** no organizations, no publications, no pending reviews, no notices, no IAM admins, no departments.
+- **Error:** with Retry.
+- **Unavailable (404):** "Root access isn't available for this organization".
+- **Stale write (409):** a reload prompt.
+- **Expired publication (410):** the expired notice.
+- **Long names and many departments:** chips wrap; cards and cells truncate with a tooltip.
+- **Narrow widths (G8):** at 1024px on desktop and 768px on web, the sidebar collapses to icons and the detail island becomes a sheet; below 768px only the larger-screen message shows.
+- **Interaction:** keyboard-only use, visible focus, and `prefers-reduced-motion` (no island morphing).
+
+## Data rules
+
+- **API-backed fields only.** Build only fields the API returns or that this spec adds. The mockups are illustrations; where they differ from this spec, this spec wins.
+- **Organization summary.** `arden_system.list_root_organizations(uuid)` keeps its first four columns (`organization_id, name, status, created_at`) and adds:
+  - `member_count`: active memberships, excluding Root's hidden membership;
+  - `department_count`: active departments;
+  - `pending_review_count`: `PENDING_REVIEW` submissions not authored by Root;
+  - `unread_notice_count`: unread notifications addressed to Root's membership;
+  - `iam_admin_count`: same rule as `list_iam_admins`.
+
+  Each count is one correlated subquery, so rows never double count.
+- **Root departments.** `getKnowledgeOptions` returns every active department for Root, with `primaryDepartmentId: null`.
+- **Renewal guard.** One helper predicate mirrors Core `renewalAuthorizedWithoutAdmin`. It is enforced in:
+  - `request_publication_renewal`, including the replayed-request path;
+  - `validate_shared_submission`, so a direct insert cannot bypass it;
+  - the `can_renew` value of `get_publication_renewal_state` and `list_publication_renewal_state`. Row visibility does not change, so Root still sees expired items.
+- **Root display name.** `renewal_member_name`, `review_submission_authors` and `list_publication_author_names` return `Root` for the Root membership, matching `admin_notice_name`. This replaces the synthetic `.invalid` email.
+- **Root Ask Arden.** `arePublishedVersionsAvailable`, `PgSurfaceHydrator.loadActor` and `computeCanRenewByDocument` honour `isRoot` and F05-AC9. Root's conversations are stored on its hidden membership, like any member's.
+- **Desktop.**
+  - `/api/v1/root/*` uses the `system` cookie scope.
+  - Root-forwarded paths get the same response limits and timeouts as their member paths.
+  - The web `askArden` call passes a 120-second timeout; the desktop call passes none, because the desktop main process owns that timeout.
+
+## Verification
+
+- Component tests for every state above.
+- Root-scope request tests: every call goes through `/api/v1/root/organizations/...`.
+- Accessibility assertions: switches, diff prefixes, disabled items, status labels.
+- Desktop cookie, limit and timeout tests.
+- Real-PostgreSQL tests for:
+  - the migration changes;
+  - Root department options;
+  - Root earlier-version reads;
+  - Root Ask Arden answer and reload over a `SELECTED_MEMBERS` publication.
+- Browser and Windows desktop walkthroughs, with screenshots at 1440px, 1024px and 768px.

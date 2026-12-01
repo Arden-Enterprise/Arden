@@ -115,3 +115,24 @@ A strictly typed, non-mutating user interaction attached to a UI Surface that ma
 **Turn-Level Fail-Closed Revocation**
 
 The rule that if any evidence chunk or Surface Binding referenced by a saved conversation turn is no longer authorized, current, or unexpired, the entire turn—including prose, citations, and UI Surface—is withheld as unavailable.
+
+## Root and IAM administration
+
+**Root**
+
+The single administrator of an Arden installation. Root creates organizations and acts inside any of them, one organization at a time, and every action it takes there is audited. Root has no department of its own and never decides its own submissions.
+_Avoid_: System Admin, Org Admin, superuser
+
+**Root workspace**
+
+The place where Root works: the list of organizations, plus the library, reviews, contributions, Ask Arden, notices and administration of the organization Root has chosen, and the installation's overview and reports.
+_Avoid_: System Console
+
+**IAM admin**
+
+A member whom Root lets help run one organization through specific permissions (members, departments, reviewer grants, document governance, sharing). An IAM admin is still an ordinary member for everything else.
+_Avoid_: Org Admin, organization administrator
+
+**Needs Root**
+
+An organization with something only Root can act on: submissions waiting for review, unread Root notices, or no IAM admin.
