@@ -413,12 +413,40 @@ export function createNewKnowledgeDraft(platform: Platform, organizationId: stri
 }
 
 export async function createPdfKnowledgeDraft(platform: Platform, organizationId: string,
-  input: { title: string; file: File; classification?: KnowledgeClassification }, idempotencyKey: string): Promise<KnowledgeDraftRecord> {
-  const pdfBase64 = await encodeKnowledgePdf(input.file);
+  input: { title: string; classification?: KnowledgeClassification } & ({ file: File } | { uploadedPdfId: string }),
+  idempotencyKey: string): Promise<KnowledgeDraftRecord> {
+  const source = "file" in input ? { pdfBase64: await encodeKnowledgePdf(input.file) } : { uploadedPdfId: input.uploadedPdfId };
   return request(platform, `${knowledgePath(organizationId)}/drafts/pdf`, {
     method: "POST", headers: { "Idempotency-Key": idempotencyKey },
-    body: JSON.stringify({ title: input.title, classification: input.classification, pdfBase64 }),
+    body: JSON.stringify({ title: input.title, classification: input.classification, ...source }),
   });
+}
+
+export type UploadedPdf = { id: string; name: string; sizeBytes: number | null; createdAt: string };
+export type UploadedPdfContent = UploadedPdf & { pdfBase64: string };
+const uploadedPdfsPath = (organizationId: string) => `${knowledgePath(organizationId)}/uploaded-pdfs`;
+
+export async function listUploadedPdfs(platform: Platform, organizationId: string): Promise<UploadedPdf[]> {
+  return (await request<{ items: UploadedPdf[] }>(platform, uploadedPdfsPath(organizationId))).items;
+}
+
+export async function uploadPdf(platform: Platform, organizationId: string, file: File, name: string, key: string): Promise<UploadedPdf> {
+  const pdfBase64 = await encodeKnowledgePdf(file);
+  return request(platform, uploadedPdfsPath(organizationId), {
+    method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify({ name, pdfBase64 }),
+  });
+}
+
+export function loadUploadedPdf(platform: Platform, organizationId: string, id: string): Promise<UploadedPdfContent> {
+  return request(platform, `${uploadedPdfsPath(organizationId)}/${id}`);
+}
+
+export function renameUploadedPdf(platform: Platform, organizationId: string, id: string, name: string): Promise<UploadedPdf> {
+  return request(platform, `${uploadedPdfsPath(organizationId)}/${id}`, { method: "PATCH", body: JSON.stringify({ name }) });
+}
+
+export function deleteUploadedPdf(platform: Platform, organizationId: string, id: string): Promise<{ deleted: true }> {
+  return request(platform, `${uploadedPdfsPath(organizationId)}/${id}/delete`, { method: "POST" });
 }
 
 async function encodeKnowledgePdf(file: File): Promise<string> {

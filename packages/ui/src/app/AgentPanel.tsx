@@ -97,13 +97,13 @@ function AgentPanelView({ open, source, chat, basket, onClose, onOpenAskArden, o
         <img className="agent-panel-mark" src={ardenMark} alt="" />
         <div className="agent-panel-title">
           <strong>Ask Arden</strong>
-          <span title={noteTitle}>{noteTitle ?? (chat.empty ? "New chat" : chat.threadTitle)}</span>
+          <span data-tooltip={noteTitle}>{noteTitle ?? (chat.empty ? "New chat" : chat.threadTitle)}</span>
         </div>
-        <button type="button" className="agent-panel-action" aria-label="New chat" title="New chat" disabled={chat.empty && !chat.draft}
+        <button type="button" className="agent-panel-action" aria-label="New chat" data-tooltip="New chat" disabled={chat.empty && !chat.draft}
           onClick={() => setResetting(true)}><Icon name="edit" size={15} /></button>
-        {!chat.privateNote && <button type="button" className="agent-panel-action" aria-label="Open Ask Arden" title="Open Ask Arden" onClick={onOpenAskArden}>
+        {!chat.privateNote && <button type="button" className="agent-panel-action" aria-label="Open Ask Arden" data-tooltip="Open Ask Arden" onClick={onOpenAskArden}>
           <Icon name="open-external" size={15} /></button>}
-        <button type="button" className="agent-panel-action" aria-label="Close Ask Arden" title="Close" onClick={close}>
+        <button type="button" className="agent-panel-action" aria-label="Close Ask Arden" data-tooltip="Close" onClick={close}>
           <Icon name="close" size={15} /></button>
       </header>
       <div ref={scrollRef} className="agent-panel-scroll" aria-live="polite">

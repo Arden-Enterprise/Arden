@@ -13,7 +13,7 @@ export type SharedItemSummary = { id: string; title: string; kind: "note" | "pdf
 export type SharedItem = SharedItemSummary & { version: number; sourceUri: string; mimeType: string; contentHash: string };
 export type ShareResult = { kind: "not-found" } | { kind: "disabled" } | { kind: "invalid-recipients" }
   | { kind: "limit"; limit: number } | { kind: "shared"; shares: OwnerShares; added: number };
-export type DirectShareSource = "private" | "company";
+export type DirectShareSource = "private" | "company" | "upload";
 
 export interface DirectShareStore {
   settings(userId: string, organizationId: string): Promise<DirectShareSettings | null>;
@@ -34,10 +34,12 @@ type AdminTransaction = <T>(userId: string, organizationId: string, work: (clien
 export const defaultDirectShareSettings: DirectShareSettings = { enabled: true, recipientLimit: 10 };
 /** Shared-with-me lists show at most this many items, newest share first. */
 export const maxListedSharedItems = 200;
-const shareDocumentColumn = { private: "document_id", company: "company_document_id" } as const;
+const shareDocumentColumn = { private: "document_id", company: "COALESCE(uploaded_pdf_id, company_document_id)",
+  upload: "COALESCE(uploaded_pdf_id, company_document_id)" } as const;
 const shareEvent = {
   private: { grant: "PRIVATE_ITEM_SHARED", revoke: "PRIVATE_ITEM_SHARE_REVOKED" },
   company: { grant: "COMPANY_FILE_SHARED", revoke: "COMPANY_FILE_SHARE_REVOKED" },
+  upload: { grant: "COMPANY_FILE_SHARED", revoke: "COMPANY_FILE_SHARE_REVOKED" },
 } as const;
 
 export class PgDirectShareStore implements DirectShareStore {
@@ -86,7 +88,11 @@ export class PgDirectShareStore implements DirectShareStore {
         await client.query("UPDATE working_version SET sealed_at = now() WHERE id = $1 AND sealed_at IS NULL", [owner.pdf.versionId]);
       }
       for (const recipient of added) {
-        const inserted = owner.pdf ? await client.query<{ share_id: string }>(`INSERT INTO direct_share
+        const inserted = owner.uploadName ? await client.query<{ share_id: string }>(`INSERT INTO direct_share
+            (organization_id, uploaded_pdf_id, owner_id, recipient_id, shared_title)
+          VALUES ($1, $2, $3, $4, $5)
+          RETURNING id AS share_id`, [organizationId, draftId, owner.membershipId, recipient, owner.uploadName])
+          : owner.pdf ? await client.query<{ share_id: string }>(`INSERT INTO direct_share
             (organization_id, company_document_id, owner_id, recipient_id, working_version_id, shared_title)
           VALUES ($1, $2, $3, $4, $5, $6)
           RETURNING id AS share_id`, [organizationId, draftId, owner.membershipId, recipient, owner.pdf.versionId, owner.pdf.title])
@@ -210,9 +216,17 @@ async function activeMembership(client: PoolClient, userId: string, organization
 
 /** The actor's own active, untrashed item; optionally locked against concurrent shares and saves. */
 async function ownedItem(client: PoolClient, userId: string, organizationId: string, draftId: string,
-  source: DirectShareSource, lock: boolean): Promise<{ membershipId: string; pdf?: { versionId: string; title: string } } | null> {
+  source: DirectShareSource, lock: boolean): Promise<{ membershipId: string; uploadName?: string; pdf?: { versionId: string; title: string } } | null> {
   const membershipId = await activeMembership(client, userId, organizationId);
   if (!membershipId) return null;
+  if (source !== "private") {
+    // Both upload and working-copy routes serialize against the migrated original, when one exists.
+    const upload = (await client.query<{ name: string; removed_at: Date | null }>(`
+      SELECT name, removed_at FROM uploaded_pdf WHERE id = $1 AND organization_id = $2 AND owner_id = $3
+      ${lock ? "FOR UPDATE" : ""}`, [draftId, organizationId, membershipId])).rows[0];
+    if (upload?.removed_at) return null;
+    if (source === "upload") return upload ? { membershipId, uploadName: upload.name } : null;
+  }
   if (source === "company") {
     // Compare the current revision only after taking the same parent lock used by autosave.
     const document = (await client.query<{ title: string; current_version_no: number }>(`

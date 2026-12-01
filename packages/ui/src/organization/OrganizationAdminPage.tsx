@@ -277,7 +277,7 @@ export function OrganizationAdminPage({ platform, organizationId, organizationNa
                     <span className="island-avatar" aria-hidden="true">{memberInitials(member.name)}</span><span><strong>{member.name}</strong><small>{member.email}</small></span></button></IslandCell>
                   <IslandCell><span>{departmentName(member.departmentId)}</span>{otherDepartments.length > 0 && <small>also {otherDepartments.map(departmentName).join(", ")}</small>}</IslandCell>
                   <IslandCell className="island-row-cell is-chips"><span className="island-chip tone-strong">{isOrgAdmin(member) ? "Org Admin" : "Member"}</span>
-                    {grants.length > 0 && <span className="island-chip" title={`Reviewer grant: ${grants.map((grant) => grant.scope === "ORGANIZATION" ? "Whole organization" : departmentName(grant.departmentId)).join(", ")}`}><Icon name="shield" size={12} />Reviewer</span>}</IslandCell>
+                    {grants.length > 0 && <span className="island-chip" data-tooltip={`Reviewer grant: ${grants.map((grant) => grant.scope === "ORGANIZATION" ? "Whole organization" : departmentName(grant.departmentId)).join(", ")}`}><Icon name="shield" size={12} />Reviewer</span>}</IslandCell>
                   <IslandCell><span className={`island-chip has-dot ${status.tone}`}>{status.label}</span></IslandCell>
                   <IslandCell className="island-row-actions"><button type="button" className="secondary-button" onClick={() => setSelectedMemberId(member.id)} aria-label={`Manage ${member.name}`}>Manage</button></IslandCell>
                 </IslandRow>;
@@ -345,14 +345,14 @@ export function OrganizationAdminPage({ platform, organizationId, organizationNa
               {shownInvitations.map((invitation) => {
                 const state = invitationState(invitation, now);
                 return <IslandRow key={invitation.id}>
-                  <IslandCell className="island-row-cell is-name"><strong className="island-row-title" title={invitation.email}>{invitation.email}</strong></IslandCell>
+                  <IslandCell className="island-row-cell is-name"><strong className="island-row-title" data-tooltip={invitation.email}>{invitation.email}</strong></IslandCell>
                   <IslandCell>{departmentName(invitation.departmentId)}</IslandCell>
                   <IslandCell className="island-row-cell is-number">{state === "PENDING" || state === "EXPIRED" ? libraryDateLabel(invitation.expiresAt) : "—"}</IslandCell>
                   <IslandCell><span className={`island-chip has-dot ${invitationTone[state]}`}>{titleCase(state)}</span></IslandCell>
                   <IslandCell className="island-row-actions">{state === "PENDING" ? <><button type="button" className="secondary-button" disabled={busy} onClick={() => void perform(async () => {
                     const result = await resendOrganizationInvitation(platform, organizationId, invitation.id);
                     return result.deliveryMode === "local-test-no-email" ? `Invitation for ${invitation.email} updated locally. No email was sent.` : `Invitation for ${invitation.email} accepted by the mail server. Delivery is pending.`;
-                  }, `Invitation for ${invitation.email} accepted by the mail server. Delivery is pending.`)}>Resend</button><button type="button" className="island-icon-button is-danger" disabled={busy} title="Revoke"
+                  }, `Invitation for ${invitation.email} accepted by the mail server. Delivery is pending.`)}>Resend</button><button type="button" className="island-icon-button is-danger" disabled={busy} data-tooltip="Revoke"
                     aria-label={`Revoke invitation for ${invitation.email}`} onClick={() => setConfirmation({
                     title: `Revoke invitation to ${invitation.email}?`, description: "This invitation link will no longer work.", action: "Revoke",
                     run: () => revokeOrganizationInvitation(platform, organizationId, invitation.id),

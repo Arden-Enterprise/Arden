@@ -1,0 +1,16 @@
+.tippy-box[data-theme~="arden"] {
+  border: 1px solid var(--arden-border, var(--arden-line));
+  border-radius: 6px;
+  background: var(--arden-surface-raised, var(--arden-elevated));
+  color: var(--arden-text-primary);
+  box-shadow: var(--arden-shadow-float, 0 4px 14px rgb(0 0 0 / 25%));
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.tippy-box[data-theme~="arden"] > .tippy-arrow {
+  color: var(--arden-surface-raised, var(--arden-elevated));
+}
+
+.tippy-box[data-theme~="arden"] > .tippy-content { padding: 5px 8px; }

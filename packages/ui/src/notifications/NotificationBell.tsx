@@ -52,7 +52,7 @@ export function NotificationBell() {
 
   return <>
     <button ref={buttonRef} type="button" className="notification-bell" aria-label={`Notifications${notifications.unreadCount ? `, ${notifications.unreadCount} unread` : ""}`}
-      aria-haspopup="dialog" aria-expanded={open} aria-controls="arden-notification-dialog" title="Notifications"
+      aria-haspopup="dialog" aria-expanded={open} aria-controls="arden-notification-dialog" data-tooltip="Notifications"
       onClick={() => {
         const next = !open;
         setOpen(next);

@@ -484,36 +484,6 @@
   background: var(--arden-info-subtle);
 }
 
-/* Node Tooltip — 125ms first hover, 0ms instant across adjacent cards */
-.graph-node-tooltip {
-  position: absolute;
-  left: 0;
-  bottom: calc(100% + 6px);
-  z-index: 12;
-  max-width: 300px;
-  padding: 6px 9px;
-  border: 1px solid var(--arden-border-strong);
-  border-radius: 8px;
-  color: var(--arden-text-primary);
-  background: var(--arden-surface-raised);
-  box-shadow: var(--arden-shadow-float);
-  font-size: 12px;
-  line-height: 1.4;
-  transform-origin: bottom left;
-  animation: graph-popover-in 125ms var(--graph-ease-out) both;
-}
-
-.graph-node-tooltip::after {
-  content: "";
-  position: absolute;
-  inset: 100% 0 auto;
-  height: 6px;
-}
-
-.graph-node-tooltip[data-instant="true"] {
-  animation: none;
-}
-
 /* ---------- Floating Action Toolbar (Origin-Aware + Translucent Chrome) ---------- */
 .graph-floating-toolbar {
   position: absolute;
@@ -1032,25 +1002,10 @@
   }
 }
 
-@keyframes graph-popover-in {
-  from {
-    opacity: 0;
-    transform: scale(0.95);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
 /* ---------- Accessibility Media Queries ---------- */
 @media (prefers-reduced-motion: reduce) {
   .graph-floating-toolbar {
     animation: graph-fade-only 150ms ease both;
-  }
-
-  .graph-node-tooltip {
-    animation: none;
   }
 
   .graph-toolbar-btn:active:not(:disabled),

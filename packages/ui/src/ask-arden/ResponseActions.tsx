@@ -52,15 +52,15 @@ export function ResponseActions({ message, onRate, onOpenSources, sourcesId, sou
   };
 
   return <div className="ask-response-actions" role="group" aria-label="Answer actions">
-    <button type="button" className="ask-response-action" aria-label="Copy answer" title="Copy answer"
+    <button type="button" className="ask-response-action" aria-label="Copy answer" data-tooltip="Copy answer"
       onClick={() => void copy()}><Icon name={copied ? "check" : "copy"} size={16} /></button>
     {onRate && <>
       <button type="button" className="ask-response-action" aria-label="Good response"
-        title={message.privateFeedbackToken ? "Good response · Only the rating is recorded" : "Good response"}
+        data-tooltip={message.privateFeedbackToken ? "Good response · Only the rating is recorded" : "Good response"}
         aria-pressed={message.feedback === "GOOD"} aria-disabled={saving || undefined}
         onClick={() => void rate("GOOD")}><Thumb down={false} /></button>
       <button type="button" className="ask-response-action" aria-label="Bad response"
-        title={message.privateFeedbackToken ? "Bad response · Only the rating is recorded" : "Bad response"}
+        data-tooltip={message.privateFeedbackToken ? "Bad response · Only the rating is recorded" : "Bad response"}
         aria-pressed={message.feedback === "BAD"} aria-disabled={saving || undefined}
         onClick={() => void rate("BAD")}><Thumb down /></button>
     </>}

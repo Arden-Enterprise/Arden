@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Icon } from "../shared/Icon";
 import { IslandCell, IslandRow, IslandTable } from "../shared/IslandTable";
 import type { KnowledgeSubmission } from "../shared/api-client";
@@ -10,8 +10,9 @@ import { reviewRequestPresentation } from "./reviewRequest";
 const contributionColumns = "minmax(196px, 3fr) minmax(104px, 1fr) minmax(104px, .85fr) minmax(168px, 1.2fr)";
 export const releaseDocumentTableMin = 650;
 
-export function MyContributions({ items, query, selected, busy, departmentName, onSelect, onOpenVersion, onWithdraw, onRetryPublication }: {
+export function MyContributions({ items, query, selected, busy, departmentName, onSelect, onOpenVersion, onWithdraw, onRetryPublication, documentActions }: {
   items: KnowledgeSubmission[];
+  documentActions?: ReactNode;
   query: string;
   selected: KnowledgeSubmission | undefined;
   busy: boolean;
@@ -53,12 +54,14 @@ export function MyContributions({ items, query, selected, busy, departmentName, 
       })}
     </IslandTable></div>
     {selected && <ContributionDetails key={selected.id} item={selected} busy={busy} departmentName={departmentName}
-      onClose={() => onSelect(null)} onOpenVersion={onOpenVersion} onWithdraw={onWithdraw} onRetryPublication={onRetryPublication} />}
+      onClose={() => onSelect(null)} onOpenVersion={onOpenVersion} onWithdraw={onWithdraw} onRetryPublication={onRetryPublication}
+      documentActions={documentActions} />}
   </div>;
 }
 
-function ContributionDetails({ item, busy, departmentName, onClose, onOpenVersion, onWithdraw, onRetryPublication }: {
+function ContributionDetails({ item, busy, departmentName, onClose, onOpenVersion, onWithdraw, onRetryPublication, documentActions }: {
   item: KnowledgeSubmission;
+  documentActions?: ReactNode;
   busy: boolean;
   departmentName: (id: string | null) => string;
   onClose: () => void;
@@ -107,11 +110,12 @@ function ContributionDetails({ item, busy, departmentName, onClose, onOpenVersio
           onClick={() => onWithdraw(item.id)}>{busy ? "Withdrawing…" : "Withdraw request"}</button>
       </div>
     </div>}
-    {((content && item.snapshotVersionId) || (pending && !confirmWithdraw)) && <div className="island-side-footer contribution-actions">
+    {((content && item.snapshotVersionId) || (pending && !confirmWithdraw) || documentActions) && <div className="island-side-footer contribution-actions">
       {content && item.snapshotVersionId && <button type="button" className="primary-button" disabled={busy}
         onClick={() => onOpenVersion(item.draftId, item.snapshotVersionId, version || "Submission")}>View submitted version</button>}
       {pending && !confirmWithdraw && <button type="button" className="secondary-button" disabled={busy}
         onClick={() => setConfirmWithdraw(true)}>Withdraw request</button>}
+      {documentActions}
     </div>}
   </aside>;
 }

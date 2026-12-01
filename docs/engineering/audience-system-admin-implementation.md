@@ -98,7 +98,7 @@ organization/account lifecycle, installation configuration or service control.
 
 - `INSTANCE_ADMIN` authorizes read-only reports; `MANAGE_SYSTEM_ADMINS` separately gates administrator
   listing, grant, revoke and manager-capability changes. New grants are monitoring-only. *(Superseded by
-  [decision 0041](../decisions/0041-root-and-iam-administration.md): one Root, and migration `0104` removed
+  [decision 0041](../decisions/0041-root-and-iam-administration.md): one Root, and migration `0105` removed
   the administrator lifecycle API.)*
 - Allow a verified Auth session to register its Arden profile without organization membership or
   admin privilege. No-workspace onboarding can finish without creating an organization. A one-time

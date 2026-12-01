@@ -262,7 +262,7 @@ export function GraphOutlineView({
                 <span className="graph-tree-kind-icon" aria-hidden="true">
                   <Icon name={iconForKind(row.kind)} size={14} />
                 </span>
-                <span className="graph-tree-label" title={row.label}>{row.label}</span>
+                <span className="graph-tree-label" data-tooltip={row.label}>{row.label}</span>
                 {!doc && row.badge && (
                   <span className="graph-count-pill">{row.badge}</span>
                 )}
@@ -379,7 +379,7 @@ export function GraphOutlineView({
                     type="button"
                     className="secondary-button graph-inline-btn"
                     disabled={row.documentIds.length === 0}
-                    title={row.documentIds.length === 0 ? "No matching documents in this branch to pin" : "Pin branch to Ask Arden"}
+                    data-tooltip={row.documentIds.length === 0 ? "No matching documents in this branch to pin" : "Pin branch to Ask Arden"}
                     onClick={(event) => {
                       event.stopPropagation();
                       if (row.documentIds.length === 0) return;

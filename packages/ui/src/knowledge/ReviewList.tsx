@@ -101,11 +101,11 @@ export function ReviewList({ pending, decided, departmentName, busy, onOpen, onR
       <span className="review-board-spacer" />
       <button type="button" className="island-link-button review-board-refresh" disabled={busy} onClick={onRefresh}>Refresh</button>
       <button type="button" className={`island-icon-button review-board-tool${filterOpen ? " is-active" : ""}`}
-        aria-label="Filter" aria-pressed={filterOpen} title="Filter"
+        aria-label="Filter" aria-pressed={filterOpen} data-tooltip="Filter"
         onClick={() => { if (filterOpen) setQuery(""); setFilterOpen(!filterOpen); }}><Icon name="filter" size={14} /></button>
       <div className="review-board-options" ref={optionsRef}>
         <button ref={optionsButton} type="button" className={`island-icon-button review-board-tool${optionsOpen ? " is-active" : ""}`}
-          aria-label="Display options" title="Display options" aria-haspopup="true" aria-expanded={optionsOpen}
+          aria-label="Display options" data-tooltip="Display options" aria-haspopup="true" aria-expanded={optionsOpen}
           aria-controls={optionsOpen ? optionsId : undefined} onClick={() => setOptionsOpen(!optionsOpen)}><Icon name="sliders" size={14} /></button>
         {optionsOpen && <div id={optionsId} className="review-board-menu" role="group" aria-label="Show groups">
           <p className="review-board-menu-label">Show groups</p>
@@ -140,11 +140,11 @@ export function ReviewList({ pending, decided, departmentName, busy, onOpen, onR
                   {row.requestLabel && <span className="island-chip">{row.requestLabel}</span>}
                   {row.versionNo !== null && <span className="review-row-version">v{row.versionNo}</span>}
                   {row.status === "pending" && pending.find((item) => item.submissionId === row.id)?.approvalBlocked
-                    && <span className="review-blocked-dot" title="Approval blocked: the readers can no longer be enforced" />}
+                    && <span className="review-blocked-dot" data-tooltip="Approval blocked: the readers can no longer be enforced" />}
                 </span>
-                <span className="review-row-department" title={departmentName(row.departmentId)}>
+                <span className="review-row-department" data-tooltip={departmentName(row.departmentId)}>
                   <Icon name="layers" size={11} /><span>{departmentName(row.departmentId)}</span></span>
-                <span className="review-row-author" title={row.authorName ?? "Author unavailable"}>
+                <span className="review-row-author" data-tooltip={row.authorName ?? "Author unavailable"}>
                   {row.authorName ? <><span className="review-row-avatar" aria-hidden="true">{initialsOf(row.authorName)}</span>
                     <span>{row.authorName}</span></> : <span className="review-row-muted">—</span>}
                 </span>
@@ -152,8 +152,8 @@ export function ReviewList({ pending, decided, departmentName, busy, onOpen, onR
                 <span className="sr-only">, {groupLabels[row.status]}, {row.detail}</span>
               </>;
               return <li key={row.id}>{row.openable
-                ? <button type="button" className="review-row" title={row.detail} disabled={busy} onClick={() => onOpen(row.id)}>{content}</button>
-                : <div className="review-row is-static" title={row.detail}>{content}</div>}</li>;
+                ? <button type="button" className="review-row" data-tooltip={row.detail} disabled={busy} onClick={() => onOpen(row.id)}>{content}</button>
+                : <div className="review-row is-static" data-tooltip={row.detail}>{content}</div>}</li>;
             })}
           </ul> : <p className="review-rows-empty">{normalized ? "No matches." : "Nothing to review. You’re caught up."}</p>)}
         </section>;

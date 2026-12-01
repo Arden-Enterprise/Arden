@@ -20,6 +20,7 @@ import { WaitingRoomPage } from "./WaitingRoomPage";
 import { InvitationLinkPage } from "../organization/InvitationLinkPage";
 import { OrganizationAdminPage } from "../organization/OrganizationAdminPage";
 import { usePrivateNotes } from "../personal-workspace/usePrivateNotes";
+import { TooltipLayer } from "../shared/TooltipLayer";
 import type { ContributionAttempt } from "../personal-workspace/ContributePrivateNoteDialog";
 import { SettingsDialog } from "../settings";
 import { NotificationProvider } from "../notifications/NotificationProvider";
@@ -120,7 +121,7 @@ function parseRecoveryHash(location: Location): { accessToken: string; refreshTo
  * @returns Shell layout element
  */
 export function ArdenShell(props: ArdenShellProps) {
-  return <ArdenShellContent {...props} />;
+  return <><TooltipLayer /><ArdenShellContent {...props} /></>;
 }
 
 /**
@@ -910,7 +911,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
       navigate("knowledge");
     } else if (target.view === "contribution") {
       setRequestedReviewId(null);
-      navigate("knowledge", "my-documents", target.documentId);
+      navigate("knowledge", "my-contributions", target.documentId);
     } else if (target.view === "reported-case" || target.view === "maintenance-case") {
       showRoute(target.view === "reported-case"
         ? { view: "knowledge", at: { kind: "report", caseId: target.caseId } }
@@ -1003,7 +1004,8 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
   const knowledgeLocation = knowledgeRoute.home.kind;
   const knowledgeSection: KnowledgeSection = knowledgeLocation === "create" ? "create"
     : knowledgeLocation === "my-contributions" ? "my-contributions"
-      : knowledgeLocation === "draft" || knowledgeLocation === "my-documents" ? "my-documents"
+      : knowledgeLocation === "my-documents" ? "my-documents"
+      : knowledgeLocation === "draft" ? "my-contributions"
       : knowledgeLocation === "master-list" || knowledgeLocation === "master-document" ? "master-list" : "home";
   // Members need a private workspace in this organization.
   const canUsePrivateNotes = !isUnassignedMember && Boolean(activeMembership?.canUsePrivateWorkspace);
@@ -1100,7 +1102,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
     anchor?: { blockId?: string; page?: number }) => {
     if (doc.openTarget === "MY_CONTRIBUTIONS") {
       setRequestedReviewId(null);
-      navigate("knowledge", "my-documents", doc.documentId);
+      navigate("knowledge", "my-contributions", doc.documentId);
       return;
     }
     if (doc.openTarget === "ADMIN_INSPECTION") {

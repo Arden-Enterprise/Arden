@@ -49,10 +49,12 @@ export function registerDirectShareRoutes(app: FastifyInstance, input: {
   };
   const noStore = (reply: FastifyReply) => reply.header("Cache-Control", "no-store");
 
-  for (const source of ["private", "company"] as const) {
-    const company = source === "company";
+  for (const source of ["private", "company", "upload"] as const) {
+    const company = source !== "private";
     const scope = company ? [source] as const : [] as const;
-    const owned = `${organization}/${company ? "knowledge" : "private-workspace"}/drafts/:draftId/shares`;
+    const resource = source === "upload" ? "knowledge/uploaded-pdfs"
+      : source === "company" ? "knowledge/drafts" : "private-workspace/drafts";
+    const owned = `${organization}/${resource}/:draftId/shares`;
     app.get<{ Params: { organizationId: string; draftId: string } }>(owned, { schema: { params: params("draftId") } }, async (request, reply) => {
       const actor = await requestActor(request, reply);
       if (!actor) return;

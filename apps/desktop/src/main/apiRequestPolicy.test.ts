@@ -431,6 +431,21 @@ describe("desktop API request allowlist", () => {
     assert.equal(desktopApiResponseLimit({ path: `${sharedDraftPath}/new`, method: "POST", body: "{}", idempotencyKey }), 1024 * 1024);
   });
 
+  it("permits only the owner PDF library methods, headers and bounded payloads", () => {
+    const collection = `/api/v1/organizations/${organizationId}/knowledge/uploaded-pdfs`;
+    const item = `${collection}/${sourcePrivateVersionId}`;
+    const body = "x".repeat(200_000);
+    assert.equal(validateDesktopApiRequest({ path: collection, method: "POST", body, idempotencyKey }), true);
+    assert.equal(validateDesktopApiRequest({ path: collection, method: "POST", body }), false);
+    assert.equal(validateDesktopApiRequest({ path: collection, method: "POST", body: "x".repeat(7_100_001), idempotencyKey }), false);
+    assert.equal(desktopApiResponseLimit({ path: item, method: "GET" }), 7_100_000);
+    assert.equal(validateDesktopApiRequest({ path: item, method: "PATCH", body: '{"name":"Updated"}' }), true);
+    assert.equal(validateDesktopApiRequest({ path: item + "/delete", method: "POST" }), true);
+    assert.equal(validateDesktopApiRequest({ path: item + "/delete", method: "POST", body: "{}" }), false);
+    assert.equal(validateDesktopApiRequest({ path: item + "/shares", method: "GET" }), true);
+    assert.equal(validateDesktopApiRequest({ path: item + "/shares?bypass=1", method: "GET" }), false);
+  });
+
   it("rejects missing, malformed, or misrouted idempotency keys", () => {
     const request = { path: sharedDraftPath, method: "POST", body: "{}", idempotencyKey };
     assert.equal(validateDesktopApiRequest({ ...request, idempotencyKey: undefined }), false);

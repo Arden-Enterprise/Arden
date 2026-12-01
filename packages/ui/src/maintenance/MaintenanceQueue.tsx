@@ -65,7 +65,7 @@ export function MaintenanceQueue({ items, loading, error, onOpen, onRetry, focus
               aria-label={`Open ${title}, ${item.reporterStatus}${item.unread ? ", unread" : ""}`}>
               <span className="maintenance-row-icon" aria-hidden="true"><Icon name="document" size={14} /></span>
               <span className="maintenance-queue-title">
-                <strong title={title}>{title}</strong>
+                <strong data-tooltip={title}>{title}</strong>
                 {item.unread && <span className="maintenance-unread"><span className="sr-only">Unread</span></span>}
               </span>
               <span className="maintenance-queue-flags">

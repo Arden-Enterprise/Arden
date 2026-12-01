@@ -91,6 +91,7 @@ describe("T5.1 withdraw a pending review request", () => {
     const previous = { ...submission("REJECTED"), id: "earlier-request", title: "Original guide",
       snapshotVersionId: "earlier-version", decisionComment: "Add the approval step." };
     const latest = { ...submission("PENDING_REVIEW"), submittedAt: "2026-10-04T00:00:00Z" };
+    const loadDraft = vi.spyOn(api, "loadKnowledgeDraft");
     renderContributions("PENDING_REVIEW", [latest, previous]);
     const loadVersion = vi.spyOn(api, "loadKnowledgeDraftVersion").mockResolvedValue({
       id: "earlier-version", version: 1, createdAt: previous.submittedAt,
@@ -102,7 +103,7 @@ describe("T5.1 withdraw a pending review request", () => {
     expect(history.getAllByRole("row")).toHaveLength(3);
     expect(screen.getByText("Add the approval step.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Withdraw request" })).toBeNull();
-    expect(api.listKnowledgeDrafts).not.toHaveBeenCalled();
+    expect(loadDraft).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "View submitted version" }));
     await waitFor(() => expect(loadVersion).toHaveBeenCalledWith("web", "org", draft.id, "earlier-version"));
   });
