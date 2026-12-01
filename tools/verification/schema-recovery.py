@@ -116,7 +116,7 @@ def main():
         assert sql("SELECT count(*) FROM pg_tables WHERE schemaname IN ('arden','arden_system');").strip() == b"55"
         assert sql("SELECT count(*) FROM information_schema.columns WHERE table_schema IN "
                    "('arden','arden_system') AND (table_schema,table_name) IN "
-                   "(SELECT schemaname,tablename FROM pg_tables);").strip() == b"530"
+                   "(SELECT schemaname,tablename FROM pg_tables);").strip() == b"543"
         assert sql("SELECT to_regclass('arden.audience') IS NULL AND "
                    "to_regclass('arden.shared_submission') IS NULL;").strip() == b"t"
         assert sql("SELECT name FROM arden.knowledge_base;").strip() == b"Preserve on reviewer upgrade"
