@@ -33,11 +33,12 @@ const publicationLabels: Record<DecidedKnowledgeReview["publicationState"], stri
   SUPERSEDED: "Newer version published", WITHDRAWN: "Withdrawn",
 };
 
-export function ReviewList({ pending, decided, departmentName, busy, onOpen, onRefresh }: {
+export function ReviewList({ pending, decided, departmentName, busy, refreshing = false, onOpen, onRefresh }: {
   pending: readonly AssignedKnowledgeReview[];
   decided: readonly DecidedKnowledgeReview[];
   departmentName: (id: string | null) => string;
   busy: boolean;
+  refreshing?: boolean;
   onOpen: (submissionId: string) => void;
   onRefresh: () => void;
 }) {
@@ -89,7 +90,7 @@ export function ReviewList({ pending, decided, departmentName, busy, onOpen, onR
   };
   const pendingBlocked = pending.some((item) => item.approvalBlocked);
 
-  return <section className="island review-board" aria-labelledby="review-board-title">
+  return <section className="island review-board knowledge-flow-enter" aria-labelledby="review-board-title">
     <header className="review-board-toolbar">
       <h1 id="review-board-title" className="sr-only">Reviews</h1>
       {filterOpen && <label className="review-board-filter">
@@ -99,7 +100,7 @@ export function ReviewList({ pending, decided, departmentName, busy, onOpen, onR
           onKeyDown={(event) => { if (event.key === "Escape") { setQuery(""); setFilterOpen(false); } }} />
       </label>}
       <span className="review-board-spacer" />
-      <button type="button" className="island-link-button review-board-refresh" disabled={busy} onClick={onRefresh}>Refresh</button>
+      <button type="button" className="island-link-button review-board-refresh" disabled={busy || refreshing} onClick={onRefresh}>Refresh</button>
       <button type="button" className={`island-icon-button review-board-tool${filterOpen ? " is-active" : ""}`}
         aria-label="Filter" aria-pressed={filterOpen} data-tooltip="Filter"
         onClick={() => { if (filterOpen) setQuery(""); setFilterOpen(!filterOpen); }}><Icon name="filter" size={14} /></button>

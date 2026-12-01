@@ -27,7 +27,7 @@ export function MyContributions({ items, query, selected, busy, departmentName, 
     <h3>{items.length ? "No matching submissions" : "No submissions yet"}</h3>
   </div>;
 
-  return <div className="island-split release-document-split">
+  return <div className="island-split release-document-split knowledge-flow-enter">
     <div className="island-main"><IslandTable label="My Contributions" className="release-document-register"
       minWidth={releaseDocumentTableMin} columns={contributionColumns}
       headers={["DOCUMENT", "DEPARTMENT", "SUBMITTED", "STATUS"]}>
@@ -75,7 +75,7 @@ function ContributionDetails({ item, busy, departmentName, onClose, onOpenVersio
   const status = submissionStatus(item);
   const version = item.management?.version;
   const failure = item.status === "APPROVED" && item.publicationState === "FAILED" ? item.publicationFailure ?? "SYSTEM" : null;
-  return <aside className="island island-panel island-side contribution-side" aria-labelledby="submission-detail-title">
+  return <aside className="island island-panel island-side contribution-side knowledge-flow-enter" aria-labelledby="submission-detail-title">
     <div className="island-side-header">
       <div><span className={`island-chip contribution-status has-dot ${chipTone(status.tone)}`}>{status.label}</span>
         <h2 id="submission-detail-title">{item.title}</h2></div>
@@ -101,7 +101,7 @@ function ContributionDetails({ item, busy, departmentName, onClose, onOpenVersio
       {failure === "TEMPORARY" && <button type="button" className="secondary-button" disabled={busy}
         onClick={() => onRetryPublication(item.id)}>{busy ? "Trying again…" : "Try again"}</button>}
     </div>}
-    {pending && confirmWithdraw && <div className="island-box contribution-withdraw" role="alertdialog" aria-labelledby="withdraw-title" aria-describedby="withdraw-body">
+    {pending && confirmWithdraw && <div className="island-box contribution-withdraw knowledge-flow-enter" role="alertdialog" aria-labelledby="withdraw-title" aria-describedby="withdraw-body">
       <strong id="withdraw-title">Withdraw this review request?</strong>
       <p id="withdraw-body">{content ? "Your draft stays, and you can submit it again." : "The published document stays as it is."}</p>
       <div className="contribution-withdraw-actions">

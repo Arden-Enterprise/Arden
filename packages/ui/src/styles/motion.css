@@ -101,6 +101,10 @@ button:is(.primary-button, .secondary-button, .context-toggle, .sidebar-nav-item
   .knowledge-dialog[open] {
     animation: arden-dialog-in 220ms var(--arden-motion-ease) both;
   }
+
+  .knowledge-dialog[open]::backdrop {
+    animation: arden-fade-in var(--arden-motion-quick) ease both;
+  }
 }
 
 @keyframes arden-rise-in {
