@@ -447,6 +447,17 @@ describe.skipIf(!databaseUrl)("Root user with real PostgreSQL roles (decision 00
     expect(member?.departments.map((department) => department.id)).toEqual([departmentId]);
   });
 
+  it("lets Ask Arden cite, for Root, publications whose readers exclude Root (RW-AC7)", async () => {
+    const { publishedId } = await publishAsAuthor("Ask Arden selected guide");
+    const eligible = (actor: string) => asRuntime(actor, async (client) => (await client.query<{ id: string }>(
+      "SELECT eligible_ai_publications() AS id")).rows.map((row) => row.id));
+    expect(await eligible(rootId)).toContain(publishedId);
+    expect(await eligible(outsider.account)).not.toContain(publishedId);
+    // Core rechecks cited versions before returning an answer; Root must pass that recheck too.
+    await expect(repository!.arePublishedVersionsAvailable(rootId, organizationId, [publishedId])).resolves.toBe(true);
+    await expect(repository!.arePublishedVersionsAvailable(outsider.account, organizationId, [publishedId])).resolves.toBe(false);
+  });
+
   it("names Root as Root, not by its synthetic sign-in address (0108)", async () => {
     const rootMembership = (await repository!.requireActiveMembership(rootId, organizationId))!.membershipId;
     const named = await admin!.query<{ name: string }>("SELECT arden.renewal_member_name($1) AS name", [rootMembership]);
