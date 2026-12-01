@@ -66,8 +66,11 @@ export function SharedItemReader(props: SharedItemReaderProps) {
 }
 
 function LiveSharedItemReader({ platform, organizationId, itemId, renderText, onBack, onLost }: SharedItemReaderProps) {
-  const { item, error, pending, unavailable, root, refresh } = useLiveSharedItem(platform, organizationId, itemId, onLost);
-  const loadPdf = useCallback((id: string) => loadSharedPdf(platform, organizationId, id), [platform, organizationId]);
+  const { item, error, pending, unavailable, root, refresh, reportAccessFailure } = useLiveSharedItem(platform, organizationId, itemId, onLost);
+  const loadPdf = useCallback(async (id: string, signal?: AbortSignal) => {
+    try { return await loadSharedPdf(platform, organizationId, id, signal); }
+    catch (cause) { reportAccessFailure(cause); throw cause; }
+  }, [platform, organizationId, reportAccessFailure]);
 
   const label = item ? <p className="shared-item-label" role="note"><Icon name="people" size={13} />
     Shared by {item.ownerName} — not reviewed · view only</p> : null;
@@ -82,7 +85,7 @@ function LiveSharedItemReader({ platform, organizationId, itemId, renderText, on
     {updates}</section>;
   if (!item) return <section className="shared-item-reader"><p className="island-meta" role="status">Opening the shared item…</p></section>;
   if (item.kind === "pdf") {
-    return <div className="shared-item-live" ref={root}><PrivatePdfView itemId={item.id} title={item.title} revision={item.version} loadPdf={loadPdf} allowDownload={false}
+    return <div className="shared-item-live" ref={root}><PrivatePdfView itemId={item.id} title={item.title} revision={item.version} loadPdf={loadPdf} allowDownload={false} retainOnRefresh
       heading={<><span className="pn-page-icon" aria-hidden="true"><Icon name="pdf" size={22} /></span><h2>{item.title}</h2></>}
       notice={<>{label}{updates}</>} toolbar={<><span className="note-toolbar-spacer" />{back}</>} /></div>;
   }

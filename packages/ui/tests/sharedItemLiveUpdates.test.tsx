@@ -23,6 +23,7 @@ const original: api.SharedItem = { id: "item", kind: "note", title: "Plan", body
   ownerName: "Author", sharedAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z", version: 1, reviewed: false };
 const renderText = (item: api.SharedItem) => createElement("p", { "data-testid": "body" }, item.body);
 const props = { platform: "web" as const, organizationId: "org", itemId: "item", renderText, onBack: vi.fn(), onLost: vi.fn() };
+const realLoadSharedItem = api.loadSharedItem;
 async function emit(id: string | null = "item") { await act(async () => { events.listener?.(id); }); }
 async function open() {
   const view = render(createElement(SharedItemReader, props));
@@ -114,6 +115,26 @@ describe("live directly shared reader", () => {
     await act(async () => { finish({ ...original, body: "Earlier response" }); });
     expect(api.loadSharedItem).toHaveBeenCalledTimes(3);
     expect(screen.getByTestId("body").textContent).toBe("Most recent save");
+  });
+
+  it("times out a stalled read, recovers on retry and aborts a read on unmount", async () => {
+    const view = await open();
+    vi.mocked(api.loadSharedItem).mockImplementation(realLoadSharedItem);
+    let signal: AbortSignal | null = null;
+    const stalled = vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) => new Promise((_resolve, reject) => {
+      signal = init?.signal ?? null;
+      signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+    }));
+    await emit();
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(screen.getByRole("alert").textContent).toContain("Updates are paused");
+    expect(screen.getByTestId("body").textContent).toBe(original.body);
+    stalled.mockResolvedValueOnce(new Response(JSON.stringify({ ...original, body: "Recovered save" }), { status: 200 }));
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(screen.getByTestId("body").textContent).toBe("Recovered save");
+    await emit();
+    view.unmount();
+    expect((signal as AbortSignal | null)?.aborted).toBe(true);
   });
 
   it("ignores a late old-scope response after organization/item navigation", async () => {

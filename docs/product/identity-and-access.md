@@ -205,6 +205,7 @@ Accepted refinement of AC2/AC5. Originator and decision owner: requesting projec
 - Revoke one/all signals the removed recipients after the revocation commits. Any 401/403/404 from Core immediately clears displayed and pending content and shows the no-access state, even during selection. Collection trash, membership changes, organization sharing settings and missed hints are reconciled through the same permission checks.
 - The active visible reader rechecks every 15 seconds and on focus, online, visibility return and channel subscription/reconnection. This fallback also works without Realtime configured. Background throttling, offline operation and server outage can delay detection; no offline instant-revocation guarantee is made. A failed refresh keeps the last displayed content with an explicit stale-content warning and retry.
 - Navigation/unmount closes subscriptions and timers and ignores late old-scope responses. Web and desktop share the reader; desktop Main retains credentials and forwards only validated IDs through its existing channel lifecycle.
+- Metadata and PDF file reads have a 10-second request deadline; web reads are aborted on reader cleanup. A stalled read shows the refresh warning and permits a later retry. PDF file denials use the same terminal no-access cleanup as metadata denials; a failed replacement retains the displayed PDF until a retry succeeds.
 
 | ID | Acceptance | Evidence |
 | --- | --- | --- |
@@ -212,7 +213,7 @@ Accepted refinement of AC2/AC5. Originator and decision owner: requesting projec
 | F03-SHR-LIVE-AC2 | Selection preserves the old text; Update loads the newest saved text and retains scroll. | Reader regression cases for selection, scroll and coalesced in-flight hints. |
 | F03-SHR-LIVE-AC3 | Revoke one/all clears displayed and pending content on the next authorized read; unrelated item IDs and malformed hints are ignored. | `private-notes/direct-share-routes.test.ts`, reader regressions, `notifications.test.tsx`. |
 | F03-SHR-LIVE-AC4 | Reconnection/focus/online/15-second reconciliation recovers missed hints; failures are visible; old scopes and unmounted readers receive no update. | Reader and notification-provider regressions. |
-| F03-SHR-LIVE-AC5 | PDF reload is deliberate; read-only controls and private member-channel boundaries remain intact on web/desktop. | PDF reader regression, shared UI typecheck and desktop build/policy tests; live Electron delivery and live Supabase authorization remain unverified. |
+| F03-SHR-LIVE-AC5 | PDF reload is deliberate; read-only controls and private member-channel boundaries remain intact on web/desktop. | `sharedPdfLiveUpdates.test.tsx` exercises the real file lifecycle (401/403/404 cleanup and transient replacement failure/retry); shared UI typecheck and desktop build/policy tests. Live Electron delivery and live Supabase authorization remain unverified. |
 
 [Local verification record and browser screenshots](../evidence/2026-12-01-direct-share-live/README.md) map these criteria to executed checks and remaining runtime limits.
 

@@ -995,8 +995,8 @@ export async function createKnowledgeDraft(platform: Platform, organizationId: s
   };
 }
 
-export async function apiRequest<T>(platform: Platform, path: string, init: RequestInit = {}): Promise<T> {
-  return request<T>(platform, path, init);
+export async function apiRequest<T>(platform: Platform, path: string, init: RequestInit = {}, timeoutMs?: number): Promise<T> {
+  return request<T>(platform, path, init, timeoutMs);
 }
 
 export type IamPermission = "MEMBERS" | "DEPARTMENTS" | "REVIEWER_GRANTS" | "DOCUMENT_GOVERNANCE" | "SHARING";

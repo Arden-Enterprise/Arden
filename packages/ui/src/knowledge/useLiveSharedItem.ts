@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiError } from "../shared/api-client";
 import { loadSharedItem, type SharedItem } from "../shared/direct-share-api";
 import type { Platform } from "../shared/types";
@@ -21,6 +21,10 @@ export function useLiveSharedItem(platform: Platform, organizationId: string, it
   const lost = useRef(onLost);
   lost.current = onLost;
   const refreshRef = useRef<(force?: boolean) => void>(() => undefined);
+  const endAccessRef = useRef<() => void>(() => undefined);
+  const reportAccessFailure = useCallback((cause: unknown) => {
+    if (accessEnded(cause)) endAccessRef.current();
+  }, []);
   const scroll = useRef<{ element: HTMLElement; top: number; left: number }[]>([]);
   const subscribe = useNotifications()?.subscribeSharedItems;
 
@@ -38,6 +42,18 @@ export function useLiveSharedItem(platform: Platform, organizationId: string, it
     let running = false;
     let queued = false;
     let forceNext = false;
+    let controller: AbortController | null = null;
+    const endAccess = () => {
+      if (!active || ended) return;
+      ended = true;
+      controller?.abort();
+      setUnavailable(true);
+      current.current = null; setItem(null);
+      pendingRef.current = false; setPending(false);
+      setError("You no longer have access to this item.");
+      lost.current();
+    };
+    endAccessRef.current = endAccess;
     const refresh = async (force = false) => {
       if (!active || ended) return;
       forceNext ||= force;
@@ -45,9 +61,10 @@ export function useLiveSharedItem(platform: Platform, organizationId: string, it
       running = true;
       const applyNow = forceNext;
       forceNext = false;
+      controller = new AbortController();
       try {
-        const next = await loadSharedItem(platform, organizationId, itemId);
-        if (!active) return;
+        const next = await loadSharedItem(platform, organizationId, itemId, controller.signal);
+        if (!active || ended) return;
         setError("");
         const previous = current.current;
         if (!previous || !sameContent(previous, next)) {
@@ -72,18 +89,14 @@ export function useLiveSharedItem(platform: Platform, organizationId: string, it
           pendingRef.current = false; setPending(false);
         }
       } catch (cause) {
-        if (!active) return;
+        if (!active || ended) return;
         if (accessEnded(cause)) {
-          ended = true;
-          setUnavailable(true);
-          current.current = null; setItem(null);
-          pendingRef.current = false; setPending(false);
-          setError("You no longer have access to this item.");
-          lost.current();
+          endAccess();
         } else {
           setError(current.current ? "Updates are paused. The content shown may be out of date." : "This item couldn’t be opened.");
         }
       } finally {
+        controller = null;
         running = false;
         if (queued && active && !ended) { queued = false; void refresh(); }
       }
@@ -98,6 +111,8 @@ export function useLiveSharedItem(platform: Platform, organizationId: string, it
     void refresh();
     return () => {
       active = false;
+      controller?.abort();
+      endAccessRef.current = () => undefined;
       clearInterval(timer); unsubscribe?.();
       window.removeEventListener("focus", reconcile);
       window.removeEventListener("online", reconcile);
@@ -105,5 +120,5 @@ export function useLiveSharedItem(platform: Platform, organizationId: string, it
     };
   }, [platform, organizationId, itemId, subscribe]);
 
-  return { item, pending, error, unavailable, root, refresh: () => refreshRef.current(true) };
+  return { item, pending, error, unavailable, root, reportAccessFailure, refresh: () => refreshRef.current(true) };
 }

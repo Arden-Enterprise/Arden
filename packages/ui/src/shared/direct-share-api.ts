@@ -36,12 +36,12 @@ export async function listSharedWithMe(platform: Platform, organizationId: strin
   return (await apiRequest<{ items: SharedItemSummary[] }>(platform, `${organization(organizationId)}/shared-with-me`)).items;
 }
 
-export function loadSharedItem(platform: Platform, organizationId: string, itemId: string): Promise<SharedItem> {
-  return apiRequest<SharedItem>(platform, `${organization(organizationId)}/shared-with-me/${itemId}`);
+export function loadSharedItem(platform: Platform, organizationId: string, itemId: string, signal?: AbortSignal): Promise<SharedItem> {
+  return apiRequest<SharedItem>(platform, `${organization(organizationId)}/shared-with-me/${itemId}`, { signal }, 10_000);
 }
 
-export async function loadSharedPdf(platform: Platform, organizationId: string, itemId: string): Promise<string> {
-  return (await apiRequest<{ pdfBase64: string }>(platform, `${organization(organizationId)}/shared-with-me/${itemId}/pdf`)).pdfBase64;
+export async function loadSharedPdf(platform: Platform, organizationId: string, itemId: string, signal?: AbortSignal): Promise<string> {
+  return (await apiRequest<{ pdfBase64: string }>(platform, `${organization(organizationId)}/shared-with-me/${itemId}/pdf`, { signal }, 10_000)).pdfBase64;
 }
 
 export function loadDirectSharing(platform: Platform, organizationId: string): Promise<DirectShareSettings> {

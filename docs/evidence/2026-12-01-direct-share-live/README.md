@@ -11,7 +11,7 @@ Node 24.19.0; repository-pinned pnpm 11.19.0 through Corepack. No dependency, lo
 | Command | Observed result |
 | --- | --- |
 | `corepack pnpm typecheck` | Passed domain, API, UI (including tests), web and desktop. |
-| `corepack pnpm build` | Passed API/domain, Vite web and Electron main/preload/renderer. Existing bundle-size warnings remain. |
+| `corepack pnpm build` | Passed API/domain, Vite web and Electron main/preload/renderer, including a rerun after local review fixes. Existing bundle-size warnings remain. |
 | `corepack pnpm --filter @arden/ui exec vitest run --maxWorkers=2` | 96 files, 760 tests passed. |
 | `corepack pnpm --filter @arden/api exec vitest run src --maxWorkers=2` | 51 files, 710 tests passed; 8 files / 124 database-dependent tests skipped. |
 | `corepack pnpm --filter @arden/domain test` | 55 tests passed. |
@@ -21,6 +21,8 @@ Node 24.19.0; repository-pinned pnpm 11.19.0 through Corepack. No dependency, lo
 | `corepack pnpm --filter @arden/api typecheck` | Passed after the final API test addition. |
 | `corepack pnpm --filter @arden/api exec vitest run src/app.test.ts src/private-notes/direct-share-routes.test.ts src/private-notes/live-updates.test.ts --maxWorkers=2` | Pre-publication rerun: 3 files, 182 tests passed. |
 | `corepack pnpm --filter @arden/ui exec vitest run tests/sharedItemLiveUpdates.test.tsx tests/notifications.test.tsx --maxWorkers=2` | Pre-publication rerun: 2 files, 19 tests passed. |
+| `corepack pnpm --filter @arden/ui exec vitest run tests/sharedItemLiveUpdates.test.tsx tests/sharedPdfLiveUpdates.test.tsx tests/notifications.test.tsx tests/privateNotesDirectShare.test.tsx tests/privateNotesPdfItems.test.tsx --maxWorkers=2` | After local review fixes: 5 files, 35 tests passed. Adds actual PDF file lifecycle coverage and stalled-read timeout/recovery/abort coverage. |
+| `corepack pnpm --filter @arden/ui exec vitest run tests/apiClient.test.ts --maxWorkers=2` | After exposing the existing request timeout through apiRequest: 27 tests passed. |
 | `git diff --check` | Passed. |
 
 The initial root `corepack pnpm test` run, concurrent with build work, failed in existing UI timing cases and PDF-parser timeout/admission cases. Separate full UI and API runs with two workers passed without changing those tests, timeouts or parser limits. The default concurrent root command is therefore not recorded as passing. Existing jsdom canvas/navigation warnings remain.
@@ -33,7 +35,9 @@ The initial root `corepack pnpm test` run, concurrent with build work, failed in
 | F03-SHR-LIVE-AC2 | Reader regressions cover selected text, newest authorized fetch on Update, coalesced requests and preserved scroll. Browser preserved an actual 500px scroll position; text selection kept the old body until Update. |
 | F03-SHR-LIVE-AC3 | Route tests cover successful revoke-one, successful revoke-all and denial. Reader tests remove displayed/pending content even during selection and prevent later hints from restoring it. Provider tests ignore malformed IDs and route hints separately from inbox events. Browser removed the body after a revoked read returned 404. |
 | F03-SHR-LIVE-AC4 | Reader tests exercise the 15-second fallback, transient failure/recovery, focus/online, unrelated IDs, cleanup and late responses from old scopes. Provider tests reconcile on subscription and ignore callbacks after teardown. |
-| F03-SHR-LIVE-AC5 | Reader test requires deliberate PDF reload. Shared UI typecheck, desktop build and existing desktop policy tests pass. Actual Electron IPC delivery and live Supabase channel authorization have not been exercised. |
+| F03-SHR-LIVE-AC5 | Reader test requires deliberate PDF reload. Real PrivatePdfView lifecycle tests (only rendering engine mocked) clear title/body/owner on file 401/403/404 and keep the prior PDF during a failed replacement, then retry successfully. Shared UI typecheck, desktop build and existing desktop policy tests pass. Actual Electron IPC delivery and live Supabase channel authorization have not been exercised. |
+
+Local two-axis review identified a stalled-read timeout gap and two PDF failure-path gaps. The follow-up fix uses the existing web/native request timeout support with a 10-second deadline, aborts web reads on cleanup, sends file denials through terminal reader cleanup, and retains the previous PDF on transient replacement failure. Regression coverage now exercises the real file lifecycle and real web API wrapper rather than only mocking PrivatePdfView or the metadata API.
 
 ## Browser check and screenshots
 
