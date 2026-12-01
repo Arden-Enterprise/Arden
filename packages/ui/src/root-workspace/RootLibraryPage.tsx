@@ -1,12 +1,13 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { DocumentRegister, readersLabel } from "../knowledge/KnowledgeLibraryBrowse";
 import { RenewPublicationDialog } from "../knowledge/RenewPublicationDialog";
-import { listPublicationRenewals, listPublishedKnowledge, type PublicationRenewalState, type PublishedKnowledge,
-  type RootOrganization } from "../shared/api-client";
+import { listPublicationRenewals, listPublishedKnowledge, loadKnowledgeOptions, type PublicationRenewalState,
+  type PublishedKnowledge, type RootOrganization } from "../shared/api-client";
 import type { Platform } from "../shared/types";
 import { RootDocumentReader } from "./RootDocumentReader";
 
 type ReaderMode = "" | "ORGANIZATION" | "DEPARTMENT" | "SELECTED_MEMBERS";
+type StatusFilter = "" | "CURRENT" | "EXPIRED";
 type Props = { platform: Platform; organization: RootOrganization };
 
 function isTyping(target: EventTarget | null): boolean {
@@ -26,6 +27,9 @@ export function RootLibraryPage({ platform, organization }: Props) {
   const [renewals, setRenewals] = useState<PublicationRenewalState[]>([]);
   const [renewing, setRenewing] = useState<PublicationRenewalState | null>(null);
   const [renewalsAttempt, setRenewalsAttempt] = useState(0);
+  const [renewalsFailed, setRenewalsFailed] = useState(false);
+  const [status, setStatus] = useState<StatusFilter>("");
+  const [directory, setDirectory] = useState<Map<string, string>>(new Map());
   const search = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -41,11 +45,21 @@ export function RootLibraryPage({ platform, organization }: Props) {
   // RW-AC10: expired publications leave the published list; their renewal state still names them.
   useEffect(() => {
     let current = true;
+    setRenewalsFailed(false);
     listPublicationRenewals(platform, organization.id)
       .then((result) => { if (current) setRenewals(result); })
-      .catch(() => { if (current) setRenewals([]); });
+      .catch(() => { if (current) setRenewalsFailed(true); });
     return () => { current = false; };
   }, [platform, organization.id, renewalsAttempt]);
+
+  // Department names come from the organization's directory (Root sees every active department), not from publications.
+  useEffect(() => {
+    let current = true;
+    loadKnowledgeOptions(platform, organization.id)
+      .then((options) => { if (current) setDirectory(new Map(options.departments.map((item) => [item.id, item.name]))); })
+      .catch(() => { /* Names then fall back to those on the publications. */ });
+    return () => { current = false; };
+  }, [platform, organization.id]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -76,9 +90,14 @@ export function RootLibraryPage({ platform, organization }: Props) {
   }, [items, department, readers, query]);
   const selected = visible.find((item) => item.id === selectedId) ?? null;
   const today = new Date().toLocaleDateString("en-CA");
-  const expired = renewals.filter((item) => item.expirationDate !== null && item.expirationDate < today);
-  const departmentNames = new Map(departments.map(([id, entry]) => [id, entry.name]));
+  const departmentNames = new Map([...departments.map(([id, entry]) => [id, entry.name] as const), ...directory]);
   const departmentName = (id: string | null) => (id && departmentNames.get(id)) || "Unknown department";
+  const needle = query.trim().toLowerCase();
+  // RW-AC3: department, search and status filters apply to expired publications as well.
+  const expired = renewals.filter((item) => item.expirationDate !== null && item.expirationDate < today
+    && (!department || item.responsibleDepartmentId === department)
+    && (!needle || [item.title, item.authorName, departmentName(item.responsibleDepartmentId)]
+      .some((value) => value?.toLowerCase().includes(needle))));
 
   if (failed) return <div role="alert" className="system-console-error">Couldn’t load the Library.
     <button type="button" className="system-console-link" onClick={() => setAttempt((value) => value + 1)}>Try again</button></div>;
@@ -92,6 +111,10 @@ export function RootLibraryPage({ platform, organization }: Props) {
     <div className="root-library-tools">
       <input ref={search} type="search" aria-label="Search the Library" placeholder="Search titles, departments, authors…"
         value={query} onChange={(event) => setQuery(event.target.value)} />
+      <label>Status<select value={status} onChange={(event) => setStatus(event.target.value as StatusFilter)}>
+        <option value="">Current and expired</option><option value="CURRENT">Current</option>
+        <option value="EXPIRED">Expired</option>
+      </select></label>
       <label>Readers<select value={readers} onChange={(event) => setReaders(event.target.value as ReaderMode)}>
         <option value="">Any readers</option><option value="ORGANIZATION">Whole organization</option>
         <option value="DEPARTMENT">Department readers</option><option value="SELECTED_MEMBERS">Selected readers</option>
@@ -104,14 +127,17 @@ export function RootLibraryPage({ platform, organization }: Props) {
         className={department === id ? "is-active" : ""} onClick={() => setDepartment(id)}>
         {entry.name} <span>{entry.count}</span></button>)}
     </div>
-    {items.length === 0 ? <p className="system-console-empty">No current publications in {organization.name} yet.</p>
+    {status === "EXPIRED" ? null : items.length === 0 ? <p className="system-console-empty">No current publications in {organization.name} yet.</p>
       : <div className={`root-library-split${selected ? " has-island" : ""}`}>
         {visible.length === 0 ? <p className="system-console-empty">No publications match these filters.</p>
           : <DocumentRegister items={visible} onOpen={setSelectedId} showReaders label="Library"
             resetKey={`${department}|${readers}|${query}`} />}
         {selected && <DocumentIsland item={selected} onOpen={() => setOpenId(selected.id)} />}
       </div>}
-    {expired.length > 0 && <section className="root-expired" aria-label="Expired publications">
+    {renewalsFailed && status !== "CURRENT" && <p role="alert" className="system-console-error">Couldn’t load expired
+      publications, so the Library may be incomplete.
+      <button type="button" className="system-console-link" onClick={() => setRenewalsAttempt((value) => value + 1)}>Try again</button></p>}
+    {status !== "CURRENT" && expired.length > 0 && <section className="root-expired" aria-label="Expired publications">
       <h2>Expired publications</h2>
       <ul>{expired.map((item) => <ExpiredRow key={item.documentId} item={item} department={departmentName(item.responsibleDepartmentId)}
         onRenew={() => setRenewing(item)} />)}</ul>

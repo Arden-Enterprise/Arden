@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PublishedKnowledge, RootOrganization } from "../src/shared/api-client";
 
 const api = vi.hoisted(() => ({ listPublishedKnowledge: vi.fn(), loadPublishedKnowledge: vi.fn(), listPublishedVersions: vi.fn(),
-  listPublicationRenewals: vi.fn() }));
+  listPublicationRenewals: vi.fn(), loadKnowledgeOptions: vi.fn() }));
 vi.mock("../src/shared/api-client", async () => ({ ...(await vi.importActual("../src/shared/api-client")), ...api }));
 
 const { RootLibraryPage } = await import("../src/root-workspace/RootLibraryPage");
@@ -29,7 +29,12 @@ const items = [
   publication("4", "Legacy VPN Notes", engineering, null),
 ];
 
-beforeEach(() => { api.listPublishedKnowledge.mockResolvedValue(items); api.listPublicationRenewals.mockResolvedValue([]); });
+beforeEach(() => {
+  api.listPublishedKnowledge.mockResolvedValue(items);
+  api.listPublicationRenewals.mockResolvedValue([]);
+  api.loadKnowledgeOptions.mockResolvedValue({ departments: [{ id: "dept-security", name: "Security" },
+    { id: "dept-engineering", name: "Engineering" }, { id: "dept-legal", name: "Legal" }], primaryDepartmentId: null });
+});
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 async function renderLibrary() {
@@ -99,6 +104,30 @@ describe("Root Library (RW-AC3)", () => {
     const badge = within(section).getByRole("listitem", { name: "Old Badge Policy" });
     expect(within(badge).queryByRole("button", { name: "Request renewal" })).toBeNull();
     expect(within(badge).getByText("An IAM admin with Document governance renews this.")).toBeTruthy();
+  });
+
+  it("filters expired publications too, names departments from the directory, and warns when they fail to load", async () => {
+    const expiredRow = (id: string, title: string, departmentId: string) => ({ documentId: `doc-${id}`,
+      publishedVersionId: `pv-${id}`, title, responsibleDepartmentId: departmentId, expirationDate: "2026-01-31",
+      renewalPending: false, authorActive: true, isAuthor: false, canRenew: true, authorName: "Minh Tran", pending: null });
+    api.listPublicationRenewals.mockResolvedValue([expiredRow("1", "Old VPN Guide", "dept-security"),
+      expiredRow("2", "Old Contract Template", "dept-legal")]);
+    await renderLibrary();
+    const section = await screen.findByRole("region", { name: "Expired publications" });
+    await waitFor(() => expect(within(section).getByRole("listitem", { name: "Old Contract Template" }).textContent)
+      .toContain("Legal"));
+    fireEvent.click(screen.getByRole("button", { name: "Security 2" }));
+    expect(within(screen.getByRole("region", { name: "Expired publications" })).queryByText("Old Contract Template")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "EXPIRED" } });
+    expect(screen.queryByRole("button", { name: /^Read / })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "CURRENT" } });
+    expect(screen.queryByRole("region", { name: "Expired publications" })).toBeNull();
+  });
+
+  it("says the Library may be incomplete when expired publications fail to load", async () => {
+    api.listPublicationRenewals.mockRejectedValueOnce(new Error("offline"));
+    await renderLibrary();
+    expect(await screen.findByText(/Couldn’t load expired/)).toBeTruthy();
   });
 
   it("focuses search with the slash key and searches titles, authors and departments (G4)", async () => {

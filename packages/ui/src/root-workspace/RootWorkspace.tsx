@@ -74,6 +74,9 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
   const [sendingInvitations, setSendingInvitations] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
   const [askDocumentId, setAskDocumentId] = useState<string | null>(null);
+  // A cited document belongs to one organization; switching organization returns Ask to its chat.
+  const organizationKey = organization?.id ?? null;
+  useEffect(() => { setAskDocumentId(null); }, [organizationKey]);
   const switcher = useRef<HTMLButtonElement>(null);
 
   const navigate = useCallback((next: RootRoute, replace = false) => {
@@ -85,18 +88,31 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
     } catch { /* The address is a convenience; the screen still changes. */ }
   }, [setRoute]);
 
+  // Summaries refresh whenever Root returns to the organization list, so counts follow Root's own changes.
+  const [listFailed, setListFailed] = useState(false);
+  const [listAttempt, setListAttempt] = useState(0);
+  const onLanding = route.view === "organizations";
   useEffect(() => {
     let current = true;
+    setListFailed(false);
     void listRootOrganizations(platform).then((items) => { if (current) setOrganizations(items); })
-      .catch(() => { if (current) setOrganizations([]); });
+      .catch(() => { if (current) setListFailed(true); });
     return () => { current = false; };
-  }, [platform, setOrganizations]);
+  }, [platform, setOrganizations, listAttempt, onLanding]);
 
+  // Back and Forward pass the unsaved-changes guard too: the address is restored until Root chooses Discard.
+  const routeRef = useRef(route);
+  routeRef.current = route;
   useEffect(() => {
-    const onPopState = () => { if (isRootPath(window.location.pathname)) setRoute(currentRoute()); };
+    const onPopState = () => {
+      if (!isRootPath(window.location.pathname)) return;
+      const target = currentRoute();
+      try { window.history.pushState(null, "", rootPath(routeRef.current)); } catch { /* best effort */ }
+      unsaved.requestLeave(() => { setNotice(null); navigate(target); });
+    };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [setRoute]);
+  }, [unsaved, navigate]);
 
   // G13: an organization from a saved address that can no longer be opened sends Root to the list.
   useEffect(() => {
@@ -138,10 +154,8 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
 
   const leaveTo = (next: RootRoute) => {
     if (sendingInvitations) return;
-    if ("organizationId" in next && "organizationId" in route && next.organizationId === route.organizationId) {
-      navigate(next);
-      return;
-    }
+    if (rootPath(next) === rootPath(route)) return;
+    // Every screen change unmounts the current screen, so unsaved work is guarded within an organization too.
     unsaved.requestLeave(() => { setNotice(null); navigate(next); });
   };
   const openOrganization = (item: RootOrganization) => {
@@ -182,7 +196,9 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
       <header className="system-console-header"><h1>{titles[route.view]}</h1></header>
       {sessionEnding && <p className="root-session-warning" role="alert">Your session ends in 5 minutes. Save your work.</p>}
       {notice && <p className="root-notice">{notice}</p>}
-      {route.view === "organizations" && <OrganizationsPage platform={platform} organizations={organizations}
+      {listFailed && <p role="alert" className="system-console-error">Couldn’t load organizations.
+        <button type="button" className="system-console-link" onClick={() => setListAttempt((value) => value + 1)}>Try again</button></p>}
+      {route.view === "organizations" && !listFailed && <OrganizationsPage platform={platform} organizations={organizations}
         onOpen={openOrganization} onCreated={async (created) => {
           // The new organization must be in the list before its address passes the G13 check.
           setOrganizations(await listRootOrganizations(platform));
@@ -207,9 +223,10 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
       </div>}
       {organization && route.view === "notices" && <RootNoticesPanel platform={platform} organizationId={organization.id} />}
       {organization && route.view === "iam" && <IamMatrix key={organization.id} platform={platform} organization={organization} />}
-      {organization && route.view === "administration" && <OrganizationAdminPage platform={platform}
+      {organization && route.view === "administration" && <div className="arden-app-shell arden-island-embedded">
+        <OrganizationAdminPage platform={platform} embedded
         organizationId={organization.id} organizationName={organization.name} contextOpen={contextOpen}
-        onToggleContext={() => setContextOpen((open) => !open)} onSendingInvitationsChange={setSendingInvitations} />}
+        onToggleContext={() => setContextOpen((open) => !open)} onSendingInvitationsChange={setSendingInvitations} /></div>}
     </div>
     <div className="root-status-island" role="status">
       {organization ? <><strong>Root in {organization.name}</strong><span>Every action is audited</span></>

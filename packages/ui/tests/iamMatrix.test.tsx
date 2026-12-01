@@ -85,6 +85,16 @@ describe("IAM admins matrix (RW-AC8, G12)", () => {
     await waitFor(() => expect(api.setIamAdminPermissions).toHaveBeenCalledWith("web", organization.id, ivy.membershipId, []));
   });
 
+  it("keeps staged switches of other admins when Root adds an IAM admin", async () => {
+    await renderMatrix();
+    fireEvent.click(cell("Sharing configuration", "Max Le"));
+    fireEvent.change(screen.getByLabelText("Member"), { target: { value: "44444444-4444-4444-8444-444444444444" } });
+    fireEvent.click(screen.getByRole("button", { name: "Make IAM admin" }));
+    await waitFor(() => expect(api.setIamAdminPermissions).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(cell("Sharing configuration", "Max Le").getAttribute("aria-checked")).toBe("true"));
+    expect(screen.getByText("1 unsaved change")).toBeTruthy();
+  });
+
   it("makes an active member an IAM admin", async () => {
     await renderMatrix();
     fireEvent.change(screen.getByLabelText("Member"), { target: { value: "44444444-4444-4444-8444-444444444444" } });

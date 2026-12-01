@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RootOrganization } from "../src/shared/api-client";
 
 const seen = vi.hoisted(() => ({ props: [] as Array<Record<string, unknown>> }));
-const api = vi.hoisted(() => ({ loadOrganizationAdministration: vi.fn() }));
+const api = vi.hoisted(() => ({ loadOrganizationAdministration: vi.fn(), createNewKnowledgeDraft: vi.fn() }));
 vi.mock("../src/shared/api-client", async () => ({ ...(await vi.importActual("../src/shared/api-client")), ...api }));
 vi.mock("../src/knowledge/ServerKnowledgeFeaturePage", () => ({
   ServerKnowledgeFeaturePage: (props: Record<string, unknown>) => {
@@ -37,12 +37,28 @@ describe("Root Contribute (RW-AC6, RW-AC11)", () => {
     const onOpenAdministration = vi.fn();
     const onTab = vi.fn();
     render(createElement(RootContributePage, { platform: "web", organization, tab: "new", onTab, onOpenAdministration }));
+    expect(seen.props).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Upload a PDF" }));
     await waitFor(() => expect(last().departmentMemberCounts).toEqual({ eng: 2, sec: 1 }));
     expect(last()).toMatchObject({ view: "knowledge", organizationId: organization.id, chooseResponsibleDepartment: true,
       authorName: "Root" });
     expect((last().routeRequest as { location: { kind: string } }).location.kind).toBe("create");
     fireEvent.click(screen.getByRole("button", { name: "Open Administration from the form" }));
     expect(onOpenAdministration).toHaveBeenCalled();
+  });
+
+  it("writes a new rich-text document and opens its draft editor (RW-AC6)", async () => {
+    api.createNewKnowledgeDraft.mockResolvedValue({ id: "55555555-5555-4555-8555-555555555555" });
+    render(createElement(RootContributePage, { platform: "web", organization, tab: "new", onTab: vi.fn(),
+      onOpenAdministration: vi.fn() }));
+    const form = screen.getByRole("form", { name: "Write a document" });
+    fireEvent.change(within(form).getByLabelText("Title"), { target: { value: " Root Recovery Procedure " } });
+    fireEvent.click(within(form).getByRole("button", { name: "Start writing" }));
+    await waitFor(() => expect((last().routeRequest as { location: { kind: string; id?: string } }).location)
+      .toEqual({ kind: "draft", id: "55555555-5555-4555-8555-555555555555" }));
+    expect(api.createNewKnowledgeDraft).toHaveBeenCalledWith("web", organization.id,
+      { title: "Root Recovery Procedure", body: "" }, expect.any(String));
+    expect(last().chooseResponsibleDepartment).toBe(true);
   });
 
   it("shows Root's own drafts and submissions under My contributions", () => {

@@ -15,7 +15,7 @@ export function RootReviewsPage({ platform, organization }: { platform: Platform
     <p className="root-lead">Submissions from every department wait here. Your own submissions never appear here; find them
       under Contribute, where a reviewer with a matching grant decides them.</p>
     <ServerKnowledgeFeaturePage platform={platform} organizationId={organization.id} organizationName={organization.name}
-      view="review-queue" active createdDraftId={null} isAdmin groupReviewsByDepartment
+      view="review-queue" active createdDraftId={null} isAdmin groupReviewsByDepartment embedded
       contextOpen={contextOpen} onToggleContext={() => setContextOpen((open) => !open)}
       onDirtyChange={(dirty) => unsaved.setDirty("reviews", dirty)} />
   </section>;

@@ -142,6 +142,15 @@ describe("Root workspace shell", () => {
     expect(window.location.pathname).toBe(`/root/organizations/${created.id}/administration`);
   });
 
+  it("offers a retry instead of an empty list when organizations fail to load", async () => {
+    api.listRootOrganizations.mockRejectedValueOnce(new Error("offline"));
+    renderWorkspace();
+    expect(await screen.findByText(/Couldn’t load organizations/)).toBeTruthy();
+    expect(screen.queryByText("No organizations yet.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("listitem", { name: "Acme" })).toBeTruthy();
+  });
+
   it("signs out through the system session", async () => {
     const { onSignOut } = renderWorkspace();
     await screen.findByRole("heading", { name: "Organizations" });

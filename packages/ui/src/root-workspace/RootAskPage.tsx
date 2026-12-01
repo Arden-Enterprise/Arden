@@ -15,7 +15,7 @@ export function RootAskPage({ platform, organization, onOpenDocument }: { platfo
     </div>
     <p className="root-notice-info">Opening a source’s full text notifies another author once per document per UTC day.</p>
     <HiddenSurfaceActionsContext.Provider value={rootHiddenActions}>
-      <AskArdenPage platform={platform} organizationId={organization.id} active
+      <AskArdenPage platform={platform} organizationId={organization.id} active embedded
         onOpenCitation={(citation) => onOpenDocument(citation.versionId)} />
     </HiddenSurfaceActionsContext.Provider>
   </section>;

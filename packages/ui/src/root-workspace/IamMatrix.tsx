@@ -30,12 +30,15 @@ export function IamMatrix({ platform, organization }: Props) {
   const [removing, setRemoving] = useState<IamAdmin | null>(null);
   const titleId = useId();
 
-  const load = useCallback(async () => {
+  /** `keepExcept` keeps staged switches of every admin other than the one an action just changed. */
+  const load = useCallback(async (keepExcept?: string) => {
     const [iam, administration] = await Promise.all([listIamAdmins(platform, organization.id),
       loadOrganizationAdministration(platform, organization.id)]);
     setAdmins(iam);
     setMembers(administration.members.filter((member) => member.status === "ACTIVE"));
-    setDrafts(Object.fromEntries(iam.map((admin) => [admin.membershipId, admin.permissions])));
+    setDrafts((current) => Object.fromEntries(iam.map((admin) => [admin.membershipId,
+      keepExcept !== undefined && admin.membershipId !== keepExcept && current[admin.membershipId]
+        ? current[admin.membershipId]! : admin.permissions])));
   }, [platform, organization.id]);
   useEffect(() => {
     load().catch((cause) => { setAdmins([]); setError(failure(cause, "Couldn’t load IAM admins.")); });
@@ -55,9 +58,9 @@ export function IamMatrix({ platform, organization }: Props) {
     if (held.has(permission)) held.delete(permission); else held.add(permission);
     return { ...current, [membershipId]: ordered(held) };
   });
-  const run = async (work: () => Promise<void>, done: string, fallback: string) => {
+  const run = async (work: () => Promise<void>, done: string, fallback: string, keepExcept?: string) => {
     setBusy(true); setError(null); setMessage(null);
-    try { await work(); setMessage(done); await load(); }
+    try { await work(); setMessage(done); await load(keepExcept); }
     catch (cause) { setError(failure(cause, fallback)); }
     finally { setBusy(false); }
   };
@@ -67,7 +70,7 @@ export function IamMatrix({ platform, organization }: Props) {
     }
   }, "Permissions saved. They apply on each admin’s next request.", "Couldn’t save the permissions. Your changes are kept.");
   const remove = (admin: IamAdmin) => void run(() => setIamAdminPermissions(platform, organization.id, admin.membershipId, []),
-    `${admin.fullName} is no longer an IAM admin.`, "Couldn’t remove the IAM admin.");
+    `${admin.fullName} is no longer an IAM admin.`, "Couldn’t remove the IAM admin.", admin.membershipId);
   const adminIds = new Set((admins ?? []).map((admin) => admin.membershipId));
   const candidates = members.filter((member) => !adminIds.has(member.id));
 
@@ -118,7 +121,7 @@ export function IamMatrix({ platform, organization }: Props) {
         const chosen = candidates.find((item) => item.id === candidate);
         if (chosen) void run(() => setIamAdminPermissions(platform, organization.id, chosen.id, ["MEMBERS"]),
           `${chosen.name} is now an IAM admin with Members. Turn on more permissions as needed.`,
-          "Couldn’t make the member an IAM admin.");
+          "Couldn’t make the member an IAM admin.", chosen.id);
       }}>
         <label>Member<select value={candidate} disabled={busy} onChange={(event) => setCandidate(event.target.value)}>
           <option value="">Choose an active member</option>

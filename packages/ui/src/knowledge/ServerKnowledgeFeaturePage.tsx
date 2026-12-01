@@ -114,6 +114,8 @@ type Props = ContextControlProps & {
   onDirtyChange?: (dirty: boolean) => void;
   awaitingAssignment?: boolean;
   isAdmin?: boolean;
+  /** Root workspace: no own landmark or topbar (the workspace owns both). */
+  embedded?: boolean;
   /** Root workspace (RW-AC5): Reviews groups pending submissions by department. */
   groupReviewsByDepartment?: boolean;
   /** Root workspace (RW-AC6): Root has no department and names the responsible department of each draft. */
@@ -163,7 +165,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   routeRequest, onRouteChange, onRouteSettled,
   onAssignedReviewCount, onDirtyChange, awaitingAssignment = false,
   contextOpen, onToggleContext, onOpenReviews, groupReviewsByDepartment = false, chooseResponsibleDepartment = false,
-  departmentMemberCounts, onOpenAdministration }: Props) {
+  departmentMemberCounts, onOpenAdministration, embedded = false }: Props) {
   const shellBridge = useShellBridge();
   const [manageLinksOpen, setManageLinksOpen] = useState(false);
   const home = useHomePublications(platform, organizationId);
@@ -1312,15 +1314,16 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         : screen === "shared" ? `${organizationName} / Home / Shared with me`
         : `${organizationName} / ${readerBack === "master-list" ? "Master List" : "Home"} / ${document?.title ?? "Publication"}`;
 
-  return <main id={active ? "arden-main" : undefined}
+  const Wrapper: "div" | "main" = embedded ? "div" : "main";
+  return <Wrapper id={active && !embedded ? "arden-main" : undefined}
     className={documentList || submissionHistory ? "workspace-page release-document-register-page" : "workspace-page"} tabIndex={-1}>
-    <WorkspaceTopbar breadcrumb={breadcrumb} contextOpen={contextOpen} onToggleContext={onToggleContext}
+    {!embedded && <WorkspaceTopbar breadcrumb={breadcrumb} contextOpen={contextOpen} onToggleContext={onToggleContext}
       search={librarySearch} searchActive={Boolean(librarySearch && query)} chrome={screen === "document" && document ? "reader" : "full"}
       beforeNotifications={showNewlyPublished && <button type="button" className="secondary-button topbar-newly-published"
         aria-label="Newly published" data-tooltip="Newly published" aria-haspopup="dialog" disabled={busy}
         onClick={() => { setNewlyPublishedOpen(true); void home.refresh("organization"); }}>
         <Icon name="calendar" size={16} /><span>Newly published</span>
-      </button>} />
+      </button>} />}
     {showNewlyPublished && newlyPublishedOpen && <NewlyPublishedDialog
       state={home.views.organization} onClose={() => setNewlyPublishedOpen(false)}
       onRetry={() => void home.refresh("organization")} onOpen={id => {
@@ -1968,7 +1971,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     {discardAction && <DiscardChangesDialog exiting={false} onCancel={() => setDiscardAction(null)} onDiscard={() => {
       discardAction(); setDiscardAction(null);
     }} />}
-  </main>;
+  </Wrapper>;
 }
 
 const publicationLabels: Record<KnowledgeSubmission["publicationState"], string> = {
