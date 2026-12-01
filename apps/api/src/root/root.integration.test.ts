@@ -458,6 +458,17 @@ describe.skipIf(!databaseUrl)("Root user with real PostgreSQL roles (decision 00
     await expect(repository!.arePublishedVersionsAvailable(outsider.account, organizationId, [publishedId])).resolves.toBe(false);
   });
 
+  it("offers Root renewal on the author's behalf only while no IAM admin holds Document governance (RW-AC10)", async () => {
+    const soon = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+    const { documentId } = await publishAsAuthor("Renewal hint guide", soon);
+    const canRenew = async () => (await repository!.listPublicationRenewalState(rootId, organizationId, documentId))?.[0]?.canRenew;
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, ["DOCUMENT_GOVERNANCE"], "hint-iam");
+    await expect(canRenew()).resolves.toBe(false);
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, ["MEMBERS"], "hint-iam-2");
+    await expect(canRenew()).resolves.toBe(true);
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, [], "hint-iam-end");
+  });
+
   it("names Root as Root, not by its synthetic sign-in address (0108)", async () => {
     const rootMembership = (await repository!.requireActiveMembership(rootId, organizationId))!.membershipId;
     const named = await admin!.query<{ name: string }>("SELECT arden.renewal_member_name($1) AS name", [rootMembership]);
