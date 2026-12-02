@@ -151,8 +151,9 @@ from `3aa7afdc` after the staging routing diagnosis. This supersedes only the
 citation part of KM2-P1-AUTH-3. Its revised acceptance is that Ask Arden opens the
 exact readable version, uses the Master List reader and return for current
 Organization publications regardless of authorship, and uses the published reader
-and Home return for restricted or earlier sources. Publication notifications keep
-their existing destinations. This is a renderer change with no migration or
+and Home return for restricted or earlier sources. Before leaving an unsaved
+contribution, the reader asks whether to discard changes. Publication
+notifications keep their existing destinations. This is a renderer change with no migration or
 change to read access. Regression coverage is in `workspaceRouting.test.tsx`
 and `knowledgeHome.test.tsx`.
 

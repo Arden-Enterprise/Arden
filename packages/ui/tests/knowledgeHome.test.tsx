@@ -78,7 +78,10 @@ describe("Home source contract", () => {
     expect(read(department.title)).toBeTruthy();
     expect(read(own.title)).toBeNull();
   });
-  it("keeps an unsaved contribution when cancelling a share notification navigation", async () => {
+  it.each([
+    { entry: "a share notification", target: { kind: "publication" as const, versionId: selected.id } },
+    { entry: "an Ask Arden source", target: { documentId: common.draftId, versionId: common.id, excerpt: "" } },
+  ])("keeps an unsaved contribution when opening $entry is cancelled", async ({ target }) => {
     Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true,
       value: function (this: HTMLDialogElement) { this.open = true; } });
     Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true,
@@ -91,15 +94,16 @@ describe("Home source contract", () => {
       target: { files: [new File(["%PDF-1.7"], "Draft.pdf", { type: "application/pdf" })] },
     });
     fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Unsaved contribution" } });
-    const target = { kind: "publication" as const, versionId: selected.id, navigationId: "guarded-share" };
-    page.rerender(createElement(ServerKnowledgeFeaturePage, { ...flow, citationTarget: target }));
+    page.rerender(createElement(ServerKnowledgeFeaturePage, { ...flow,
+      citationTarget: { ...target, navigationId: "guarded-open" } }));
     expect(await screen.findByRole("heading", { name: "Discard changes?" })).toBeTruthy();
     expect(api.loadPublishedKnowledge).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Keep working" }));
     expect((screen.getByRole("textbox", { name: "Title" }) as HTMLInputElement).value).toBe("Unsaved contribution");
-    page.rerender(createElement(ServerKnowledgeFeaturePage, { ...flow, citationTarget: { ...target, navigationId: "confirmed-share" } }));
+    page.rerender(createElement(ServerKnowledgeFeaturePage, { ...flow,
+      citationTarget: { ...target, navigationId: "confirmed-open" } }));
     fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
-    await waitFor(() => expect(api.loadPublishedKnowledge).toHaveBeenCalledWith("web", "org", selected.id));
+    await waitFor(() => expect(api.loadPublishedKnowledge).toHaveBeenCalledWith("web", "org", target.versionId));
   });
   it.each([department, selected])("opens a share notification at its exact document and returns to Shared: $title", async (publication) => {
     setup();

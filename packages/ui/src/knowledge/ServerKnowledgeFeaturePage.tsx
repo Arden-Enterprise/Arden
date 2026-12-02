@@ -1153,7 +1153,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         })
         .finally(() => { loading = false; if (present) setBusy(false); });
     };
-    if ("kind" in citationTarget && unsaved) setDiscardAction(() => open);
+    if (unsaved) setDiscardAction(() => open);
     else open();
     return () => {
       present = false;
