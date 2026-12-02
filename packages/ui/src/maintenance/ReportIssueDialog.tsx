@@ -32,7 +32,10 @@ export function ReportIssueDialog({ title, versionLabel, busy, purpose = "report
   const pageErrorId = useId();
   const descriptionInput = useRef<HTMLTextAreaElement>(null);
   const pageInput = useRef<HTMLInputElement>(null);
-  const requestKey = useRef<{ payload: string; key: string } | null>(null);
+  const requestKeys = useRef<Record<"report" | "review", { payload: string; key: string } | null>>({
+    report: null,
+    review: null,
+  });
   const [mode, setMode] = useState<"report" | "review">(purpose);
   const [description, setDescription] = useState("");
   const [page, setPage] = useState("");
@@ -61,14 +64,16 @@ export function ReportIssueDialog({ title, versionLabel, busy, purpose = "report
       pageInput.current?.focus();
       return;
     }
-    // An unchanged retry reuses its key; edited text or switched mode gets a new key.
-    const payload = JSON.stringify([mode, text, parsedPage ?? null, passage.trim()]);
-    if (requestKey.current?.payload !== payload) requestKey.current = { payload, key: crypto.randomUUID() };
+    // Keep independent idempotency keys per mode so an intervening review attempt never replaces a pending report's key.
+    const payload = JSON.stringify([text, parsedPage ?? null, passage.trim()]);
+    const existing = requestKeys.current[mode];
+    const current = existing?.payload === payload ? existing : { payload, key: crypto.randomUUID() };
+    requestKeys.current[mode] = current;
     setInvalidField(null);
     setFailure(null);
     try {
       const submitHandler = reviewing && onSubmitReview ? onSubmitReview : onSubmit;
-      setCaseId(await submitHandler(text, requestKey.current.key, {
+      setCaseId(await submitHandler(text, current.key, {
         page: parsedPage,
         passage: passage.trim() || undefined,
       }));

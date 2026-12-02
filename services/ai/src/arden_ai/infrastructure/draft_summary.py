@@ -43,7 +43,7 @@ class OpenAIDraftSummarizer:
             api_key=settings.openai_api_key,
             reasoning={"effort": settings.openai_reasoning_effort},
             use_responses_api=True,
-            max_completion_tokens=400,
+            max_completion_tokens=4096,
             max_retries=0,
             timeout=35,
             output_version="responses/v1",

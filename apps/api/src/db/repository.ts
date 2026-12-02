@@ -1969,6 +1969,7 @@ export class ArdenRepository implements ArdenDataRepository {
         WHERE d.organization_id = $1 AND d.id = $2 AND d.status = 'ACTIVE'`, [organizationId, draftId]);
       const row = result.rows[0];
       if (!row) return null;
+      if (!row.has_published_version && row.author_membership_id !== actorMembershipId) return null;
       const provenance = await this.loadDocumentProvenance(client, [row.shared_draft_id]);
       const isGovernanceAdminOrRoot = await this.actorIsGovernanceAdminOrRoot(client, userId, organizationId);
       return mapSharedDraft(row, organizationId, {

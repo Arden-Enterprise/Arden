@@ -129,6 +129,15 @@ describe("POST /knowledge/drafts/:draftId/summary-draft (T-24)", () => {
     expect(disabledRes.json().error.code).toBe("DRAFT_SUMMARY_AI_DISABLED");
     expect(disabled.summarizeDraft).not.toHaveBeenCalled();
     await disabled.app.close();
+
+    const nonAuthorUnpublished = buildTestServer({
+      draft: makeDraft({ hasPublishedVersion: false, isOriginalAuthor: false }),
+    });
+    const nonAuthorRes = await nonAuthorUnpublished.app.inject({ method: "POST", url });
+    expect(nonAuthorRes.statusCode).toBe(404);
+    expect(nonAuthorRes.json().error.code).toBe("RESOURCE_NOT_AVAILABLE");
+    expect(nonAuthorUnpublished.summarizeDraft).not.toHaveBeenCalled();
+    await nonAuthorUnpublished.app.close();
   });
 
   it("returns safe 422 NO_TEXT / TOO_LARGE fallbacks for empty text, scanned PDFs, and oversized PDFs", async () => {

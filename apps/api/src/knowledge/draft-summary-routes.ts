@@ -92,6 +92,7 @@ export function registerDraftSummaryRoutes(
       const loadEditableDraft = async () => {
         const draft = await repository.getKnowledgeDraft(context.userId, organizationId, draftId);
         if (!draft) return { kind: "not-found" as const };
+        if (!draft.hasPublishedVersion && draft.isOriginalAuthor === false) return { kind: "not-found" as const };
         if (draft.hasPendingSubmission) return { kind: "pending-review" as const };
         if (draft.activeEditor && !draft.activeEditor.isSelf) {
           return { kind: "locked" as const, activeEditor: draft.activeEditor };

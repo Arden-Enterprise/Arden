@@ -891,6 +891,9 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   };
 
   const finishCreation = (saved: KnowledgeDraftRecord, submission?: KnowledgeSubmission) => {
+    draftSessionEpoch.current += 1;
+    setSummarizingDraft(false);
+    setSummaryDraftError("");
     replaceRoute.current = true;
     setEditorBack(embedded ? "submissions" : "drafts");
     setReplacementPdf(null); setReplacementError(""); setSubmitAttempted(false); setSubmitError(null);
@@ -1090,7 +1093,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   };
 
   const submitDraft = () => {
-    if (!draft || !editor || (draft.hasPublishedVersion && draft.activeEditor && !draft.activeEditor.isSelf)) return;
+    if (!draft || !editor || summarizingDraft || (draft.hasPublishedVersion && draft.activeEditor && !draft.activeEditor.isSelf)) return;
     setSubmitError(null);
     setSubmitAttempted(true);
     if (!ownerDepartmentId || invalidMetadata || dateError || titleError || typeError || versionError || changeNoteError || readerError || !hasContent || replacementError) {
@@ -1363,6 +1366,9 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   };
   const cancelCreation = () => guardDiscard(creationDirty, embedded ? showSubmissions : showDrafts);
   const leaveEditor = () => {
+    draftSessionEpoch.current += 1;
+    setSummarizingDraft(false);
+    setSummaryDraftError("");
     if (draft) setEditor(valuesFromDraft(draft));
     setReplacementPdf(null); setAutosave({ state: "idle" });
     setError("");
@@ -2114,7 +2120,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             )}
             {!embedded && !draft.hasPendingSubmission && !lockedByOther && <button type="button" className="secondary-button" disabled={busy}
               onClick={cancelEditing}>Save draft</button>}
-            <button type="button" className="primary-button" disabled={busy || draft.hasPendingSubmission || lockedByOther
+            <button type="button" className="primary-button" disabled={busy || summarizingDraft || draft.hasPendingSubmission || lockedByOther
               || !options || !contributions.data || !ownerDepartmentId || autosave.state === "conflict"
               || submitError?.recovery === "blocked" || alreadySubmitted}
               aria-busy={pendingAction === "submit-draft" || undefined}

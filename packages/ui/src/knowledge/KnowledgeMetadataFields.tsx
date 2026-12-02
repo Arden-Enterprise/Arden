@@ -117,14 +117,19 @@ export function KnowledgeMetadataFields({ value, readers, departments, busy, isU
             id={`${versionLabelId}-summary`}
             ref={summaryInputRef}
             rows={3}
-            maxLength={MAX_DOCUMENT_SUMMARY_LENGTH}
             disabled={busy || summarizing}
             aria-label="Summary"
             aria-invalid={Boolean(summaryValidationError) || undefined}
             aria-describedby={visibleSummaryError ? errorId("summary") : `${versionLabelId}-summary-count`}
             placeholder="Short plain-text summary shown to readers (optional)"
             value={summaryValue}
-            onChange={event => onChange({ ...value, summary: event.target.value })}
+            onChange={event => {
+              const chars = [...event.target.value];
+              const next = chars.length > MAX_DOCUMENT_SUMMARY_LENGTH
+                ? chars.slice(0, MAX_DOCUMENT_SUMMARY_LENGTH).join("")
+                : event.target.value;
+              onChange({ ...value, summary: next });
+            }}
           />
           <small id={`${versionLabelId}-summary-count`} className="island-meta">
             {summaryLength} / {MAX_DOCUMENT_SUMMARY_LENGTH}

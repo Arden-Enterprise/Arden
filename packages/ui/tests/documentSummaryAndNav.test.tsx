@@ -39,7 +39,7 @@ describe("T-24 document summary authoring & reader presentation", () => {
     }));
 
     const field = screen.getByLabelText("Summary") as HTMLTextAreaElement;
-    expect(field.maxLength).toBe(MAX_DOCUMENT_SUMMARY_LENGTH);
+    expect(field.getAttribute("maxlength")).toBeNull();
     expect(field.value).toBe("Short overview.");
     expect(screen.getByText(`15 / ${MAX_DOCUMENT_SUMMARY_LENGTH}`)).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toBe("AI summary temporarily unavailable.");
@@ -47,8 +47,13 @@ describe("T-24 document summary authoring & reader presentation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Summarize with AI" }));
     expect(onSummarize).toHaveBeenCalledTimes(1);
 
-    fireEvent.change(field, { target: { value: "Edited summary." } });
-    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ summary: "Edited summary." }));
+    // Enforces 600 Unicode code points (accepting 599 ASCII + 1 emoji, clamping 601 code points to 600).
+    const atLimitWithEmoji = `${"a".repeat(MAX_DOCUMENT_SUMMARY_LENGTH - 1)}😀`;
+    fireEvent.change(field, { target: { value: atLimitWithEmoji } });
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ summary: atLimitWithEmoji }));
+
+    fireEvent.change(field, { target: { value: `${atLimitWithEmoji}x` } });
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ summary: atLimitWithEmoji }));
   });
 
   it("persists PDF draft before Summarize with AI, supports Cancel -> Discard cleanup, and allows Change PDF", async () => {
@@ -62,7 +67,8 @@ describe("T-24 document summary authoring & reader presentation", () => {
       hasPendingSubmission: false,
       status: "ACTIVE",
       body: "",
-      currentVersion: { id: "ver-1", version: 1, mimeType: "application/pdf", contentHash: "abc", management: { ...emptyKnowledgeMetadata(), version: "1.0" } },
+      management: { ...emptyKnowledgeMetadata(), version: "1.0" },
+      currentVersion: { id: "ver-1", version: 1, mimeType: "application/pdf", contentHash: "abc" },
       createdAt: "2026-12-01T00:00:00Z",
       updatedAt: "2026-12-01T00:00:00Z",
     };
