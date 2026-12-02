@@ -91,8 +91,13 @@ export function registerNotificationRoutes(app: FastifyInstance, input: {
           if (item.type === "REVIEW_APPROVED" || item.type === "REVIEW_REJECTED"
             || item.type === "PUBLICATION_ACTIVE" || item.type === "PUBLICATION_FAILED") {
             const visible = ownedIds.has(item.resourceId);
-            return { id: item.id, type: item.type, message: visible ? messages[item.type] : unavailableItem,
-              createdAt: item.createdAt, readAt: item.readAt, ...(visible ? { target: { view: "knowledge" } } : {}) };
+            const approval = item.type === "REVIEW_APPROVED" ? item.approval : undefined;
+            const message = approval?.readersNarrowed
+              ? `“${approval.title}” was approved with a narrower reader scope. Compare Submitted readers and Approved readers in My Contributions.`
+              : messages[item.type];
+            const target = approval?.readersNarrowed ? { view: "contribution", documentId: approval.documentId } : { view: "knowledge" };
+            return { id: item.id, type: item.type, message: visible ? message : unavailableItem,
+              createdAt: item.createdAt, readAt: item.readAt, ...(visible ? { target } : {}) };
           }
           if (item.type === "DOCUMENT_SHARED_PERSONAL" || item.type === "DOCUMENT_SHARED_GROUP") {
             const visible = readablePublications.has(item.resourceId);

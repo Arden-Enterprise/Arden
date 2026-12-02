@@ -1832,6 +1832,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
                         readers={review.proposedTargetReaders} platform={platform} organizationId={organizationId}
                         listLabel="Originally requested readers" />
                     </div>}
+                    {approvedReaders && <p className="island-note">The author will be notified that the reader scope was narrowed.</p>}
                   </> : <p>{decisionToConfirm === "APPROVE"
                     ? reviewRequestPresentation(review.requestType).effect
                     : "Your note will be sent to the author."}</p>}
@@ -2070,6 +2071,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             <p role="alert">Couldn’t load your submissions.</p>
             <button type="button" className="secondary-button" onClick={() => void submissionRequest.refresh()}>Retry</button>
           </div> : <SubmissionRegister items={submissions} selected={selectedSubmission} query={normalizedQuery}
+            platform={platform} organizationId={organizationId}
             busy={busy} departmentName={departmentName} onSelect={selectSubmission} onOpenVersion={openHistoryVersion}
             onWithdraw={withdrawSubmission} onRetryPublication={retryPublication}
             documentActions={selectedDocument && <>

@@ -16,6 +16,9 @@ type NotificationRow = {
   request_reason: string | null;
   case_message: string | null;
   case_reporter: boolean;
+  submission_title: string | null;
+  submission_document_id: string | null;
+  readers_narrowed: boolean;
   created_at: Date;
   read_at: Date | null;
 };
@@ -60,7 +63,16 @@ export class PgNotificationStore implements NotificationStore {
           n.resource_type, n.resource_id, n.publication_title, n.shared_by_name,
           to_char(n.expires_on, 'YYYY-MM-DD') AS expires_on, n.request_reason, n.created_at, n.read_at,
           CASE WHEN c.id IS NOT NULL THEN n.message END AS case_message,
-          COALESCE(c.reporter_id = n.recipient_membership_id, false) AS case_reporter
+          COALESCE(c.reporter_id = n.recipient_membership_id, false) AS case_reporter,
+          s.title AS submission_title, s.document_id AS submission_document_id,
+          (proposed.id IS NOT NULL AND approved.id IS NOT NULL AND (
+            proposed.mode IS DISTINCT FROM approved.mode
+            OR proposed.department_id IS DISTINCT FROM approved.department_id
+            OR ARRAY(SELECT pr.membership_id FROM policy_reader pr
+              WHERE pr.reader_policy_id = proposed.id ORDER BY pr.membership_id)
+              IS DISTINCT FROM ARRAY(SELECT ar.membership_id FROM policy_reader ar
+              WHERE ar.reader_policy_id = approved.id ORDER BY ar.membership_id)
+          )) AS readers_narrowed
         FROM (
           SELECT n.id AS notification_id, n.event_type, n.resource_type, n.resource_id, n.publication_title,
                  n.shared_by_name, n.expires_on, n.request_reason, n.created_at, n.read_at,
@@ -76,6 +88,10 @@ export class PgNotificationStore implements NotificationStore {
         ) n
         LEFT JOIN maintenance_case c ON n.event_type = 'MAINTENANCE_CASE_UPDATED'
           AND c.id = n.resource_id AND c.organization_id = n.organization_id
+        LEFT JOIN review_submission s ON n.event_type = 'REVIEW_APPROVED'
+          AND s.id = n.resource_id AND s.organization_id = n.organization_id
+        LEFT JOIN reader_policy proposed ON proposed.id = s.proposed_reader_policy_id
+        LEFT JOIN reader_policy approved ON approved.id = s.approved_reader_policy_id
         ORDER BY n.created_at DESC, n.notification_id DESC`,
       [organizationId, input.unreadOnly, visibleReviewIds, input.cursor?.createdAt ?? null,
         input.cursor?.id ?? null, input.limit + 1]);
@@ -85,6 +101,9 @@ export class PgNotificationStore implements NotificationStore {
       const items: NotificationRecord[] = pageRows.map(row => ({
         id: row.notification_id, type: row.event_type, resourceType: row.resource_type,
         resourceId: row.resource_id, createdAt: row.created_at.toISOString(), readAt: row.read_at?.toISOString() ?? null,
+        ...(row.event_type === "REVIEW_APPROVED" && row.submission_title && row.submission_document_id
+          ? { approval: { title: row.submission_title, documentId: row.submission_document_id,
+            readersNarrowed: row.readers_narrowed } } : {}),
         ...(row.event_type === "DOCUMENT_SHARED_PERSONAL" || row.event_type === "DOCUMENT_SHARED_GROUP"
           || row.event_type === "DOCUMENT_SHARED_DIRECT" ? {
           publicationTitle: row.publication_title ?? undefined, sharedByName: row.shared_by_name ?? undefined,

@@ -1,6 +1,6 @@
 # F21: In-app notifications
 
-- Spec revision/date: 5 / 2026-11-29
+- Spec revision/date: 6 / 2026-12-02
 - Decision state: accepted for implementation by the requesting user
 - Originator: current user supplied the plan; identity is unavailable in the public record
 - Decision owner: unknown; the user's explicit implementation authorization is recorded, but organizational authority is not inferred
@@ -12,6 +12,10 @@
 - Supersedes / superseded by: none; see [decision 0025](../decisions/0025-in-app-notifications.md)
 
 ## Goal, scope and decisions
+
+Reader-scope refinement explicitly requested by the maintainer on 2 December 2026 ([F09-AC7](knowledge-lifecycle.md)): a `REVIEW_APPROVED` inbox item says that the document was approved with a narrower reader scope when the immutable approved policy differs from the immutable proposal. The notice identifies the submitted title and opens the document's My Contributions details, where Submitted readers and Approved readers can be compared. This reuses the existing transactional notification/outbox and recipient deduplication; it does not send another event or email, and a decision retry creates no second notice. Compare policy contents (selected members as sets), not policy IDs or the mutable draft. Retained-reader and legacy outcomes keep the ordinary approval message. Current author access is rechecked before returning title, scope-change message or target; revocation returns only the unavailable-item message. Realtime remains ID-only. No reader names or document body are added to the notice.
+
+F21-AC9: verify narrowed versus retained approval, replay deduplication, actor-scoped policy comparison, author-target navigation and suppression after loss of ownership access. Source/code baseline: `origin/staging` `a48d4320db633570cfa1a51878635797778570dd`, inspected `origin/main` `fdaba40c25eb889c8c1da29f7bb4786810d0135a`; shared UI and Core notification rendering. Existing tables and event types suffice.
 
 Planned external lifecycle notices (1 December 2026): [F02-DEL](../features/organization-deletion/SPEC.md) / [ADR 0044](../decisions/0044-organization-deletion-and-retention.md) require schedule/cancel notices usable after org lockout, with durable enqueue, bounded recipient fan-out, transition/recipient deduplication and honest delivery state. This is not implemented by the current inbox/Realtime dispatcher. Reusing notification/outbox storage needs a typed email-delivery design and matching schema/ERD changes without widening content access. An in-app bell alone cannot satisfy these lifecycle notices. Existing notification behavior remains unchanged by this documentation task.
 
