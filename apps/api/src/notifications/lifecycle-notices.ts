@@ -9,7 +9,7 @@ type LeasedLifecycleNotice = {
 };
 
 /**
- * ADR 0044 lifecycle notices: emails the scheduling and cancellation envelopes that migration 0112 enqueues with each
+ * ADR 0044 lifecycle notices: emails the scheduling and cancellation envelopes that migration 0113 enqueues with each
  * transition. It runs as `arden_notification_worker` but reaches the envelopes only through the reviewed routines,
  * which serve lifecycle notices for locked organizations and nothing else. Delivery is at least once: a transport
  * failure, or a crash after the transport accepted the message, retries it. `SENT` means the mail transport accepted

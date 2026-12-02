@@ -38,7 +38,7 @@ export type OrganizationDeletionState = {
     stage: string | null; canCancel: boolean;
   };
   /**
-   * Delivery of the scheduling notices for the current operation (migration 0112): queued, accepted by the mail
+   * Delivery of the scheduling notices for the current operation (migration 0113): queued, accepted by the mail
    * transport, or failed (including superseded and no longer applicable). Aggregate counts only.
    */
   notices: null | { queued: number; accepted: number; failed: number };

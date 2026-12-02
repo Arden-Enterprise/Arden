@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "deploy" / "release
 from management import migration_role_name, migration_role_probe_sql, valid_migration_role_probe
 
 
-REVIEWED_FULL_SCHEMA_MIGRATION_COUNT = 112
+REVIEWED_FULL_SCHEMA_MIGRATION_COUNT = 113
 REVIEWED_BASELINE_DEFINER_COUNT = 55
 # Isolated System Admin executors (0072/0074). They stay superuser-owned and outside the transfer.
 REVIEWED_SYSTEM_DEFINERS = {
@@ -31,7 +31,7 @@ REVIEWED_SYSTEM_DEFINERS = {
     "organization_deletion_state(uuid, uuid)",
     "schedule_organization_deletion(uuid, uuid, text, text, text, text, text)",
     "cancel_organization_deletion(uuid, uuid, uuid, text)",
-    # ADR 0044 lifecycle notice delivery summary (0112).
+    # ADR 0044 lifecycle notice delivery summary (0113).
     "organization_deletion_notice_summary(uuid, uuid)",
 }
 REVIEWED_GRAPH_DEFINERS = {
@@ -51,12 +51,14 @@ REVIEWED_MAINTENANCE_DEFINERS = {
     "list_maintenance_eligible_reviewers(uuid)",
 
     "maintenance_actor_can_review_version(uuid)",
+    "maintenance_auto_link_similar_cases(uuid)",
 
     "maintenance_lock_document(uuid)",
     "maintenance_membership_can_review_version(uuid, uuid)",
     "maintenance_next_event_sequence(uuid)",
     "maintenance_publication_proof(uuid, uuid)",
     "maintenance_version_source(uuid)",
+    "maintenance_versions_expired(uuid[])",
 }
 
 

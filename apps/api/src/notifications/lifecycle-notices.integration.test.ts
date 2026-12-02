@@ -9,7 +9,7 @@ import { SystemAuthDatabase } from "../system-auth/database.js";
 import { OrganizationLifecycleNoticeWorker } from "./lifecycle-notices.js";
 
 /**
- * ADR 0044 slice 2 with real PostgreSQL roles (migration 0112): lifecycle notices are enqueued with the transition,
+ * ADR 0044 slice 2 with real PostgreSQL roles (migration 0113): lifecycle notices are enqueued with the transition,
  * reach only active ordinary members, are delivered by email while the organization is locked, stay out of Realtime
  * and the inbox, and cancellation supersedes or announces them truthfully.
  */

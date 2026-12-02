@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { describe, expect, it, vi } from "vitest";
@@ -67,6 +68,64 @@ describe("maintenance analysis HTTP contract", () => {
       expect(rejected).toBeInstanceOf(AnalysisRejectedError);
       expect((rejected as AnalysisRejectedError).usageEvents).toEqual(usageEvents);
       await expect(adapter({ ...input, sources: [{ versionId, text: "x".repeat(8_001) }] }))
+        .rejects.toThrow("too large");
+      expect(network).toHaveBeenCalledTimes(2);
+    } finally {
+      network.mockRestore();
+    }
+  });
+
+  it("posts the /v3/maintenance-analyses contract matching the parity fixture, retains verified quotes, and enforces the 20k bound", async () => {
+    const fixture = JSON.parse(
+      readFileSync(new URL("./fixtures/maintenance-analysis-v3.json", import.meta.url), "utf8"),
+    ) as {
+      request: {
+        contractVersion: 3; requestId: string; caseId: string; reportedDescription: string;
+        anchorPage: number; anchorPassage: string;
+        sources: Array<{ versionId: string; versionLabel: string; textHash: string; text: string }>;
+      };
+      response: {
+        contractVersion: 3; state: "succeeded";
+        findings: Array<{ versionId: string; summary: string; quote: string; textHash: string }>;
+        usageContractVersion: 1; usageEvents: unknown[];
+      };
+    };
+    const network = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json(fixture.response))
+      .mockResolvedValueOnce(Response.json({
+        ...fixture.response,
+        findings: [{ ...fixture.response.findings[0]!, quote: "Fabricated passage not in text" }],
+      }));
+    try {
+      const adapter = httpAnalysisAdapter("http://127.0.0.1:8096", token, "provider-v3");
+      expect(adapter.sourceTextLimit).toBe(20_000);
+      const src = fixture.request.sources[0]!;
+      const input = {
+        contractVersion: 1 as const,
+        requestId: fixture.request.requestId,
+        caseId: fixture.request.caseId,
+        versionIds: [src.versionId],
+        reportedDescription: fixture.request.reportedDescription,
+        anchorPage: fixture.request.anchorPage,
+        anchorPassage: fixture.request.anchorPassage,
+        sources: [{ versionId: src.versionId, versionLabel: src.versionLabel, text: src.text }],
+      };
+      const result = await adapter(input);
+      expect(result.findings).toEqual([{
+        versionId: src.versionId,
+        summary: fixture.response.findings[0]!.summary,
+        quote: fixture.response.findings[0]!.quote,
+      }]);
+      expect(result.usageEvents).toEqual(fixture.response.usageEvents);
+      const [url, options] = network.mock.calls[0]!;
+      expect(String(url)).toBe("http://127.0.0.1:8096/v3/maintenance-analyses");
+      expect(JSON.parse(String(options?.body))).toEqual(fixture.request);
+
+      const rejected = await adapter(input).catch((error: unknown) => error);
+      expect(rejected).toBeInstanceOf(AnalysisRejectedError);
+      expect((rejected as AnalysisRejectedError).usageEvents).toEqual(fixture.response.usageEvents);
+
+      await expect(adapter({ ...input, sources: [{ versionId: src.versionId, text: "x".repeat(20_001) }] }))
         .rejects.toThrow("too large");
       expect(network).toHaveBeenCalledTimes(2);
     } finally {

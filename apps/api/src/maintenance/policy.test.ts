@@ -50,4 +50,40 @@ describe("maintenance projections", () => {
     expect(unreadable).toMatchObject({ kind: "queue", title: null });
     expect(unreadable).not.toHaveProperty("documentId");
   });
+
+  it("enforces Root full authority, IAM_SELF_APPROVAL own-authored-only, and IAM_DOCUMENT_GOVERNANCE triage-only (ADR 0045)", () => {
+    const rootUnassigned = projectCase(row, { ...actor, membershipId: "author" }, {
+      hasGrant: false, isAdmin: true, isRoot: true, canSelfApprove: true, canReadDocument: true,
+    });
+    expect(rootUnassigned).toMatchObject({ kind: "assigned", canClaim: true, canReassign: true, canDecide: false, anchorPage: 3 });
+
+    const rootAssigned = projectCase({ ...row, assigneeMembershipId: "author", reporterStatus: "In Progress" },
+      { ...actor, membershipId: "author" },
+      { hasGrant: false, isAdmin: true, isRoot: true, canSelfApprove: true, canReadDocument: true, pinnedVersionExpired: true });
+    expect(rootAssigned).toMatchObject({ kind: "assigned", canDecide: true, canReassign: true, pinnedVersionExpired: true });
+    expect(rootAssigned).not.toHaveProperty("canClaim");
+
+    // IAM_SELF_APPROVAL grants access strictly for own authored versions, never another author's case.
+    const selfAdminOwn = projectCase(row, { ...actor, membershipId: "author" }, {
+      hasGrant: false, isAdmin: false, canSelfApprove: true, canReadDocument: true,
+    });
+    expect(selfAdminOwn).toMatchObject({ kind: "queue", documentId: "doc", title: "IT Support Guide" });
+    const selfAdminOther = projectCase(row, { ...actor, membershipId: "other-admin" }, {
+      hasGrant: false, isAdmin: false, canSelfApprove: true, canReadDocument: true,
+    });
+    expect(selfAdminOther).toBeNull();
+
+    // IAM_DOCUMENT_GOVERNANCE without a grant can reassign another author's case, never claim or decide.
+    const govAdmin = projectCase(row, { ...actor, membershipId: "gov-admin" }, {
+      hasGrant: false, isAdmin: true, canReadDocument: true,
+    });
+    expect(govAdmin).toMatchObject({ kind: "assigned", canReassign: true, canDecide: false });
+    expect(govAdmin).not.toHaveProperty("canClaim");
+
+    // Non-self-approving IAM_DOCUMENT_GOVERNANCE admin cannot access their own authored case.
+    const govOwnAuthor = projectCase(row, { ...actor, membershipId: "author" }, {
+      hasGrant: false, isAdmin: true, canSelfApprove: false, canReadDocument: true,
+    });
+    expect(govOwnAuthor).toBeNull();
+  });
 });

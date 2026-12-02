@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Icon } from "../shared/Icon";
 
 type RunState = "queued" | "running" | "succeeded" | "failed" | "cancelled";
-type Run = { state: RunState; findings: Array<{ versionId: string; summary: string }> };
+type Run = { state: RunState; findings: Array<{ versionId: string; summary: string; quote?: string }> };
 
 const runChip: Record<RunState, { label: string; tone: string }> = {
   queued: { label: "Queued", tone: "tone-info" },
@@ -40,6 +40,7 @@ export function Findings({ run, onOpenCitation, action, scope }: {
     {run?.state === "succeeded" && run.findings.length > 0 && <ul className="maintenance-findings-list">
       {run.findings.map((item, index) => <li key={`${item.versionId}-${index}`}>
         <p>{item.summary}</p>
+        {item.quote && <blockquote className="maintenance-finding-quote">“{item.quote}”</blockquote>}
         {onOpenCitation && <button type="button" className="maintenance-cite" onClick={() => onOpenCitation(item.versionId)}>
           <Icon name="document" size={12} />Open citation</button>}
       </li>)}
