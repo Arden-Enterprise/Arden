@@ -235,7 +235,7 @@ Scheduling is refused by the server (`503 DELETION_SCHEDULING_UNAVAILABLE`, prev
 | AC8 | Partly | Cancellation and the trigger refuse at/after the deadline (clock moved in fixtures), using `clock_timestamp()` so a cancellation whose lock wait crosses the deadline is refused (real PostgreSQL); PURGING before the deadline refused. Worker claim does not exist yet |
 | AC9-AC13, AC16 | Not started | Notices, purge, AI erasure, receipt and restore rehearsal are later slices |
 | AC14 | Partly | Shared UI tests for menu, dialogs, uncertain result, stale revision, due state. No browser/Windows, zoom or viewport check yet |
-| AC15 | Partly | Full ownership handoff (`migration-owner.py --full-schema`), schema-recovery rehearsal and the full API suite (864 passed) ran on disposable PostgreSQL 17. Mixed Core/AI versions are not relevant until the AI slice |
+| AC15 | Partly | Full ownership handoff (`migration-owner.py --full-schema`), schema-recovery rehearsal and the full API suite (867 passed, 1 skipped, after merging staging `219b607`) ran on disposable PostgreSQL 17. Mixed Core/AI versions are not relevant until the AI slice |
 
 | ID | Observable acceptance case | Verification seam / remaining owner |
 | --- | --- | --- |
