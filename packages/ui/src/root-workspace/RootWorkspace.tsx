@@ -91,6 +91,11 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, rootName = 
   const organizationKey = organization?.id ?? null;
   useEffect(() => { setAskDocumentId(null); }, [organizationKey]);
   const switcher = useRef<HTMLButtonElement>(null);
+  // The member sidebar's collapse toggle (ArdenShell keeps it in state the same way, not persisted).
+  const [navCollapsed, setNavCollapsed] = useState(false);
+  const collapseToggle = useRef<HTMLButtonElement>(null);
+  // A collapsed sidebar hides the switcher card, so focus falls back to the collapse toggle instead.
+  const switcherFallback = () => (navCollapsed ? collapseToggle.current : switcher.current);
   // The control that opened the chooser gets focus back on cancel; the switcher is the fallback.
   const paletteOpener = useRef<HTMLElement | null>(null);
 
@@ -233,7 +238,7 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, rootName = 
   const closePalette = () => {
     setPaletteOpen(false);
     const opener = paletteOpener.current;
-    (opener?.isConnected ? opener : switcher.current)?.focus();
+    (opener?.isConnected ? opener : switcherFallback())?.focus();
   };
 
   const navItem = (view: RootRoute["view"], label: string, enabled: boolean, go: () => void) => {
@@ -250,12 +255,14 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, rootName = 
     () => { if (organization) leaveTo({ view, organizationId: organization.id } as OrganizationRoute); });
   const organizationLabel = organization?.name ?? "All organizations";
 
-  return <main className="system-console root-workspace" id={landmark ? "arden-main" : undefined}>
+  return <main className={`system-console root-workspace${navCollapsed ? " is-nav-collapsed" : ""}`}
+    id={landmark ? "arden-main" : undefined}>
     {/* The member navigation island (AppSidebar) with Root's groups; its Island rules apply under `.arden-app-shell`. */}
     <div className="arden-app-shell root-sidebar-shell">
-      <aside id="arden-primary-navigation" className="app-sidebar" aria-label="Main navigation">
+      <aside id="arden-primary-navigation" className={`app-sidebar${navCollapsed ? " is-collapsed" : ""}`}
+        aria-label="Main navigation">
         <div className="sidebar-workspace-row">
-          <button type="button" ref={switcher} className="access-card" aria-haspopup="dialog"
+          <button type="button" ref={switcher} className="access-card" aria-haspopup="dialog" tabIndex={navCollapsed ? -1 : undefined}
             aria-label={`Switch organization (current: ${organization?.name ?? "none"})`} disabled={sendingInvitations}
             data-tooltip={organizationLabel} onClick={() => openPalette(null)}>
             <span className="access-card-mark" aria-hidden="true">
@@ -263,6 +270,12 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, rootName = 
             <span className="access-card-copy"><strong>{organizationLabel}</strong>
               <span><span className="root-chip">ROOT</span> Switch · Ctrl K</span></span>
             <span className="access-card-switch" aria-hidden="true"><Icon name="expand" size={14} /></span>
+          </button>
+          <button type="button" ref={collapseToggle} className="sidebar-nav-item sidebar-collapse"
+            onClick={() => setNavCollapsed((collapsed) => !collapsed)}
+            aria-label={navCollapsed ? "Expand navigation" : "Collapse navigation"} aria-expanded={!navCollapsed}
+            aria-controls="arden-primary-navigation" data-tooltip={navCollapsed ? "Expand navigation" : "Collapse navigation"}>
+            <Icon name="sidebar" size={18} /><span className="sidebar-nav-label">Collapse</span>
           </button>
         </div>
         <nav className="sidebar-navigation" aria-label="Root workspace">
@@ -347,7 +360,7 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, rootName = 
         : <><strong>Root</strong><span>installation scope · choose an organization to work in it</span></>}
     </div>
     {paletteOpen && <OrganizationPalette organizations={organizations ?? []} onClose={closePalette}
-      onChoose={(item) => { setPaletteOpen(false); switcher.current?.focus(); openOrganization(item); }} />}
+      onChoose={(item) => { setPaletteOpen(false); switcherFallback()?.focus(); openOrganization(item); }} />}
   </main>;
 }
 

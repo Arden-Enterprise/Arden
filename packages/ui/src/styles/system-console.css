@@ -135,6 +135,10 @@
 @media (max-width: 899px) { .system-console.root-workspace { grid-template-columns: 84px minmax(0, 1fr); }
   .root-sidebar-shell .root-nav-hint { display: none; }
   .root-status-island { left: calc(50% + 42px); max-width: calc(100vw - 120px); } }
+/* Collapsed by its toggle (as the member shell's is-nav-collapsed): a 56px rail at every width the toggle is shown. */
+@media (min-width: 900px) { .system-console.root-workspace.is-nav-collapsed { grid-template-columns: 68px minmax(0, 1fr); }
+  .root-workspace.is-nav-collapsed .root-status-island { left: calc(50% + 34px); max-width: calc(100vw - 108px); } }
+.root-sidebar-shell .app-sidebar.is-collapsed .root-nav-hint { display: none; }
 .root-overlay { position: fixed; inset: 0; z-index: 40; display: grid; place-items: start center; padding-top: 12vh; background: rgb(0 0 0 / 55%); }
 .root-palette, .root-confirm { width: min(520px, calc(100vw - 32px)); padding: 12px; border: 1px solid var(--arden-border-strong); border-radius: var(--arden-radius-island); background: var(--arden-surface-raised); color: var(--arden-text-primary); }
 .root-palette input { width: 100%; padding: 10px 12px; border: 1px solid var(--arden-border-strong); border-radius: var(--arden-radius-sm); color: var(--arden-text-primary); background: var(--arden-bg-sidebar); font-size: 14px; }
@@ -161,7 +165,7 @@
 .root-empty { display: grid; justify-items: start; gap: 10px; padding: 24px; border: 1px solid var(--arden-border); border-radius: var(--arden-radius-island); color: var(--arden-text-secondary); }
 .root-empty p { margin: 0; }
 .root-org-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; margin: 0; padding: 0; list-style: none; }
-.root-org-card { display: grid; gap: 14px; min-width: 0; padding: 16px; border: 1px solid var(--arden-border); border-radius: var(--arden-radius-island); background: var(--arden-surface-base); }
+.root-org-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; padding: 16px; border: 1px solid var(--arden-border); border-radius: var(--arden-radius-island); background: var(--arden-surface-base); }
 .root-org-card:focus-within { border-color: var(--arden-violet); box-shadow: 0 0 0 3px rgb(139 130 246 / 14%); }
 .root-org-card.is-readonly { background: var(--arden-bg-sidebar); }
 .root-org-head { display: flex; gap: 12px; align-items: center; min-width: 0; }
@@ -173,12 +177,12 @@
 .root-status-tag.tone-ok { color: var(--arden-success); border-color: rgb(127 207 163 / 28%); background: var(--arden-success-subtle); }
 .root-status-tag.tone-warn { color: var(--arden-warning); border-color: rgb(227 178 107 / 30%); background: var(--arden-warning-subtle); }
 .root-status-tag.tone-muted { color: var(--arden-text-secondary); }
-.root-org-stats { display: grid; grid-template-columns: repeat(3, 1fr); margin: 0; overflow: hidden; border: 1px solid var(--arden-border); border-radius: 10px; }
-.root-org-stats div { display: flex; flex-direction: column-reverse; padding: 9px 11px; background: var(--arden-bg-sidebar); }
+.root-org-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0; overflow: hidden; border: 1px solid var(--arden-border); border-radius: 10px; }
+.root-org-stats div { display: flex; flex-direction: column-reverse; justify-content: space-between; gap: 4px; min-width: 0; padding: 9px 11px; background: var(--arden-bg-sidebar); }
 .root-org-stats div + div { border-left: 1px solid var(--arden-border); }
 .root-org-stats dd { margin: 0; color: var(--arden-text-primary); font: 650 17px/1.15 var(--arden-font-heading); }
 .root-org-stats dd.is-warn { color: var(--arden-warning); }
-.root-org-stats dt { color: var(--arden-text-muted); font-size: 11px; }
+.root-org-stats dt { color: var(--arden-text-muted); font-size: 11px; line-height: 1.35; overflow-wrap: anywhere; }
 .root-org-foot { display: flex; gap: 8px; align-items: center; color: var(--arden-text-muted); font-size: 12px; }
 .root-org-foot span { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .root-org-open { padding: 6px 12px; border: 1px solid var(--arden-border-strong); border-radius: var(--arden-radius-sm); color: var(--arden-text-primary); background: transparent; font-weight: 650; cursor: pointer; }
