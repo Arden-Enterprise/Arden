@@ -49,6 +49,11 @@ from arden_ai.contracts.maintenance_analysis import (
     MaintenanceProviderResponse,
     controlled_maintenance_analysis,
 )
+from arden_ai.contracts.maintenance_similarity import (
+    MaintenanceSimilarityRequest,
+    MaintenanceSimilarityResponse,
+    MaintenanceSimilaritySuggestions,
+)
 from arden_ai.contracts.reader import ReaderSourceRequest, ReaderSourceResponse
 from arden_ai.contracts.reader_summary import ReaderSummaryResponse
 from arden_ai.contracts.submission_review import (
@@ -65,6 +70,9 @@ logger = logging.getLogger(__name__)
 MaintenanceAnalyze = Callable[[Sequence[MaintenanceEvidence]], Awaitable[object]]
 MaintenanceAnalyzeV3 = Callable[
     [MaintenanceAnalysisV3Request], Awaitable[tuple[object, UsageEvent]]
+]
+MaintenanceSimilarityMatch = Callable[
+    [MaintenanceSimilarityRequest], Awaitable[tuple[object, UsageEvent]]
 ]
 
 
@@ -87,6 +95,7 @@ def create_api(
     submission_reviewer_factory: Callable[[], SubmissionReviewer] | None = None,
     maintenance_factory: Callable[[], MaintenanceAnalyze] | None = None,
     maintenance_v3_factory: Callable[[], MaintenanceAnalyzeV3] | None = None,
+    maintenance_similarity_factory: Callable[[], MaintenanceSimilarityMatch] | None = None,
 ) -> FastAPI:
     application = FastAPI(
         title="Arden AI",
@@ -102,6 +111,7 @@ def create_api(
     application.state.submission_reviewer = submission_reviewer
     application.state.maintenance_analyzer = None
     application.state.maintenance_analyzer_v3 = None
+    application.state.maintenance_similarity_matcher = None
 
     def runtime_submission_reviewer() -> SubmissionReviewer:
         current: SubmissionReviewer | None = application.state.submission_reviewer
@@ -166,6 +176,10 @@ def create_api(
             return JSONResponse(status_code=422, content={"detail": "Invalid submission source"})
         if request.url.path in ("/v2/maintenance-analyses", "/v3/maintenance-analyses"):
             return JSONResponse(status_code=422, content={"detail": "Invalid maintenance evidence"})
+        if request.url.path == "/v1/maintenance-similarities":
+            return JSONResponse(
+                status_code=422, content={"detail": "Invalid maintenance similarity request"}
+            )
         return await request_validation_exception_handler(request, error)
 
     def runtime_maintenance() -> MaintenanceAnalyze:
@@ -198,6 +212,24 @@ def create_api(
                     status_code=503, detail="Maintenance analysis provider is unavailable"
                 ) from None
             application.state.maintenance_analyzer_v3 = current
+        return current
+
+    def runtime_maintenance_similarity() -> MaintenanceSimilarityMatch:
+        current: MaintenanceSimilarityMatch | None = (
+            application.state.maintenance_similarity_matcher
+        )
+        if current is None:
+            if maintenance_similarity_factory is None:
+                raise HTTPException(
+                    status_code=503, detail="Maintenance similarity provider is unavailable"
+                )
+            try:
+                current = maintenance_similarity_factory()
+            except ValueError:
+                raise HTTPException(
+                    status_code=503, detail="Maintenance similarity provider is unavailable"
+                ) from None
+            application.state.maintenance_similarity_matcher = current
         return current
 
     @application.post(
@@ -315,6 +347,61 @@ def create_api(
                 )
             )
             raise HTTPException(status_code=502, detail="Maintenance analysis failed") from None
+
+    @application.post(
+        "/v1/maintenance-similarities",
+        response_model=MaintenanceSimilarityResponse,
+        response_model_by_alias=True,
+        dependencies=[Depends(authorize_service)],
+        tags=["maintenance"],
+    )
+    async def match_maintenance_similarities(
+        request: MaintenanceSimilarityRequest,
+        matcher: Annotated[
+            MaintenanceSimilarityMatch, Depends(runtime_maintenance_similarity)
+        ],
+    ) -> MaintenanceSimilarityResponse:
+        started = time.monotonic()
+        try:
+            async with asyncio.timeout(22):
+                raw_result, usage = await matcher(request)
+                result = MaintenanceSimilaritySuggestions.model_validate(raw_result)
+                usage_event = UsageEvent.model_validate(usage)
+            allowed = {candidate.case_id for candidate in request.candidates}
+            seen: set[object] = set()
+            valid = []
+            for item in result.suggestions:
+                if (
+                    item.case_id not in allowed
+                    or item.case_id in seen
+                    or not item.reason.strip()
+                ):
+                    raise ValueError("Invalid similarity suggestion candidate")
+                seen.add(item.case_id)
+                valid.append(item)
+            valid.sort(key=lambda item: item.score, reverse=True)
+            return MaintenanceSimilarityResponse.model_validate({
+                "contractVersion": 1,
+                "suggestions": [item.model_dump(by_alias=True) for item in valid],
+                "usageContractVersion": 1,
+                "usageEvents": [usage_event.model_dump(by_alias=True)],
+            })
+        except Exception as error:
+            code = summary_failure(error)
+            logger.warning(
+                json.dumps(
+                    {
+                        "event": "maintenance_similarity_failed",
+                        "operationId": str(request.request_id),
+                        "caseId": str(request.source_case.case_id),
+                        "code": code,
+                        "durationMs": round((time.monotonic() - started) * 1_000),
+                    }
+                )
+            )
+            raise HTTPException(
+                status_code=502, detail="Maintenance similarity matching failed"
+            ) from None
 
     @application.post(
         "/v1/submission-reviews",

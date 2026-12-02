@@ -689,7 +689,7 @@ describe("related cases", () => {
     expect(memory.cases.find((item) => item.caseId === second.caseId)?.reporterStatus).toBe("Submitted");
     expect(memory.links).toEqual([[second.caseId, first.caseId]]);
     expect(await serviceFor(memory, reviewer).listRelated(reviewer.userId, org, second.caseId)).toEqual([
-      { caseId: first.caseId, reporterStatus: "Resolved", title: "IT Support Guide" },
+      { caseId: first.caseId, reporterStatus: "Resolved", title: "IT Support Guide", linkOrigin: "MANUAL", similarityScore: null },
     ]);
     await expect(serviceFor(memory, reporter).listRelated(reporter.userId, org, second.caseId))
       .rejects.toMatchObject({ code: "DENIED" });
@@ -700,7 +700,7 @@ describe("related cases", () => {
     memory.links.push([second.caseId, hiddenId]);
     const visible = await serviceFor(memory, reviewer).listRelated(reviewer.userId, org, second.caseId);
     expect(visible.map((item) => item.caseId)).toEqual([first.caseId]);
-    expect(Object.keys(visible[0] ?? {})).toEqual(["caseId", "reporterStatus", "title"]);
+    expect(Object.keys(visible[0] ?? {})).toEqual(["caseId", "reporterStatus", "title", "linkOrigin", "similarityScore"]);
     const claimedSecond = await serviceFor(memory, reviewer).claimCase(reviewer.userId, org, second.caseId, 1, randomUUID());
     if (claimedSecond.kind !== "assigned") throw new Error("expected an assigned case");
     await serviceFor(memory, reviewer).decideNoChange(reviewer.userId, org, second.caseId, claimedSecond.revision,
@@ -1029,5 +1029,150 @@ describe("Flow 4 T-20 PDF comparison, org AI opt-in, v3 quotes, and async backgr
     } finally {
       await optedIn.close();
     }
+  });
+});
+
+describe("Flow 4 T-21 hybrid similar Maintenance case linking", () => {
+  it("runs intake auto-link, supports confirm/dismiss/re-link with dual-case audit, and pre-filters suggestions before opt-in AI", async () => {
+    const memory = new MemoryMaintenance();
+    const doc2 = randomUUID();
+    const doc2Ver = randomUUID();
+    const restrictedDoc = randomUUID();
+    const restrictedVer = randomUUID();
+    memory.anchors.set(`${documentId}:${versionId}`, {
+      organizationId: org, documentId, publishedVersionId: versionId, contentHash: "ab".repeat(32),
+      title: "IT Support Guide", classification: "INTERNAL", departmentId: "dept",
+      authorMembershipId: author.membershipId, isExpired: false,
+    });
+    memory.anchors.set(`${doc2}:${doc2Ver}`, {
+      organizationId: org, documentId: doc2, publishedVersionId: doc2Ver, contentHash: "cd".repeat(32),
+      title: "Remote Access VPN Guide", classification: "INTERNAL", departmentId: "dept",
+      authorMembershipId: author.membershipId, isExpired: false,
+    });
+    memory.anchors.set(`${restrictedDoc}:${restrictedVer}`, {
+      organizationId: org, documentId: restrictedDoc, publishedVersionId: restrictedVer, contentHash: "ef".repeat(32),
+      title: "Restricted Secret Runbook", classification: "RESTRICTED", departmentId: "dept",
+      authorMembershipId: author.membershipId, isExpired: false,
+    });
+    memory.readable.add(doc2Ver);
+    memory.readable.add(restrictedVer);
+    memory.grants.add(reviewer.membershipId);
+
+    const linkState = new Map<string, { left: string; right: string; linkOrigin: "MANUAL" | "SYSTEM_SUGGESTED"; state: "ACTIVE" | "DISMISSED"; similarityScore: number | null }>();
+    const autoLinked: string[] = [];
+    const recordedUsage: Array<{ requestId: string; count: number }> = [];
+    const pairKey = (a: string, b: string) => [a, b].sort().join("|");
+
+    const portFor = (actor: ActorRecord, restrictedAllowed = false): MaintenancePort => ({
+      transaction: (userId, organizationId, work) => memory.transaction(userId, organizationId, (tx) => work({
+        ...tx,
+        hasReviewerGrant: async (verId) => memory.grants.has(actor.membershipId) && (restrictedAllowed || verId !== restrictedVer),
+        autoLinkSimilarCases: async (caseId) => {
+          autoLinked.push(caseId);
+          // Simulate DB deterministic auto-link for same-doc similar open cases.
+          const current = memory.cases.find((c) => c.caseId === caseId);
+          if (!current) return;
+          for (const other of memory.cases) {
+            if (other.caseId === caseId || other.documentId !== current.documentId || other.reporterStatus === "Resolved") continue;
+            const key = pairKey(caseId, other.caseId);
+            if (!linkState.has(key)) {
+              const [left, right] = [caseId, other.caseId].sort() as [string, string];
+              linkState.set(key, { left, right, linkOrigin: "SYSTEM_SUGGESTED", state: "ACTIVE", similarityScore: 0.78 });
+            }
+          }
+        },
+        saveLink: async (a, b) => {
+          const [left, right] = [a, b].sort() as [string, string];
+          linkState.set(pairKey(a, b), { left, right, linkOrigin: "MANUAL", state: "ACTIVE", similarityScore: null });
+        },
+        confirmLink: async (a, b) => {
+          const [left, right] = [a, b].sort() as [string, string];
+          const prev = linkState.get(pairKey(a, b));
+          linkState.set(pairKey(a, b), { left, right, linkOrigin: "MANUAL", state: "ACTIVE", similarityScore: prev?.similarityScore ?? null });
+        },
+        dismissLink: async (a, b) => {
+          const [left, right] = [a, b].sort() as [string, string];
+          const prev = linkState.get(pairKey(a, b));
+          linkState.set(pairKey(a, b), { left, right, linkOrigin: prev?.linkOrigin ?? "SYSTEM_SUGGESTED", state: "DISMISSED", similarityScore: prev?.similarityScore ?? null });
+        },
+        listLinkRecords: async (caseId) => [...linkState.values()]
+          .filter((entry) => entry.left === caseId || entry.right === caseId)
+          .map((entry) => ({
+            relatedCaseId: entry.left === caseId ? entry.right : entry.left,
+            linkOrigin: entry.linkOrigin,
+            state: entry.state,
+            similarityScore: entry.similarityScore,
+          })),
+        recordAiUsageEvents: async (requestId, events) => {
+          recordedUsage.push({ requestId, count: events.length });
+          return true;
+        },
+      }), actor),
+    });
+
+    const aiSeenCandidateIds: string[] = [];
+    const similarityAdapter: import("./similarity.js").SimilarityAdapter = async (req) => {
+      aiSeenCandidateIds.push(...req.candidates.map((item) => item.caseId));
+      const cross = req.candidates.find((item) => item.documentId === doc2);
+      return {
+        suggestions: cross ? [{ caseId: cross.caseId, score: 0.84, reason: "AI matched shared VPN token portal issue." }] : [],
+        usageEvents: [{
+          eventId: randomUUID(), operation: "MAINTENANCE_SIMILARITY", provider: "OPENAI", model: "gpt-6-luna",
+          inputTokens: 50, outputTokens: 20, latencyMs: 120, usageComplete: true,
+        }],
+      };
+    };
+
+    const repSvc = new MaintenanceCaseService(portFor(reporter));
+    const c1 = await repSvc.createCase(reporter.userId, org, {
+      origin: "READER_REPORT", documentId, publishedVersionId: versionId, description: "VPN reset step 3 uses retired token portal.",
+    }, randomUUID());
+    const c2 = await repSvc.createCase(reporter.userId, org, {
+      origin: "READER_REPORT", documentId, publishedVersionId: versionId, description: "Token portal in step 3 is retired.",
+    }, randomUUID());
+    const cCross = await repSvc.createCase(reporter.userId, org, {
+      origin: "READER_REPORT", documentId: doc2, publishedVersionId: doc2Ver, description: "VPN reset mentions retired token portal.",
+    }, randomUUID());
+    const cRestricted = await repSvc.createCase(reporter.userId, org, {
+      origin: "READER_REPORT", documentId: restrictedDoc, publishedVersionId: restrictedVer, description: "VPN reset token portal secret.",
+    }, randomUUID());
+
+    expect(autoLinked).toEqual([c1.caseId, c2.caseId, cCross.caseId, cRestricted.caseId]);
+
+    const revSvc = new MaintenanceCaseService(portFor(reviewer, false), null, undefined, {
+      reviewerAiOrganizations: new Set([org]),
+      similarityAdapter,
+    });
+
+    // 1. Auto-linked same-doc case shows up as SYSTEM_SUGGESTED.
+    const initialRelated = await revSvc.listRelated(reviewer.userId, org, c1.caseId);
+    expect(initialRelated).toEqual([expect.objectContaining({ caseId: c2.caseId, linkOrigin: "SYSTEM_SUGGESTED", similarityScore: 0.78 })]);
+
+    // 2. Suggestions pre-filter out restrictedDoc (never sent to AI!) and include AI cross-doc match + telemetry.
+    const suggestions = await revSvc.listRelatedSuggestions(reviewer.userId, org, c1.caseId);
+    expect(aiSeenCandidateIds).toContain(cCross.caseId);
+    expect(aiSeenCandidateIds).not.toContain(cRestricted.caseId);
+    expect(suggestions.suggestions).toContainEqual(expect.objectContaining({
+      caseId: cCross.caseId, sameDocument: false, source: "AI", score: 0.84,
+    }));
+    expect(recordedUsage).toHaveLength(1);
+
+    // 3. Confirm flips SYSTEM_SUGGESTED -> MANUAL and logs LINK_UPDATED on BOTH cases.
+    await revSvc.confirmRelatedLink(reviewer.userId, org, c1.caseId, c2.caseId, randomUUID());
+    const confirmed = await revSvc.listRelated(reviewer.userId, org, c1.caseId);
+    expect(confirmed).toEqual([expect.objectContaining({ caseId: c2.caseId, linkOrigin: "MANUAL" })]);
+    expect(memory.events.filter((e) => e.caseId === c1.caseId && e.eventType === "LINK_UPDATED")).toHaveLength(1);
+    expect(memory.events.filter((e) => e.caseId === c2.caseId && e.eventType === "LINK_UPDATED")).toHaveLength(1);
+
+    // 4. Dismiss removes from active links AND suppresses from suggestions case-wide.
+    await revSvc.dismissRelatedLink(reviewer.userId, org, c1.caseId, c2.caseId, randomUUID());
+    expect(await revSvc.listRelated(reviewer.userId, org, c1.caseId)).toEqual([]);
+    const afterDismiss = await revSvc.listRelatedSuggestions(reviewer.userId, org, c1.caseId);
+    expect(afterDismiss.suggestions.some((s) => s.caseId === c2.caseId)).toBe(false);
+
+    // 5. Manual re-link reactivates the previously dismissed pair as MANUAL!
+    await revSvc.linkRelated(reviewer.userId, org, c1.caseId, c2.caseId, randomUUID());
+    expect(await revSvc.listRelated(reviewer.userId, org, c1.caseId))
+      .toEqual([expect.objectContaining({ caseId: c2.caseId, linkOrigin: "MANUAL" })]);
   });
 });

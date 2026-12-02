@@ -21,6 +21,10 @@ from arden_ai.contracts.maintenance_analysis import (
     MaintenanceProviderRequest,
     MaintenanceProviderResponse,
 )
+from arden_ai.contracts.maintenance_similarity import (
+    MaintenanceSimilarityRequest,
+    MaintenanceSimilarityResponse,
+)
 from arden_ai.contracts.reader import ReaderSourceRequest, ReaderSourceResponse
 from arden_ai.contracts.reader_summary import ReaderSummaryResponse
 from arden_ai.contracts.submission_review import (
@@ -49,6 +53,14 @@ def build_schemas() -> dict[str, dict[str, object]]:
         title="Arden answer contract v1",
     )
     return {
+        "maintenance-similarity-v1.schema.json": models_json_schema(
+            [
+                (MaintenanceSimilarityRequest, "validation"),
+                (MaintenanceSimilarityResponse, "validation"),
+            ],
+            by_alias=True,
+            title="Arden maintenance similarity contract v1",
+        )[1],
         "maintenance-analysis-v3.schema.json": models_json_schema(
             [
                 (MaintenanceAnalysisV3Request, "validation"),

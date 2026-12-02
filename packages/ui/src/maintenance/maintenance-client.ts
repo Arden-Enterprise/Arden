@@ -126,16 +126,59 @@ export function resolveMaintenanceCase(platform: Platform, organizationId: strin
   });
 }
 
-export type RelatedCase = { caseId: string; reporterStatus: ReporterStatus; title: string | null };
+export type RelatedCase = {
+  caseId: string;
+  reporterStatus: ReporterStatus;
+  title: string | null;
+  linkOrigin?: "MANUAL" | "SYSTEM_SUGGESTED";
+  similarityScore?: number | null;
+};
+export type SuggestedCase = {
+  caseId: string;
+  reporterStatus: ReporterStatus;
+  title: string | null;
+  documentId: string | null;
+  sameDocument: boolean;
+  score: number;
+  reason: string;
+  source: "DETERMINISTIC" | "AI";
+};
+export type LinkableCase = {
+  caseId: string;
+  reporterStatus: ReporterStatus;
+  title: string | null;
+  sameDocument: boolean;
+};
 
 export function listMaintenanceLinks(platform: Platform, organizationId: string, caseId: string): Promise<{ items: RelatedCase[] }> {
   return apiRequest(platform, `${base(organizationId)}/cases/${caseId}/links`);
+}
+
+export function listMaintenanceLinkSuggestions(platform: Platform, organizationId: string, caseId: string): Promise<{
+  suggestions: SuggestedCase[];
+  linkableCases: LinkableCase[];
+}> {
+  return apiRequest(platform, `${base(organizationId)}/cases/${caseId}/link-suggestions`);
 }
 
 export function linkMaintenanceCase(platform: Platform, organizationId: string, caseId: string,
   relatedCaseId: string, idempotencyKey: string): Promise<MaintenanceCase> {
   return apiRequest(platform, `${base(organizationId)}/cases/${caseId}/links`, {
     method: "POST", headers: { "Idempotency-Key": idempotencyKey }, body: JSON.stringify({ relatedCaseId }),
+  });
+}
+
+export function confirmMaintenanceLink(platform: Platform, organizationId: string, caseId: string,
+  relatedCaseId: string, idempotencyKey: string): Promise<MaintenanceCase> {
+  return apiRequest(platform, `${base(organizationId)}/cases/${caseId}/links/${relatedCaseId}/confirm`, {
+    method: "POST", headers: { "Idempotency-Key": idempotencyKey }, body: JSON.stringify({}),
+  });
+}
+
+export function dismissMaintenanceLink(platform: Platform, organizationId: string, caseId: string,
+  relatedCaseId: string, idempotencyKey: string): Promise<MaintenanceCase> {
+  return apiRequest(platform, `${base(organizationId)}/cases/${caseId}/links/${relatedCaseId}/dismiss`, {
+    method: "POST", headers: { "Idempotency-Key": idempotencyKey }, body: JSON.stringify({}),
   });
 }
 

@@ -121,6 +121,8 @@ export function registerMaintenanceRoutes(app: FastifyInstance, service: Mainten
   app.get<{ Params: { organizationId: string; caseId: string } }>(`${base}/cases/:caseId/links`, { schema: { params: caseParams } },
     (request, reply) => run(request, reply, (userId) => service!.listRelated(userId, request.params.organizationId, request.params.caseId)
       .then((items) => ({ items }))));
+  app.get<{ Params: { organizationId: string; caseId: string } }>(`${base}/cases/:caseId/link-suggestions`, { schema: { params: caseParams } },
+    (request, reply) => run(request, reply, (userId) => service!.listRelatedSuggestions(userId, request.params.organizationId, request.params.caseId)));
   app.post<{ Params: { organizationId: string; caseId: string }; Body: { relatedCaseId: string } }>(`${base}/cases/:caseId/links`, {
     schema: { params: caseParams, body: { type: "object", additionalProperties: false, required: ["relatedCaseId"], properties: {
       relatedCaseId: { type: "string", pattern: uuid },
@@ -129,6 +131,23 @@ export function registerMaintenanceRoutes(app: FastifyInstance, service: Mainten
     const requestKey = command(request);
     if (!requestKey) return Promise.resolve(reply.code(400).send({ error: { code: "INVALID_REQUEST", message: "Check the report and try again." } }));
     return service!.linkRelated(userId, request.params.organizationId, request.params.caseId, request.body.relatedCaseId, requestKey);
+  }));
+  const linkActionParams = { type: "object", additionalProperties: false, required: ["organizationId", "caseId", "relatedCaseId"], properties: {
+    organizationId: { type: "string", pattern: uuid }, caseId: { type: "string", pattern: uuid }, relatedCaseId: { type: "string", pattern: uuid },
+  } };
+  app.post<{ Params: { organizationId: string; caseId: string; relatedCaseId: string } }>(`${base}/cases/:caseId/links/:relatedCaseId/confirm`, {
+    schema: { params: linkActionParams },
+  }, (request, reply) => run(request, reply, (userId) => {
+    const requestKey = command(request);
+    if (!requestKey) return Promise.resolve(reply.code(400).send({ error: { code: "INVALID_REQUEST", message: "Check the report and try again." } }));
+    return service!.confirmRelatedLink(userId, request.params.organizationId, request.params.caseId, request.params.relatedCaseId, requestKey);
+  }));
+  app.post<{ Params: { organizationId: string; caseId: string; relatedCaseId: string } }>(`${base}/cases/:caseId/links/:relatedCaseId/dismiss`, {
+    schema: { params: linkActionParams },
+  }, (request, reply) => run(request, reply, (userId) => {
+    const requestKey = command(request);
+    if (!requestKey) return Promise.resolve(reply.code(400).send({ error: { code: "INVALID_REQUEST", message: "Check the report and try again." } }));
+    return service!.dismissRelatedLink(userId, request.params.organizationId, request.params.caseId, request.params.relatedCaseId, requestKey);
   }));
   app.post<{ Params: { organizationId: string; caseId: string }; Body: { expectedRevision: number; message: string } }>(`${base}/cases/:caseId/messages`, {
     schema: { params: caseParams, body: { type: "object", additionalProperties: false, required: ["expectedRevision", "message"], properties: {

@@ -932,3 +932,23 @@ it("allows maintenance pagination queries and enforces 24 MiB / 45s limits on me
   }
   assert.equal(desktopApiTimeout({ path: rootAnalysis, method: "POST", idempotencyKey, body: JSON.stringify({ versionIds: [sourcePrivateVersionId] }) }), 45_000);
 });
+
+it("allows maintenance link-suggestions and link confirm/dismiss on both member and Root routes (T-21)", () => {
+  const relatedId = "77777777-7777-4777-8777-777777777777";
+  for (const prefix of [
+    `/api/v1/organizations/${organizationId}/knowledge/maintenance/cases/${sourcePrivateVersionId}`,
+    `/api/v1/root/organizations/${organizationId}/knowledge/maintenance/cases/${sourcePrivateVersionId}`,
+  ]) {
+    const suggestionsPath = `${prefix}/link-suggestions`;
+    assert.equal(validateDesktopApiRequest({ path: suggestionsPath, method: "GET" }), true);
+    assert.equal(desktopApiTimeout({ path: suggestionsPath, method: "GET" }), 45_000);
+    assert.equal(validateDesktopApiRequest({ path: `${suggestionsPath}?extra=1`, method: "GET" }), false);
+
+    for (const action of ["confirm", "dismiss"]) {
+      const actionPath = `${prefix}/links/${relatedId}/${action}`;
+      assert.equal(validateDesktopApiRequest({ path: actionPath, method: "POST", idempotencyKey, body: "{}" }), true);
+      assert.equal(validateDesktopApiRequest({ path: actionPath, method: "POST", body: "{}" }), false);
+      assert.equal(validateDesktopApiRequest({ path: actionPath, method: "GET" }), false);
+    }
+  }
+});

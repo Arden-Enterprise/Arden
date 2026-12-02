@@ -451,5 +451,33 @@ describe.skipIf(!adminUrl)("maintenance manual path on disposable PostgreSQL", (
     expect(p2.items).toHaveLength(1);
     expect(p2.nextCursor).toBeNull();
     expect(new Set([...p1.items, ...p2.items].map((item) => item.caseId)).size).toBe(3);
+
+    // 7. Hybrid case linking (T-21): synchronous intake auto-link, confirm, dismiss, and manual re-link under RLS.
+    const sim1 = await service.createCase(reporter.userId, org, {
+      origin: "READER_REPORT", documentId, publishedVersionId: versionId,
+      description: "VPN client restart instruction step 4 points to the retired portal URL.",
+      anchor: { page: 4, passage: "Open the retired portal URL." },
+    }, randomUUID());
+    const sim2 = await service.createCase(reporter.userId, org, {
+      origin: "READER_REPORT", documentId, publishedVersionId: versionId,
+      description: "Step 4 VPN client restart instruction still links to the retired portal URL.",
+      anchor: { page: 4, passage: "Open the retired portal URL." },
+    }, randomUUID());
+    const autoLinked = await service.listRelated(reviewer.userId, org, sim2.caseId);
+    expect(autoLinked).toContainEqual(expect.objectContaining({ caseId: sim1.caseId, linkOrigin: "SYSTEM_SUGGESTED" }));
+    await expect(service.listRelated(reporter.userId, org, sim2.caseId)).rejects.toMatchObject({ code: "DENIED" });
+
+    await service.confirmRelatedLink(reviewer.userId, org, sim2.caseId, sim1.caseId, randomUUID());
+    expect(await service.listRelated(reviewer.userId, org, sim2.caseId))
+      .toContainEqual(expect.objectContaining({ caseId: sim1.caseId, linkOrigin: "MANUAL" }));
+
+    await service.dismissRelatedLink(reviewer.userId, org, sim2.caseId, sim1.caseId, randomUUID());
+    expect((await service.listRelated(reviewer.userId, org, sim2.caseId)).some((item) => item.caseId === sim1.caseId)).toBe(false);
+    const sug = await service.listRelatedSuggestions(reviewer.userId, org, sim2.caseId);
+    expect(sug.suggestions.some((item) => item.caseId === sim1.caseId)).toBe(false);
+
+    await service.linkRelated(reviewer.userId, org, sim2.caseId, sim1.caseId, randomUUID());
+    expect(await service.listRelated(reviewer.userId, org, sim2.caseId))
+      .toContainEqual(expect.objectContaining({ caseId: sim1.caseId, linkOrigin: "MANUAL" }));
   }, 30_000);
 });

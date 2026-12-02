@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 import type {
-  ActorRecord, AnchorRecord, CaseEventRecord, CaseRecord, MaintenanceVersionItem, NotificationRecord, PublicationProof, PublicationSubmission,
+  ActorRecord, AnchorRecord, CaseEventRecord, CaseLinkRecord, CaseRecord, MaintenanceVersionItem, NotificationRecord, PublicationProof, PublicationSubmission,
 } from "./contracts.js";
 import { publicationProofFromPointer, type PublicationPointer } from "./publication-proof.js";
 import type { AnalysisFinding, AnalysisRun, AnalysisState } from "./analysis.js";
@@ -549,10 +549,41 @@ class PgMaintenanceTx implements MaintenanceTx {
     return { ...publicationProofFromPointer(publishedVersionId, pointer), ...meta };
   }
 
-  async saveLink(caseId: string, relatedCaseId: string): Promise<void> {
+  async autoLinkSimilarCases(caseId: string): Promise<void> {
+    await this.client.query(`SELECT maintenance_auto_link_similar_cases($1)`, [caseId]);
+  }
+
+  async saveLink(caseId: string, relatedCaseId: string, actorMembershipId?: string): Promise<void> {
     const [left, right] = [caseId, relatedCaseId].sort();
-    await this.client.query(`INSERT INTO case_link (organization_id, left_case_id, right_case_id)
-      VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, [this.organizationId, left, right]);
+    await this.client.query(`
+      INSERT INTO case_link (
+        organization_id, left_case_id, right_case_id,
+        link_origin, state, confirmed_by_id, confirmed_at
+      ) VALUES ($1, $2, $3, 'MANUAL', 'ACTIVE', $4, now())
+      ON CONFLICT (organization_id, left_case_id, right_case_id) DO UPDATE SET
+        link_origin = 'MANUAL',
+        state = 'ACTIVE',
+        confirmed_by_id = EXCLUDED.confirmed_by_id,
+        confirmed_at = now(),
+        dismissed_by_id = NULL,
+        dismissed_at = NULL`, [this.organizationId, left, right, actorMembershipId ?? null]);
+  }
+
+  async confirmLink(caseId: string, relatedCaseId: string, actorMembershipId: string): Promise<void> {
+    await this.saveLink(caseId, relatedCaseId, actorMembershipId);
+  }
+
+  async dismissLink(caseId: string, relatedCaseId: string, actorMembershipId: string): Promise<void> {
+    const [left, right] = [caseId, relatedCaseId].sort();
+    await this.client.query(`
+      INSERT INTO case_link (
+        organization_id, left_case_id, right_case_id,
+        link_origin, state, dismissed_by_id, dismissed_at
+      ) VALUES ($1, $2, $3, 'SYSTEM_SUGGESTED', 'DISMISSED', $4, now())
+      ON CONFLICT (organization_id, left_case_id, right_case_id) DO UPDATE SET
+        state = 'DISMISSED',
+        dismissed_by_id = EXCLUDED.dismissed_by_id,
+        dismissed_at = now()`, [this.organizationId, left, right, actorMembershipId]);
   }
 
   async activeAnalysis(caseId: string): Promise<boolean> {
@@ -598,7 +629,7 @@ class PgMaintenanceTx implements MaintenanceTx {
     return insertAiUsageEvents(this.client, this.organizationId, requestId, events);
   }
 
-  async commitAnalysis(caseId: string, fence: string, state: "succeeded" | "failed", findings: Array<{ versionId: string; summary: string }>): Promise<boolean> {
+  async commitAnalysis(caseId: string, fence: string, state: "succeeded" | "failed", findings: AnalysisFinding[]): Promise<boolean> {
     const result = await this.client.query(`UPDATE case_analysis
       SET status = CASE WHEN lease_expires_at IS NOT NULL AND lease_expires_at <= now() THEN 'failed' ELSE $4 END,
           findings = CASE WHEN lease_expires_at IS NOT NULL AND lease_expires_at <= now() THEN '[]'::jsonb ELSE $5::jsonb END
@@ -615,12 +646,31 @@ class PgMaintenanceTx implements MaintenanceTx {
   }
 
   async listLinks(caseId: string): Promise<string[]> {
-    const result = await this.client.query<{ related: string }>(`
-      SELECT CASE WHEN left_case_id = $2 THEN right_case_id ELSE left_case_id END AS related
+    const rows = await this.listLinkRecords(caseId);
+    return rows.filter((row) => row.state === "ACTIVE").map((row) => row.relatedCaseId);
+  }
+
+  async listLinkRecords(caseId: string): Promise<CaseLinkRecord[]> {
+    const result = await this.client.query<{
+      related: string;
+      link_origin: CaseLinkRecord["linkOrigin"];
+      state: CaseLinkRecord["state"];
+      similarity_score: number | null;
+    }>(`
+      SELECT CASE WHEN left_case_id = $2 THEN right_case_id ELSE left_case_id END AS related,
+             link_origin,
+             state,
+             similarity_score
         FROM case_link
-       WHERE organization_id = $1 AND state = 'ACTIVE' AND (left_case_id = $2 OR right_case_id = $2)`,
+       WHERE organization_id = $1 AND (left_case_id = $2 OR right_case_id = $2)
+       ORDER BY created_at DESC`,
     [this.organizationId, caseId]);
-    return result.rows.map((row) => row.related);
+    return result.rows.map((row) => ({
+      relatedCaseId: row.related,
+      linkOrigin: row.link_origin,
+      state: row.state,
+      similarityScore: row.similarity_score,
+    }));
   }
 
   async markRead(membershipId: string, caseId: string): Promise<void> {

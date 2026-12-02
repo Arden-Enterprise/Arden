@@ -16,6 +16,41 @@ export type MaintenanceOrigin = "READER_REPORT" | "REVIEWER_INTAKE";
 export type ReporterStatus = "Submitted" | "In Progress" | "Resolved";
 export type CaseAudience = "PUBLIC" | "REVIEWER";
 export type CaseEventType = "SUBMITTED" | "CLAIMED" | "REASSIGNED" | "RESOLVED" | "IMPORTED" | "MESSAGE" | "LINK_UPDATED";
+export type CaseLinkOrigin = "MANUAL" | "SYSTEM_SUGGESTED";
+export type CaseLinkState = "ACTIVE" | "DISMISSED";
+
+export type CaseLinkRecord = {
+  relatedCaseId: string;
+  linkOrigin: CaseLinkOrigin;
+  state: CaseLinkState;
+  similarityScore: number | null;
+};
+
+export type RelatedCaseItem = {
+  caseId: string;
+  reporterStatus: ReporterStatus;
+  title: string | null;
+  linkOrigin: CaseLinkOrigin;
+  similarityScore: number | null;
+};
+
+export type SuggestedCaseItem = {
+  caseId: string;
+  reporterStatus: ReporterStatus;
+  title: string | null;
+  documentId: string | null;
+  sameDocument: boolean;
+  score: number;
+  reason: string;
+  source: "DETERMINISTIC" | "AI";
+};
+
+export type LinkableCaseItem = {
+  caseId: string;
+  reporterStatus: ReporterStatus;
+  title: string | null;
+  sameDocument: boolean;
+};
 
 export type IntakeInput = {
   origin: MaintenanceOrigin;

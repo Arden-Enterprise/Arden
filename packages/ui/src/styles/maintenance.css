@@ -196,6 +196,15 @@
 .maintenance-finding-quote { margin: 0; padding: 8px 12px; border-left: 3px solid var(--arden-border-strong, var(--arden-border)); color: var(--arden-text-secondary); font-size: 13px; line-height: 1.5; background: var(--arden-bg-subtle, transparent); border-radius: 0 var(--arden-radius-sm) var(--arden-radius-sm) 0; overflow-wrap: anywhere; }
 .maintenance-load-more { display: flex; justify-content: center; padding: 12px 0 4px; }
 .case-anchor { margin: 6px 0 0; color: var(--arden-text-secondary); font-size: 13px; }
+.maintenance-related-item { display: grid; gap: 6px; }
+.maintenance-related-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding-left: 2px; }
+.maintenance-suggestions { display: grid; gap: 8px; margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--arden-border); }
+.maintenance-suggestions-title { margin: 0; color: var(--arden-text-secondary); font-size: 12px; font-weight: 600; }
+.maintenance-suggestion-row { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid var(--arden-border); border-radius: var(--arden-radius-sm); background: var(--arden-bg-sidebar); }
+.maintenance-suggestion-reason { margin: 0; color: var(--arden-text-secondary); font-size: 12px; line-height: 1.45; }
+.maintenance-picker-list { display: grid; gap: 4px; max-height: 180px; margin: 6px 0 0; padding: 0; list-style: none; overflow: auto; }
+.maintenance-picker-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 6px 8px; border: 1px solid var(--arden-border); border-radius: var(--arden-radius-sm); background: transparent; color: var(--arden-text-primary); font-size: 13px; text-align: left; cursor: pointer; }
+.maintenance-picker-item:hover { background: var(--arden-bg-sidebar); }
 
 .maintenance-progress { position: relative; height: 2px; overflow: hidden; border-radius: 2px; background: var(--arden-accent-subtle); }
 .maintenance-progress > span { position: absolute; inset: 0 auto 0 0; width: 40%; border-radius: inherit; background: var(--arden-violet); }

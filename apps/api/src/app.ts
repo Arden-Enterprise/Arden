@@ -32,6 +32,7 @@ import { managementSchema, registerKnowledgeCatalogRoutes } from "./knowledge/ca
 import { registerNotificationRoutes } from "./notifications/routes.js";
 import type { NotificationRealtimeConfiguration } from "./notifications/realtime.js";
 import { controlledAnalysisAdapter, httpAnalysisAdapter } from "./maintenance/analysis.js";
+import { httpSimilarityAdapter } from "./maintenance/similarity.js";
 import { MaintenanceCaseService } from "./maintenance/case-service.js";
 import { registerMaintenanceRoutes } from "./maintenance/routes.js";
 import { registerPrivateOrganizationRoutes, representNoteSummary, representPrivateNote } from "./private-notes/organization-routes.js";
@@ -222,6 +223,9 @@ export function buildApp(dependencies: AppDependencies) {
       if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
       return controlledAnalysisAdapter(request);
     } : null;
+  const maintenanceSimilarityAdapter = maintenanceMode === "http-provider" || maintenanceMode === "http-provider-v3"
+    ? httpSimilarityAdapter(process.env.ARDEN_AI_URL ?? "", process.env.ARDEN_AI_SERVICE_TOKEN ?? "")
+    : null;
   const maintenanceService = dependencies.repository.maintenance
     ? new MaintenanceCaseService(dependencies.repository.maintenance, maintenanceAdapter, (error) => app.log.warn({
       operation: "MAINTENANCE_USAGE", errorType: error instanceof Error ? error.name : "Unknown" }, "AI telemetry write failed"), {
@@ -229,6 +233,7 @@ export function buildApp(dependencies: AppDependencies) {
         ? reviewerAiOrganizations
         : undefined,
       asyncAnalysisWorker: true,
+      similarityAdapter: maintenanceSimilarityAdapter,
     })
     : undefined;
   if (maintenanceService) {

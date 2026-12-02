@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import {
-  type ActorRecord, type AnchorRecord, type CaseEventRecord, type CaseProjection, type CaseRecord,
-  type HistoryPage, type IntakeInput, type MaintenanceCasePage, type MaintenanceVersionItem,
-  type NotificationRecord, type PublicationSubmission, MaintenanceError, assertUuid, commandHash, intakeHash, legacyRequestKey,
+  type ActorRecord, type AnchorRecord, type CaseEventRecord, type CaseLinkRecord, type CaseProjection, type CaseRecord,
+  type HistoryPage, type IntakeInput, type LinkableCaseItem, type MaintenanceCasePage, type MaintenanceVersionItem,
+  type NotificationRecord, type PublicationSubmission, type RelatedCaseItem, type SuggestedCaseItem,
+  MaintenanceError, assertUuid, commandHash, intakeHash, legacyRequestKey,
 } from "./contracts.js";
 import { AnalysisRejectedError, maintenanceSourceTextLimit, type AnalysisAdapter, type AnalysisFinding, type AnalysisRun } from "./analysis.js";
+import { scoreDeterministicSimilarity, type SimilarityAdapter, type SimilarityCaseInput } from "./similarity.js";
 import type { ProviderUsageEvent } from "../answers/usage-contracts.js";
 import { compareLines, type DiffRow } from "./diff.js";
 import { type PublicationProof } from "./publication-proof.js";
@@ -71,8 +73,12 @@ export interface MaintenanceTx {
   listDocumentVersions(documentId: string, pinnedVersionId: string): Promise<Array<Omit<MaintenanceVersionItem, "versionLabel" | "expirationDate"> & { versionLabel?: string | null; expirationDate?: string | null }>>;
   readPublicationProof(documentId: string, publishedVersionId: string): Promise<PublicationProof>;
   readPublicationSubmission(submissionId: string): Promise<PublicationSubmission | null>;
-  saveLink(caseId: string, relatedCaseId: string): Promise<void>;
+  autoLinkSimilarCases?(caseId: string): Promise<void>;
+  saveLink(caseId: string, relatedCaseId: string, actorMembershipId?: string): Promise<void>;
+  confirmLink?(caseId: string, relatedCaseId: string, actorMembershipId: string): Promise<void>;
+  dismissLink?(caseId: string, relatedCaseId: string, actorMembershipId: string): Promise<void>;
   listLinks(caseId: string): Promise<string[]>;
+  listLinkRecords?(caseId: string): Promise<CaseLinkRecord[]>;
   activeAnalysis(caseId: string): Promise<boolean>;
   queueAnalysis(caseId: string, run: { runId: string; versionIds: string[]; startedByMembershipId: string; attempt: number }): Promise<void>;
   cancelActiveAnalysis(caseId: string): Promise<void>;
@@ -112,6 +118,7 @@ export class MaintenanceCaseService {
     private readonly options: {
       reviewerAiOrganizations?: ReadonlySet<string>;
       asyncAnalysisWorker?: boolean;
+      similarityAdapter?: SimilarityAdapter | null;
     } = {},
   ) {}
 
@@ -215,6 +222,7 @@ export class MaintenanceCaseService {
         actorMembershipId: actor.membershipId, eventType: "SUBMITTED", audience: "PUBLIC",
         message: "Report submitted.", occurredAt: now,
       });
+      await tx.autoLinkSimilarCases?.(row.caseId);
       await tx.saveIdempotency(actor.membershipId, requestKey, hash, row.caseId);
       return this.projectRow(tx, actor, row);
     });
@@ -252,6 +260,7 @@ export class MaintenanceCaseService {
         actorMembershipId: actor.membershipId, eventType: "SUBMITTED", audience: "PUBLIC",
         message: "Report submitted.", occurredAt: now,
       });
+      await tx.autoLinkSimilarCases?.(row.caseId);
       await tx.saveIdempotency(actor.membershipId, requestKey, intakeHash({
         origin: "READER_REPORT", documentId: input.documentId, publishedVersionId: input.publishedVersionId, description: message,
       }), row.caseId);
@@ -753,7 +762,7 @@ export class MaintenanceCaseService {
     }));
   }
 
-  listRelated(userId: string, organizationId: string, caseId: string): Promise<Array<{ caseId: string; reporterStatus: CaseRecord["reporterStatus"]; title: string | null }>> {
+  listRelated(userId: string, organizationId: string, caseId: string): Promise<RelatedCaseItem[]> {
     assertUuid(organizationId);
     assertUuid(caseId);
     return this.port.transaction(userId, organizationId, async (tx) => {
@@ -762,17 +771,27 @@ export class MaintenanceCaseService {
       if (!source) throw new MaintenanceError("DENIED");
       const sourceView = await this.safeView(tx, actor, source);
       if (!sourceView || sourceView.kind === "reporter" || sourceView.kind === "minimal") throw new MaintenanceError("DENIED");
-      const linkedIds = await tx.listLinks(caseId);
-      if (linkedIds.length === 0) return [];
+      const records: CaseLinkRecord[] = tx.listLinkRecords
+        ? (await tx.listLinkRecords(caseId)).filter((item) => item.state === "ACTIVE")
+        : (await tx.listLinks(caseId)).map((relatedCaseId) => ({
+          relatedCaseId, linkOrigin: "MANUAL" as const, state: "ACTIVE" as const, similarityScore: null,
+        }));
+      if (records.length === 0) return [];
       const rows = await tx.listCases();
       const byId = new Map(rows.map((item) => [item.caseId, item]));
-      const visible = [];
-      for (const relatedId of linkedIds) {
-        const related = byId.get(relatedId);
+      const visible: RelatedCaseItem[] = [];
+      for (const link of records) {
+        const related = byId.get(link.relatedCaseId);
         if (!related) continue;
         const view = await this.safeView(tx, actor, related);
         if (!view || view.kind === "reporter" || view.kind === "minimal") continue;
-        visible.push({ caseId: view.caseId, reporterStatus: view.reporterStatus, title: view.title });
+        visible.push({
+          caseId: view.caseId,
+          reporterStatus: view.reporterStatus,
+          title: view.title,
+          linkOrigin: link.linkOrigin,
+          similarityScore: link.similarityScore,
+        });
       }
       return visible;
     });
@@ -790,13 +809,197 @@ export class MaintenanceCaseService {
         throw new MaintenanceError("DENIED");
       }
       const before = { left: row.reporterStatus, right: related.reporterStatus, outcome: row.outcome };
-      await tx.saveLink(row.caseId, related.caseId);
+      await tx.saveLink(row.caseId, related.caseId, actor.membershipId);
       const now = new Date().toISOString();
       await this.append(tx, row, actor.membershipId, "LINK_UPDATED", "REVIEWER", `Linked case ${related.caseId}.`, now);
+      await this.append(tx, related, actor.membershipId, "LINK_UPDATED", "REVIEWER", `Linked case ${row.caseId}.`, now);
       if (row.reporterStatus !== before.left || related.reporterStatus !== before.right || row.outcome !== before.outcome) {
         throw new MaintenanceError("CONFLICT");
       }
     }, (tx) => tx.lockCasePair(caseId, relatedCaseId), { lockForUpdate: false });
+  }
+
+  confirmRelatedLink(userId: string, organizationId: string, caseId: string, relatedCaseId: string, commandKey: string): Promise<CaseProjection> {
+    assertUuid(relatedCaseId);
+    if (caseId === relatedCaseId) throw new MaintenanceError("INVALID");
+    return this.withCommand(userId, organizationId, caseId, commandKey, ["confirm-link", relatedCaseId], async (tx, actor, row) => {
+      const related = await this.readCaseRow(tx, relatedCaseId);
+      if (!related) throw new MaintenanceError("DENIED");
+      const left = await this.safeView(tx, actor, row);
+      const right = await this.safeView(tx, actor, related);
+      if (!left || left.kind === "reporter" || left.kind === "minimal" || !right || right.kind === "reporter" || right.kind === "minimal") {
+        throw new MaintenanceError("DENIED");
+      }
+      if (tx.confirmLink) await tx.confirmLink(row.caseId, related.caseId, actor.membershipId);
+      else await tx.saveLink(row.caseId, related.caseId, actor.membershipId);
+      const now = new Date().toISOString();
+      await this.append(tx, row, actor.membershipId, "LINK_UPDATED", "REVIEWER", `Confirmed suggested link to case ${related.caseId}.`, now);
+      await this.append(tx, related, actor.membershipId, "LINK_UPDATED", "REVIEWER", `Confirmed suggested link to case ${row.caseId}.`, now);
+    }, (tx) => tx.lockCasePair(caseId, relatedCaseId), { lockForUpdate: false });
+  }
+
+  dismissRelatedLink(userId: string, organizationId: string, caseId: string, relatedCaseId: string, commandKey: string): Promise<CaseProjection> {
+    assertUuid(relatedCaseId);
+    if (caseId === relatedCaseId) throw new MaintenanceError("INVALID");
+    return this.withCommand(userId, organizationId, caseId, commandKey, ["dismiss-link", relatedCaseId], async (tx, actor, row) => {
+      const related = await this.readCaseRow(tx, relatedCaseId);
+      if (!related) throw new MaintenanceError("DENIED");
+      const left = await this.safeView(tx, actor, row);
+      const right = await this.safeView(tx, actor, related);
+      if (!left || left.kind === "reporter" || left.kind === "minimal" || !right || right.kind === "reporter" || right.kind === "minimal") {
+        throw new MaintenanceError("DENIED");
+      }
+      if (tx.dismissLink) await tx.dismissLink(row.caseId, related.caseId, actor.membershipId);
+      const now = new Date().toISOString();
+      await this.append(tx, row, actor.membershipId, "LINK_UPDATED", "REVIEWER", `Dismissed suggested link to case ${related.caseId}.`, now);
+      await this.append(tx, related, actor.membershipId, "LINK_UPDATED", "REVIEWER", `Dismissed suggested link to case ${row.caseId}.`, now);
+    }, (tx) => tx.lockCasePair(caseId, relatedCaseId), { lockForUpdate: false });
+  }
+
+  async listRelatedSuggestions(userId: string, organizationId: string, caseId: string): Promise<{
+    suggestions: SuggestedCaseItem[];
+    linkableCases: LinkableCaseItem[];
+  }> {
+    assertUuid(organizationId);
+    assertUuid(caseId);
+    const prepared = await this.port.transaction(userId, organizationId, async (tx) => {
+      const actor = await this.requireActor(tx, organizationId);
+      const source = await this.readCaseRow(tx, caseId);
+      if (!source) throw new MaintenanceError("DENIED");
+      const sourceAccess = await this.accessFor(tx, source);
+      const sourceView = projectCase(source, actor, sourceAccess);
+      if (!sourceView || sourceView.kind === "reporter" || sourceView.kind === "minimal") {
+        throw new MaintenanceError("DENIED");
+      }
+      const sourceCanReview = actorCanReviewCase(source, actor, sourceAccess);
+      const existingRecords: CaseLinkRecord[] = tx.listLinkRecords
+        ? await tx.listLinkRecords(caseId)
+        : (await tx.listLinks(caseId)).map((relatedCaseId) => ({
+          relatedCaseId, linkOrigin: "MANUAL" as const, state: "ACTIVE" as const, similarityScore: null,
+        }));
+      const activeIds = new Set(existingRecords.filter((item) => item.state === "ACTIVE").map((item) => item.relatedCaseId));
+      const suppressedIds = new Set(existingRecords.map((item) => item.relatedCaseId));
+
+      const allCases = await tx.listCases();
+      const sourceInput: SimilarityCaseInput = {
+        caseId: source.caseId,
+        documentId: source.documentId,
+        title: source.title,
+        description: source.description,
+        anchorPage: source.anchorPage,
+        anchorPassage: source.anchorPassage,
+      };
+      const deterministic: SuggestedCaseItem[] = [];
+      const aiCandidates: Array<{ input: SimilarityCaseInput; meta: { reporterStatus: CaseRecord["reporterStatus"]; title: string | null; documentId: string; sameDocument: boolean } }> = [];
+      const linkableCases: LinkableCaseItem[] = [];
+
+      for (const candidate of allCases) {
+        if (candidate.caseId === source.caseId) continue;
+        const candAccess = await this.accessFor(tx, candidate);
+        const view = projectCase(candidate, actor, candAccess);
+        if (!view || view.kind === "reporter" || view.kind === "minimal") continue;
+        const sameDocument = candidate.documentId === source.documentId;
+        if (!activeIds.has(candidate.caseId)) {
+          linkableCases.push({
+            caseId: view.caseId,
+            reporterStatus: view.reporterStatus,
+            title: view.title,
+            sameDocument,
+          });
+        }
+        if (candidate.reporterStatus === "Resolved" || suppressedIds.has(candidate.caseId)) continue;
+        const candInput: SimilarityCaseInput = {
+          caseId: candidate.caseId,
+          documentId: candidate.documentId,
+          title: candidate.title,
+          description: candidate.description,
+          anchorPage: candidate.anchorPage,
+          anchorPassage: candidate.anchorPassage,
+        };
+        const scored = scoreDeterministicSimilarity(sourceInput, candInput);
+        if (scored) {
+          deterministic.push({
+            caseId: view.caseId,
+            reporterStatus: view.reporterStatus,
+            title: view.title,
+            documentId: view.kind === "assigned" ? view.documentId : (view.documentId ?? null),
+            sameDocument,
+            score: scored.score,
+            reason: scored.reason,
+            source: "DETERMINISTIC",
+          });
+        }
+        if (sourceCanReview && actorCanReviewCase(candidate, actor, candAccess)) {
+          aiCandidates.push({
+            input: candInput,
+            meta: {
+              reporterStatus: view.reporterStatus,
+              title: view.title,
+              documentId: candidate.documentId,
+              sameDocument,
+            },
+          });
+        }
+      }
+
+      linkableCases.sort((a, b) => Number(b.sameDocument) - Number(a.sameDocument));
+      aiCandidates.sort((a, b) => Number(b.meta.sameDocument) - Number(a.meta.sameDocument));
+      return {
+        sourceInput,
+        sourceCanReview,
+        deterministic,
+        aiCandidates: aiCandidates.slice(0, 25),
+        linkableCases: linkableCases.slice(0, 50),
+      };
+    });
+
+    const merged = new Map<string, SuggestedCaseItem>(
+      prepared.deterministic.map((item) => [item.caseId, item]),
+    );
+    const similarityAdapter = this.options.similarityAdapter;
+    if (similarityAdapter && prepared.sourceCanReview && prepared.aiCandidates.length > 0
+      && (!this.options.reviewerAiOrganizations || this.options.reviewerAiOrganizations.has(organizationId.toLowerCase()))) {
+      const requestId = randomUUID();
+      try {
+        const aiResult = await similarityAdapter({
+          requestId,
+          sourceCase: prepared.sourceInput,
+          candidates: prepared.aiCandidates.map((item) => item.input),
+        });
+        if (aiResult.usageEvents.length > 0) {
+          await this.port.transaction(userId, organizationId, async (tx) => {
+            if (tx.recordAiUsageEvents && !await tx.recordAiUsageEvents(requestId, aiResult.usageEvents)) {
+              this.onUsageFailure?.(new Error("Maintenance similarity usage was not recorded"));
+            }
+          }).catch((error) => this.onUsageFailure?.(error));
+        }
+        const byId = new Map(prepared.aiCandidates.map((item) => [item.input.caseId.toLowerCase(), item.meta]));
+        for (const suggestion of aiResult.suggestions) {
+          const meta = byId.get(suggestion.caseId.toLowerCase());
+          if (!meta) continue;
+          const prior = merged.get(suggestion.caseId);
+          if (!prior || suggestion.score >= prior.score) {
+            merged.set(suggestion.caseId, {
+              caseId: suggestion.caseId,
+              reporterStatus: meta.reporterStatus,
+              title: meta.title,
+              documentId: meta.documentId,
+              sameDocument: meta.sameDocument,
+              score: suggestion.score,
+              reason: suggestion.reason,
+              source: "AI",
+            });
+          }
+        }
+      } catch {
+        // Fail open cleanly to deterministic suggestions when opt-in AI is unavailable.
+      }
+    }
+
+    const suggestions = [...merged.values()]
+      .sort((a, b) => b.score - a.score || Number(b.sameDocument) - Number(a.sameDocument))
+      .slice(0, 10);
+    return { suggestions, linkableCases: prepared.linkableCases };
   }
 
   compareCase(userId: string, organizationId: string, caseId: string, fromVersionId: string, toVersionId: string): Promise<

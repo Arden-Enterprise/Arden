@@ -3,6 +3,12 @@
   "chromaServerVersion": "1.5.9",
   "fixturePairs": [
     {
+      "name": "maintenance-similarity-v1",
+      "core": "apps/api/src/maintenance/fixtures/maintenance-similarity-v1.json",
+      "ai": "services/ai/tests/fixtures/maintenance-similarity-v1.json",
+      "ignoreKeys": []
+    },
+    {
       "name": "maintenance-analysis-v3",
       "core": "apps/api/src/maintenance/fixtures/maintenance-analysis-v3.json",
       "ai": "services/ai/tests/fixtures/maintenance-analysis-v3.json",
