@@ -163,6 +163,21 @@ and replaces `renewal_member_name`, `review_submission_authors` and `list_public
 "Root". No table is added and no SECURITY DEFINER owner changes. Apply it as the trusted superuser, like `0104` and
 `0105`.
 
+#### Self-approval migration 0109
+
+Migration `0109_admin_self_approval_permission.sql` ([ADR 0043](../decisions/0043-self-approval-permission.md)) is
+operator-class. It seeds the `IAM_SELF_APPROVAL` system role and its permission, and replaces three routines with
+`CREATE OR REPLACE`, which keeps their owners and grants:
+
+- `validate_review_decision` refuses an own-submission decision unless the actor is Root or holds Self-approval.
+- `arden_system.set_iam_admin_permissions` accepts the new role.
+- `arden_system.list_root_organizations` counts Root's own pending submissions.
+
+No table, no new SECURITY DEFINER routine and no owner change. Nobody receives the new role, so no IAM admin gains
+self-approval on upgrade. After the upgrade, ordinary reviewers can no longer decide their own pending submissions or
+their own on-behalf renewals. Another matching reviewer or Root decides those. Apply it as the trusted superuser, like
+`0108`.
+
 #### Recovering a lost Root
 
 Members and IAM admins use the normal email password-reset flow. Root uses the isolated `arden_system` identity rather than Supabase Auth and has no email reset, so a forgotten Root password or lost Root account must be reset with the server recovery command on the API host, using the same `ARDEN_SYSTEM_AUTH_DATABASE_URL` the API uses; holding that secret is the proof of owning the installation. Pass the new password on standard input so it stays out of the process list and shell history:

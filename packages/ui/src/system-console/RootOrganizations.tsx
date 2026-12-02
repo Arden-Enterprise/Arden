@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { OrganizationAdminPage } from "../organization/OrganizationAdminPage";
 import {
-  ApiError, createRootOrganization, iamPermissionOptions, loadOrganizationAdministration, listIamAdmins,
+  ApiError, createRootOrganization, defaultIamPermissions, iamPermissionOptions, loadOrganizationAdministration, listIamAdmins,
   listNotifications, listRootOrganizations, markAllNotificationsRead, setIamAdminPermissions, setOrganizationApiScope,
   type IamAdmin, type IamPermission, type NotificationItem, type OrganizationAdministration, type RootOrganization,
 } from "../shared/api-client";
@@ -163,14 +163,14 @@ export function IamAdminsPanel({ platform, organizationId }: { platform: Platfor
       <form className="root-iam-add" onSubmit={(event) => {
         event.preventDefault();
         const member = candidates.find((item) => item.id === candidate);
-        if (member) void save(member.id, iamPermissionOptions.map((option) => option.id), `${member.name} is now an IAM admin.`);
+        if (member) void save(member.id, [...defaultIamPermissions], `${member.name} is now an IAM admin.`);
       }}>
         <label>Make a member an IAM admin<select value={candidate} disabled={busy}
           onChange={(event) => setCandidate(event.target.value)}>
           <option value="">Choose an active member</option>
           {candidates.map((member) => <option key={member.id} value={member.id}>{member.name} · {member.email}</option>)}
         </select></label>
-        <button type="submit" disabled={busy || !candidate}>Add with all permissions</button>
+        <button type="submit" disabled={busy || !candidate}>Add with default permissions</button>
       </form>
     </>}
   </div>;

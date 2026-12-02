@@ -24,7 +24,7 @@ import { planReviewDecision, type ReviewAction, type ReviewDecisionPlan } from "
 import { canRead, maxSelectedReaders, validateSelection, type ReaderActor, type ReaderMode, type ReaderSelection,
   type SelectionFacts, type TargetReadersField, type TargetReadersInput } from "../target-readers/policy.js";
 import { sameReaders, type ApprovedReadersField } from "../target-readers/narrowing.js";
-import { iamPermissionHeldSql, iamPermissionRoleCodes, type IamPermission } from "../iam/permissions.js";
+import { defaultIamPermissionRoleCodes, iamPermissionHeldSql, iamPermissionRoleCodes, type IamPermission } from "../iam/permissions.js";
 
 export type MembershipStatus = "INVITED" | "ACTIVE" | "SUSPENDED" | "LEFT";
 export type MembershipSummary = {
@@ -1121,11 +1121,12 @@ export class ArdenRepository implements ArdenDataRepository {
             (SELECT id AS role_id FROM role WHERE organization_id IS NULL AND code = 'ORG_ADMIN' AND is_system), $2)`,
         [membershipId, organizationScope.rows[0]?.access_scope_id]);
       }
-      // Decision 0041: until Root exists (slice D), the creator is an IAM admin holding every permission.
+      // Decision 0041: until Root exists (slice D), the creator is an IAM admin holding every default permission
+      // (decision 0043: Self-approval is not one of them).
       await client.query(`
         INSERT INTO role_assignment (membership_id, role_id, access_scope_id)
         SELECT $1, id, $2 FROM role WHERE organization_id IS NULL AND is_system AND code = ANY($3::text[])`,
-      [membershipId, organizationScope.rows[0]?.access_scope_id, Object.values(iamPermissionRoleCodes)]);
+      [membershipId, organizationScope.rows[0]?.access_scope_id, defaultIamPermissionRoleCodes]);
 
       await client.query(`
         INSERT INTO audit_event (organization_id, actor_id, event_type, outcome, details)
@@ -2478,9 +2479,9 @@ export class ArdenRepository implements ArdenDataRepository {
       if (!actor) return null;
       const { membershipId } = actor;
       const grants = await this.loadActorReviewerGrants(client, membershipId, organizationId);
-      if (!actor.isRoot && grants.length === 0) return [];
+      if (!actor.isRoot && !actor.canSelfApprove && grants.length === 0) return [];
       if (submissionIds !== null && submissionIds.length === 0) return [];
-      // Decision 0033: a reviewer's own submissions are listed like any other; the policy checks the grant.
+      // Decision 0043: own submissions are listed only for Root and IAM admins with Self-approval; the policy decides.
       const resourceFilter = submissionIds === null ? "" : "AND s.id = ANY($2::uuid[])";
       const listLimit = submissionIds === null ? "LIMIT 100" : "";
       const values = submissionIds === null ? [organizationId] : [organizationId, submissionIds];
@@ -2549,14 +2550,15 @@ export class ArdenRepository implements ArdenDataRepository {
         WHERE s.organization_id = $1 AND s.id = $2 AND s.status = 'PENDING_REVIEW'`,
       [organizationId, submissionId]);
       const row = result.rows[0];
-      if (!row || (!actor.isOrganizationAdmin && row.submitted_by_membership_id === membershipId)) return null;
+      if (!row) return null;
       const grants = await this.loadActorReviewerGrants(client, membershipId, organizationId);
       const authorize = (grant: (typeof grants)[number] | null) => canRespondToSubmission({
         actor,
         submission: reviewAuthorizationFromRow(row, organizationId),
         grant, now: new Date(), effectivePolicyVersion: 1,
       });
-      const authorized = actor.isRoot ? authorize(null) : grants.some(authorize);
+      // Root, and Self-approval on one's own submission, need no grant (0041, 0043); otherwise a matching grant.
+      const authorized = authorize(null) || grants.some(authorize);
       if (!authorized) return null;
       return {
         basePublishedVersionId: row.base_published_version_id, basePublishedVersionRecorded: row.base_published_version_recorded,
@@ -2681,7 +2683,7 @@ export class ArdenRepository implements ArdenDataRepository {
         VALUES ($1, $2, $3, 'KNOWLEDGE_REVIEW_DECIDED', 'SUCCESS', $4::jsonb)`, [organizationId,
         membershipId, decisionId, JSON.stringify({ submissionId, snapshotVersionId: row.shared_draft_version_id,
           decision: plan.decision,
-          // Decision 0033: any self-decision (reviewer or Admin) is recorded, never shown in the UI.
+          // Decisions 0033/0043: a self-decision (Root or an IAM admin with Self-approval) is recorded, never shown in the UI.
           selfApproved: membershipId === row.submitted_by_membership_id,
           ...(row.request_type !== "CONTENT" ? { requestType: row.request_type,
             publishedVersionId: row.target_published_version_id } : {}),
@@ -3332,9 +3334,14 @@ export class ArdenRepository implements ArdenDataRepository {
         AND (ra.valid_until IS NULL OR ra.valid_until > now())`, [membershipId, organizationId]);
     const isOrganizationAdmin = admin.rowCount !== 0;
     await client.query("SELECT set_config('arden.org_admin', $1, true)", [isOrganizationAdmin ? "true" : "false"]);
-    const root = await client.query(`SELECT ${iamPermissionHeldSql("$1::uuid", "$2::uuid", "'ROOT'")} AS held`,
-      [membershipId, organizationId]);
-    return { membershipId, organizationId, status: "ACTIVE" as const, isOrganizationAdmin, isRoot: root.rows[0]?.held === true };
+    const held = await client.query<{ root: boolean; self_approval: boolean }>(`SELECT
+        ${iamPermissionHeldSql("$1::uuid", "$2::uuid", "'ROOT'")} AS root,
+        ${iamPermissionHeldSql("$1::uuid", "$2::uuid", "$3::text")} AS self_approval`,
+      [membershipId, organizationId, iamPermissionRoleCodes.SELF_APPROVAL]);
+    return { membershipId, organizationId, status: "ACTIVE" as const, isOrganizationAdmin,
+      isRoot: held.rows[0]?.root === true,
+      // Decision 0043: Self-approval counts only for an IAM admin, the holder of the ORG_ADMIN marker.
+      canSelfApprove: isOrganizationAdmin && held.rows[0]?.self_approval === true };
   }
 
   private async loadActorReviewerGrants(client: PoolClient, membershipId: string, organizationId: string) {

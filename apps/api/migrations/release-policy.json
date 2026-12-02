@@ -648,6 +648,12 @@
       "filename": "0108_root_workspace_summary_and_renewal_guard.sql",
       "sha256": "d8887c9ce4579f7c809ce94d20235561014e36d7e358431e23c3bf85dcaaa398",
       "rollout": "operator"
+    },
+    {
+      "id": "0109",
+      "filename": "0109_admin_self_approval_permission.sql",
+      "sha256": "0b38a2a20e83c25ad47913a07f6038d00103e0ae800aba11d3a5a5ee3d88cabc",
+      "rollout": "operator"
     }
   ]
 }

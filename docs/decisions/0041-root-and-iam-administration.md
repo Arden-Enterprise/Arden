@@ -1,6 +1,7 @@
 # 0041: One installation Root and permission-scoped IAM admins
 
 Status: accepted
+Superseded in part by: [0043](0043-self-approval-permission.md) (2026-12-02): rule B1 and the "Decide own submission" row. Root decides its own submissions, an IAM admin decides theirs only with the Root-toggled Self-approval permission, and ordinary reviewers never decide their own.
 Date: 2026-11-30
 Decision owner/approval: requesting project maintainer. In a design session held 2026-11-28 to 2026-11-30 the maintainer compared the current model (System Admin, Org Admin, admin self-approval) with the Root + IAM model in a side-by-side table, then settled every open point listed under Decision. The agreed rules were written into a team brief dated 2026-11-29 and closed on 2026-11-30 ("Đã chốt ngày 30/11/2026"). Team consultation: the brief was shared with the team as a Markdown copy; team responses are not recorded.
 Brainstorm originator / record author: the project maintainer raised the two complaints and the two-tier model; teammate Kiệt researched market practice (Slab, Guru, Tettra, Confluence admin key, Notion content search, AWS root/IAM). Record drafted by the coding agent from the agreed brief.
@@ -45,13 +46,13 @@ Arden is stricter than the researched products in one place: because approval pu
 | Library | **Every** published document of the selected organization, all or filtered by department | By Target Readers | By Target Readers |
 | Ask Arden | Answers from **every** published document of the selected organization | By Target Readers | By Target Readers |
 | Decide submissions | Other people's submissions in every department, without a grant | Only with a matching reviewer grant | Only with a matching reviewer grant |
-| Decide own submission | No | No | Yes with a matching grant (0033) |
+| Decide own submission | No (superseded by [0043](0043-self-approval-permission.md): Yes) | No (superseded by 0043: only with the Self-approval permission, without a grant) | Yes with a matching grant (0033; superseded by 0043: never) |
 | Read outside own scope | Not needed | Audited inspection with reason; author notified | No |
 | Governance catalog (metadata) | Yes; author not notified | If enabled; author not notified | No |
 | Direct withdrawal (0024) | Yes; reason + author notified | If enabled; reason + author notified | No |
 | Audit | Every action | Every administrative action | As [0035](0035-audit-only-consequential-actions.md) |
 
-1. **Root** merges the System Admin role. It acts with full rights in every organization of the installation, like an AWS root user, and every Root action is audited. The only limit is that Root cannot decide its own submissions; a matching reviewer or an IAM admin with a matching grant decides them.
+1. **Root** merges the System Admin role. It acts with full rights in every organization of the installation, like an AWS root user, and every Root action is audited. The only limit is that Root cannot decide its own submissions; a matching reviewer or an IAM admin with a matching grant decides them. *(Superseded by [0043](0043-self-approval-permission.md): Root decides its own submissions too.)*
 2. **Only Root creates organizations.** One Root owns many organizations. Creating an organization no longer makes the creator its admin.
 3. **IAM admin** is an ordinary member plus permissions that Root toggles individually. The permission list is complete:
    - **Members:** invite, deactivate, assign departments.
@@ -59,12 +60,13 @@ Arden is stricter than the researched products in one place: because approval pu
    - **Reviewer grants:** grant and revoke other people's grants.
    - **Document governance:** catalog, inspection, direct withdrawal (0023, 0024).
    - **Sharing configuration:** direct-share limits ([0034](0034-share-button-direct-share-and-private-pdf.md)).
+   - **Self-approval** (added by [0043](0043-self-approval-permission.md)): decide one's own submissions without a reviewer grant; off by default.
 4. **Reading scope.** Root's "every document" covers shared publications only. Other people's private notes and private items, and other people's unsubmitted drafts, stay owner-private; Root reaches a draft only as a reviewer of its submission. An IAM admin reads by Target Readers, like any member.
 5. **Members and ordinary reviewers** are unchanged, including reviewer self-approval under 0033.
 
 ### Blocking rules
 
-- **B1 No admin self-approval.** Root and IAM admins cannot decide their own submissions of any request type (`CONTENT`, `READER_CHANGE`, `WITHDRAWAL`, `RENEWAL`), even when they hold a matching reviewer grant. Ordinary reviewers keep 0033.
+- **B1 No admin self-approval.** *(Superseded by [0043](0043-self-approval-permission.md).)* Root and IAM admins cannot decide their own submissions of any request type (`CONTENT`, `READER_CHANGE`, `WITHDRAWAL`, `RENEWAL`), even when they hold a matching reviewer grant. Ordinary reviewers keep 0033.
 - **B2 No self-granted review authority.** An IAM admin cannot grant themselves a reviewer grant. A grant for an IAM admin comes from Root or another IAM admin.
 - **B3 Department change is visible.** An IAM admin may change their own department, for example to contribute. Every change is audited and **Root is notified**.
 - **B4 Metadata is quiet, content is not.** Viewing the governance catalog is audited only. Opening another person's document detail is audited **and notifies the author**: Root opening it from the Library, or an IAM admin opening it through inspection with a reason. Direct withdrawal requires a reason and notifies the author. None of these needs anyone's approval. The 0023 inspection limits (15 minutes without use, 2 hours in total) are unchanged.

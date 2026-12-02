@@ -216,6 +216,7 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
   const navButton = (view: OrganizationRoute["view"]) => <button type="button" key={view}
     className={route.view === view ? "is-active" : ""} aria-current={route.view === view ? "page" : undefined}
     aria-disabled={organization ? undefined : true}
+    aria-describedby={organization ? undefined : "root-nav-hint"}
     onClick={() => { if (organization) leaveTo({ view, organizationId: organization.id } as OrganizationRoute); }}>
     {titles[view]}
   </button>;
@@ -231,6 +232,9 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
       </button>
       <nav aria-label="Root workspace">
         <div className="root-nav-group">Organization</div>
+        {!organization && <p className="root-nav-hint" id="root-nav-hint">
+          <button type="button" disabled={sendingInvitations} onClick={() => setPaletteOpen(true)}>Choose an organization</button>
+          {" "}to use Library, Reviews, IAM admins and the other organization pages.</p>}
         {organizationNav.map(navButton)}
         <div className="root-nav-group">Govern</div>
         {governNav.map(navButton)}
