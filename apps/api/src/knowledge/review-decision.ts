@@ -72,9 +72,8 @@ export function planReviewDecision(facts: ReviewDecisionFacts, request: ReviewDe
     now: facts.now,
     effectivePolicyVersion: facts.effectivePolicyVersion,
   });
-  const authorized = facts.actor?.isOrganizationAdmin === true
-    ? authorize(null)
-    : facts.reviewerGrants.some(authorize);
+  // Root, and Self-approval on one's own submission, need no grant (0041, 0043); otherwise a matching grant.
+  const authorized = authorize(null) || facts.reviewerGrants.some(authorize);
   if (!authorized) return { kind: "DENIED", reason: "NOT_AUTHORIZED" };
 
   // Reader checks run only after authorization, so an unauthorized caller learns nothing about readers.
@@ -97,9 +96,7 @@ export function planReviewDecision(facts: ReviewDecisionFacts, request: ReviewDe
     effectivePolicyVersion: facts.effectivePolicyVersion,
     readersEnforceable: facts.readersEnforceable,
   });
-  const canApprove = facts.actor?.isOrganizationAdmin === true
-    ? approveWith(null)
-    : facts.reviewerGrants.some(approveWith);
+  const canApprove = approveWith(null) || facts.reviewerGrants.some(approveWith);
   if (!canApprove) return { kind: "DENIED", reason: "NOT_AUTHORIZED" };
   const requestType = facts.requestType ?? "CONTENT";
   if (requestType !== "CONTENT" && (!facts.publicationChange?.targetIsCurrent

@@ -70,7 +70,10 @@ async function collectionFolder(name: string) {
 // Registered in repository.integration.test.ts: both fixtures publish through
 // the global worker queue and must not race each other's claims across files.
 export function registerKnowledgeCatalogVerification() {
-describe.skipIf(!pool)("KM catalog and immutable metadata with real runtime RLS", () => {
+// Each case publishes through HTTP, review and activation under runtime RLS and takes about 2-5 s on a warm
+// developer machine, which is too close to the 5 s default on a shared CI runner. A case that times out keeps
+// running and slows every later case, so the whole block gets the same 30 s budget as the KM2 HTTP cases.
+describe.skipIf(!pool)("KM catalog and immutable metadata with real runtime RLS", { timeout: 30_000 }, () => {
   beforeAll(async () => {
     const identity = await pool!.query("SELECT current_database() AS name, rolsuper FROM pg_roles WHERE rolname = current_user");
     if (!identity.rows[0]?.name.startsWith("arden_test_") || !identity.rows[0]?.rolsuper) throw new Error("Disposable superuser database required");
@@ -118,9 +121,51 @@ describe.skipIf(!pool)("KM catalog and immutable metadata with real runtime RLS"
     await pool.end();
   });
 
+  it("lets the creator assign IAM roles only while creating the organization (decision 0041)", async () => {
+    const assign = (code: string) => runtimeCatalog(owner, true, (client) => client.query(`INSERT INTO arden.role_assignment
+        (membership_id, role_id, access_scope_id)
+      SELECT $1, r.id, s.id FROM arden.role r CROSS JOIN arden.access_scope s
+       WHERE r.organization_id IS NULL AND r.is_system AND r.code = $2
+         AND s.organization_id = $3 AND s.scope = 'ORGANIZATION' AND s.department_id IS NULL`, [memberId, code, org]));
+    for (const code of ["IAM_SHARING", "ORG_ADMIN"]) {
+      await expect(assign(code), code).rejects.toMatchObject({ code: "42501" });
+    }
+  });
+
   registerHomeHttpVerification(() => ({ pool: pool!, repository: repository!, organization: org,
     owner, member, memberId, colleague, colleagueId, approver, department }));
   registerLegacyMetadataVerification(() => ({ pool: pool!, publish: () => publishCollectionFixture({ mode: "ORGANIZATION" }) }));
+
+  it("includes active secondary department members in the review reader directory", async () => {
+    const catalog = repository!.knowledgeCatalog;
+    const secondary = randomUUID();
+    const fixture = await pool!.connect();
+    try {
+      await fixture.query("BEGIN");
+      await fixture.query("SET LOCAL search_path TO arden, public");
+      await fixture.query(`INSERT INTO arden.department (id, organization_id, code, name, default_role_id)
+        SELECT $1, organization_id, 'SECONDARY_QA', 'Secondary QA', default_role_id FROM arden.department WHERE id = $2`, [secondary, department]);
+      await fixture.query(`INSERT INTO arden.department_membership (department_id, membership_id, is_primary)
+        VALUES ($1, $2, false)`, [secondary, ownerMembership]);
+      await fixture.query("COMMIT");
+    } catch (error) {
+      await fixture.query("ROLLBACK");
+      throw error;
+    } finally {
+      fixture.release();
+    }
+    try {
+      const email = `${owner}@example.test`;
+      expect(await catalog.readers(member, org, email, [], secondary)).toEqual([
+        expect.objectContaining({ id: ownerMembership, department: "Engineering" }),
+      ]);
+      expect(await catalog.readers(member, org, `${colleague}@example.test`, [], secondary)).toEqual([]);
+      expect(await catalog.readers(foreign, org, email, [], secondary)).toEqual([]);
+    } finally {
+      await pool!.query("DELETE FROM arden.department_membership WHERE department_id = $1", [secondary]);
+      await pool!.query("DELETE FROM arden.department WHERE id = $1", [secondary]);
+    }
+  });
 
   it("enforces catalog ownership, stale writes, submit fields, frozen snapshots and reader-only curation", async () => {
     const repo = repository!, catalog = repo.knowledgeCatalog;

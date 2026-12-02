@@ -33,7 +33,6 @@ export function DirectSharesSection({ platform, organizationId, refreshKey, onOp
   return <section className="direct-shares" aria-labelledby="direct-shares-title">
     <div className="direct-shares-heading">
       <h2 id="direct-shares-title">Shared directly — not reviewed</h2>
-      <p className="island-meta">Colleagues let you read these private items. They are not official documents.</p>
     </div>
     <ul className="direct-share-list">{items.map((item) => <li key={item.id}>
       <button type="button" className="direct-share-row" onClick={() => onOpen(item.id)}>

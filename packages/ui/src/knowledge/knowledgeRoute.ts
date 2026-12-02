@@ -6,7 +6,8 @@ export type KnowledgeHomeLocation =
   | { kind: "document"; id: string }
   | { kind: "draft"; id: string }
   | { kind: "create" }
-  | { kind: "my-documents" }
+  | { kind: "drafts" }
+  | { kind: "submissions" }
   | { kind: "report"; caseId: string }
   /** Decision 0034: a private item shared directly with this member (read only, not reviewed). */
   | { kind: "shared"; id: string };
@@ -28,6 +29,7 @@ export type KnowledgeRouteRequest = {
   location: KnowledgeLocation;
   navigationId: string;
   focusDocumentId?: string;
+  draftSource?: string;
   history?: "push";
 };
 

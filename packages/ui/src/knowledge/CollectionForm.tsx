@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { knowledgeTypes } from "@arden/domain";
+import { knowledgeTypeLabels, knowledgeTypes } from "@arden/domain";
 import { ApiError, saveKnowledgeCatalogEntry, type KnowledgeCollection, type KnowledgeCatalogWrite } from "../shared/api-client";
 import type { Platform } from "../shared/types";
 import { DiscardChangesDialog } from "../shared/DiscardChangesDialog";
@@ -65,11 +65,11 @@ export function CollectionForm({ platform, organizationId, entry: suppliedEntry,
       <fieldset className="km-allowed-types"><legend>Allowed types *</legend>
         {knowledgeTypes.map(type => <label key={type}><input type="checkbox" checked={value.allowedTypes?.includes(type) ?? false}
           onChange={event => setValue({ ...value, allowedTypes: knowledgeTypes.filter(candidate => candidate === type
-            ? event.target.checked : value.allowedTypes?.includes(candidate)) })} />{type}</label>)}
+            ? event.target.checked : value.allowedTypes?.includes(candidate)) })} />{knowledgeTypeLabels[type]}</label>)}
       </fieldset>
       <label className="island-field">Description<textarea rows={2} maxLength={300} value={value.description}
         onChange={event => setValue({ ...value, description: event.target.value })} /></label>
-      <label className="island-field">Cover<select value={value.cover} onChange={event => setValue({ ...value, cover: event.target.value as "handbook" | "production" })}>
+      <label className="island-field">Icon<select value={value.cover} onChange={event => setValue({ ...value, cover: event.target.value as "handbook" | "production" })}>
         <option value="handbook">People & practices</option><option value="production">Systems & operations</option></select></label>
     </fieldset>
     {entry && !archived && dirty && <p className="island-note">Documents outside the allowed types will return to Unassigned.</p>}

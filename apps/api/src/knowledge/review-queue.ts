@@ -54,9 +54,8 @@ export function listAssignedReviews(input: {
       now: input.now,
       effectivePolicyVersion: candidate.effectivePolicyVersion,
     });
-    const authorized = input.actor.isOrganizationAdmin === true
-      ? authorize(null)
-      : candidate.reviewerGrants.some(authorize);
+    // Root, and Self-approval on one's own submission, need no grant (0041, 0043); otherwise a matching grant.
+    const authorized = authorize(null) || candidate.reviewerGrants.some(authorize);
     if (!authorized) continue;
 
     seen.add(candidate.submissionId);

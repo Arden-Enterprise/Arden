@@ -84,7 +84,7 @@ describe("ArdenShell password recovery priority", () => {
     });
 
     render(createElement(ArdenShell, { platform: "web" }));
-    expect(await screen.findByRole("heading", { name: "Create your organization" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Account setup complete" })).toBeTruthy();
     const clock = vi.spyOn(Date, "now").mockReturnValue(expiresAt);
     fireEvent.focus(window);
     expect(await screen.findByRole("heading", { name: "Sign in to your account" })).toBeTruthy();

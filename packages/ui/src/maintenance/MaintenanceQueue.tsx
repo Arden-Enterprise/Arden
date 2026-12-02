@@ -20,13 +20,17 @@ function caseTitle(item: MaintenanceCase) {
   return item.kind === "minimal" ? "Document unavailable" : item.title || "Untitled document";
 }
 
-export function MaintenanceQueue({ items, loading, error, onOpen, onRetry, focusDocumentId }: {
+export function MaintenanceQueue({ items, loading, error, loadMoreError, onOpen, onRetry, focusDocumentId, hasMore, loadingMore, onLoadMore }: {
   items: MaintenanceCase[];
   loading: boolean;
   error: string;
+  loadMoreError?: string;
   onOpen: (caseId: string) => void;
   onRetry: () => void;
   focusDocumentId?: string;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
 }) {
   const [filter, setFilter] = useState<(typeof filters)[number]["id"]>(focusDocumentId ? "all" : "unassigned");
   const isFocused = (item: MaintenanceCase) => Boolean(focusDocumentId && item.documentId === focusDocumentId);
@@ -65,7 +69,7 @@ export function MaintenanceQueue({ items, loading, error, onOpen, onRetry, focus
               aria-label={`Open ${title}, ${item.reporterStatus}${item.unread ? ", unread" : ""}`}>
               <span className="maintenance-row-icon" aria-hidden="true"><Icon name="document" size={14} /></span>
               <span className="maintenance-queue-title">
-                <strong title={title}>{title}</strong>
+                <strong data-tooltip={title}>{title}</strong>
                 {item.unread && <span className="maintenance-unread"><span className="sr-only">Unread</span></span>}
               </span>
               <span className="maintenance-queue-flags">
@@ -78,6 +82,12 @@ export function MaintenanceQueue({ items, loading, error, onOpen, onRetry, focus
           </li>;
         })}
       </ul>}
+      {hasMore && onLoadMore && <div className="maintenance-load-more">
+        {loadMoreError && <p className="field-error" role="alert">{loadMoreError}</p>}
+        <button type="button" className="secondary-button" disabled={loadingMore} onClick={onLoadMore}>
+          {loadingMore ? "Loading…" : loadMoreError ? "Retry" : "Load more"}
+        </button>
+      </div>}
     </div>
   </section>;
 }

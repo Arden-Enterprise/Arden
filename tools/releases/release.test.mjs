@@ -189,6 +189,59 @@ test("operator draft migration stages the signed pair and continues to block act
   assert.deepEqual(calls, ["plan-migrations", "upload"]);
 });
 
+test("PDF detachment can stage the signed pair for the reviewed operator migration sequences", async () => {
+  const ids = ["0104_admin_access_notices", "0105_single_root_and_recovery",
+    "0106_remove_duplicate_pdf_share_index", "0107_detach_uploaded_pdf_files"];
+  const migration_inventory = ids.map(id => ({
+    id: id.slice(0, 4), filename: `${id}.sql`, sha256: "d".repeat(64), rollout: "operator",
+  }));
+  const manifest = {
+    schema: 2, commit: environment.GITHUB_SHA, tree: "b".repeat(40), migration_inventory,
+    migrations: migrationInventory.fingerprintMigrationInventory(migration_inventory),
+    run_id: environment.GITHUB_RUN_ID, attempt: 1,
+  };
+  for (const [pending, expectedOps] of [
+    [ids, ["plan-migrations", "upload"]],
+    [ids.slice(2), ["plan-migrations", "upload"]],
+    [ids.slice(1), ["plan-migrations"]],
+    [[...ids, "0108_unreviewed"], ["plan-migrations"]],
+  ]) {
+    const calls = [];
+    await assert.rejects(() => release.executeStagingRelease(environment, manifest, "archive", async request => {
+      calls.push(request.op);
+      return request.op === "plan-migrations"
+        ? { status: "REQUIRES_OPERATOR", migration_ids: pending } : { status: "uploaded" };
+    }, async () => environment.GITHUB_SHA), { status: "REQUIRES_OPERATOR" });
+    assert.deepEqual(calls, expectedOps);
+  }
+});
+
+test("workspace PDF consolidation stages only the signed pair until operator migration", async () => {
+  const ids = ["0109_admin_self_approval_permission", "0110_unify_workspace_pdfs"];
+  const migration_inventory = ids.map(id => ({
+    id: id.slice(0, 4), filename: `${id}.sql`, sha256: "d".repeat(64), rollout: "operator",
+  }));
+  const manifest = {
+    schema: 2, commit: environment.GITHUB_SHA, tree: "b".repeat(40), migration_inventory,
+    migrations: migrationInventory.fingerprintMigrationInventory(migration_inventory),
+    run_id: environment.GITHUB_RUN_ID, attempt: 1,
+  };
+  for (const [pending, expectedOps] of [
+    [ids, ["plan-migrations", "upload"]],
+    [ids.slice(1), ["plan-migrations", "upload"]],
+    [ids.slice(0, 1), ["plan-migrations"]],
+    [[...ids, "0111_unreviewed"], ["plan-migrations"]],
+  ]) {
+    const calls = [];
+    await assert.rejects(() => release.executeStagingRelease(environment, manifest, "archive", async request => {
+      calls.push(request.op);
+      return request.op === "plan-migrations"
+        ? { status: "REQUIRES_OPERATOR", migration_ids: pending } : { status: "uploaded" };
+    }, async () => environment.GITHUB_SHA), { status: "REQUIRES_OPERATOR" });
+    assert.deepEqual(calls, expectedOps);
+  }
+});
+
 test("production plans against its own verified staging artifact then promotes without upload or rebuild", async () => {
   assert.ok(release, "Release client is not implemented");
   const main = { ...environment, GITHUB_REF_NAME: "main" };

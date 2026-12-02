@@ -1,4 +1,4 @@
-import type { MouseEvent } from "react";
+import { createContext, useContext, type MouseEvent } from "react";
 import type { HydratedDocumentSummary, SurfaceAction } from "@arden/domain";
 import { Icon, type IconName } from "../../shared/Icon";
 import { isWorkflowHandoffAllowed } from "./formatters";
@@ -19,6 +19,9 @@ function actionIcon(action: SurfaceAction): IconName {
     }
   }
 }
+
+/** Action kinds a host cannot serve (the Root workspace has no Graph or workflow hand-offs); they are not shown. */
+export const HiddenSurfaceActionsContext = createContext<ReadonlySet<SurfaceAction["kind"]>>(new Set());
 
 export function isSurfaceActionVisible(
   action: SurfaceAction,
@@ -41,7 +44,8 @@ export function SurfaceActionButton({
   onAction?: (action: SurfaceAction, opener: HTMLElement) => void;
   onPrefillPrompt?: (prompt: string) => void;
 }) {
-  if (!isSurfaceActionVisible(action, hydratedDocuments)) {
+  const hidden = useContext(HiddenSurfaceActionsContext);
+  if (hidden.has(action.kind) || !isSurfaceActionVisible(action, hydratedDocuments)) {
     return null;
   }
 
@@ -82,7 +86,8 @@ export function ActionBar({
   onAction?: (action: SurfaceAction, opener: HTMLElement) => void;
   onPrefillPrompt?: (prompt: string) => void;
 }) {
-  const visible = actions.filter(({ action }) => isSurfaceActionVisible(action, hydratedDocuments));
+  const hidden = useContext(HiddenSurfaceActionsContext);
+  const visible = actions.filter(({ action }) => !hidden.has(action.kind) && isSurfaceActionVisible(action, hydratedDocuments));
   if (visible.length === 0) return null;
 
   return (

@@ -46,7 +46,7 @@ export function ChatComposer({ chat, placement, composerRef, basket }: {
                   className="ask-context-chip-toggle"
                   aria-expanded={expanded}
                   aria-controls={panelId}
-                  title={`${entry.branchLabel} · ${countLabel}`}
+                  data-tooltip={`${entry.branchLabel} · ${countLabel}`}
                   onClick={() => toggleBranch(entry.id)}
                 >
                   <Icon name="chevron" size={10} />
@@ -57,7 +57,7 @@ export function ChatComposer({ chat, placement, composerRef, basket }: {
                   type="button"
                   className="ask-context-chip-remove"
                   aria-label={`Remove ${entry.branchLabel}`}
-                  title={`Remove ${entry.branchLabel}`}
+                  data-tooltip={`Remove ${entry.branchLabel}`}
                   onClick={() => basket.removeEntry(entry.id)}
                 >
                   <Icon name="close" size={11} />
@@ -66,14 +66,14 @@ export function ChatComposer({ chat, placement, composerRef, basket }: {
             );
           })() : entry.documents.map((doc) => (
             <div key={`${entry.id}:${doc.documentId}`} role="listitem" className="ask-context-chip">
-              <span className="ask-context-chip-label" title={`${doc.title} · ${doc.ownerDepartmentName}`}>
+              <span className="ask-context-chip-label" data-tooltip={`${doc.title} · ${doc.ownerDepartmentName}`}>
                 {doc.title}
               </span>
               <button
                 type="button"
                 className="ask-context-chip-remove"
                 aria-label={`Remove ${doc.title}`}
-                title={`Remove ${doc.title}`}
+                data-tooltip={`Remove ${doc.title}`}
                 onClick={() => basket.removeDocument(doc.documentId)}
               >
                 <Icon name="close" size={11} />
@@ -94,7 +94,7 @@ export function ChatComposer({ chat, placement, composerRef, basket }: {
               <ul>
                 {entry.documents.map((doc) => (
                   <li key={doc.documentId}>
-                    <span className="ask-context-branch-doc" title={`${doc.title} · ${doc.ownerDepartmentName}`}>
+                    <span className="ask-context-branch-doc" data-tooltip={`${doc.title} · ${doc.ownerDepartmentName}`}>
                       <strong>{doc.title}</strong>
                       <small>{doc.ownerDepartmentName}</small>
                     </span>
@@ -102,7 +102,7 @@ export function ChatComposer({ chat, placement, composerRef, basket }: {
                       type="button"
                       className="ask-context-chip-remove"
                       aria-label={`Remove ${doc.title}`}
-                      title={`Remove ${doc.title}`}
+                      data-tooltip={`Remove ${doc.title}`}
                       onClick={() => basket.removeDocument(doc.documentId)}
                     >
                       <Icon name="close" size={11} />
@@ -122,7 +122,7 @@ export function ChatComposer({ chat, placement, composerRef, basket }: {
           type="button"
           className="ask-context-chip-remove"
           aria-label="Dismiss notice"
-          title="Dismiss notice"
+          data-tooltip="Dismiss notice"
           onClick={basket.dismissNotice}
         >
           <Icon name="close" size={11} />

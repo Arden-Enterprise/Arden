@@ -3,6 +3,7 @@ import { loadReviewChanges, type ReviewChanges, type ReviewOriginal } from "../s
 import type { Platform } from "../shared/types";
 import { VersionChanges } from "../maintenance/VersionChanges";
 import { PdfReader } from "./PdfReader";
+import { KnowledgeLoading } from "./KnowledgeLoading";
 
 const ArdenDocumentView = lazy(() => import("./ArdenRichTextEditor").then(module => ({ default: module.ArdenDocumentView })));
 
@@ -11,7 +12,7 @@ function Original({ original, label, title }: { original: Partial<ReviewOriginal
     <h3>{label}</h3>
     {original.mimeType === "application/pdf" && original.pdfBase64
       ? <PdfReader base64={original.pdfBase64} title={`${title} — ${label}`} />
-      : original.body ? <Suspense fallback={<p role="status">Loading original…</p>}><ArdenDocumentView body={original.body} instanceKey={`${label}:${title}`} /></Suspense>
+      : original.body ? <Suspense fallback={<KnowledgeLoading label="Loading original…" />}><ArdenDocumentView body={original.body} instanceKey={`${label}:${title}`} /></Suspense>
       : <p>This original has no readable text.</p>}
   </article>;
 }
@@ -48,6 +49,7 @@ export function ReviewChangesSection({ platform, organizationId, submissionId, t
   return <section className="review-changes-section" aria-label="Changes">
     {error ? <div role="alert"><p>Couldn’t load changes. Comparison is unavailable.</p>
       <button type="button" className="secondary-button" onClick={() => setAttempt(value => value + 1)}>Try again</button></div>
-      : result ? <ReviewChangesContent changes={result} title={title} /> : <p role="status">Loading changes…</p>}
+      : result ? <div className="knowledge-flow-enter"><ReviewChangesContent changes={result} title={title} /></div>
+        : <KnowledgeLoading label="Loading changes…" className="knowledge-loading-surface" />}
   </section>;
 }

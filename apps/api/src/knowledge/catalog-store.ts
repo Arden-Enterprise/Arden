@@ -20,7 +20,7 @@ export type KnowledgeReaderMatch = { id: string; name: string; email: string; de
 
 export interface KnowledgeCatalogStore {
   /** Decision 0021: active members of the caller's organization by name or email, with email and department. */
-  readers(userId: string, organizationId: string, query: string, ids: string[]): Promise<KnowledgeReaderMatch[]>;
+  readers(userId: string, organizationId: string, query: string, ids: string[], departmentId?: string): Promise<KnowledgeReaderMatch[]>;
   list(userId: string, organizationId: string): Promise<KnowledgeCatalog>;
   write(userId: string, organizationId: string, kind: CatalogKind, id: string | null, version: number | null,
     input: CatalogWrite, requestId: string): Promise<CatalogEntry>;
@@ -78,10 +78,16 @@ async function organizationPublications(client: PoolClient, userId: string, orga
 export class PgKnowledgeCatalogStore implements KnowledgeCatalogStore {
   constructor(private readonly withMember: MemberTransaction, private readonly withAdmin: AdminTransaction) {}
 
-  async readers(userId: string, organizationId: string, query: string, ids: string[]) {
+  async readers(userId: string, organizationId: string, query: string, ids: string[], departmentId?: string) {
     return this.withMember(userId, organizationId, async client => (await client.query<KnowledgeReaderMatch>(`
+      WITH candidates AS (SELECT * FROM knowledge_reader_directory($1, $2::uuid[]))
       SELECT membership_id AS id, display_name AS name, email, department_name AS department
-        FROM knowledge_reader_directory($1, $2::uuid[])`, [query, ids])).rows);
+        FROM candidates
+       WHERE $3::uuid IS NULL OR membership_id IN (
+         SELECT membership_id FROM reader_selection_member_facts(ARRAY(SELECT membership_id FROM candidates))
+          WHERE $3::uuid = ANY(department_ids)
+       )
+       ORDER BY display_name, membership_id`, [query, ids, departmentId ?? null])).rows);
   }
 
   async list(userId: string, organizationId: string): Promise<KnowledgeCatalog> {
@@ -97,13 +103,17 @@ export class PgKnowledgeCatalogStore implements KnowledgeCatalogStore {
       [userId, organizationId, iamPermissionRoleCodes.DOCUMENT_GOVERNANCE]);
       // Decision 0041 C1: curation needs Document governance, the same check as writes.
       const canManage = Boolean(admin.rowCount);
-      const collections = await client.query<CollectionEntry>(`SELECT c.id AS id, c.name,
+      // The eligible placements are read once and then grouped per collection. A per-collection subquery let the
+      // planner rescan current_publication, and its reader-policy RLS, for every collection.
+      const collections = await client.query<CollectionEntry>(`WITH placed AS MATERIALIZED (
+          SELECT p.handbook_id, p.document_id, cp.published_version_id FROM handbook_placement p
+            JOIN current_publication cp USING (document_id, organization_id)
+           WHERE p.organization_id = $1
+             AND collection_source_eligible(p.organization_id, p.document_id, p.handbook_id))
+        SELECT c.id AS id, c.name,
         c.description, c.status, c.revision AS version, c.cover, c.allowed_types AS "allowedTypes",
-        ARRAY(SELECT cp.published_version_id::text FROM handbook_placement p
-          JOIN current_publication cp USING (document_id, organization_id)
-          WHERE p.handbook_id = c.id
-            AND collection_source_eligible(p.organization_id, p.document_id, p.handbook_id)
-          ORDER BY p.document_id) AS "documentIds"
+        ARRAY(SELECT placed.published_version_id::text FROM placed
+          WHERE placed.handbook_id = c.id ORDER BY placed.document_id) AS "documentIds"
         FROM handbook c WHERE c.organization_id = $1 AND ($2 OR c.status = 'ACTIVE')
         ORDER BY c.name, c.id`, [organizationId, canManage]);
       return { canManage, collections: collections.rows.flatMap(collection => {

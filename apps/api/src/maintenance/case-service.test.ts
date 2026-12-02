@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { ActorRecord, AnchorRecord, CaseEventRecord, CaseRecord, NotificationRecord, PublicationSubmission } from "./contracts.js";
-import { MaintenanceCaseService, type MaintenanceTx } from "./case-service.js";
+import { MaintenanceCaseService, type MaintenancePort, type MaintenanceTx } from "./case-service.js";
 import { publicationProofFromPointer } from "./publication-proof.js";
 import { MaintenanceError, canonicalIds } from "./contracts.js";
 
@@ -689,7 +689,7 @@ describe("related cases", () => {
     expect(memory.cases.find((item) => item.caseId === second.caseId)?.reporterStatus).toBe("Submitted");
     expect(memory.links).toEqual([[second.caseId, first.caseId]]);
     expect(await serviceFor(memory, reviewer).listRelated(reviewer.userId, org, second.caseId)).toEqual([
-      { caseId: first.caseId, reporterStatus: "Resolved", title: "IT Support Guide" },
+      { caseId: first.caseId, reporterStatus: "Resolved", title: "IT Support Guide", linkOrigin: "MANUAL", similarityScore: null },
     ]);
     await expect(serviceFor(memory, reporter).listRelated(reporter.userId, org, second.caseId))
       .rejects.toMatchObject({ code: "DENIED" });
@@ -700,7 +700,7 @@ describe("related cases", () => {
     memory.links.push([second.caseId, hiddenId]);
     const visible = await serviceFor(memory, reviewer).listRelated(reviewer.userId, org, second.caseId);
     expect(visible.map((item) => item.caseId)).toEqual([first.caseId]);
-    expect(Object.keys(visible[0] ?? {})).toEqual(["caseId", "reporterStatus", "title"]);
+    expect(Object.keys(visible[0] ?? {})).toEqual(["caseId", "reporterStatus", "title", "linkOrigin", "similarityScore"]);
     const claimedSecond = await serviceFor(memory, reviewer).claimCase(reviewer.userId, org, second.caseId, 1, randomUUID());
     if (claimedSecond.kind !== "assigned") throw new Error("expected an assigned case");
     await serviceFor(memory, reviewer).decideNoChange(reviewer.userId, org, second.caseId, claimedSecond.revision,
@@ -768,12 +768,8 @@ describe("maintenance report cutover", () => {
 
   });
 
-  it("acknowledges the completed migration for an admin and accepts repeat reports after closure", async () => {
+  it("accepts repeat reports after closure on legacy intake", async () => {
     const memory = setup();
-    const admin = serviceFor(memory, reviewer);
-    await expect(admin.importOpenReports(reviewer.userId, org)).resolves.toEqual({ imported: [], retained: [], held: [] });
-    await expect(serviceFor(memory, reporter).importOpenReports(reporter.userId, org)).rejects.toMatchObject({ code: "DENIED" });
-
     const reader = serviceFor(memory, reporter);
     const first = await reader.acceptLegacyReport(reporter.userId, org, {
       documentId, publishedVersionId: versionId, message: "Same wording",
@@ -785,5 +781,418 @@ describe("maintenance report cutover", () => {
     });
     expect(second.caseId).not.toBe(first.caseId);
     expect(memory.cases.filter((item) => item.description === "Same wording")).toHaveLength(2);
+  });
+});
+
+describe("Flow 4 ADR 0045 governance, expiry, COI, B4 notices & pagination (T-19)", () => {
+  function setupRich() {
+    const memory = new MemoryMaintenance();
+    const roots = new Set<string>();
+    const selfApprovers = new Set<string>();
+    const rootViews: string[] = [];
+    const audits: Array<{ caseId: string; outcome: string; selfApproved: boolean }> = [];
+    memory.anchors.set(`${documentId}:${versionId}`, {
+      organizationId: org, documentId, publishedVersionId: versionId, contentHash: "ab".repeat(32),
+      title: "IT Support Guide", classification: "INTERNAL", departmentId: "dept",
+      authorMembershipId: author.membershipId, isExpired: false,
+    });
+    memory.versions.set(versionId, { documentId, text: "Line 1\nLine 2" });
+    const serviceWith = (actor: ActorRecord) => new MaintenanceCaseService({
+      transaction: (userId, organizationId, work) => memory.transaction(userId, organizationId, async (baseTx) => work({
+        ...baseTx,
+        isRoot: async () => roots.has(actor.membershipId),
+        canSelfApprove: async () => roots.has(actor.membershipId) || selfApprovers.has(actor.membershipId),
+        recordRootDocumentView: async (pvId) => { if (roots.has(actor.membershipId)) rootViews.push(pvId); },
+        recordResolutionAudit: async (entry) => {
+          audits.push({ caseId: entry.caseId, outcome: entry.outcome, selfApproved: entry.selfApproved });
+        },
+      }), actor),
+    });
+    return { memory, roots, selfApprovers, rootViews, audits, serviceWith };
+  }
+
+  it("blocks new intake on expired versions and blocks decideNoChange on unrenewed expired pins", async () => {
+    const { memory, serviceWith } = setupRich();
+    memory.grants.add(reviewer.membershipId);
+    memory.anchors.get(`${documentId}:${versionId}`)!.isExpired = true;
+    await expect(serviceWith(reporter).createCase(reporter.userId, org, {
+      origin: "READER_REPORT", documentId, publishedVersionId: versionId, description: "Expired doc",
+    }, randomUUID())).rejects.toMatchObject({ code: "EXPIRED" });
+
+    // Opened before expiry, then expires mid-investigation: decideNoChange refused with EXPIRED.
+    memory.anchors.get(`${documentId}:${versionId}`)!.isExpired = false;
+    const created = await serviceWith(reporter).createCase(reporter.userId, org, {
+      origin: "READER_REPORT", documentId, publishedVersionId: versionId, description: "Expires mid-case",
+      anchor: { page: 4, passage: "Restart service" },
+    }, randomUUID());
+    expect(created).toMatchObject({ kind: "reporter", anchorPage: 4, anchorPassage: "Restart service" });
+    const claimed = await serviceWith(reviewer).claimCase(reviewer.userId, org, created.caseId, 1, randomUUID());
+    if (claimed.kind !== "assigned") throw new Error("expected assigned");
+    memory.proofs.set(documentId, { state: "pending", outcome: null, publishedVersionId: null, pinnedExpired: true } as never);
+    await expect(serviceWith(reviewer).decideNoChange(reviewer.userId, org, created.caseId, claimed.revision,
+      "Still ok", "Checked", randomUUID())).rejects.toMatchObject({ code: "EXPIRED" });
+  });
+
+  it("enforces UTC-inclusive expiry boundary on publicationProofFromPointer", () => {
+    const replacementId = randomUUID();
+    // Expires on 2026-12-02 UTC => exclusive boundary is 2026-12-03T00:00:00.000Z.
+    const pointer = {
+      currentVersionId: replacementId, currentVersionNo: 2, reportedVersionNo: 1,
+      validFrom: "2026-12-01T00:00:00.000Z", validUntil: "2026-12-03T00:00:00.000Z",
+      status: "APPROVED", requestType: "CONTENT", publicationState: "ACTIVE", rejected: false, withdrawn: false,
+    };
+    expect(publicationProofFromPointer(versionId, pointer, new Date("2026-12-02T23:59:59.000Z")))
+      .toEqual({ state: "applicable", outcome: "UPDATED", publishedVersionId: replacementId });
+    expect(publicationProofFromPointer(versionId, pointer, new Date("2026-12-03T00:00:00.000Z")))
+      .toEqual({ state: "pending", outcome: null, publishedVersionId: replacementId });
+  });
+
+  it("allows Root full Flow 4 authority with B4 view notices and selfApproved audit, while keeping IAM_DOCUMENT_GOVERNANCE triage-only", async () => {
+    const { memory, roots, selfApprovers, rootViews, audits, serviceWith } = setupRich();
+    const rootActor: ActorRecord = { userId: randomUUID(), organizationId: org, membershipId: randomUUID() };
+    const govAdmin: ActorRecord = { userId: randomUUID(), organizationId: org, membershipId: randomUUID() };
+    roots.add(rootActor.membershipId);
+    memory.admins.add(rootActor.membershipId);
+    memory.admins.add(govAdmin.membershipId);
+    selfApprovers.add(author.membershipId);
+
+    const created = await serviceWith(reporter).createCase(reporter.userId, org, {
+      origin: "READER_REPORT", documentId, publishedVersionId: versionId, description: "Check section 2",
+    }, randomUUID());
+
+    // IAM_DOCUMENT_GOVERNANCE without grant cannot claim, compare, read original, or decide.
+    await expect(serviceWith(govAdmin).claimCase(govAdmin.userId, org, created.caseId, 1, randomUUID()))
+      .rejects.toMatchObject({ code: "DENIED" });
+    await expect(serviceWith(govAdmin).readOriginal(govAdmin.userId, org, created.caseId, versionId))
+      .rejects.toMatchObject({ code: "DENIED" });
+
+    // Root opens original and compares -> triggers B4 recordRootDocumentView.
+    const original = await serviceWith(rootActor).readOriginal(rootActor.userId, org, created.caseId, versionId);
+    expect(original).toMatchObject({ unavailable: false, text: "Line 1\nLine 2" });
+    expect(rootViews).toEqual([versionId]);
+
+    // Root claims and resolves another author's case -> selfApproved: false.
+    const claimed = await serviceWith(rootActor).claimCase(rootActor.userId, org, created.caseId, 1, randomUUID());
+    if (claimed.kind !== "assigned") throw new Error("expected assigned");
+    expect(claimed.canDecide).toBe(true);
+    await serviceWith(rootActor).decideNoChange(rootActor.userId, org, created.caseId, claimed.revision,
+      "Verified accurate.", "Checked directly.", randomUUID());
+    expect(audits.at(-1)).toEqual({ caseId: created.caseId, outcome: "NO_CHANGE_NEEDED", selfApproved: false });
+
+    // IAM_SELF_APPROVAL admin claims and resolves own authored case -> selfApproved: true.
+    const ownCase = await serviceWith(reporter).createCase(reporter.userId, org, {
+      origin: "READER_REPORT", documentId, publishedVersionId: versionId, description: "Second check",
+    }, randomUUID());
+    const selfClaimed = await serviceWith(author).claimCase(author.userId, org, ownCase.caseId, 1, randomUUID());
+    if (selfClaimed.kind !== "assigned") throw new Error("expected assigned");
+    await serviceWith(author).decideNoChange(author.userId, org, ownCase.caseId, selfClaimed.revision,
+      "Confirmed accurate.", "Author self-review under ADR 0043.", randomUUID());
+    expect(audits.at(-1)).toEqual({ caseId: ownCase.caseId, outcome: "NO_CHANGE_NEEDED", selfApproved: true });
+  });
+
+  it("blocks an ordinary reviewer from closing UPDATED with a replacement they authored, and supports cursor pagination", async () => {
+    const { memory, serviceWith } = setupRich();
+    memory.grants.add(reviewer.membershipId);
+    const v2 = randomUUID();
+    memory.versions.set(v2, { documentId, text: "Updated text" });
+
+    const c1 = await serviceWith(reporter).createCase(reporter.userId, org, {
+      origin: "READER_REPORT", documentId, publishedVersionId: versionId, description: "Case 1",
+    }, randomUUID());
+    const c2 = await serviceWith(reporter).createCase(reporter.userId, org, {
+      origin: "READER_REPORT", documentId, publishedVersionId: versionId, description: "Case 2",
+    }, randomUUID());
+
+    // Pagination (ordered by createdAt ASC, caseId ASC)
+    const orderedIds = [c1, c2]
+      .sort((a, b) => a.caseId.localeCompare(b.caseId))
+      .map((item) => item.caseId);
+    const page1 = await serviceWith(reporter).listCasesPage(reporter.userId, org, "mine", { limit: 1 });
+    expect(page1.items).toHaveLength(1);
+    expect(page1.nextCursor).toBeTruthy();
+    const page2 = await serviceWith(reporter).listCasesPage(reporter.userId, org, "mine", { limit: 1, cursor: page1.nextCursor });
+    expect(page2.items).toHaveLength(1);
+    expect(page2.nextCursor).toBeNull();
+    expect([page1.items[0]!.caseId, page2.items[0]!.caseId].sort()).toEqual(orderedIds);
+    await expect(serviceWith(reporter).listCasesPage(reporter.userId, org, "mine", { cursor: "malformed" }))
+      .rejects.toMatchObject({ code: "INVALID" });
+
+    // Remedy-author COI block
+    const claimed = await serviceWith(reviewer).claimCase(reviewer.userId, org, c1.caseId, 1, randomUUID());
+    if (claimed.kind !== "assigned") throw new Error("expected assigned");
+    memory.proofs.set(documentId, {
+      state: "applicable", outcome: "UPDATED", publishedVersionId: v2, currentAuthorId: reviewer.membershipId,
+    } as never);
+    const linked = await serviceWith(reviewer).linkPublication(reviewer.userId, org, c1.caseId, claimed.revision,
+      { publishedVersionId: v2 }, "Linked replacement", randomUUID());
+    if (linked.kind !== "assigned") throw new Error("expected assigned");
+    await expect(serviceWith(reviewer).confirmPublication(reviewer.userId, org, c1.caseId, linked.revision,
+      "Updated.", "Confirmed.", v2, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
+  });
+});
+
+describe("Flow 4 T-20 PDF comparison, org AI opt-in, v3 quotes, and async background worker", () => {
+  it("compares extracted PDF text up to 200k, reports NO_TEXT for scan-only PDFs, enforces per-org AI opt-in, and runs analysis asynchronously off GET /analysis", async () => {
+    const memory = new MemoryMaintenance();
+    const orgId = org;
+    const otherVersion = randomUUID();
+    memory.anchors.set(`${documentId}:${versionId}`, {
+      organizationId: orgId, documentId, publishedVersionId: versionId, contentHash: "ab".repeat(32),
+      title: "PDF SOP", classification: "INTERNAL", departmentId: "dept",
+      authorMembershipId: author.membershipId, isExpired: false,
+    });
+    memory.grants.add(reviewer.membershipId);
+    const comparable = new Map<string, { documentId: string; text: string | null; isPdf?: boolean; reason?: "NO_TEXT" | "TOO_LARGE" }>();
+    comparable.set(versionId, { documentId, text: "Page 1\nOld step 1.\n" + "a".repeat(25_000), isPdf: true });
+    comparable.set(otherVersion, { documentId, text: "Page 1\nNew step 1.\n" + "a".repeat(25_000), isPdf: true });
+
+    const port: MaintenancePort = {
+      transaction: (userId, organizationId, work) => {
+        const actor = userId === reporter.userId ? reporter : reviewer;
+        return memory.transaction(userId, organizationId, (tx) => work({
+          ...tx,
+          readVersionComparableText: async (id) => comparable.get(id) ?? null,
+        }), actor);
+      },
+    };
+
+    const created = await new MaintenanceCaseService(port).createCase(reporter.userId, orgId, {
+      origin: "READER_REPORT", documentId, publishedVersionId: versionId, description: "Step 1 changed.",
+      anchor: { page: 1, passage: "Old step 1." },
+    }, randomUUID());
+    const claimed = await new MaintenanceCaseService(port).claimCase(reviewer.userId, orgId, created.caseId, 1, randomUUID());
+    if (claimed.kind !== "assigned") throw new Error("expected assigned");
+
+    // 1. Core-local PDF text diff succeeds even above plain-text 20k cap (up to 200k).
+    const diff = await new MaintenanceCaseService(port).compareCase(reviewer.userId, orgId, created.caseId, versionId, otherVersion);
+    expect(diff.unavailable).toBe(false);
+    if (!diff.unavailable) {
+      expect(diff.rows).toContainEqual({ kind: "removed", text: "Old step 1." });
+      expect(diff.rows).toContainEqual({ kind: "added", text: "New step 1." });
+    }
+
+    // 2. Scan-only PDF surfaces explicit NO_TEXT reason.
+    comparable.set(otherVersion, { documentId, text: null, isPdf: true, reason: "NO_TEXT" });
+    const scanDiff = await new MaintenanceCaseService(port).compareCase(reviewer.userId, orgId, created.caseId, versionId, otherVersion);
+    expect(scanDiff).toEqual({ unavailable: true, fromVersionId: versionId, toVersionId: otherVersion, reason: "NO_TEXT" });
+
+    // 3. Per-org AI opt-in: non-opted-in org sees analysisAvailable: false and rejects startAnalysis with UNAVAILABLE.
+    let releaseAdapter: (() => void) | null = null;
+    const seenRequests: Array<Parameters<import("./analysis.js").AnalysisAdapter>[0]> = [];
+    const slowAdapter: import("./analysis.js").AnalysisAdapter = Object.assign(async (req: Parameters<import("./analysis.js").AnalysisAdapter>[0]) => {
+      seenRequests.push(req);
+      await new Promise<void>((resolve) => { releaseAdapter = resolve; });
+      return {
+        contractVersion: 1 as const,
+        state: "succeeded" as const,
+        usageEvents: [],
+        findings: [{ versionId, summary: "Old step 1 is still present.", quote: "Old step 1." }],
+      };
+    }, { sourceTextLimit: 20_000 });
+
+    const notOptedIn = new MaintenanceCaseService(port, slowAdapter, undefined, {
+      reviewerAiOrganizations: new Set(["99999999-9999-4999-8999-999999999999"]),
+      asyncAnalysisWorker: true,
+    });
+    const noAiView = await notOptedIn.getCase(reviewer.userId, orgId, created.caseId);
+    expect(noAiView.kind === "assigned" && noAiView.analysisAvailable).toBe(false);
+    expect(() => notOptedIn.startAnalysis(reviewer.userId, orgId, created.caseId, [versionId], randomUUID())).toThrow("UNAVAILABLE");
+
+    // 4. Opted-in org with async background worker: startAnalysis & readAnalysis never block on the slow adapter.
+    comparable.set(versionId, { documentId, text: "Page 1\nOld step 1.", isPdf: true });
+    const optedIn = new MaintenanceCaseService(port, slowAdapter, undefined, {
+      reviewerAiOrganizations: new Set([orgId]),
+      asyncAnalysisWorker: true,
+    });
+    try {
+      const queued = await optedIn.startAnalysis(reviewer.userId, orgId, created.caseId, [versionId], randomUUID());
+      expect(queued.state).toBe("queued");
+
+      // Immediate read returns queued/running without waiting for releaseAdapter!
+      const poll1 = await optedIn.readAnalysis(reviewer.userId, orgId, created.caseId);
+      expect(["queued", "running"]).toContain(poll1.state);
+
+      // Wait one tick for background worker to invoke adapter, then release it.
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(seenRequests).toHaveLength(1);
+      expect(seenRequests[0]).toMatchObject({
+        reportedDescription: "Step 1 changed.",
+        anchorPage: 1,
+        anchorPassage: "Old step 1.",
+      });
+      releaseAdapter!();
+      await optedIn.drainAnalysisWorker();
+
+      const done = await optedIn.readAnalysis(reviewer.userId, orgId, created.caseId);
+      expect(done.state).toBe("succeeded");
+      expect(done.findings).toEqual([{ versionId, summary: "Old step 1 is still present.", quote: "Old step 1." }]);
+    } finally {
+      await optedIn.close();
+    }
+  });
+});
+
+describe("Flow 4 T-21 hybrid similar Maintenance case linking", () => {
+  it("runs intake auto-link, supports confirm/dismiss/re-link with dual-case audit, and pre-filters suggestions before opt-in AI", async () => {
+    const memory = new MemoryMaintenance();
+    const doc2 = randomUUID();
+    const doc2Ver = randomUUID();
+    const restrictedDoc = randomUUID();
+    const restrictedVer = randomUUID();
+    memory.anchors.set(`${documentId}:${versionId}`, {
+      organizationId: org, documentId, publishedVersionId: versionId, contentHash: "ab".repeat(32),
+      title: "IT Support Guide", classification: "INTERNAL", departmentId: "dept",
+      authorMembershipId: author.membershipId, isExpired: false,
+    });
+    memory.anchors.set(`${doc2}:${doc2Ver}`, {
+      organizationId: org, documentId: doc2, publishedVersionId: doc2Ver, contentHash: "cd".repeat(32),
+      title: "Remote Access VPN Guide", classification: "INTERNAL", departmentId: "dept",
+      authorMembershipId: author.membershipId, isExpired: false,
+    });
+    memory.anchors.set(`${restrictedDoc}:${restrictedVer}`, {
+      organizationId: org, documentId: restrictedDoc, publishedVersionId: restrictedVer, contentHash: "ef".repeat(32),
+      title: "Restricted Secret Runbook", classification: "RESTRICTED", departmentId: "dept",
+      authorMembershipId: author.membershipId, isExpired: false,
+    });
+    memory.readable.add(doc2Ver);
+    memory.readable.add(restrictedVer);
+    memory.grants.add(reviewer.membershipId);
+
+    const linkState = new Map<string, { left: string; right: string; linkOrigin: "MANUAL" | "SYSTEM_SUGGESTED"; state: "ACTIVE" | "DISMISSED"; similarityScore: number | null }>();
+    const autoLinked: string[] = [];
+    const recordedUsage: Array<{ requestId: string; count: number }> = [];
+    const pairKey = (a: string, b: string) => [a, b].sort().join("|");
+
+    const portFor = (actor: ActorRecord, restrictedAllowed = false): MaintenancePort => ({
+      transaction: (userId, organizationId, work) => memory.transaction(userId, organizationId, (tx) => work({
+        ...tx,
+        hasReviewerGrant: async (verId) => memory.grants.has(actor.membershipId) && (restrictedAllowed || verId !== restrictedVer),
+        autoLinkSimilarCases: async (caseId) => {
+          autoLinked.push(caseId);
+          // Simulate DB deterministic auto-link for same-doc similar open cases.
+          const current = memory.cases.find((c) => c.caseId === caseId);
+          if (!current) return;
+          for (const other of memory.cases) {
+            if (other.caseId === caseId || other.documentId !== current.documentId || other.reporterStatus === "Resolved") continue;
+            const key = pairKey(caseId, other.caseId);
+            if (!linkState.has(key)) {
+              const [left, right] = [caseId, other.caseId].sort() as [string, string];
+              linkState.set(key, { left, right, linkOrigin: "SYSTEM_SUGGESTED", state: "ACTIVE", similarityScore: 0.78 });
+            }
+          }
+        },
+        saveLink: async (a, b) => {
+          const [left, right] = [a, b].sort() as [string, string];
+          linkState.set(pairKey(a, b), { left, right, linkOrigin: "MANUAL", state: "ACTIVE", similarityScore: null });
+        },
+        confirmLink: async (a, b) => {
+          const [left, right] = [a, b].sort() as [string, string];
+          const prev = linkState.get(pairKey(a, b));
+          linkState.set(pairKey(a, b), { left, right, linkOrigin: "MANUAL", state: "ACTIVE", similarityScore: prev?.similarityScore ?? null });
+        },
+        dismissLink: async (a, b) => {
+          const [left, right] = [a, b].sort() as [string, string];
+          const prev = linkState.get(pairKey(a, b));
+          linkState.set(pairKey(a, b), { left, right, linkOrigin: prev?.linkOrigin ?? "SYSTEM_SUGGESTED", state: "DISMISSED", similarityScore: prev?.similarityScore ?? null });
+        },
+        listLinkRecords: async (caseId) => [...linkState.values()]
+          .filter((entry) => entry.left === caseId || entry.right === caseId)
+          .map((entry) => ({
+            relatedCaseId: entry.left === caseId ? entry.right : entry.left,
+            linkOrigin: entry.linkOrigin,
+            state: entry.state,
+            similarityScore: entry.similarityScore,
+          })),
+        recordAiUsageEvents: async (requestId, events) => {
+          recordedUsage.push({ requestId, count: events.length });
+          return true;
+        },
+      }), actor),
+    });
+
+    const aiSeenCandidateIds: string[] = [];
+    const similarityAdapter: import("./similarity.js").SimilarityAdapter = async (req) => {
+      aiSeenCandidateIds.push(...req.candidates.map((item) => item.caseId));
+      const cross = req.candidates.find((item) => item.documentId === doc2);
+      return {
+        suggestions: cross ? [{ caseId: cross.caseId, score: 0.84, reason: "AI matched shared VPN token portal issue." }] : [],
+        usageEvents: [{
+          eventId: randomUUID(), operation: "MAINTENANCE_SIMILARITY", provider: "OPENAI", model: "gpt-6-luna",
+          inputTokens: 50, outputTokens: 20, latencyMs: 120, usageComplete: true,
+        }],
+      };
+    };
+
+    const repSvc = new MaintenanceCaseService(portFor(reporter));
+    const c1 = await repSvc.createCase(reporter.userId, org, {
+      origin: "READER_REPORT", documentId, publishedVersionId: versionId, description: "VPN reset step 3 uses retired token portal.",
+    }, randomUUID());
+    const c2 = await repSvc.createCase(reporter.userId, org, {
+      origin: "READER_REPORT", documentId, publishedVersionId: versionId, description: "Token portal in step 3 is retired.",
+    }, randomUUID());
+    const cCross = await repSvc.createCase(reporter.userId, org, {
+      origin: "READER_REPORT", documentId: doc2, publishedVersionId: doc2Ver, description: "VPN reset mentions retired token portal.",
+    }, randomUUID());
+    const cRestricted = await repSvc.createCase(reporter.userId, org, {
+      origin: "READER_REPORT", documentId: restrictedDoc, publishedVersionId: restrictedVer, description: "VPN reset token portal secret.",
+    }, randomUUID());
+
+    expect(autoLinked).toEqual([c1.caseId, c2.caseId, cCross.caseId, cRestricted.caseId]);
+
+    const revSvc = new MaintenanceCaseService(portFor(reviewer, false), null, undefined, {
+      reviewerAiOrganizations: new Set([org]),
+      similarityAdapter,
+    });
+
+    // 1. Auto-linked same-doc case shows up as SYSTEM_SUGGESTED.
+    const initialRelated = await revSvc.listRelated(reviewer.userId, org, c1.caseId);
+    expect(initialRelated).toEqual([expect.objectContaining({ caseId: c2.caseId, linkOrigin: "SYSTEM_SUGGESTED", similarityScore: 0.78 })]);
+
+    // 2. Suggestions pre-filter out restrictedDoc (never sent to AI!) and include AI cross-doc match + telemetry.
+    const suggestions = await revSvc.listRelatedSuggestions(reviewer.userId, org, c1.caseId);
+    expect(aiSeenCandidateIds).toContain(cCross.caseId);
+    expect(aiSeenCandidateIds).not.toContain(cRestricted.caseId);
+    expect(suggestions.suggestions).toContainEqual(expect.objectContaining({
+      caseId: cCross.caseId, sameDocument: false, source: "AI", score: 0.84,
+    }));
+    expect(recordedUsage).toHaveLength(1);
+
+    // 3. Confirm flips SYSTEM_SUGGESTED -> MANUAL and logs LINK_UPDATED on BOTH cases.
+    await revSvc.confirmRelatedLink(reviewer.userId, org, c1.caseId, c2.caseId, randomUUID());
+    const confirmed = await revSvc.listRelated(reviewer.userId, org, c1.caseId);
+    expect(confirmed).toEqual([expect.objectContaining({ caseId: c2.caseId, linkOrigin: "MANUAL" })]);
+    expect(memory.events.filter((e) => e.caseId === c1.caseId && e.eventType === "LINK_UPDATED")).toHaveLength(1);
+    expect(memory.events.filter((e) => e.caseId === c2.caseId && e.eventType === "LINK_UPDATED")).toHaveLength(1);
+
+    // 4. Dismiss removes from active links AND suppresses from suggestions case-wide.
+    await revSvc.dismissRelatedLink(reviewer.userId, org, c1.caseId, c2.caseId, randomUUID());
+    expect(await revSvc.listRelated(reviewer.userId, org, c1.caseId)).toEqual([]);
+    const afterDismiss = await revSvc.listRelatedSuggestions(reviewer.userId, org, c1.caseId);
+    expect(afterDismiss.suggestions.some((s) => s.caseId === c2.caseId)).toBe(false);
+
+    // 5. Manual re-link reactivates the previously dismissed pair as MANUAL!
+    await revSvc.linkRelated(reviewer.userId, org, c1.caseId, c2.caseId, randomUUID());
+    expect(await revSvc.listRelated(reviewer.userId, org, c1.caseId))
+      .toEqual([expect.objectContaining({ caseId: c2.caseId, linkOrigin: "MANUAL" })]);
+
+    // 6. Post-AI revocation fails closed even when AI already returned suggestions, and failed AI calls still record incomplete usage.
+    const failingAiSvc = new MaintenanceCaseService(portFor(reviewer, false), null, undefined, {
+      reviewerAiOrganizations: new Set([org]),
+      similarityAdapter: async () => { throw new Error("provider 502"); },
+    });
+    const beforeFailedCount = recordedUsage.length;
+    const fallbackResult = await failingAiSvc.listRelatedSuggestions(reviewer.userId, org, c1.caseId);
+    expect(recordedUsage.length).toBe(beforeFailedCount + 1);
+    expect(fallbackResult.suggestions.some((s) => s.caseId === cCross.caseId)).toBe(true);
+
+    const revokingSvc = new MaintenanceCaseService(portFor(reviewer, false), null, undefined, {
+      reviewerAiOrganizations: new Set([org]),
+      similarityAdapter: async (req) => {
+        memory.grants.delete(reviewer.membershipId);
+        return similarityAdapter(req);
+      },
+    });
+    await expect(revokingSvc.listRelatedSuggestions(reviewer.userId, org, c1.caseId))
+      .rejects.toMatchObject({ code: "DENIED" });
   });
 });

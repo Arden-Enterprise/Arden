@@ -7,6 +7,8 @@ export const ASK_PANEL_MIN = 320;
 export const ASK_PANEL_MAX = 720;
 /** The page keeps at least this much width beside the docked panel (the same rule that decides docking). */
 export const ASK_PANEL_PAGE_MIN = 520;
+/** The Master List needs room for a five-column register and its filters. Includes shell gutters. */
+export const ASK_PANEL_REGISTER_MIN = 760;
 export const ASK_PANEL_STEP = 16;
 const STORAGE_KEY = "arden.askPanelWidth";
 
@@ -16,8 +18,8 @@ export function defaultAskPanelWidth(windowWidth: number): number {
 }
 
 /** The widest the panel may be beside a page of `pageWidth` (window minus sidebar). */
-export function askPanelMaxFor(pageWidth: number): number {
-  return Math.min(ASK_PANEL_MAX, Math.max(ASK_PANEL_MIN, Math.floor(pageWidth - ASK_PANEL_PAGE_MIN)));
+export function askPanelMaxFor(pageWidth: number, pageMinimum = ASK_PANEL_PAGE_MIN): number {
+  return Math.min(ASK_PANEL_MAX, Math.max(ASK_PANEL_MIN, Math.floor(pageWidth - pageMinimum)));
 }
 
 export function clampAskPanelWidth(width: number, max: number): number {

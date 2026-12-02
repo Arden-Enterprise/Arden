@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { CONTEXT_BASKET_MAX_DOCUMENTS, type GraphDocumentNode } from "@arden/domain";
 import { AppSidebar, type KnowledgeSection } from "./AppSidebar";
-import { ASK_PANEL_MAX, askPanelMaxFor, clampAskPanelWidth, defaultAskPanelWidth, readAskPanelWidth, writeAskPanelWidth } from "./askPanelWidth";
+import { ASK_PANEL_MAX, ASK_PANEL_PAGE_MIN, ASK_PANEL_REGISTER_MIN, askPanelMaxFor, clampAskPanelWidth, defaultAskPanelWidth, readAskPanelWidth, writeAskPanelWidth } from "./askPanelWidth";
 import { MobileTabIsland } from "./MobileTabIsland";
 import { AgentPanel } from "./AgentPanel";
 import { useArdenChat, type ChatSource } from "../ask-arden/useArdenChat";
@@ -20,10 +20,12 @@ import { WaitingRoomPage } from "./WaitingRoomPage";
 import { InvitationLinkPage } from "../organization/InvitationLinkPage";
 import { OrganizationAdminPage } from "../organization/OrganizationAdminPage";
 import { usePrivateNotes } from "../personal-workspace/usePrivateNotes";
-import type { ContributionAttempt } from "../personal-workspace/ContributePrivateNoteDialog";
+import { isNoteDirty } from "../personal-workspace/noteDraftModel";
+import { TooltipLayer } from "../shared/TooltipLayer";
 import { SettingsDialog } from "../settings";
 import { NotificationProvider } from "../notifications/NotificationProvider";
-import { SystemConsolePage } from "../system-console/SystemConsolePage";
+import { RootWorkspace } from "../root-workspace/RootWorkspace";
+import { isRootPath, rememberRootReturnPath, takeRootReturnPath } from "../root-workspace/rootRoute";
 import { SystemSetupPage } from "../system-console/SystemSetupPage";
 import { SystemSignInPage } from "../system-console/SystemSignInPage";
 import { DiscardChangesDialog } from "../shared/DiscardChangesDialog";
@@ -33,7 +35,7 @@ import { StatusIslandContext, type StatusIslandConfirm, type StatusIslandToast }
 import { WorkspaceTopbar, type ContextControlProps } from "../shared/WorkspaceTopbar";
 import type { Platform, WorkspaceView } from "../shared/types";
 import { IslandConfirm } from "../shared/IslandConfirm";
-import { createOrganization as apiCreateOrganization, currentSession, getSystemSetupStatus, restoreSession, restoreSystemSession, signOut as apiSignOut, systemSignOut as apiSystemSignOut, type CreatedKnowledgeDraft, type CurrentSession, type OrganizationMembership, type NotificationTarget, type SystemAdminSession, type SystemSetupStatus } from "../shared/api-client";
+import { createOrganization as apiCreateOrganization, currentSession, getSystemSetupStatus, restoreSession, restoreSystemSession, signOut as apiSignOut, systemSignOut as apiSystemSignOut, type CurrentSession, type OrganizationMembership, type NotificationTarget, type SystemAdminSession, type SystemSetupStatus } from "../shared/api-client";
 import { needsDepartmentAssignment } from "../shared/membershipAssignment";
 import { emptyKnowledgeRoute, sameKnowledgeLocation, type KnowledgeRoute, type KnowledgeRouteRequest } from "../knowledge/knowledgeRoute";
 import { createGraphIntentBus, graphIntentToSearch, type GraphIntent, type GraphIntentBus } from "../graph/intent-bus";
@@ -120,7 +122,7 @@ function parseRecoveryHash(location: Location): { accessToken: string; refreshTo
  * @returns Shell layout element
  */
 export function ArdenShell(props: ArdenShellProps) {
-  return <ArdenShellContent {...props} />;
+  return <><TooltipLayer /><ArdenShellContent {...props} /></>;
 }
 
 /**
@@ -193,8 +195,6 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
   const [systemSetupStatus, setSystemSetupStatus] = useState<SystemSetupStatus | null>(null);
   const [systemSignInNotice, setSystemSignInNotice] = useState<string | null>(null);
   const [serverOrganizationId, setServerOrganizationId] = useState<string | null>(null);
-  const [createdKnowledgeDraft, setCreatedKnowledgeDraft] = useState<CreatedKnowledgeDraft | null>(null);
-  const [contributionAttempt, setContributionAttempt] = useState<ContributionAttempt | null>(null);
   const [knowledgeCitationTarget, setKnowledgeCitationTarget] = useState<KnowledgeReaderTarget | null>(null);
   const [requestedReviewId, setRequestedReviewId] = useState<string | null>(null);
   const [requestedAdminTab, setRequestedAdminTab] = useState<"documents" | undefined>(undefined);
@@ -242,12 +242,15 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
   reportedSinceRender.current = false;
 
   const focus = privateNotes.focus;
+  const activeMembership = serverSession?.memberships.find((membership) => membership.organization.id === serverOrganizationId);
+  const isUnassignedMember = Boolean(activeMembership && needsDepartmentAssignment(activeMembership));
+  const canUsePrivateNotes = !isUnassignedMember && Boolean(activeMembership?.canUsePrivateWorkspace);
   /** Private shows a note but none is chosen yet; it picks one as soon as the notes are on screen. */
   const privateUnselected = focus.kind === "note" && !privateNotes.selectedNote;
   const wasPrivateUnselected = useRef(false);
   const privateLocation: PrivateLocation = focus.kind === "note"
     ? privateNotes.selectedNote ? { kind: "note", id: privateNotes.selectedNote.id } : { kind: "root" }
-    : focus.kind === "collection" ? { kind: "collection", id: focus.id } : { kind: focus.kind };
+    : focus;
 
   /** A screen finished handling an address (shown, refused or failed): record what it now shows in place. */
   const settleRoute = useCallback((history?: "push") => {
@@ -283,6 +286,10 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
     else if (at.kind === "collection" && privateNotes.collections.some((collection) => collection.id === at.id)) privateNotes.openCollection(at.id);
     else if (at.kind === "trash") privateNotes.openTrash();
     else if (at.kind === "archive") privateNotes.openArchive();
+    else if (at.kind === "pdfs" && at.id) {
+      if (privateNotes.state.notes.some(note => note.id === at.id && note.kind === "pdf")) privateNotes.openNote(at.id);
+      else privateNotes.openPdfs();
+    } else if (at.kind === "pdfs") privateNotes.openPdfs();
     else privateNotes.openRoot();
   };
   useEffect(() => {
@@ -294,11 +301,11 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
   }, [privateNotes.loading, routeSync]);
 
   /** Asks the screens of a route to show its location; the view itself is set by the caller. */
-  const requestRouteLocation = (route: WorkspaceRoute, history?: "push", focusDocumentId?: string) => {
+  const requestRouteLocation = (route: WorkspaceRoute, history?: "push", focusDocumentId?: string, draftSource?: string) => {
     const navigationId = crypto.randomUUID();
-    if (route.view === "knowledge" && (focusDocumentId || !sameKnowledgeLocation(route.at, knowledgeRoute.home))) {
+    if (route.view === "knowledge" && (focusDocumentId || draftSource || !sameKnowledgeLocation(route.at, knowledgeRoute.home))) {
       if (history === "push") historyTarget.current = workspacePath(route);
-      setKnowledgeRouteRequest({ location: route.at, navigationId, history, focusDocumentId });
+      setKnowledgeRouteRequest({ location: route.at, navigationId, history, focusDocumentId, draftSource });
     } else if (route.view === "review-queue" && !sameKnowledgeLocation(route.at, knowledgeRoute.reviews)) {
       setKnowledgeRouteRequest({ location: route.at, navigationId });
     } else if (route.view === "ask-arden" && route.conversationId !== conversationId) {
@@ -361,9 +368,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
     setRequestedReviewId(null);
     setRequestedAdminInspection(null);
     setRequestedAdminTab(undefined);
-    setCreatedKnowledgeDraft(null);
     setAssignedReviewCount(undefined);
-    setContributionAttempt(null);
     setKnowledgeCitationTarget(null);
     setKnowledgeRoute(emptyKnowledgeRoute);
     setConversationId(null);
@@ -461,7 +466,10 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
     const pathname = typeof window !== "undefined" ? window.location.pathname : "/";
     const isSystemSetupRoute = pathname === "/system/setup" || pathname === "/system/setup/";
     const isSystemSignInRoute = pathname === "/system" || pathname === "/system/" || pathname === "/system/sign-in" || pathname === "/system/sign-in/";
-    const isSystemRoute = isSystemSetupRoute || isSystemSignInRoute;
+    // Root workspace addresses (G15) restore the Root session; without one, Root signs in and returns there (G13).
+    const isRootWorkspaceRoute = isRootPath(pathname);
+    if (isRootWorkspaceRoute) rememberRootReturnPath(pathname);
+    const isSystemRoute = isSystemSetupRoute || isSystemSignInRoute || isRootWorkspaceRoute;
 
     if (isSystemRoute) {
       void Promise.all([
@@ -471,12 +479,13 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
         if (setupStatus) setSystemSetupStatus(setupStatus);
         if (restoredSystem) {
           setSystemSession(restoredSystem);
+          try { window.history.replaceState(null, "", takeRootReturnPath()); } catch {}
           setEntryView("system-console");
           return;
         }
         if (isSystemSetupRoute) {
           if (setupStatus && !setupStatus.needsInitialSetup) {
-            setSystemSignInNotice("Initial System Admin setup has already been completed. Sign in below.");
+            setSystemSignInNotice("Root has already been created. Sign in below.");
             setEntryView("system-sign-in");
           } else {
             setEntryView("system-setup");
@@ -532,6 +541,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
       const [setupStatus, restoredSystem] = await systemRestore;
       if (restoredSystem) {
         setSystemSession(restoredSystem);
+        try { window.history.replaceState(null, "", takeRootReturnPath()); } catch {}
         setEntryView("system-console");
         return undefined;
       }
@@ -549,6 +559,8 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
     return () => window.removeEventListener("beforeunload", warnOnLeave);
   }, [invitationBatchSending]);
 
+  const askPanelPageMin = activeView === "knowledge" && knowledgeRoute.home.kind === "master-list"
+    ? ASK_PANEL_REGISTER_MIN : ASK_PANEL_PAGE_MIN;
   useEffect(() => {
     const shell = shellRef.current;
     const sidebar = shell?.querySelector<HTMLElement>(".app-sidebar");
@@ -557,13 +569,13 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
       const sidebarWidth = getComputedStyle(sidebar).position === "fixed" ? 0 : sidebar.getBoundingClientRect().width;
       // Dock Ask Arden beside the page (the page narrows, as in Notion) while the page keeps a readable width; float it otherwise.
       const pageWidth = shell.getBoundingClientRect().width - sidebarWidth;
-      setContextOverlay(window.innerWidth < 900 || pageWidth - 360 < 520);
-      setAskPanelMax(askPanelMaxFor(pageWidth));
+      setContextOverlay(window.innerWidth < 900 || pageWidth - 360 < askPanelPageMin);
+      setAskPanelMax(askPanelMaxFor(pageWidth, askPanelPageMin));
     };
     const observer = new ResizeObserver(measure);
     observer.observe(shell); observer.observe(sidebar); measure();
     return () => observer.disconnect();
-  }, [entryView]);
+  }, [entryView, askPanelPageMin]);
 
   // Runs after the close renders: a docked panel hides the top-bar opener, which must be visible again before it takes focus.
   useLayoutEffect(() => {
@@ -621,9 +633,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
     setRequestedReviewId(null);
     setRequestedAdminInspection(null);
     setRequestedAdminTab(undefined);
-    setCreatedKnowledgeDraft(null);
     setAssignedReviewCount(undefined);
-    setContributionAttempt(null);
     setKnowledgeCitationTarget(null);
     setGraphSearch("");
     setReportIssueTarget(null);
@@ -658,6 +668,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
   }, [serverSession?.sessionExpiresAt]);
 
   const finishSystemSignOut = (notice: string | null = null) => {
+    if (typeof window !== "undefined") rememberRootReturnPath(window.location.pathname);
     void apiSystemSignOut(platform).catch(() => undefined);
     setSystemSession(null);
     setSystemSignInNotice(notice);
@@ -667,12 +678,12 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
     setEntryView("system-sign-in");
   };
 
-  // The System Admin session has its own 24-hour expiry; leave the Console when it ends.
+  // The Root session has its own 24-hour expiry; leave the Root workspace when it ends.
   useEffect(() => {
     if (!systemSession?.sessionExpiresAt) return;
     const expiresAt = Date.parse(systemSession.sessionExpiresAt);
     const expire = () => {
-      if (!Number.isFinite(expiresAt) || Date.now() >= expiresAt) finishSystemSignOut("Your System Admin session ended. Sign in again.");
+      if (!Number.isFinite(expiresAt) || Date.now() >= expiresAt) finishSystemSignOut("Your Root session ended. Sign in again.");
     };
     const delay = Number.isFinite(expiresAt) ? Math.max(0, expiresAt - Date.now()) : 0;
     const timer = window.setTimeout(expire, delay);
@@ -706,9 +717,10 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
     return <SetPasswordPage platform={platform} email={serverSession.actor.email} onComplete={acceptServerSession} />;
   }
 
-  // Only the isolated System Admin session opens the Console; member sessions never do.
+  // Only the isolated Root session opens the Root workspace; member sessions never do.
   if (entryView === "system-console" && systemSession) {
-    return <SystemConsolePage platform={platform} onSignOut={() => finishSystemSignOut()} />;
+    return <RootWorkspace platform={platform} sessionExpiresAt={systemSession.sessionExpiresAt}
+      onSignOut={() => finishSystemSignOut()} />;
   }
 
   if (entryView === "system-setup") {
@@ -721,7 +733,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
           setSystemSetupStatus((prev) => ({ needsInitialSetup: false, hasOrganizations: Boolean(prev?.hasOrganizations) }));
           setSystemSignInNotice(null);
           if (typeof window !== "undefined") {
-            try { window.history.replaceState(null, "", "/system"); } catch {}
+            try { window.history.replaceState(null, "", takeRootReturnPath()); } catch {}
           }
           setEntryView("system-console");
         }}
@@ -751,7 +763,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
           setSystemSession(session);
           setSystemSignInNotice(null);
           if (typeof window !== "undefined") {
-            try { window.history.replaceState(null, "", "/system"); } catch {}
+            try { window.history.replaceState(null, "", takeRootReturnPath()); } catch {}
           }
           setEntryView("system-console");
         }}
@@ -815,10 +827,11 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
         organizationName="organization"
         memberships={serverSession.memberships}
         testMode={serverSession.testMode}
-        onCreateOrganization={async (name, departmentName) => {
+        // Decision 0041: only Root creates organizations; the loopback local test mode keeps it for seeding.
+        onCreateOrganization={serverSession.testMode ? async (name, departmentName) => {
           await apiCreateOrganization(platform, name, departmentName);
           await acceptServerSession(await currentSession(platform));
-        }}
+        } : undefined}
         onBack={finishSignOut}
         onContinue={(organizationId) => {
           const membership = serverSession.memberships.find((item) => item.organization.id === organizationId);
@@ -834,7 +847,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
    *
    * @param view Target workspace view
    */
-  const navigate = (view: WorkspaceView, section?: KnowledgeSection, focusDocumentId?: string) => {
+  const navigate = (view: WorkspaceView, section?: KnowledgeSection, focusDocumentId?: string, draftSource?: string) => {
     historyTarget.current = null;
     setNavOpen(false);
     // Links to Reviews (for example from Home) do nothing for members without review authority.
@@ -852,7 +865,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
     }
     setOrganizationDirty(false);
     setActiveView(view);
-    if (section) requestRouteLocation({ view: "knowledge", at: { kind: section } }, "push", focusDocumentId);
+    if (section) requestRouteLocation({ view: "knowledge", at: { kind: section } }, "push", focusDocumentId, draftSource);
   };
 
   /** Restores the address of the screen still shown after a Back or Forward that was refused. */
@@ -907,7 +920,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
       navigate("knowledge");
     } else if (target.view === "contribution") {
       setRequestedReviewId(null);
-      navigate("knowledge", "my-documents", target.documentId);
+      navigate("knowledge", "submissions", target.documentId);
     } else if (target.view === "reported-case" || target.view === "maintenance-case") {
       showRoute(target.view === "reported-case"
         ? { view: "knowledge", at: { kind: "report", caseId: target.caseId } }
@@ -951,7 +964,6 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
     if (routing && currentBrowserPath(window.location) !== workspacesPath) { try { window.history.replaceState(null, "", workspacesPath); } catch {} }
     setKnowledgeDirty(false);
     setServerOrganizationId(null);
-    setContributionAttempt(null);
     setGraphSearch("");
     setReportIssueTarget(null);
     setReportIssueBusy(false);
@@ -991,18 +1003,23 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
     contextOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setContextOpen(true);
   } };
-  const activeMembership = serverSession?.memberships.find((membership) => membership.organization.id === serverOrganizationId);
   const memberName = serverSession?.actor.fullName?.trim() || "Signed-in member";
   const liveAdmin = activeMembership?.roleCodes.includes("ORG_ADMIN") ?? false;
-  const isUnassignedMember = Boolean(serverSession && activeMembership && needsDepartmentAssignment(activeMembership));
   const isKnowledgeView = activeView === "knowledge" || activeView === "review-queue";
   const knowledgeView = isKnowledgeView ? activeView : "knowledge";
   const knowledgeLocation = knowledgeRoute.home.kind;
   const knowledgeSection: KnowledgeSection = knowledgeLocation === "create" ? "create"
-    : knowledgeLocation === "draft" || knowledgeLocation === "my-documents" ? "my-documents"
+    : knowledgeLocation === "submissions" ? "submissions"
+      : knowledgeLocation === "draft" || knowledgeLocation === "drafts" ? "drafts"
       : knowledgeLocation === "master-list" || knowledgeLocation === "master-document" ? "master-list" : "home";
-  // Members need a private workspace in this organization.
-  const canUsePrivateNotes = !isUnassignedMember && Boolean(activeMembership?.canUsePrivateWorkspace);
+  const openMyWorkspace = () => {
+    if (!canUsePrivateNotes) return;
+    privateNotes.openRoot();
+    navigate("personal-workspace");
+  };
+  const openPublishingFromSource = (draftSource: string) => {
+    navigate("knowledge", "create", undefined, draftSource);
+  };
   // Older servers omit the field and still enforce reviewer access at the API.
   const canUseReviews = !isUnassignedMember && Boolean(activeMembership && (activeMembership.canReview ?? true));
   const memberRole = liveAdmin ? "Organization Admin" : "Member";
@@ -1010,9 +1027,6 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
   const privateNote = privateNotes.focus.kind === "note" ? privateNotes.selectedNote : null;
   const privateVersion = privateNotes.selectedVersion;
   const chatSource: ChatSource = activeView !== "personal-workspace" ? { kind: "company" }
-    // Decision 0034: a PDF without text has nothing the side panel can read.
-    : privateNote?.kind === "pdf" && !privateNote.textAvailable
-      ? { kind: "private-empty", hint: "This PDF has no text, so AI is unavailable for it." }
     : canUsePrivateNotes && privateNotes.serverBacked && privateNote?.sourceVersionId && privateVersion
       && !privateNotes.isDirty && !privateNotes.autosaving
       ? { kind: "private-note", id: privateNote.id, title: privateNote.title, version: privateVersion }
@@ -1092,11 +1106,11 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
       publishedVersionId: document.publishedVersionId, title: document.title } });
   };
 
-  const openGraphDocument = (doc: Pick<GraphDocumentNode, "openTarget" | "title"> & Omit<GovernanceActionTarget, "kind">,
-    anchor?: { blockId?: string; page?: number }) => {
+  const openDocument = (doc: Pick<GraphDocumentNode, "openTarget" | "title"> & Omit<GovernanceActionTarget, "kind">,
+    sourceAnchor?: { blockId?: string; page?: number }) => {
     if (doc.openTarget === "MY_CONTRIBUTIONS") {
       setRequestedReviewId(null);
-      navigate("knowledge", "my-documents", doc.documentId);
+      navigate("knowledge", "submissions", doc.documentId);
       return;
     }
     if (doc.openTarget === "ADMIN_INSPECTION") {
@@ -1112,8 +1126,8 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
       return;
     }
     setRequestedReviewId(null);
-    if (anchor?.blockId || anchor?.page) {
-      openKnowledgeCitation({ documentId: doc.documentId, versionId: doc.publishedVersionId, ...anchor, excerpt: "" });
+    if (sourceAnchor) {
+      openKnowledgeCitation({ documentId: doc.documentId, versionId: doc.publishedVersionId, ...sourceAnchor, excerpt: "" });
       return;
     }
     setKnowledgeCitationTarget({
@@ -1131,7 +1145,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
       pin: (selected) => pinGraphContext(selected, undefined, activeView !== "ask-arden"),
       reader: (doc, anchor) => {
         if (contextOverlay && doc.openTarget !== "RESPONSIBLE_VIEW") setContextOpen(false);
-        openGraphDocument(doc, anchor);
+        openDocument(doc, anchor);
       },
       report: (doc) => openReportIssue({ documentId: doc.documentId, publishedVersionId: doc.publishedVersionId,
         title: doc.title, versionLabel: doc.version }),
@@ -1186,10 +1200,11 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
         onSwitchWorkspace={openWorkspaceSelector}
         onCloseNavigation={() => setNavOpen(false)}
         knowledgeSection={knowledgeSection}
-        onNavigate={navigate}
+        onNavigate={(view, section) => view === "personal-workspace" ? openMyWorkspace() : navigate(view, section)}
         onSignOut={signOut}
         onOpenSettings={() => setSettingsOpen(true)}
-        privateNotes={canUsePrivateNotes ? { controller: privateNotes, pageVisible: activeView === "personal-workspace", onOpen: () => navigate("personal-workspace") } : undefined}
+        privateNotes={canUsePrivateNotes ? { controller: privateNotes, pageVisible: activeView === "personal-workspace",
+          onOpen: () => navigate("personal-workspace") } : undefined}
         trashCount={canUsePrivateNotes ? privateNotes.trash.length : undefined}
         onOpenTrash={canUsePrivateNotes ? () => { privateNotes.openTrash(); navigate("personal-workspace"); } : undefined}
         onOpenArchive={canUsePrivateNotes ? () => { privateNotes.openArchive(); navigate("personal-workspace"); } : undefined}
@@ -1197,7 +1212,8 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
       {navOpen && <button type="button" className="shell-nav-scrim" aria-label="Close navigation" onClick={() => setNavOpen(false)} />}
       <MobileTabIsland activeView={activeView} authenticated={Boolean(serverSession)} showAdmin={liveAdmin}
         showReviews={canUseReviews} knowledgeSection={knowledgeSection}
-        assignedReviewCount={serverOrganizationId ? assignedReviewCount : undefined} onNavigate={navigate} />
+        assignedReviewCount={serverOrganizationId ? assignedReviewCount : undefined}
+        onNavigate={(view, section) => view === "personal-workspace" ? openMyWorkspace() : navigate(view, section)} />
 
       <ErrorBoundary>
         <div className="workspace-feature-slot" hidden={activeView !== "ask-arden"}>
@@ -1224,7 +1240,9 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
         ) : activeView === "organization-access" && serverOrganizationId && activeMembership && liveAdmin ? (
           <OrganizationAdminPage key={serverOrganizationId} platform={platform} organizationId={serverOrganizationId} organizationName={activeMembership.organization.name} initialTab={requestedAdminTab} requestedInspection={requestedAdminInspection} onInspectionRequestHandled={() => setRequestedAdminInspection(null)} onDirtyChange={setOrganizationDirty} onSendingInvitationsChange={(sending) => { setInvitationBatchSending(sending); if (!sending) setIslandToast(null); }} {...contextControl} />
         ) : activeView === "personal-workspace" ? (
-          <PersonalWorkspacePage key={serverOrganizationId ?? "none"} controller={privateNotes} platform={platform} organizationId={serverOrganizationId ?? ""} contributionAttempt={contributionAttempt} onContributionAttemptChange={setContributionAttempt} onKnowledgeDraftCreated={(draft) => { setCreatedKnowledgeDraft(draft); navigate("knowledge"); }} {...contextControl} />
+          <PersonalWorkspacePage key={`${serverSession?.actor.id ?? "preview"}:${serverOrganizationId ?? "none"}`}
+            controller={privateNotes} platform={platform} organizationId={serverOrganizationId ?? ""}
+            authorEmail={serverSession?.actor.email ?? ""} onCreateReviewDraft={openPublishingFromSource} {...contextControl} />
         ) : activeView === "graph" ? (
           renderGraphView ? renderGraphView(contextControl) : serverOrganizationId ? (
             <Suspense fallback={
@@ -1241,7 +1259,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
                 platform={platform}
                 organizationId={serverOrganizationId}
                 organizationName={activeMembership?.organization.name}
-                onOpenDocument={openGraphDocument}
+                onOpenDocument={openDocument}
                 pinnedDocumentIds={basket.documentIds}
                 onPinDocument={(doc) => {
                   if (basket.documentIds.has(doc.documentId)) basket.removeDocument(doc.documentId);
@@ -1266,7 +1284,10 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
           departmentName="Personal contribution"
           authorName={memberName} authorEmail={serverSession?.actor.email ?? ""}
           isAdmin={liveAdmin}
-          createdDraft={createdKnowledgeDraft?.organizationId === serverOrganizationId ? createdKnowledgeDraft : null}
+          workspaceNotes={canUsePrivateNotes ? privateNotes.state.notes.filter(note =>
+            !privateNotes.isPending(note) && !isNoteDirty(privateNotes.state, note)) : []}
+          workspaceNotesLoading={canUsePrivateNotes && privateNotes.loading}
+          onOpenMyWorkspace={canUsePrivateNotes ? openMyWorkspace : undefined}
           citationTarget={knowledgeCitationTarget}
           requestedReviewId={requestedReviewId} onReviewTargetHandled={() => setRequestedReviewId(null)}
           onAssignedReviewCount={setAssignedReviewCount} awaitingAssignment={isUnassignedMember}

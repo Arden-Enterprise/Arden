@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
-import { createElement, useState } from "react";
+import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installTestDialogs } from "./dialogTestSupport";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import * as api from "../src/shared/api-client";
-import { ContributePrivateNoteDialog, type ContributionAttempt } from "../src/personal-workspace/ContributePrivateNoteDialog";
 import { ServerKnowledgeFeaturePage } from "../src/knowledge/ServerKnowledgeFeaturePage";
 import { AskArdenPage } from "../src/ask-arden/AskArdenPage";
 import { ErrorBoundary } from "../src/shared/ErrorBoundary";
@@ -57,7 +56,7 @@ describe("concise user-facing copy", () => {
     mockKnowledge(state);
     render(createElement(ServerKnowledgeFeaturePage, {
       platform: "web", organizationId: "org", organizationName: "Example", view: "knowledge",
-      active: true, createdDraftId: "draft", contextOpen: false, onToggleContext: vi.fn(),
+      active: true, routeRequest: { location: { kind: "draft", id: "draft" }, navigationId: "draft" }, contextOpen: false, onToggleContext: vi.fn(),
     }));
     await screen.findByRole("heading", { name: "Document details" });
     expect(screen.getByText("Reviewer", { selector: "dt" }).nextElementSibling?.textContent).toBe("Engineering reviewer");
@@ -105,8 +104,8 @@ describe("concise user-facing copy", () => {
     await screen.findByRole("button", { name: "Approve", exact: true });
     const boundary = screen.getByText("Within").parentElement;
     expect(boundary?.textContent).toBe(`Within${scope === "DEPARTMENT" ? "Engineering" : "Across departments"}`);
-    expect(screen.getByText("Readers", { exact: true }).parentElement?.textContent)
-      .toBe(`Readers${scope === "DEPARTMENT" ? "Engineering" : "Everyone in organization"}`);
+    expect(within(screen.getByRole("region", { name: "Read access" }))
+      .getByText(scope === "DEPARTMENT" ? "Engineering" : "Everyone in organization", { exact: true })).toBeTruthy();
     expect(screen.queryByText("private-hash")).toBeNull();
     const decide = vi.spyOn(api, "decideKnowledgeReview");
     fireEvent.change(screen.getByRole("textbox", { name: /Note to the author/ }), { target: { value: "Unsent review note" } });
@@ -119,25 +118,27 @@ describe("concise user-facing copy", () => {
     expect(decide).not.toHaveBeenCalled();
   });
 
-  it("keeps the private-copy warning and reuses retry identity without showing request keys", async () => {
+  it("keeps the source and reuses the create key on retry, then opens the saved draft", async () => {
+    mockKnowledge();
+    vi.spyOn(api, "listUploadedPdfs").mockResolvedValue([]);
     const created = vi.spyOn(api, "createKnowledgeDraft")
       .mockRejectedValueOnce(new api.ApiError(0, "Couldn’t confirm draft creation."))
-      .mockResolvedValueOnce({ id: "draft", organizationId: "org", title: "Note", body: "Private text", classification: "INTERNAL", status: "ACTIVE" });
-    const onCreated = vi.fn();
-    function CopyForm() {
-      const [attempt, setAttempt] = useState<ContributionAttempt | null>(null);
-      return createElement(ContributePrivateNoteDialog, {
-        platform: "web", organizationId: "org", source: { title: "Note", body: "Private text", versionId: "saved-version" },
-        attempt, onAttemptChange: setAttempt, onCreated, onClose: vi.fn(),
-      });
-    }
-    render(createElement(CopyForm));
-    expect(screen.getByText("The original keeps its current access.")).toBeTruthy();
+      .mockResolvedValueOnce({ id: "draft", organizationId: "org", title: "Note", body: "Private text", classification: "INTERNAL", version: 1 });
+    render(createElement(ServerKnowledgeFeaturePage, {
+      platform: "web", organizationId: "org", organizationName: "Example", view: "knowledge", active: true,
+      contextOpen: false, onToggleContext: vi.fn(),
+      workspaceNotes: [{ id: "note", title: "Note", body: "Private text", updatedLabel: "", sourceVersionId: "saved-version" }],
+      routeRequest: { location: { kind: "create" }, draftSource: "workspace:saved-version", navigationId: "create-1" },
+    }));
+    const source = await screen.findByRole("combobox", { name: "Source" }) as HTMLSelectElement;
+    expect(source.value).toBe("workspace:saved-version");
+    expect(screen.getByText("The draft is a copy. The original keeps its current access.")).toBeTruthy();
+    expect(created).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Create draft" }));
-    const retry = await screen.findByRole("button", { name: "Retry" });
-    expect(screen.getAllByText("Couldn’t confirm draft creation.")).toHaveLength(1);
-    fireEvent.click(retry);
-    await waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
+    expect(await screen.findByText("Couldn’t confirm draft creation.")).toBeTruthy();
+    expect(source.value).toBe("workspace:saved-version");
+    fireEvent.click(screen.getByRole("button", { name: "Create draft" }));
+    await screen.findByDisplayValue("Team guide");
     expect(created.mock.calls[1][4]).toBe(created.mock.calls[0][4]);
     expect(created.mock.calls[0][4]).toBeTruthy();
     expect(screen.queryByText(/request key|idempotency/i)).toBeNull();
@@ -158,16 +159,16 @@ describe("concise user-facing copy", () => {
     const save = vi.spyOn(api, "saveKnowledgeDraft").mockRejectedValue(new api.ApiError(503, "UNAVAILABLE", "Try again later."));
     render(createElement(ServerKnowledgeFeaturePage, {
       platform: "web", organizationId: "org", organizationName: "Example", view: "knowledge",
-      active: true, createdDraftId: "draft", contextOpen: false, onToggleContext: vi.fn(),
+      active: true, routeRequest: { location: { kind: "draft", id: "draft" }, navigationId: "draft" }, contextOpen: false, onToggleContext: vi.fn(),
     }));
     await screen.findByRole("heading", { name: "Document details" });
     expect(screen.queryByRole("button", { name: "Save changes", exact: true })).toBeNull();
     fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Unsaved title" } });
-    fireEvent.click(screen.getByRole("button", { name: "← My Documents", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "← Drafts", exact: true }));
     fireEvent.click(await screen.findByRole("button", { name: "Keep working" }));
     expect((screen.getByRole("textbox", { name: "Title" }) as HTMLInputElement).value).toBe("Unsaved title");
     expect(screen.getByText("Couldn’t save changes.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "← My Documents", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "← Drafts", exact: true }));
     fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
     expect(screen.queryByRole("heading", { name: "Document details" })).toBeNull();
     expect(save).toHaveBeenCalled();
@@ -178,15 +179,17 @@ describe("concise user-facing copy", () => {
     const create = vi.spyOn(api, "createNewKnowledgeDraft");
     const openForm = (navigationId: string) => createElement(ServerKnowledgeFeaturePage, {
       platform: "web", organizationId: "org", organizationName: "Example", view: "knowledge",
-      active: true, createdDraftId: null, contextOpen: false, onToggleContext: vi.fn(),
-      routeRequest: { location: { kind: "create" }, navigationId },
+      active: true, contextOpen: false, onToggleContext: vi.fn(),
+      routeRequest: { location: { kind: "create" }, navigationId }, embedded: true,
     });
     const page = render(openForm("first"));
+    const pdf = new File(["%PDF-1.7"], "Draft.pdf", { type: "application/pdf" });
+    fireEvent.change(screen.getByLabelText("Choose PDF file"), { target: { files: [pdf] } });
     fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Never saved" } });
     fireEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
     fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
     page.rerender(openForm("second"));
-    expect((screen.getByRole("textbox", { name: "Title" }) as HTMLInputElement).value).toBe("");
+    expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(create).not.toHaveBeenCalled();

@@ -320,6 +320,23 @@ describe("desktop API session delivery", () => {
     assert.deepEqual(JSON.parse(systemMe.body), { cookie: "arden_system_session=isolated" });
   });
 
+  it("sends Root requests with the system session, never the workspace session", async () => {
+    const { api } = desktopApiFixture(async (url, options) => {
+      if (String(url).endsWith("/api/v1/me")) return Response.json({}, { headers: { "set-cookie": "arden_session=workspace" } });
+      if (String(url).endsWith("/system/auth/sign-in")) {
+        return Response.json({}, { headers: { "set-cookie": "arden_system_session=isolated" } });
+      }
+      return Response.json({ cookie: new Headers(options?.headers).get("cookie") });
+    });
+    await api.request(meRequest);
+    await api.request({ path: "/api/v1/system/auth/sign-in", method: "POST", body: "{}" });
+
+    const organizations = await api.request({ path: "/api/v1/root/organizations", method: "GET" });
+    assert.deepEqual(JSON.parse(organizations.body), { cookie: "arden_system_session=isolated" });
+    const forward = await api.request({ path: `/api/v1/root/organizations/${orgId}/knowledge/reviews`, method: "GET" });
+    assert.deepEqual(JSON.parse(forward.body), { cookie: "arden_system_session=isolated" });
+  });
+
   it("stops reading an oversized UTF-8 response at the IPC limit", async () => {
     const chunk = new TextEncoder().encode("語".repeat(400_000));
     let cancelled = false;

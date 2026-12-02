@@ -2,17 +2,12 @@
 import { useState } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { plainTextToSemanticDocument, serializeSemanticDocument } from "@arden/domain";
 import * as api from "../src/shared/api-client";
-import { NewSubmissionForm } from "../src/knowledge/NewSubmissionForm";
+import { RootPdfSubmissionForm } from "../src/knowledge/RootPdfSubmissionForm";
 
-vi.mock("../src/knowledge/ArdenRichTextEditor", () => ({
-  ArdenRichTextEditor: ({ onChange }: { onChange: (body: string) => void }) =>
-    <textarea aria-label="Write content" onChange={event => onChange(serializeSemanticDocument(
-      plainTextToSemanticDocument(event.target.value, () => "document-block"),
-    ))} />,
+vi.mock("../src/knowledge/PdfReader", () => ({
+  PdfReader: ({ title }: { title: string }) => <div role="document" aria-label={`PDF: ${title}`} />,
 }));
-
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const options = { departments: [{ id: "engineering", name: "Engineering" }],
@@ -22,6 +17,7 @@ const draft: api.KnowledgeDraftRecord = { id: "draft", organizationId: "org", ti
   targetScopeType: null, currentVersion: { version: 1, id: "version", mimeType: "application/pdf", contentHash: "hash" },
   createdAt: "2026-11-30", updatedAt: "2026-11-30" };
 const saved = { ...draft, currentVersion: { ...draft.currentVersion, version: 2 } };
+const original: api.UploadedPdf = { id: "upload", name: "Original equipment", sizeBytes: 8, createdAt: "2026-11-30" };
 const submission = { status: "PENDING_REVIEW" } as api.KnowledgeSubmission;
 const button = (name: string) => screen.getByRole("button", { name, exact: true });
 const choosePdf = (file: File) => fireEvent.change(screen.getByLabelText("Choose PDF file"), { target: { files: [file] } });
@@ -32,6 +28,8 @@ function completeDetails() {
 }
 
 function setup(platform: "web" | "desktop" = "web") {
+  const upload = vi.spyOn(api, "uploadPdf").mockResolvedValue(original);
+  const load = vi.spyOn(api, "loadUploadedPdf").mockResolvedValue({ ...original, pdfBase64: "%PDF" });
   const create = vi.spyOn(api, "createPdfKnowledgeDraft").mockResolvedValue(draft);
   const text = vi.spyOn(api, "createNewKnowledgeDraft").mockResolvedValue({ ...draft,
     currentVersion: { ...draft.currentVersion, mimeType: "text/plain" } });
@@ -41,31 +39,61 @@ function setup(platform: "web" | "desktop" = "web") {
   const onDirty = vi.fn();
   function Screen() {
     const [busy, setBusy] = useState(false);
-    return <NewSubmissionForm platform={platform} organizationId="org" authorName="Example Author" authorEmail="" options={options}
+    return <RootPdfSubmissionForm platform={platform} organizationId="org" authorName="Example Author" authorEmail="" options={options}
       optionsError={false} onRetryOptions={vi.fn()} busy={busy} onBusy={setBusy} onDirty={onDirty}
-      onCancel={vi.fn()} onSaved={onSaved} onOpenSaved={vi.fn()} />;
+      onCancel={vi.fn()} onSaved={onSaved} onOpenSaved={vi.fn()}
+      uploads={{ data: [original], loading: false, error: null, refresh: vi.fn() }} />;
   }
   render(<Screen />);
-  return { create, text, save, submit, onSaved };
+  return { upload, load, create, text, save, submit, onSaved };
 }
 
 describe("New submission", () => {
-  it("submits the saved revision with the author’s details when the file is selected last", async () => {
-    const { create, save, submit, onSaved } = setup();
+  it("shows only source selection first, then uploads the original and submits the saved revision", async () => {
+    const { upload, create, save, submit, onSaved } = setup();
+    expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Submit for review" })).toBeNull();
+    choosePdf(pdf);
     completeDetails();
     const title = screen.getByRole("textbox", { name: "Title" }) as HTMLInputElement;
     fireEvent.change(title, { target: { value: "Equipment policy" } });
-    choosePdf(pdf);
     expect(title.value).toBe("Equipment policy");
     expect(screen.getByLabelText("Expiration Date").hasAttribute("required")).toBe(false);
     fireEvent.click(button("Submit for review"));
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith({ ...saved, hasPendingSubmission: true }, submission));
-    expect(create).toHaveBeenCalledWith("web", "org", { title: "Equipment policy", file: pdf }, expect.any(String));
+    expect(upload).toHaveBeenCalledWith("web", "org", pdf, "Equipment checkout", expect.any(String));
+    expect(create).toHaveBeenCalledWith("web", "org", { title: "Equipment policy", uploadedPdfId: original.id }, expect.any(String));
     expect(save).toHaveBeenCalledWith("web", "org", "draft", 1, {
       title: "Equipment policy", management: { type: "Procedure", version: "1.0", expirationDate: null, changeNote: "" },
       targetReaders: { mode: "DEPARTMENT", departmentId: "engineering", memberIds: [] },
     });
     expect(submit).toHaveBeenCalledWith("web", "org", "draft", 2, expect.any(String));
+  });
+
+  it("reuses a stored original without uploading it again", async () => {
+    const { upload, load, create, onSaved } = setup();
+    fireEvent.click(button("Use existing PDF"));
+    fireEvent.click(button(original.name));
+    await screen.findByRole("document", { name: `PDF: ${original.name}` });
+    expect(load).toHaveBeenCalledWith("web", "org", original.id);
+    fireEvent.click(button("Save draft"));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+    expect(upload).not.toHaveBeenCalled();
+    expect(create).toHaveBeenCalledWith("web", "org", { title: original.name, uploadedPdfId: original.id }, expect.any(String));
+  });
+
+  it("keeps the filled details when changing a source before saving", () => {
+    setup();
+    choosePdf(pdf);
+    completeDetails();
+    fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Procedure for review" } });
+    fireEvent.click(button("Change PDF"));
+    fireEvent.click(button("Back to details"));
+    expect(screen.getByRole("textbox", { name: "Title" })).toHaveProperty("value", "Procedure for review");
+    fireEvent.click(button("Change PDF"));
+    choosePdf(new File(["%PDF-1.7"], "Updated.pdf", { type: "application/pdf" }));
+    expect(screen.getByRole("textbox", { name: "Title" })).toHaveProperty("value", "Procedure for review");
+    expect(screen.getByRole("combobox", { name: "Type *" })).toHaveProperty("value", "Procedure");
   });
 
   it("saves a PDF draft with incomplete metadata when the file is selected first", async () => {
@@ -120,19 +148,21 @@ describe("New submission", () => {
     expect(save).toHaveBeenCalledWith("web", "org", "draft", 1, expect.objectContaining({ title: "Revised equipment checkout" }));
   });
 
-  it("validates an incomplete text submission before writing anything", async () => {
+  it("previews the selected PDF and reopens the form when hidden details need validation", async () => {
     const { create, text, submit } = setup();
-    fireEvent.click(screen.getByRole("radio", { name: "Write a document" }));
-    const content = await screen.findByRole("textbox", { name: "Write content" });
+    expect(screen.queryByRole("radio", { name: "Write a document" })).toBeNull();
+    choosePdf(pdf);
+    const preview = await screen.findByRole("document", { name: `PDF: ${pdf.name}` });
+    fireEvent.click(button("Hide details"));
+    expect(button("Show details").getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull();
+    expect(screen.getByRole("document", { name: `PDF: ${pdf.name}` })).toBe(preview);
     fireEvent.click(button("Submit for review"));
-    await screen.findByText("Add text to the document.");
-    expect(text).not.toHaveBeenCalled();
-    completeDetails();
-    fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Text procedure" } });
-    fireEvent.change(content, { target: { value: "Return tools at the end of the shift." } });
-    fireEvent.click(button("Submit for review"));
-    await waitFor(() => expect(submit).toHaveBeenCalled());
-    expect(text).toHaveBeenCalledWith("web", "org", expect.objectContaining({ title: "Text procedure" }), expect.any(String));
+    expect(await screen.findByText("Choose a type.")).toBeTruthy();
+    expect(button("Hide details").getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("textbox", { name: "Title" })).toHaveProperty("value", "Equipment checkout");
     expect(create).not.toHaveBeenCalled();
+    expect(text).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
   });
 });

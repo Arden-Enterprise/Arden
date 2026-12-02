@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import { knowledgeTypes, validityStatus } from "@arden/domain";
+import { knowledgeTypeLabel, knowledgeTypeLabels, knowledgeTypes, validityStatus } from "@arden/domain";
 import { Icon } from "../shared/Icon";
 import { IslandCell, IslandRow, IslandTable } from "../shared/IslandTable";
 import { IslandPagination, pageCountFor, type PageSize } from "../shared/IslandPagination";
@@ -24,7 +24,7 @@ export function filterLibrary(items: PublishedKnowledge[], catalog: KnowledgeCat
     && (!filters.ownerId || item.responsibleDepartmentId === filters.ownerId)
     && (!filters.collectionId || (assigned ? Boolean(catalog) && !assigned.has(item.id)
       : collection?.status === "ACTIVE" && collection.documentIds.includes(item.id)))
-    && (!terms || [item.title, item.management?.type,
+    && (!terms || [item.title, item.management?.type, knowledgeTypeLabel(item.management?.type ?? ""),
       item.responsibleDepartmentName].some(value => value?.toLocaleLowerCase().includes(terms))))
     .sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt) || a.id.localeCompare(b.id));
 }
@@ -57,7 +57,7 @@ const sortColumns: Array<{ key: RegisterSortKey; label: string }> = [
   { key: "author", label: "AUTHOR" }, { key: "updated", label: "UPDATED" }];
 
 export function sortRegister(items: PublishedKnowledge[], sort: RegisterSort): PublishedKnowledge[] {
-  const text = (item: PublishedKnowledge) => ({ title: item.title, type: item.management?.type ?? "",
+  const text = (item: PublishedKnowledge) => ({ title: item.title, type: knowledgeTypeLabel(item.management?.type ?? ""),
     owner: item.responsibleDepartmentName ?? "", author: item.authorName ?? "", updated: "" })[sort.key];
   const sign = sort.direction === "ascending" ? 1 : -1;
   return [...items].sort((a, b) => {
@@ -70,6 +70,14 @@ export function sortRegister(items: PublishedKnowledge[], sort: RegisterSort): P
 
 /** Larger registers are paged. */
 const pagedFrom = 10;
+
+/** Who may read a publication, for the register's meta line (all Target Reader modes and legacy rows). */
+export function readersLabel(mode: string | null | undefined): string {
+  if (mode === "ORGANIZATION") return "Whole organization";
+  if (mode === "DEPARTMENT") return "Department readers";
+  if (mode === "SELECTED_MEMBERS") return "Selected readers";
+  return "Readers not recorded";
+}
 
 export function DocumentRegister({ items, onOpen, onViewInGraph, showReaders = false, showRelease = false, resetKey = "", label = "All documents" }: {
   items: PublishedKnowledge[];
@@ -113,13 +121,13 @@ export function DocumentRegister({ items, onOpen, onViewInGraph, showReaders = f
       const expiring = expiringLabel(item, today);
       const release = showRelease ? item.management?.releaseKind : undefined;
       const openButton = <button className="island-row-name library-row-name" type="button" data-publication-id={item.id} aria-label={`Read ${item.title}`}
-        title={item.title} onClick={() => onOpen(item.id)}>
+        data-tooltip={item.title} onClick={() => onOpen(item.id)}>
         <span className="library-row-icon"><Icon name="document" size={17} /></span><span className="library-row-copy">
           <span className="library-row-heading"><strong className="library-row-title">{item.title}</strong>
-            {expiring && <span className="library-row-expiring" role="img" aria-label={expiring} title={expiring}><ClockIcon /></span>}</span>
+            {expiring && <span className="library-row-expiring" role="img" aria-label={expiring} data-tooltip={expiring}><ClockIcon /></span>}</span>
           {/* The meta line exists only when it says something; an empty line would add height to every row. */}
           {(showReaders || release) && <span className="library-row-meta">
-            {showReaders && (item.targetReaders?.mode === "DEPARTMENT" ? "Department readers" : "Selected readers")}
+            {showReaders && readersLabel(item.targetReaders?.mode)}
             {release && <span className="km-release">{release === "UPDATED" ? "Updated" : "New"}</span>}
           </span>}
         </span></button>;
@@ -132,7 +140,7 @@ export function DocumentRegister({ items, onOpen, onViewInGraph, showReaders = f
                 type="button"
                 className="island-icon-button library-row-graph-btn"
                 aria-label={`View ${item.title} in Graph`}
-                title="View in Graph"
+                data-tooltip="View in Graph"
                 onClick={() => onViewInGraph(item.draftId)}
               >
                 <Icon name="graph" size={14} />
@@ -140,7 +148,7 @@ export function DocumentRegister({ items, onOpen, onViewInGraph, showReaders = f
             </div>
           ) : openButton}
         </IslandCell>
-        <IslandCell className="library-row-secondary">{item.management?.type ?? "—"}</IslandCell>
+        <IslandCell className="library-row-secondary">{knowledgeTypeLabel(item.management?.type ?? "—")}</IslandCell>
         <IslandCell className="library-row-secondary">{item.responsibleDepartmentName ?? "—"}</IslandCell>
         <IslandCell className="library-row-secondary library-row-author">{item.authorName || "—"}</IslandCell>
         <IslandCell className="library-row-date">{libraryDateLabel(item.publishedAt)}</IslandCell>
@@ -172,7 +180,7 @@ export function KnowledgeLibraryBrowse({ items, catalog = null, catalogError, qu
     {catalogError && <p className="island-note is-warning" role="status">{catalogError}</p>}
     <div className="km-register-bar"><div className="km-filters">
       {search}
-      <label><span className="sr-only">Type</span><select value={filters.type} onChange={event => onFilters({ ...filters, type: event.target.value })}><option value="">All types</option>{knowledgeTypes.map(type => <option key={type}>{type}</option>)}</select></label>
+      <label><span className="sr-only">Type</span><select value={filters.type} onChange={event => onFilters({ ...filters, type: event.target.value })}><option value="">All types</option>{knowledgeTypes.map(type => <option key={type} value={type}>{knowledgeTypeLabels[type]}</option>)}</select></label>
       <label><span className="sr-only">Owner department</span><select value={filters.ownerId} onChange={event => onFilters({ ...filters, ownerId: event.target.value })}><option value="">All departments</option>{owners.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
       {showHandbookFilter && <label><span className="sr-only">Handbook</span><select value={filters.collectionId} disabled={!catalog}
         onChange={event => onFilters({ ...filters, collectionId: event.target.value })}>

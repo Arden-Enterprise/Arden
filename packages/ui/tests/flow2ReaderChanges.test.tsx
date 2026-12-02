@@ -24,10 +24,10 @@ function commonApi() {
   vi.spyOn(api, "loadKnowledgeCatalog").mockResolvedValue({ canManage: false, collections: [] });
 }
 
-function render_(view: "knowledge" | "review-queue", openMyDocuments = false) {
+function render_(view: "knowledge" | "review-queue", openMyContributions = false) {
   render(createElement(ServerKnowledgeFeaturePage, { platform: "web", organizationId: "org", organizationName: "Test",
-    active: true, view, createdDraftId: null, contextOpen: false, onToggleContext: vi.fn(),
-    routeRequest: openMyDocuments ? { location: { kind: "my-documents" }, navigationId: "my-documents" } : null }));
+    active: true, view, contextOpen: false, onToggleContext: vi.fn(),
+    routeRequest: openMyContributions ? { location: { kind: "submissions" }, navigationId: "contributions" } : null }));
 }
 
 describe("T2.2 reviewer approves fewer readers", () => {
@@ -72,7 +72,9 @@ describe("T2.2 reviewer approves fewer readers", () => {
     await openReview({ ...reviewDetail(readers), ...legacyTags });
 
     const details = within(screen.getByRole("region", { name: "SUBMITTED DETAILS" }));
-    expect(details.getByText("Everyone in organization")).toBeTruthy();
+    expect(details.queryByText("Readers")).toBeNull();
+    expect(details.queryByText("Everyone in organization")).toBeNull();
+    expect(within(screen.getByRole("region", { name: "Read access" })).getByText("Everyone in organization")).toBeTruthy();
     expect(details.getByText("Across departments")).toBeTruthy();
     expect(details.queryByText("Team / project")).toBeNull();
     expect(details.queryByText(/Legacy team|Legacy project|All teams|All projects/)).toBeNull();
@@ -128,63 +130,165 @@ describe("T2.2 reviewer approves fewer readers", () => {
 
   it("approves the proposed readers without sending approved readers", async () => {
     const decide = await openReview(reviewDetail({ mode: "SELECTED_MEMBERS", departmentId: null, memberIds: ["m1", "m2", "m3"] }));
-    expect(screen.getByRole("radio", { name: /Proposed readers/ })).toHaveProperty("checked", true);
-    await confirmApproval();
+    expect(screen.getByRole("button", { name: "Edit" }).getAttribute("aria-expanded")).toBe("false");
+    const dialog = await confirmApproval();
+    expect(within(dialog).getByText("An, Binh, Chi")).toBeTruthy();
+    expect(within(dialog).getByText("Who can read after publication")).toBeTruthy();
+    expect(within(dialog).queryByText(/Originally requested/)).toBeNull();
     await waitFor(() => expect(decide).toHaveBeenCalledOnce());
     expect(decide.mock.calls[0]![6]).toBeUndefined();
   });
 
   it("keeps a subset of selected members, names them in the confirmation and sends only them", async () => {
+    const directory = vi.spyOn(api, "findKnowledgeReaders").mockResolvedValue([
+      { id: "m3", name: "Chi", email: "chi@example.test" },
+      { id: "m2", name: "Binh", email: "binh@example.test" },
+      { id: "m1", name: "An", email: "an@example.test" },
+    ]);
     const decide = await openReview(reviewDetail({ mode: "SELECTED_MEMBERS", departmentId: null, memberIds: ["m1", "m2", "m3"] }));
-    fireEvent.click(screen.getByRole("radio", { name: /Fewer readers/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     const members = screen.getByRole("list", { name: "Approved readers" });
     fireEvent.click(within(members).getByRole("checkbox", { name: "Chi" }));
-    expect(screen.getByText("2 of 3 kept · keep at least 2")).toBeTruthy();
+    expect(screen.getByText("2 of 3 kept")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     fireEvent.click(screen.getByRole("button", { name: "Approve", exact: true }));
-    expect(within(screen.getByRole("alertdialog")).getByText("An, Binh")).toBeTruthy();
+    const confirmation = within(screen.getByRole("alertdialog"));
+    expect(confirmation.getByText("Originally requested for")).toBeTruthy();
+    expect(confirmation.getByText("The author will be notified that the reader scope was narrowed.")).toBeTruthy();
+    const access = within(screen.getByRole("region", { name: "Read access" }));
+    expect(access.getByText("Proposed by author")).toBeTruthy();
+    expect(access.getByText("An, Binh, Chi")).toBeTruthy();
+    expect(access.getByText("After approval")).toBeTruthy();
+    expect(access.getByText("An, Binh")).toBeTruthy();
+    expect(directory).not.toHaveBeenCalled();
+    const approvedMembers = confirmation.getByRole("button", { name: "An, Binh" });
+    fireEvent.click(approvedMembers);
+    const approvedTags = await confirmation.findByRole("list", { name: "Approved readers" });
+    expect(within(approvedTags).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(approvedTags).getByText("Binh")).toBeTruthy();
+    expect(within(approvedTags).getByText("An").getAttribute("data-tooltip")).toBe("an@example.test");
+    expect(directory).toHaveBeenLastCalledWith("web", "org", "", ["m1", "m2"]);
+    const approvedDialog = screen.getByRole("dialog", { name: "Approved readers" });
+    expect(within(approvedDialog).getByRole("button", { name: "Remove An" })).toHaveProperty("disabled", true);
+    fireEvent.click(within(approvedDialog).getByRole("button", { name: "Close dialog" }));
+    const proposedMembers = confirmation.getByRole("button", { name: "An, Binh, Chi" });
+    proposedMembers.focus();
+    fireEvent.click(proposedMembers);
+    const proposedTags = await confirmation.findByRole("list", { name: "Originally requested readers" });
+    expect(confirmation.queryByRole("list", { name: "Approved readers" })).toBeNull();
+    expect(within(proposedTags).getByText("Chi").getAttribute("data-tooltip")).toBe("chi@example.test");
+    expect(directory).toHaveBeenLastCalledWith("web", "org", "", ["m1", "m2", "m3"]);
+    const proposedDialog = screen.getByRole("dialog", { name: "Originally requested readers" });
+    expect(within(proposedDialog).queryByRole("button", { name: /Remove / })).toBeNull();
+    fireEvent(proposedDialog, new Event("cancel", { cancelable: true }));
+    expect(confirmation.queryByRole("list", { name: "Originally requested readers" })).toBeNull();
+    expect(document.activeElement).toBe(proposedMembers);
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Approve", exact: true }));
     await waitFor(() => expect(decide).toHaveBeenCalledOnce());
     expect(decide.mock.calls[0]![6]).toEqual({ mode: "SELECTED_MEMBERS", departmentId: null, memberIds: ["m1", "m2"] });
   });
 
+  it("applies removals from a ten-member confirmation modal without changing the submitted readers", async () => {
+    const memberIds = Array.from({ length: 10 }, (_, index) => `member-${index + 1}`);
+    vi.spyOn(api, "findKnowledgeReaders").mockResolvedValue(memberIds.map((id, index) => ({
+      id, name: `Reader ${index + 1}`, email: `reader${index + 1}@example.test`,
+    })));
+    const decide = await openReview(reviewDetail({ mode: "SELECTED_MEMBERS", departmentId: null, memberIds }));
+    fireEvent.click(screen.getByRole("button", { name: "Approve", exact: true }));
+    const confirmation = within(screen.getByRole("alertdialog"));
+    fireEvent.click(confirmation.getByRole("button", { name: "10 selected members" }));
+    const firstModal = within(screen.getByRole("dialog", { name: "Approved readers" }));
+    fireEvent.click(await firstModal.findByRole("button", { name: "Remove Reader 10" }));
+    fireEvent.click(firstModal.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(confirmation.getByRole("button", { name: "10 selected members" }));
+    const reopened = within(screen.getByRole("dialog", { name: "Approved readers" }));
+    expect(await reopened.findAllByRole("listitem")).toHaveLength(10);
+    fireEvent.click(reopened.getByRole("button", { name: "Remove Reader 10" }));
+    fireEvent.click(reopened.getByRole("button", { name: "Apply" }));
+    expect(confirmation.getByRole("button", { name: "9 selected members" })).toBeTruthy();
+    expect(confirmation.getByRole("button", { name: "10 selected members" })).toBeTruthy();
+    fireEvent.click(confirmation.getByRole("button", { name: "Approve", exact: true }));
+    await waitFor(() => expect(decide).toHaveBeenCalledOnce());
+    expect(decide.mock.calls[0]![6]?.memberIds).toEqual(memberIds.slice(0, 9));
+  });
+
   it("blocks approval while fewer than two members remain", async () => {
     const decide = await openReview(reviewDetail({ mode: "SELECTED_MEMBERS", departmentId: null, memberIds: ["m1", "m2", "m3"] }));
-    fireEvent.click(screen.getByRole("radio", { name: /Fewer readers/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     const members = screen.getByRole("list", { name: "Approved readers" });
     fireEvent.click(within(members).getByRole("checkbox", { name: "Binh" }));
     fireEvent.click(within(members).getByRole("checkbox", { name: "Chi" }));
-    expect(screen.getByText("Keep at least 2 readers to approve.")).toBeTruthy();
+    expect(screen.getByText("Keep at least 2 readers.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Apply" })).toHaveProperty("disabled", true);
     expect(screen.getByRole("button", { name: "Approve", exact: true }).hasAttribute("disabled")).toBe(true);
-    fireEvent.click(screen.getByRole("radio", { name: /Proposed readers/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.getByRole("button", { name: "Approve", exact: true }).hasAttribute("disabled")).toBe(false);
     expect(decide).not.toHaveBeenCalled();
   });
 
   it("narrows an organization-wide proposal to one department", async () => {
     const decide = await openReview(reviewDetail({ mode: "ORGANIZATION", departmentId: null, memberIds: [] }));
-    fireEvent.click(screen.getByRole("radio", { name: /Fewer readers/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     expect(screen.getByRole("button", { name: "Approve", exact: true }).hasAttribute("disabled")).toBe(true);
     fireEvent.change(screen.getByRole("combobox", { name: "Reader department" }), { target: { value: "ops" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     await confirmApproval();
     await waitFor(() => expect(decide).toHaveBeenCalledOnce());
     expect(decide.mock.calls[0]![6]).toEqual({ mode: "DEPARTMENT", departmentId: "ops", memberIds: [] });
   });
 
+  it("keeps applied readers when cancelling a later edit and resets only on Apply", async () => {
+    const decide = await openReview(reviewDetail({ mode: "ORGANIZATION", departmentId: null, memberIds: [] }));
+    const access = within(screen.getByRole("region", { name: "Read access" }));
+    fireEvent.click(access.getByRole("button", { name: "Edit" }));
+    fireEvent.change(access.getByRole("combobox", { name: "Reader department" }), { target: { value: "ops" } });
+    expect(access.getByText("Everyone in organization")).toBeTruthy();
+    fireEvent.click(access.getByRole("button", { name: "Apply" }));
+
+    fireEvent.click(access.getByRole("button", { name: "Edit" }));
+    expect(access.getByRole("combobox", { name: "Reader department" })).toHaveProperty("value", "ops");
+    fireEvent.change(access.getByRole("combobox", { name: "Reader department" }), { target: { value: "hr" } });
+    fireEvent.keyDown(access.getByRole("combobox", { name: "Reader department" }), { key: "Escape" });
+    expect(access.getByText("Operations")).toBeTruthy();
+
+    fireEvent.click(access.getByRole("button", { name: "Edit" }));
+    fireEvent.click(access.getByRole("button", { name: "Reset to proposed readers" }));
+    expect(access.getByText("Operations")).toBeTruthy();
+    fireEvent.click(access.getByRole("button", { name: "Apply" }));
+    expect(access.getByText("Everyone in organization")).toBeTruthy();
+    await confirmApproval();
+    await waitFor(() => expect(decide).toHaveBeenCalledOnce());
+    expect(decide.mock.calls[0]![6]).toBeUndefined();
+  });
+
+  it("searches within the submitted department even when a member has another primary department", async () => {
+    const directory = vi.spyOn(api, "findKnowledgeReaders").mockResolvedValue([
+      { id: "secondary", name: "Secondary Member", department: "Operations" },
+    ]);
+    await openReview(reviewDetail({ mode: "DEPARTMENT", departmentId: "hr", memberIds: [] }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.queryByRole("combobox", { name: "Members of HR" })).toBeNull();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Add people by name or email" }), { target: { value: "Secondary" } });
+    expect(await screen.findByRole("button", { name: "Add Secondary Member" })).toBeTruthy();
+    expect(directory).toHaveBeenCalledWith("web", "org", "Secondary", [], "submission");
+  });
+
   it("shows the server refusal when the readers would widen", async () => {
     const decide = await openReview(reviewDetail({ mode: "ORGANIZATION", departmentId: null, memberIds: [] }));
     decide.mockRejectedValueOnce(new api.ApiError(409, "Approved readers can keep or narrow the proposed readers, never widen them.", "READERS_WIDENED"));
-    fireEvent.click(screen.getByRole("radio", { name: /Fewer readers/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     fireEvent.change(screen.getByRole("combobox", { name: "Reader department" }), { target: { value: "hr" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     await confirmApproval();
     expect(await screen.findAllByText("Approved readers can keep or narrow the proposed readers, never widen them.")).not.toHaveLength(0);
   });
 
   it("offers no reader choice for a withdrawal or a legacy audience submission", async () => {
     await openReview(reviewDetail({ mode: "ORGANIZATION", departmentId: null, memberIds: [] }, "WITHDRAWAL"));
-    expect(screen.queryByRole("radio", { name: /Proposed readers/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
     cleanup(); vi.restoreAllMocks();
     await openReview(reviewDetail(null));
-    expect(screen.queryByRole("radio", { name: /Proposed readers/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
   });
 });
 
@@ -206,8 +310,13 @@ describe("T6.4 author requests a reader change or withdrawal", () => {
     vi.spyOn(api, "listKnowledgeReviewBoard").mockResolvedValue({ items: [], decided: [] });
     vi.spyOn(api, "listKnowledgeDraftVersions").mockResolvedValue([]);
     render_("knowledge", true);
-    fireEvent.click(await screen.findByRole("button", { name: "Open details for Leave policy" }));
+    fireEvent.click((await screen.findAllByRole("button", { name: "Open details for Leave policy" }))[0]!);
+    await screen.findByRole("button", { name: "Open draft" });
     return list;
+  }
+
+  async function openSubmission() {
+    return within(await screen.findByRole("complementary", { name: "Leave policy" }));
   }
 
   it("requires a reason, then sends a withdrawal request and refreshes", async () => {
@@ -228,8 +337,11 @@ describe("T6.4 author requests a reader change or withdrawal", () => {
     expect(send.mock.calls[0]!.slice(0, 4)).toEqual(["web", "org", "draft", { type: "WITHDRAWAL", reason: "Outdated" }]);
     await screen.findByText("Withdrawal sent for review");
     expect(screen.queryByRole("dialog", { name: "Request withdrawal" })).toBeNull();
-    await screen.findByText("Withdrawal · awaiting review");
-    expect(screen.queryByRole("button", { name: "Withdraw document" })).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Withdraw document" })).toBeNull());
+    const submission = await openSubmission();
+    expect(submission.getByText("Awaiting review")).toBeTruthy();
+    expect(submission.getByText("Withdrawal")).toBeTruthy();
+    expect(submission.getByText("Outdated")).toBeTruthy();
   });
 
   it("requires new readers and reuses the idempotency key when retrying the same request", async () => {
@@ -282,7 +394,8 @@ describe("T6.4 author requests a reader change or withdrawal", () => {
     it("restarts a temporary failure without a new review and refreshes", async () => {
       const list = await openContribution([failed("TEMPORARY")]);
       const retry = vi.spyOn(api, "retryKnowledgePublication").mockResolvedValue({ ...failed(null), publicationState: "PREPARING" });
-      expect(screen.getByText(/briefly unavailable/)).toBeTruthy();
+      const submission = await openSubmission();
+      expect(submission.getByText(/Publication was interrupted/)).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Change readers" })).toBeNull();
       list.mockResolvedValue([{ ...failed(null), publicationState: "PREPARING" }]);
       fireEvent.click(screen.getByRole("button", { name: "Try again" }));
@@ -293,11 +406,11 @@ describe("T6.4 author requests a reader change or withdrawal", () => {
     });
 
     it.each([
-      { failure: "CONTENT" as const, copy: /Fix it in the draft and submit it again/ },
-      { failure: "SYSTEM" as const, copy: /contact your administrator/ },
+      { failure: "CONTENT" as const, copy: /Replace it in the draft and submit again/ },
+      { failure: "SYSTEM" as const, copy: /Contact your administrator/ },
     ])("explains a $failure failure without offering a retry", async ({ failure, copy }) => {
       await openContribution([failed(failure)]);
-      expect(screen.getByText(copy)).toBeTruthy();
+      expect((await openSubmission()).getByText(copy)).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     });
   });
@@ -308,8 +421,9 @@ describe("T6.4 author requests a reader change or withdrawal", () => {
   ])("shows the author who withdrew the document and why (decision 0023, $by)", async ({ by, heading }) => {
     await openContribution([{ ...published, publicationState: "WITHDRAWN",
       withdrawal: { by, reason: "Figures are out of date", at: "2026-11-16T00:00:00Z" } }]);
-    expect(screen.getByText(heading)).toBeTruthy();
-    expect(screen.getByText("Figures are out of date")).toBeTruthy();
+    const submission = await openSubmission();
+    expect(submission.getByText(heading)).toBeTruthy();
+    expect(submission.getByText("Figures are out of date")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Withdraw document" })).toBeNull();
   });
 });

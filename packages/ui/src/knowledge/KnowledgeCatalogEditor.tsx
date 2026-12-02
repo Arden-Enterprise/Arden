@@ -1,14 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { matchesPublicationScope } from "@arden/domain";
 import { loadKnowledgeCatalog, type KnowledgeCatalog, type PublishedKnowledge } from "../shared/api-client";
+import { knowledgeTypeLabel } from "@arden/domain";
 import type { Platform } from "../shared/types";
 import { Icon } from "../shared/Icon";
 import { CollectionForm } from "./CollectionForm";
 import { CollectionPlacementEditor } from "./CollectionPlacementEditor";
-import handbookCover from "../assets/knowledge/employee-handbook.png";
-import productionCover from "../assets/knowledge/production-handbook.png";
-
-export const knowledgeCovers = { handbook: handbookCover, production: productionCover };
 type Props = { platform: Platform; organizationId: string; catalog: KnowledgeCatalog; publications: PublishedKnowledge[];
   publicationsUnavailable?: boolean; onSaved: () => Promise<void>; onClose: () => void };
 
@@ -71,7 +68,7 @@ function CollectionManager({ platform, organizationId, catalog: suppliedCatalog,
             {folder && <button type="button" ref={editButton} className="secondary-button" onClick={() => { restoreFocus.current = "edit"; setEditing(true); setMessage(""); }}>{folder.status === "INACTIVE" ? "View details" : "Edit handbook"}</button>}</header>
           <label className="island-field"><span className="sr-only">Find organization documents</span><input type="search" value={search} placeholder="Find a document…" onChange={event => setSearch(event.target.value)} /></label>
           {publicationsUnavailable && <p role="alert" className="island-note is-warning">Documents unavailable. Reopen Home and refresh before moving documents.</p>}
-          <ul className="km-folder-documents">{!publicationsUnavailable && visible.map(item => <li key={item.id}><span><strong>{item.title}</strong><small>{item.management?.type ?? "Type not recorded"} · {item.management?.version || "Version not recorded"}</small></span>
+          <ul className="km-folder-documents">{!publicationsUnavailable && visible.map(item => <li key={item.id}><span><strong>{item.title}</strong><small>{knowledgeTypeLabel(item.management?.type ?? "Type not recorded")} · {item.management?.version || "Version not recorded"}</small></span>
             <button type="button" className="secondary-button" aria-label={`Move ${item.title}`}
               ref={node => { if (node) moveButtons.current.set(item.draftId, node); else moveButtons.current.delete(item.draftId); }}
               onClick={() => { restoreFocus.current = item.draftId; setMoving(item); setMessage(""); }}>Move</button></li>)}</ul>

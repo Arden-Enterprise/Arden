@@ -3,7 +3,6 @@ import { Icon, type IconName } from "../shared/Icon";
 import type { Platform, WorkspaceView } from "../shared/types";
 import type { PrivateNotesController } from "../personal-workspace/usePrivateNotes";
 import { PrivateNotesNavSection } from "../personal-workspace/PrivateNotesTree";
-import { ReleaseDocumentNavigation, type ReleaseDocumentSection } from "./ReleaseDocumentNavigation";
 
 type AppSidebarProps = {
   activeView: WorkspaceView;
@@ -36,7 +35,7 @@ type AppSidebarProps = {
   onOpenArchive?: () => void;
 };
 
-export type KnowledgeSection = "home" | "master-list" | ReleaseDocumentSection;
+export type KnowledgeSection = "home" | "master-list" | "drafts" | "submissions" | "create";
 
 export type NavigationItem = {
   label: string;
@@ -47,14 +46,13 @@ export type NavigationItem = {
 };
 
 /** Home is the published-knowledge start page (requested 15 Nov 2026); it replaced the sample My Work dashboard. */
-export const releaseNavigation: NavigationItem = { label: "Release Document", shortLabel: "Release", icon: "document", view: "knowledge" };
 export const workNavigation: NavigationItem[] = [
   { label: "Home", shortLabel: "Home", icon: "home", view: "knowledge", knowledgeSection: "home" },
-  { label: "Master List", shortLabel: "Master", icon: "layers", view: "knowledge", knowledgeSection: "master-list" },
-  releaseNavigation,
+  { label: "Master List", shortLabel: "Master", icon: "rectangle-list", view: "knowledge", knowledgeSection: "master-list" },
+  { label: "My Workspace", shortLabel: "Workspace", icon: "folder", view: "personal-workspace" },
+  { label: "Publishing", shortLabel: "Publish", icon: "paper-plane", view: "knowledge", knowledgeSection: "drafts" },
   { label: "Graph", shortLabel: "Graph", icon: "graph", view: "graph" },
   { label: "Ask Arden", shortLabel: "Ask", icon: "chat", view: "ask-arden" },
-  { label: "Private", shortLabel: "Private", icon: "lock", view: "personal-workspace" },
 ];
 
 export const knowledgeNavigation: NavigationItem[] = [
@@ -64,16 +62,13 @@ export const knowledgeNavigation: NavigationItem[] = [
 export const adminNavigation: NavigationItem = { label: "Administration", shortLabel: "Admin", icon: "organization", view: "organization-access" };
 
 export function isNavigationItemActive(item: NavigationItem, view: WorkspaceView, knowledgeSection: KnowledgeSection): boolean {
+  if (item.knowledgeSection === "drafts") return view === "knowledge" && ["drafts", "submissions", "create"].includes(knowledgeSection);
   return item.view === view && (!item.knowledgeSection || item.knowledgeSection === knowledgeSection);
-}
-
-export function activeReleaseSection(view: WorkspaceView, section: KnowledgeSection): ReleaseDocumentSection | undefined {
-  return view === "knowledge" && (section === "create" || section === "my-documents") ? section : undefined;
 }
 
 /** Server-backed sessions expose Ask Arden through the authenticated Core API and restrict destinations with connected server workflows. */
 export function navigationDisabled(item: NavigationItem, _authenticated: boolean, isUnassigned?: boolean): boolean {
-  if (isUnassigned && (item.view === "personal-workspace" || item.view === "review-queue")) {
+  if (isUnassigned && item.view === "review-queue") {
     return true;
   }
   return false;
@@ -134,7 +129,7 @@ function SidebarAccountMenu({ memberName, memberRole, organizationName, trashCou
 
   return (
     <div className="sidebar-account" ref={rootRef}>
-      <button type="button" className="sidebar-member" title={`${memberName} · ${memberRole}`} ref={triggerRef}
+      <button type="button" className="sidebar-member" data-tooltip={`${memberName} · ${memberRole}`} ref={triggerRef}
         aria-label="Account menu" aria-expanded={open} aria-haspopup="menu" aria-controls={open ? menuId : undefined}
         onClick={() => setOpen((current) => !current)}>
         <span className="sidebar-avatar" aria-hidden="true">{initialsOf(memberName)}</span>
@@ -193,7 +188,7 @@ export function AppSidebar({
     const active = isNavigationItemActive(item, activeView, knowledgeSection);
     const reviewCount = item.view === "review-queue" ? assignedReviewCount : undefined;
     const disabled = navigationDisabled(item, authenticated, isUnassigned);
-    const unassignedNotice = isUnassigned && (item.view === "personal-workspace" || item.view === "review-queue")
+    const unassignedNotice = isUnassigned && item.view === "review-queue"
       ? "Available once assigned to a department" : undefined;
     return (
       <button
@@ -204,7 +199,7 @@ export function AppSidebar({
         disabled={disabled}
         aria-label={reviewCount !== undefined ? `${item.label}, ${reviewCount} assigned` : item.label}
         aria-current={active ? "page" : undefined}
-        title={unassignedNotice ?? item.label}
+        data-tooltip={unassignedNotice ?? item.label}
       >
         <Icon name={item.icon} size={18} />
         <span className="sidebar-nav-label"><span className="nav-label-full">{item.label}</span><span className="nav-label-short" aria-hidden="true">{item.shortLabel}</span></span>
@@ -224,14 +219,14 @@ export function AppSidebar({
 
       <div className="sidebar-workspace-row">
         <button type="button" className="access-card" disabled={!canSwitchWorkspace} tabIndex={collapsed && canSwitchWorkspace ? -1 : undefined} onClick={onSwitchWorkspace}
-          aria-label={`Workspace: ${organizationName}${canSwitchWorkspace ? ". Switch or create workspace" : ""}`} title={organizationName}>
+          aria-label={`Workspace: ${organizationName}${canSwitchWorkspace ? ". Switch or create workspace" : ""}`} data-tooltip={organizationName}>
           <span className="access-card-mark" aria-hidden="true">{initialsOf(organizationName)}</span>
           <span className="access-card-copy"><strong id="access-card-title">{organizationName}</strong>
             <span>{canSwitchWorkspace ? "Switch or create workspace" : "Organization workspace"} · {sessionLabel}</span></span>
           {canSwitchWorkspace && <span className="access-card-switch" aria-hidden="true"><Icon name="expand" size={14} /></span>}
         </button>
         {onToggleCollapsed && <button type="button" className="sidebar-nav-item sidebar-collapse" onClick={onToggleCollapsed}
-          aria-label={collapsed ? "Expand navigation" : "Collapse navigation"} aria-expanded={!collapsed} aria-controls="arden-primary-navigation" title={collapsed ? "Expand navigation" : "Collapse navigation"}>
+          aria-label={collapsed ? "Expand navigation" : "Collapse navigation"} aria-expanded={!collapsed} aria-controls="arden-primary-navigation" data-tooltip={collapsed ? "Expand navigation" : "Collapse navigation"}>
           <Icon name="sidebar" size={18} /><span className="sidebar-nav-label">Collapse</span>
         </button>}
       </div>
@@ -239,9 +234,6 @@ export function AppSidebar({
       <nav className="sidebar-navigation" aria-label="Workspace">
         <span className="meta-label navigation-label">WORK</span>
         {workNavigation.map(item => {
-          if (item === releaseNavigation) return <ReleaseDocumentNavigation key={item.label} label={item.label} variant="sidebar"
-            current={activeReleaseSection(activeView, knowledgeSection)}
-            onSelect={section => onNavigate("knowledge", section)} />;
           if (item.view === "personal-workspace" && privateNotes && !navigationDisabled(item, authenticated, isUnassigned)) {
             return <PrivateNotesNavSection key={item.label} controller={privateNotes.controller} navItem={navButton(item)}
               pageVisible={privateNotes.pageVisible} collapsed={collapsed} onOpen={privateNotes.onOpen} />;

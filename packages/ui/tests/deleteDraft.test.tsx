@@ -59,7 +59,7 @@ it.each([404, 409, 412])("requires a refreshed selection after a %s conflict", a
   fireEvent.click(screen.getByRole("button", { name: "Delete draft" }));
   await screen.findByRole("alert");
   expect(screen.queryByRole("button", { name: "Delete draft" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Refresh My Documents" }));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh drafts" }));
   expect(view.onRefresh).toHaveBeenCalledOnce();
 });
 
@@ -73,24 +73,47 @@ it("ignores a late successful mutation after leaving the dialog", async () => {
   expect(view.onDeleted).not.toHaveBeenCalled();
 });
 
-it.each([true, false, undefined])("offers deletion only when Core reports eligibility (%s)", async canDelete => {
+it.each([true, false, undefined])("offers deletion in Publishing Drafts only when Core reports eligibility (%s)", async canDelete => {
   const list = vi.spyOn(api, "listKnowledgeDrafts").mockResolvedValue([{ ...draft, canDelete }]);
   vi.spyOn(api, "listKnowledgeSubmissions").mockResolvedValue([]);
-  vi.spyOn(api, "listPublicationRenewals").mockResolvedValue([]);
   vi.spyOn(api, "loadKnowledgeOptions").mockResolvedValue({ departments: [], audiences: [] });
-  vi.spyOn(api, "deleteKnowledgeDraft").mockResolvedValue({ deleted: true });
+  const remove = vi.spyOn(api, "deleteKnowledgeDraft").mockResolvedValue({ deleted: true });
   render(createElement(ServerKnowledgeFeaturePage, {
     platform: "web", organizationId: "org", organizationName: "Example", view: "knowledge", active: true,
-    createdDraftId: null, contextOpen: false, onToggleContext: vi.fn(),
-    routeRequest: { location: { kind: "my-documents" }, navigationId: "docs" },
+    contextOpen: false, onToggleContext: vi.fn(),
+    routeRequest: { location: { kind: "drafts" }, navigationId: "drafts" },
   }));
-  fireEvent.click(await screen.findByRole("button", { name: "Open details for Unfinished guide" }));
-  if (canDelete) {
-    fireEvent.click(screen.getByRole("button", { name: "Delete draft" }));
-    list.mockResolvedValue([]);
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete draft" }));
-    await screen.findByText("Draft deleted");
-    await screen.findByText("No documents yet");
-    expect(screen.queryByRole("heading", { name: draft.title })).toBeNull();
-  } else expect(screen.queryByRole("button", { name: "Delete draft" })).toBeNull();
+  const table = await screen.findByRole("table", { name: "Drafts" });
+  const action = within(table).queryByRole("button", { name: `Delete draft ${draft.title}` });
+  if (!canDelete) {
+    expect(action).toBeNull();
+    expect(remove).not.toHaveBeenCalled();
+    return;
+  }
+  expect(action).not.toBeNull();
+  fireEvent.click(action!);
+  list.mockResolvedValue([]);
+  fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete draft" }));
+  await waitFor(() => expect(remove).toHaveBeenCalledWith("web", "org", draft.id, draft.currentVersion));
+  await waitFor(() => expect(screen.queryByRole("button", { name: `Delete draft ${draft.title}` })).toBeNull());
+});
+
+it("keeps unsubmitted copies from Private reachable under Publishing Drafts", async () => {
+  const origin = { ...draft, id: "copy", title: "Contributed PDF", mimeType: "application/pdf" as const };
+  vi.spyOn(api, "listKnowledgeDrafts").mockResolvedValue([origin]);
+  vi.spyOn(api, "listKnowledgeSubmissions").mockResolvedValue([]);
+  vi.spyOn(api, "loadKnowledgeOptions").mockResolvedValue({ departments: [], audiences: [] });
+  const load = vi.spyOn(api, "loadKnowledgeDraft").mockResolvedValue({ ...origin,
+    currentVersion: { id: origin.versionId, version: origin.currentVersion, mimeType: origin.mimeType, contentHash: "hash" },
+    status: "ACTIVE", body: "",
+  });
+  render(createElement(ServerKnowledgeFeaturePage, {
+    platform: "web", organizationId: "org", organizationName: "Example", view: "knowledge", active: true,
+    contextOpen: false, onToggleContext: vi.fn(),
+    routeRequest: { location: { kind: "drafts" }, navigationId: "contributions" },
+  }));
+  const table = await screen.findByRole("table", { name: "Drafts" });
+  fireEvent.click(within(table).getByRole("button", { name: origin.title }));
+  await screen.findByRole("button", { name: "← Drafts" });
+  expect(load).toHaveBeenCalledWith("web", "org", origin.id);
 });

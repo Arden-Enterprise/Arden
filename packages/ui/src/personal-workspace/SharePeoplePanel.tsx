@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError, findKnowledgeReaders, type KnowledgeReaderMatch } from "../shared/api-client";
 import { listItemShares, revokeItemShare, shareItem, type ItemShares } from "../shared/direct-share-api";
 import { Icon } from "../shared/Icon";
@@ -8,13 +8,14 @@ import type { Platform } from "../shared/types";
  * Decision 0034 (spec F03-SHR): give named members of this organization view-only access to a private item,
  * without review, and revoke it. Departments and the whole organization are reached by contributing a copy.
  */
-export function SharePeoplePanel({ platform, organizationId, item, onBack, onContribute }: {
+export function SharePeoplePanel({ platform, organizationId, item, onBack, onContribute, authorEmail }: {
   platform: Platform;
   organizationId: string;
   item: { id: string; title: string };
   onBack: () => void;
   /** Switches to contributing a copy, suggested as the item reaches many people. */
-  onContribute: () => void;
+  onContribute?: () => void;
+  authorEmail?: string;
 }) {
   const [shares, setShares] = useState<ItemShares | null>(null);
   const [selected, setSelected] = useState<KnowledgeReaderMatch[]>([]);
@@ -24,21 +25,19 @@ export function SharePeoplePanel({ platform, organizationId, item, onBack, onCon
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
-  const heading = useRef<HTMLHeadingElement>(null);
-  const titleId = useId();
   const mounted = useRef(true);
 
   useEffect(() => {
     mounted.current = true;
-    heading.current?.focus();
+    let present = true;
     void listItemShares(platform, organizationId, item.id)
-      .then((loaded) => { if (mounted.current) setShares(loaded); })
-      .catch((cause: unknown) => { if (mounted.current) setError(message(cause, "Who has access couldn’t be loaded.")); });
-    return () => { mounted.current = false; };
+      .then((loaded) => { if (present) setShares(loaded); })
+      .catch((cause: unknown) => { if (present) setError(message(cause, "Who has access couldn’t be loaded.")); });
+    return () => { present = false; mounted.current = false; };
   }, [platform, organizationId, item.id]);
 
   useEffect(() => {
-    if (query.trim().length < 2) { setMatches([]); return; }
+    if (query.trim().length < 2) { setMatches([]); setSearching(false); return; }
     let present = true;
     const timer = window.setTimeout(() => {
       setSearching(true);
@@ -53,7 +52,8 @@ export function SharePeoplePanel({ platform, organizationId, item, onBack, onCon
   const limit = shares?.recipientLimit ?? 0;
   const remaining = Math.max(0, limit - recipients.length - selected.length);
   const taken = new Set([...recipients.map((recipient) => recipient.membershipId), ...selected.map((member) => member.id)]);
-  const offered = matches.filter((member) => !taken.has(member.id));
+  const offered = matches.filter((member) => !taken.has(member.id)
+    && (!authorEmail || member.email?.toLowerCase() !== authorEmail.toLowerCase()));
   const nearLimit = Boolean(shares) && limit > 0 && recipients.length + selected.length >= Math.max(1, limit - 1);
 
   const run = async (work: () => Promise<ItemShares>, done: (result: ItemShares) => string) => {
@@ -76,27 +76,28 @@ export function SharePeoplePanel({ platform, organizationId, item, onBack, onCon
     return `Shared with ${names}`;
   });
   const revoke = (shareId: string | null, name?: string) =>
-    run(() => revokeItemShare(platform, organizationId, item.id, shareId), () => name ? `${name} no longer has access` : "Nobody else has access now");
+    run(() => revokeItemShare(platform, organizationId, item.id, shareId), () => {
+      return name ? `${name} no longer has access` : "Nobody else has access now";
+    });
 
-  return <div className="contribute-island share-island" role="dialog" aria-labelledby={titleId}
-    onKeyDown={(event) => { if (event.key === "Escape" && !busy) { event.stopPropagation(); onBack(); } }}>
-    <div>
-      <h2 id={titleId} ref={heading} tabIndex={-1}>Share with people</h2>
-      <p className="island-meta">View only · Not reviewed</p>
-    </div>
+  return <div className="share-island release-file-share"
+    onKeyDown={event => { if (event.key === "Escape" && busy) { event.preventDefault(); event.stopPropagation(); } }}>
+    <p className="island-meta">New shares follow the latest saved version.</p>
     {!shares && !error && <p className="island-meta" role="status">Loading who has access…</p>}
     {shares && <section aria-label="People with access" className="share-people">
       {recipients.length === 0 ? <p className="island-meta">Only you have access.</p>
         : <ul className="share-recipients">{recipients.map((recipient) => <li key={recipient.shareId}>
           <span className="km-member-identity"><strong>{recipient.name}</strong>
-            <small>{recipient.active ? recipient.email ?? "" : "No longer an active member"}</small></span>
+            <small>{[recipient.active ? recipient.email : "No longer an active member",
+              recipient.pinned ? "Pinned version" : null].filter(Boolean).join(" · ")}</small></span>
           <button type="button" className="secondary-button" disabled={busy}
             aria-label={`Revoke access for ${recipient.name}`} onClick={() => void revoke(recipient.shareId, recipient.name)}>Revoke</button>
         </li>)}</ul>}
       {recipients.length > 1 && <button type="button" className="pn-link-button" disabled={busy} onClick={() => void revoke(null)}>Revoke all</button>}
     </section>}
-    {shares && <div className="km-readers share-add">
-      {selected.length > 0 && <div className="km-selected-readers">{selected.map((member) => <button key={member.id} type="button" title={member.email}
+    {shares && !shares.enabled && <p className="island-meta">Direct sharing is turned off for this organization.</p>}
+    {shares?.enabled && <div className="km-readers share-add">
+      {selected.length > 0 && <div className="km-selected-readers">{selected.map((member) => <button key={member.id} type="button" data-tooltip={member.email}
         onClick={() => setSelected((current) => current.filter((entry) => entry.id !== member.id))}>
         {member.name}<Icon name="close" size={11} /><span className="sr-only">Remove {member.name}</span></button>)}</div>}
       <input type="search" maxLength={80} aria-label="Add people by name or email" placeholder="Add people by name or email"
@@ -110,15 +111,14 @@ export function SharePeoplePanel({ platform, organizationId, item, onBack, onCon
       <small role="status">{searching ? "Finding members…" : query.trim().length >= 2 && !offered.length
         ? "No other members found." : `${recipients.length + selected.length} of ${limit} people`}</small>
     </div>}
-    {nearLimit && <p className="share-choice-reason" role="note">
-      This item is reaching many people. To share it with a department or the whole organization, contribute a copy for review.{" "}
-      <button type="button" className="pn-link-button" onClick={onContribute}>Contribute instead</button>
+    {nearLimit && onContribute && <p className="share-choice-reason" role="note">
+      <button type="button" className="pn-link-button" onClick={onContribute}>Create a review draft for a wider audience</button>
     </p>}
     {status && <p className="island-meta" role="status">{status}</p>}
     {error && <p role="alert" className="knowledge-form-error">{error}</p>}
     <div className="dialog-actions">
-      <button type="button" className="secondary-button" disabled={busy} onClick={onBack}>Back</button>
-      <button type="button" className="primary-button" disabled={busy || selected.length === 0} onClick={() => void share()}>
+      <button type="button" className="secondary-button" disabled={busy} onClick={onBack}>Done</button>
+      <button type="button" className="primary-button" disabled={busy || selected.length === 0 || !shares?.enabled} onClick={() => void share()}>
         {busy ? "Saving…" : "Share"}</button>
     </div>
   </div>;

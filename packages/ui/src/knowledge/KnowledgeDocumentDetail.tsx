@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { knowledgeTypeLabel } from "@arden/domain";
 import { Icon } from "../shared/Icon";
 import type { KnowledgeCitationReference } from "./knowledgeCitation";
 import { clearHighlight, paintHighlight, quoteRanges } from "./citationHighlight";
@@ -38,6 +39,7 @@ export type ReaderDocumentMetadata = {
 };
 
 const informationCollapsedKey = "arden.reader.informationCollapsed";
+const readerInformationInlineMin = 820;
 
 /** Per-viewer preference only; a blocked or empty storage simply starts expanded. */
 function readInformationCollapsed(): boolean {
@@ -66,8 +68,7 @@ function dateLabel(value: string): string {
 }
 
 /**
- * Reading layout: document information on the left, the viewer on the right. The title appears once,
- * in the viewer bar (the page h1); status and classification live in the information panel.
+ * The reader gives the PDF the main column and opens information over it when space is tight.
  */
 export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, informationActions, focusTarget, backLabel = "Home", onBack, onVersionChange, summaryOptions, versionError, versionBusy, onRetryVersions }: {
   metadata: ReaderDocumentMetadata;
@@ -93,11 +94,26 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
   const access = useReaderAccess(summaryOptions);
   const summary = useReaderSummary(summaryOptions ? { ...summaryOptions, visible: aiOpen && panel === "summary" } : undefined, access);
   const aiId = useId(), aiButton = useRef<HTMLButtonElement>(null);
+  const informationId = useId();
   const readerRef = useRef<HTMLDivElement>(null);
+  const [compact, setCompact] = useState(false);
   const [informationCollapsed, setInformationCollapsed] = useState(readInformationCollapsed);
-  // While Arden AI is open the information island steps aside for the document; the saved preference is untouched.
-  const [informationOverride, setInformationOverride] = useState<boolean | null>(null);
-  const informationHidden = informationOverride ?? informationCollapsed;
+  const [informationOverlayOpen, setInformationOverlayOpen] = useState(false);
+  const [unhighlightedCitation, setUnhighlightedCitation] = useState<KnowledgeCitationReference | null>(null);
+  const informationOverlays = compact || aiOpen;
+  const informationHidden = informationOverlays ? !informationOverlayOpen : informationCollapsed;
+  useLayoutEffect(() => {
+    const reader = readerRef.current;
+    if (!reader) return;
+    const measure = () => {
+      if (reader.clientWidth > 0) setCompact(reader.clientWidth < readerInformationInlineMin);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(reader);
+    return () => observer.disconnect();
+  }, []);
   const chooseTask = (task: ReaderAiTask) => {
     if (task === "summary") {
       if (panel === "summary" && summary.state.status !== "closed") return;
@@ -108,12 +124,12 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
     setQuestionMounted(true); setPanel("question");
   };
   const closeAi = () => {
-    summary.close(); setQuestionMounted(false); setPanel(null); setAiOpen(false); setInformationOverride(null);
+    summary.close(); setQuestionMounted(false); setPanel(null); setAiOpen(false); setInformationOverlayOpen(false);
     aiButton.current?.focus();
   };
   const toggleAi = () => {
     if (aiOpen) { closeAi(); return; }
-    setAiOpen(true); setInformationOverride(true);
+    setAiOpen(true); setInformationOverlayOpen(false);
   };
   const latestToggleAi = useRef(toggleAi); latestToggleAi.current = toggleAi;
   const hasAi = Boolean(summaryOptions);
@@ -128,7 +144,7 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
     return () => window.removeEventListener("keydown", onKey);
   }, [hasAi]);
   const toggleInformation = (collapsed: boolean) => {
-    if (aiOpen) setInformationOverride(collapsed);
+    if (informationOverlays) setInformationOverlayOpen(!collapsed);
     else { setInformationCollapsed(collapsed); writeInformationCollapsed(collapsed); }
     // Keep focus on the control that now toggles the panel back.
     requestAnimationFrame(() => readerRef.current?.querySelector<HTMLButtonElement>(collapsed ? ".knowledge-reader-expand" : ".knowledge-reader-collapse")?.focus());
@@ -142,9 +158,13 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
 
   useEffect(() => {
     const root = readerRef.current?.querySelector<HTMLElement>(".knowledge-reader-content");
-    const blockId = visibleFocus?.blockId;
-    // PDF block ids never match rendered elements; the PDF reader highlights its own text layer.
-    if (!root || !visibleFocus || !blockId) return;
+    if (!root || !visibleFocus) return;
+    const { blockId, excerpt } = visibleFocus;
+    const hasExcerpt = Boolean(excerpt.trim());
+    if (!blockId) {
+      if (hasExcerpt) setUnhighlightedCitation(visibleFocus);
+      return;
+    }
     let highlighted: HTMLElement | null = null;
     const reveal = () => {
       const candidates = root.querySelectorAll<HTMLElement>("[data-id], [data-source-block-id]");
@@ -152,17 +172,24 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
       if (!match) return false;
       // The rich-text view owns its DOM and reverts class or markup changes, so the quote is painted
       // with the CSS Custom Highlight API instead. The block outline is the fallback without that API.
-      const ranges = quoteRanges(match, visibleFocus.excerpt);
-      if (!paintHighlight(citationHighlightName, ranges)) { highlighted = match; match.classList.add("is-citation-source"); }
+      const ranges = hasExcerpt ? quoteRanges(match, excerpt) : [];
+      const exactHighlight = paintHighlight(citationHighlightName, ranges);
+      if (!exactHighlight) { highlighted = match; match.classList.add("is-citation-source"); }
+      setUnhighlightedCitation(hasExcerpt && !exactHighlight ? visibleFocus : null);
       const anchor = ranges[0]?.startContainer.parentElement ?? match;
       anchor.scrollIntoView?.({ block: "center", behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
       return true;
     };
     const clear = () => { clearHighlight(citationHighlightName); highlighted?.classList.remove("is-citation-source"); };
     if (reveal()) return clear;
-    const observer = new MutationObserver(() => { if (reveal()) observer.disconnect(); });
+    const observer = new MutationObserver(() => {
+      if (reveal()) { observer.disconnect(); window.clearTimeout(timeout); }
+    });
     observer.observe(root, { childList: true, subtree: true });
-    const timeout = window.setTimeout(() => observer.disconnect(), 15_000);
+    const timeout = window.setTimeout(() => {
+      observer.disconnect();
+      if (hasExcerpt) setUnhighlightedCitation(visibleFocus);
+    }, 15_000);
     return () => { observer.disconnect(); window.clearTimeout(timeout); clear(); };
     // A new citation request (even for the same passage) has a new identity and highlights again.
   }, [visibleFocus]);
@@ -170,7 +197,9 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
   if (!activeVersion) return null;
 
   return <div ref={readerRef} className="knowledge-reader-page" onKeyDown={event => {
-    if (event.key === "Escape" && aiOpen) { event.stopPropagation(); closeAi(); }
+    if (event.key !== "Escape") return;
+    if (informationOverlays && !informationHidden) { event.stopPropagation(); toggleInformation(true); }
+    else if (aiOpen) { event.stopPropagation(); closeAi(); }
   }}>
     <button type="button" className="knowledge-reader-back" onClick={onBack}>
       <Icon name="arrow" size={12} />{backLabel}
@@ -185,28 +214,16 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
       <span><strong>This version has expired.</strong> {hasEffectiveVersion ? "Choose the current version." : ""}</span>
     </div>}
 
-    {visibleFocus && (() => {
-      const hasExcerpt = visibleFocus.excerpt.trim().length > 0;
-      return <div className="knowledge-citation-focus" role="status">
-        <span className="knowledge-citation-focus-icon"><Icon name="search" size={14} /></span>
-        <div>
-          <strong>{hasExcerpt ? "Cited passage" : visibleFocus.page ? `Page ${visibleFocus.page}` : "Focused section"}</strong>
-          {hasExcerpt && <mark>{visibleFocus.excerpt}</mark>}
-        </div>
-        {hasExcerpt && visibleFocus.page && <small>Page {visibleFocus.page}</small>}
-      </div>;
-    })()}
-
-    <div className={`knowledge-reader-layout${informationHidden ? " is-information-collapsed" : ""}${aiOpen ? " is-ai-open" : ""}`}>
-      <aside id="knowledge-reader-information" hidden={informationHidden} className="island knowledge-reader-information" aria-labelledby="document-information-title">
+    <div className={`knowledge-reader-layout${informationHidden || informationOverlays ? " is-information-out-of-flow" : ""}${informationOverlays ? " is-information-overlay" : ""}${aiOpen ? " is-ai-open" : ""}`}>
+      <aside id={informationId} hidden={informationHidden} className="island knowledge-reader-information" aria-labelledby={`${informationId}-title`}>
         <div className="knowledge-reader-section-title">
           <Icon name="document" size={14} />
-          <h2 id="document-information-title">Document information</h2>
-          <button type="button" className="island-icon-button knowledge-reader-collapse" aria-expanded="true" aria-controls="knowledge-reader-information"
-            aria-label="Hide document information" title="Hide document information" onClick={() => toggleInformation(true)}><Icon name="sidebar" size={14} /></button>
+          <h2 id={`${informationId}-title`}>Document information</h2>
+          <button type="button" className="island-icon-button knowledge-reader-collapse" aria-expanded="true" aria-controls={informationId}
+            aria-label="Hide document information" data-tooltip="Hide document information" onClick={() => toggleInformation(true)}><Icon name="sidebar" size={14} /></button>
         </div>
         <dl>
-          {metadata.type && <div><dt>Type</dt><dd>{metadata.type}</dd></div>}
+          {metadata.type && <div><dt>Type</dt><dd>{knowledgeTypeLabel(metadata.type)}</dd></div>}
           <div><dt>Version</dt><dd>{activeVersion.label || "Not recorded"}</dd></div>
           <div><dt>Status</dt><dd><span className={`island-chip knowledge-reader-status is-${activeVersion.status === "PUBLISHED" ? "effective" : activeVersion.status.toLowerCase()}`}>
             {statusLabel(activeVersion)}</span></dd></div>
@@ -229,21 +246,29 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
 
       <article className="island knowledge-reader-surface" aria-label={`${metadata.title}, version ${activeVersion.label}`}>
         <header className="knowledge-reader-surface-bar">
-          {informationHidden && <button type="button" className="island-icon-button knowledge-reader-expand" aria-expanded="false" aria-controls="knowledge-reader-information"
-            aria-label="Show document information" title="Show document information" onClick={() => toggleInformation(false)}><Icon name="sidebar" size={14} /></button>}
-          <Icon name="pdf" size={14} />
-          <h1 title={metadata.title}>{metadata.title}</h1>
-          {canChooseVersion ? <label className="knowledge-reader-title-version"><span className="sr-only">Document version</span><select
-            value={activeVersion.id} disabled={versionBusy} onChange={event => onVersionChange?.(event.target.value)}>
-            {metadata.versions.map(version => <option key={version.id} value={version.id}>{version.label || "Not recorded"}{version.publishedAt ? ` · ${dateLabel(version.publishedAt)}` : ""}</option>)}
-          </select></label> : activeVersion.label && <small>v{activeVersion.label}</small>}
-          {(surfaceActions || summaryOptions) && <div className="knowledge-reader-surface-actions">
-            {summaryOptions && <button ref={aiButton} type="button" className="reader-ai-trigger"
-              aria-expanded={aiOpen} aria-controls={aiOpen ? aiId : undefined} aria-keyshortcuts="Control+J"
-              title="Arden AI (Ctrl J)" onClick={toggleAi}>
-              <img src={ardenAiMark} alt="" width={16} height={16} />Arden AI<kbd aria-hidden="true">Ctrl J</kbd>
-            </button>}
-            {surfaceActions}</div>}
+          <div className="knowledge-reader-heading">
+            <Icon name="document" size={16} />
+            <h1>{metadata.title}</h1>
+          </div>
+          <div className="knowledge-reader-toolbar">
+            {informationHidden && <button type="button" className="island-icon-button knowledge-reader-expand" aria-expanded="false" aria-controls={informationId}
+              aria-label="Show document information" data-tooltip="Show document information" onClick={() => toggleInformation(false)}><Icon name="sidebar" size={14} /></button>}
+            {canChooseVersion ? <label className="knowledge-reader-title-version"><span className="sr-only">Document version</span><select
+              value={activeVersion.id} disabled={versionBusy} onChange={event => onVersionChange?.(event.target.value)}>
+              {metadata.versions.map(version => <option key={version.id} value={version.id}>{version.label || "Not recorded"}{version.publishedAt ? ` · ${dateLabel(version.publishedAt)}` : ""}</option>)}
+            </select></label> : activeVersion.label && <small>v{activeVersion.label}</small>}
+            {(surfaceActions || summaryOptions) && <div className="knowledge-reader-surface-actions">
+              {summaryOptions && <button ref={aiButton} type="button" className="reader-ai-trigger"
+                aria-expanded={aiOpen} aria-controls={aiOpen ? aiId : undefined} aria-keyshortcuts="Control+J"
+                data-tooltip="Arden AI (Ctrl J)" onClick={toggleAi}>
+                <img src={ardenAiMark} alt="" width={16} height={16} />Arden AI<kbd aria-hidden="true">Ctrl J</kbd>
+              </button>}
+              {surfaceActions}
+            </div>}
+          </div>
+          {visibleFocus && unhighlightedCitation === visibleFocus && <span role="status" className="island-meta">
+            Couldn’t highlight the exact passage.
+          </span>}
         </header>
         <div className="knowledge-reader-content">{content}</div>
       </article>

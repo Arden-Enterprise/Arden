@@ -33,8 +33,8 @@ describe("listAssignedReviews", () => {
       { ...candidate, submissionId: "revoked", reviewerGrants: [{ ...grant, status: "INACTIVE" }] },
       { ...candidate, submissionId: "expired", reviewerGrants: [{ ...grant, validUntil: now }] },
     ] });
-    // Decision 0033: the reviewer's own submission is listed like any other when the grant matches.
-    expect(result.map((item) => item.submissionId)).toEqual(["self", "submission-1"]);
+    // Decision 0043: a reviewer's own submission is never listed, even when the grant matches.
+    expect(result.map((item) => item.submissionId)).toEqual(["submission-1"]);
     expect(result.find((item) => item.submissionId === "submission-1")).toEqual({
       submissionId: "submission-1", snapshotId: "snapshot-1", title: "Recovery guide",
       departmentId: "engineering", classification: "INTERNAL", submittedAt: candidate.submittedAt,
@@ -49,16 +49,20 @@ describe("listAssignedReviews", () => {
         approvalBlocked: true, versionNo: 3, requestType: "CONTENT", authorName: null }]);
   });
 
-  it("keeps an admin's own pending submission out of their queue, even with a grant (decision 0041 B1)", () => {
+  it("lists an admin's own pending submission only for Root or with Self-approval (decision 0043)", () => {
     const self = { ...candidate, submission: { ...candidate.submission, submittedByMembershipId: "admin" },
       reviewerGrants: [] };
     const admin = { membershipId: "admin", organizationId: "org", status: "ACTIVE" as const, isOrganizationAdmin: true };
-    expect(listAssignedReviews({ actor: admin, now, candidates: [self] })).toEqual([]);
-    expect(listAssignedReviews({ actor: admin, now, candidates: [{ ...self,
-      reviewerGrants: candidate.reviewerGrants.map((grant) => ({ ...grant, membershipId: "admin" })) }] })).toEqual([]);
+    const withGrant = { ...self, reviewerGrants: candidate.reviewerGrants.map((grant) => ({ ...grant, membershipId: "admin" })) };
+    // An IAM admin without Self-approval: not listed, even with a matching grant.
+    expect(listAssignedReviews({ actor: admin, now, candidates: [self, withGrant] })).toEqual([]);
+    expect(listAssignedReviews({ actor: { ...admin, canSelfApprove: true }, now, candidates: [self] })
+      .map((item) => item.submissionId)).toEqual(["submission-1"]);
+    expect(listAssignedReviews({ actor: { ...admin, isRoot: true }, now, candidates: [self] })
+      .map((item) => item.submissionId)).toEqual(["submission-1"]);
+    // Self-approval does not cover other people's submissions.
     const other = { ...self, submission: { ...self.submission, submittedByMembershipId: "author" } };
-    expect(listAssignedReviews({ actor: admin, now, candidates: [other] }).map((item) => item.submissionId))
-      .toEqual(["submission-1"]);
+    expect(listAssignedReviews({ actor: { ...admin, canSelfApprove: true }, now, candidates: [other] })).toEqual([]);
   });
 
   it("accepts a live grant that matches the classification and frozen scope", () => {

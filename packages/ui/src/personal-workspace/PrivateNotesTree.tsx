@@ -4,6 +4,9 @@ import type { PrivateNotesController } from "./usePrivateNotes";
 import { ItemActionsMenu, type ItemActions } from "./ItemActionsMenu";
 import { childrenOf, favoriteItems, moveDestinations, notesIn, ROOT_LABEL, type TreeItem } from "./privateNotesModel";
 import { getNoteDraft } from "./noteDraftModel";
+import { WorkspaceOverflow } from "./WorkspaceOverflow";
+
+const rootItemLimit = 10;
 
 /** Where a dragged note lands: into a collection (or the root) last, or before/after a note in the same place. */
 type DropTarget =
@@ -178,16 +181,17 @@ export function PrivateNotesNavSection({ controller, navItem, pageVisible, colla
             }} />
         </> : <>
           <button type="button" className="pn-row-main" data-pn-row={section === "tree" ? `${item.kind}:${item.id}` : undefined}
-            aria-current={selectedKey === `${item.kind}:${item.id}` ? "page" : undefined} onClick={() => open(item)}>
+            aria-current={selectedKey === `${item.kind}:${item.id}` ? "page" : undefined}
+            data-tooltip={item.title} onClick={() => open(item)}>
             <Icon name={itemIcon(item)} size={15} />
             <span className="pn-ellipsis">{item.title}</span>
-            {unsaved && <span className="pn-unsaved" title="Unsaved changes"><span className="sr-only">, unsaved changes</span></span>}
+            {unsaved && <span className="pn-unsaved" data-tooltip="Unsaved changes"><span className="sr-only">, unsaved changes</span></span>}
           </button>
           <span className="pn-row-actions">
             <ItemActionsMenu label={`More actions for ${item.title}`} actions={itemActions(controller, item,
               () => controller.startRename(item), () => latestOnOpen.current())}
               onOpenChange={(isMenuOpen) => setMenuFor(isMenuOpen ? key : null)} />
-            {isCollection && <button type="button" className="pn-icon-button" aria-label={`Add a note to ${item.title}`} title="New note inside"
+            {isCollection && <button type="button" className="pn-icon-button" aria-label={`Add a note to ${item.title}`} data-tooltip="New note inside"
               onClick={() => { void controller.addNote(item.id); onOpen(); }}><Icon name="plus" size={14} /></button>}
           </span>
         </>}
@@ -207,6 +211,7 @@ export function PrivateNotesNavSection({ controller, navItem, pageVisible, colla
   };
 
   const rootItems = childrenOf(collections, state.notes, null, titleOf);
+  const hasOverflow = rootItems.length >= rootItemLimit;
   const showTree = treeOpen && !collapsed;
 
   const rootKey = "root";
@@ -215,9 +220,9 @@ export function PrivateNotesNavSection({ controller, navItem, pageVisible, colla
       {...dropProps(rootKey, () => ({ key: rootKey, mode: "into", collectionId: null, title: ROOT_LABEL }))}>
       {navItem}
       {!collapsed && <span className="pn-row-actions pn-nav-actions">
-        <button type="button" className="pn-icon-button" aria-label="New collection" title="New collection" disabled={loading}
+        <button type="button" className="pn-icon-button" aria-label="New collection" data-tooltip="New collection" disabled={loading}
           onClick={() => { void controller.createCollection(null); onOpen(); }}><Icon name="folder-add" size={15} /></button>
-        <button type="button" className="pn-icon-button" aria-label="New note" title="New note" disabled={loading}
+        <button type="button" className="pn-icon-button" aria-label="New note" data-tooltip="New note" disabled={loading}
           onClick={() => { void controller.addNote(null); onOpen(); }}><Icon name="plus" size={15} /></button>
       </span>}
       {!collapsed && <button type="button" className={`pn-icon-button pn-chevron${treeOpen ? " is-open" : ""}`} aria-label="Show or hide private items"
@@ -240,7 +245,15 @@ export function PrivateNotesNavSection({ controller, navItem, pageVisible, colla
         </div>
         <div className="pn-section-label">{collections.length ? "Collections & notes" : "Notes"}</div>
       </>}
-      {!loading && rootItems.flatMap((item) => row(item, "tree", 0))}
+      {!loading && rootItems.slice(0, rootItemLimit).flatMap((item) => row(item, "tree", 0))}
+      {!loading && hasOverflow && <WorkspaceOverflow
+        items={[
+          ...collections.map(folder => ({ key: `folder:${folder.id}`, title: folder.title, icon: "folder" as const,
+            onOpen: () => { controller.openCollection(folder.id); onOpen(); } })),
+          ...state.notes.map(note => ({ key: `note:${note.id}`, title: titleOf(note),
+            icon: note.kind === "pdf" ? "pdf" as const : "document" as const,
+            onOpen: () => { controller.openNote(note.id); onOpen(); } })),
+        ]} onOpenWorkspace={() => { controller.openRoot(); onOpen(); }} />}
     </div>}
     <span className="sr-only" role="status" aria-live="polite">{pageVisible ? "" : controller.notice?.message ?? ""}</span>
   </div>;

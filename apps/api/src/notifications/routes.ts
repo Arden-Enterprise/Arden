@@ -7,7 +7,8 @@ import { signNotificationReaderToken, type NotificationRealtimeConfiguration } f
 const uuidPattern = "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
 const unavailableItem = "This item is no longer available.";
 const messages: Record<Exclude<NotificationType, "DOCUMENT_SHARED_PERSONAL" | "DOCUMENT_SHARED_GROUP"
-  | "PUBLICATION_EXPIRING" | "PUBLICATION_RENEWAL_ON_BEHALF" | "DOCUMENT_SHARED_DIRECT" | "MAINTENANCE_CASE_UPDATED">, string> = {
+  | "PUBLICATION_EXPIRING" | "PUBLICATION_RENEWAL_ON_BEHALF" | "DOCUMENT_SHARED_DIRECT" | "MAINTENANCE_CASE_UPDATED"
+  | "DOCUMENT_INSPECTED" | "PUBLICATION_WITHDRAWN" | "ADMIN_DEPARTMENT_CHANGED">, string> = {
   REVIEW_REQUESTED: "A submission needs your review.",
   REVIEW_APPROVED: "Your request was approved.",
   REVIEW_REJECTED: "Your request was rejected.",
@@ -90,8 +91,13 @@ export function registerNotificationRoutes(app: FastifyInstance, input: {
           if (item.type === "REVIEW_APPROVED" || item.type === "REVIEW_REJECTED"
             || item.type === "PUBLICATION_ACTIVE" || item.type === "PUBLICATION_FAILED") {
             const visible = ownedIds.has(item.resourceId);
-            return { id: item.id, type: item.type, message: visible ? messages[item.type] : unavailableItem,
-              createdAt: item.createdAt, readAt: item.readAt, ...(visible ? { target: { view: "knowledge" } } : {}) };
+            const approval = item.type === "REVIEW_APPROVED" ? item.approval : undefined;
+            const message = approval?.readersNarrowed
+              ? `“${approval.title}” was approved with a narrower reader scope. Compare Submitted readers and Approved readers in My Contributions.`
+              : messages[item.type];
+            const target = approval?.readersNarrowed ? { view: "contribution", documentId: approval.documentId } : { view: "knowledge" };
+            return { id: item.id, type: item.type, message: visible ? message : unavailableItem,
+              createdAt: item.createdAt, readAt: item.readAt, ...(visible ? { target } : {}) };
           }
           if (item.type === "DOCUMENT_SHARED_PERSONAL" || item.type === "DOCUMENT_SHARED_GROUP") {
             const visible = readablePublications.has(item.resourceId);
@@ -122,6 +128,20 @@ export function registerNotificationRoutes(app: FastifyInstance, input: {
             const target = state?.isAuthor ? { view: "contribution", documentId: item.resourceId } : { view: "knowledge" };
             return { id: item.id, type: item.type, message, createdAt: item.createdAt, readAt: item.readAt,
               ...(visible ? { target } : {}) };
+          }
+          // Decision 0041 B3/B4: the recipient is the author (or Root), so the stored title and reason stay theirs to see.
+          if (item.type === "DOCUMENT_INSPECTED" || item.type === "PUBLICATION_WITHDRAWN") {
+            const name = item.sharedByName ?? "An administrator";
+            const title = item.publicationTitle ? `“${item.publicationTitle}”` : "your document";
+            const reason = item.requestReason ? ` Reason: ${item.requestReason}` : "";
+            const message = item.type === "DOCUMENT_INSPECTED" ? `${name} opened ${title}.${reason}`
+              : `${name} withdrew ${title}.${reason}`;
+            return { id: item.id, type: item.type, message, createdAt: item.createdAt, readAt: item.readAt,
+              target: { view: "contribution", documentId: item.resourceId } };
+          }
+          if (item.type === "ADMIN_DEPARTMENT_CHANGED") {
+            return { id: item.id, type: item.type, createdAt: item.createdAt, readAt: item.readAt,
+              message: `${item.sharedByName ?? "An administrator"} changed their own primary department.` };
           }
           if (item.type === "MAINTENANCE_CASE_UPDATED") {
             return { id: item.id, type: item.type, createdAt: item.createdAt, readAt: item.readAt,

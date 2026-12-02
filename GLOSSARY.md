@@ -2,6 +2,15 @@
 
 Knowledge Maintenance tracks problems with published organizational knowledge from intake through a human decision. Its vocabulary distinguishes evidence, publication state, and resolution.
 
+## Organization deletion (F02-DEL, partially implemented)
+
+The detailed contract is [F02-DEL](docs/features/organization-deletion/SPEC.md), accepted product workflow with proposed engineering design. Slice 1 (migration `0111`, PR #161 into staging) implements the lifecycle journal, access gate, Root preview/status/schedule/cancel and the shared UI, with scheduling refused outside tests; slice 2 (migration `0113`) adds the member emails; purge, the AI fence, the receipt and any rollout are not delivered.
+
+- **Pending deletion:** org access is closed; retained data is recoverable by Root cancellation before the fixed 30-day deadline.
+- **Purging:** irreversible cleanup of a due operation; failures remain unavailable and resume the same operation.
+- **Deletion receipt:** minimal installation-level record of an operation/outcome, independent of a deleted tenant membership; operational completion does not promise backup erasure.
+- **AI write fence:** an acknowledged boundary that prevents previously admitted or replayed AI work from recreating derivatives after cleanup, including after restart.
+
 ## Language
 
 **Publication problem report**
@@ -115,3 +124,24 @@ A strictly typed, non-mutating user interaction attached to a UI Surface that ma
 **Turn-Level Fail-Closed Revocation**
 
 The rule that if any evidence chunk or Surface Binding referenced by a saved conversation turn is no longer authorized, current, or unexpired, the entire turn—including prose, citations, and UI Surface—is withheld as unavailable.
+
+## Root and IAM administration
+
+**Root**
+
+The single administrator of an Arden installation. Root creates organizations and acts inside any of them, one organization at a time, and every action it takes there is audited. Root has no department of its own. Under [decision 0043](docs/decisions/0043-self-approval-permission.md) it may decide its own submissions.
+_Avoid_: System Admin, Org Admin, superuser
+
+**Root workspace**
+
+The place where Root works: the list of organizations, plus the library, reviews, contributions, Ask Arden, notices and administration of the organization Root has chosen, and the installation's overview and reports.
+_Avoid_: System Console
+
+**IAM admin**
+
+A member whom Root lets help run one organization through specific permissions (members, departments, reviewer grants, document governance, sharing, self-approval). An IAM admin is still an ordinary member for everything else.
+_Avoid_: Org Admin, organization administrator
+
+**Needs Root**
+
+An organization with something only Root can act on: submissions waiting for review, unread Root notices, or no IAM admin.

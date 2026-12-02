@@ -53,14 +53,18 @@ describe("planReviewDecision", () => {
       .toMatchObject({ kind: "APPROVE_FOR_PREPARATION" });
   });
 
-  it("lets a requester with a matching grant decide their own renewal and other requests (decision 0033)", () => {
+  it("refuses a reviewer's own request of every type, even with a matching grant (decision 0043)", () => {
     const current = { targetIsCurrent: true, newerVersionPreparing: false };
     for (const requestType of ["CONTENT", "READER_CHANGE", "WITHDRAWAL", "RENEWAL"] as const) {
       const own = { ...facts, requestType, publicationChange: current,
         submission: { ...facts.submission, submittedByMembershipId: "reviewer" } };
-      expect(planReviewDecision(own, request)).toMatchObject({ kind: "APPROVE_FOR_PREPARATION", decision: "APPROVED" });
-      expect(planReviewDecision({ ...own, reviewerGrants: [{ ...grant, departmentId: "hr" }] }, request))
-        .toEqual({ kind: "DENIED", reason: "NOT_AUTHORIZED" });
+      expect(planReviewDecision(own, request)).toEqual({ kind: "DENIED", reason: "NOT_AUTHORIZED" });
+      // Root, and an IAM admin with Self-approval, decide their own request of every type without a grant.
+      for (const actor of [{ ...facts.actor!, isOrganizationAdmin: true, isRoot: true },
+        { ...facts.actor!, isOrganizationAdmin: true, canSelfApprove: true }]) {
+        expect(planReviewDecision({ ...own, actor, reviewerGrants: [] }, request))
+          .toMatchObject({ kind: "APPROVE_FOR_PREPARATION", decision: "APPROVED" });
+      }
     }
     const renewal = { ...facts, requestType: "RENEWAL" as const, publicationChange: current };
     expect(planReviewDecision({ ...renewal, publicationChange: { ...current, targetIsCurrent: false } }, request))
@@ -102,18 +106,19 @@ describe("planReviewDecision", () => {
       .toEqual({ kind: "DENIED", reason: "COMMENT_REQUIRED" });
   });
 
-  it("lets Organization Admin approve another person's submission without a reviewer grant", () => {
+  it("lets Root approve another person's submission without a grant, but not an IAM admin (decision 0041)", () => {
     const adminFacts: ReviewDecisionFacts = {
       ...facts,
       actor: { membershipId: "admin", organizationId: "org", status: "ACTIVE", isOrganizationAdmin: true },
       reviewerGrants: [],
     };
-    expect(planReviewDecision(adminFacts, request)).toMatchObject({
+    expect(planReviewDecision(adminFacts, request)).toEqual({ kind: "DENIED", reason: "NOT_AUTHORIZED" });
+    expect(planReviewDecision({ ...adminFacts, actor: { ...adminFacts.actor!, isRoot: true } }, request)).toMatchObject({
       kind: "APPROVE_FOR_PREPARATION", decision: "APPROVED",
     });
   });
 
-  it("refuses an admin deciding their own submission, with or without a grant (decision 0041 B1)", () => {
+  it("refuses an IAM admin without Self-approval deciding their own submission, with or without a grant (decision 0043)", () => {
     const ownFacts: ReviewDecisionFacts = {
       ...facts,
       actor: { membershipId: "author", organizationId: "org", status: "ACTIVE", isOrganizationAdmin: true },

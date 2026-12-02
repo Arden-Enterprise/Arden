@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "../src/shared/api-client";
 import { AskArdenPage } from "../src/ask-arden/AskArdenPage";
 import { PersonalWorkspacePage } from "../src/personal-workspace/PersonalWorkspacePage";
-import { usePrivateNotes } from "../src/personal-workspace/usePrivateNotes";
+import { usePrivateNotes, type PrivateNotesController } from "../src/personal-workspace/usePrivateNotes";
+import * as privateBackend from "../src/personal-workspace/privateNotesBackend";
 import { OrganizationAdminPage } from "../src/organization/OrganizationAdminPage";
 import { installTestDialogs } from "./dialogTestSupport";
 
@@ -14,6 +15,13 @@ vi.mock("../src/shared/useAutosizeTextarea", () => ({ useAutosizeTextarea: () =>
 
 let restoreDialogs: () => void;
 let previousScroll: PropertyDescriptor | undefined;
+function failNoteSaves() {
+  const create = privateBackend.createDemoBackend;
+  const fail = async () => { throw new Error("The note was not saved."); };
+  vi.spyOn(privateBackend, "createDemoBackend").mockImplementation((seed) => ({
+    ...create(seed), createNote: fail, updateNote: fail,
+  }));
+}
 beforeEach(() => {
   restoreDialogs = installTestDialogs();
   previousScroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollTo");
@@ -82,17 +90,20 @@ describe("explicit cancellation", () => {
     expect(ask.mock.calls[1]![3]).toMatchObject({ requestId: first.requestId, expectedRevision: first.expectedRevision });
   });
 
-  it("allows keeping or discarding selected note edits without a server write", async () => {
+  it("allows keeping or discarding selected note edits after a failed save without another write", async () => {
+    failNoteSaves();
     const request = vi.spyOn(api, "apiRequest");
+    let notesController!: PrivateNotesController;
     function Notes() {
       const controller = usePrivateNotes([{ id: "saved", title: "Saved note", body: "Original", updatedLabel: "Saved" }]);
+      notesController = controller;
       return createElement(PersonalWorkspacePage, {
-        controller, platform: "web", organizationId: "org", contributionAttempt: null,
-        onContributionAttemptChange: vi.fn(), onKnowledgeDraftCreated: vi.fn(), contextOpen: false, onToggleContext: vi.fn(),
+        controller, platform: "web", organizationId: "org", authorEmail: "", onCreateReviewDraft: vi.fn(), contextOpen: false, onToggleContext: vi.fn(),
       });
     }
     render(createElement(Notes));
     fireEvent.change(await screen.findByRole("textbox", { name: "Note content" }), { target: { value: "Local edit" } });
+    await act(() => notesController.save());
     fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
     fireEvent.click(screen.getByRole("button", { name: "Keep working" }));
     expect((screen.getByRole("textbox", { name: "Note content" }) as HTMLTextAreaElement).value).toBe("Local edit");
@@ -112,18 +123,21 @@ describe("explicit cancellation", () => {
   });
 
   it("returns focus to creating a note when the last unsaved note is discarded", async () => {
+    failNoteSaves();
+    let notesController!: PrivateNotesController;
     function Notes() {
       const controller = usePrivateNotes([]);
+      notesController = controller;
       // A never-saved local note (the controller API still offers one); the visible buttons create saved notes.
       return createElement("div", null,
         createElement("button", { type: "button", onClick: () => controller.createNote() }, "Start local note"),
         createElement(PersonalWorkspacePage, {
-          controller, platform: "web", organizationId: "org", contributionAttempt: null,
-          onContributionAttemptChange: vi.fn(), onKnowledgeDraftCreated: vi.fn(), contextOpen: false, onToggleContext: vi.fn(),
+          controller, platform: "web", organizationId: "org", authorEmail: "", onCreateReviewDraft: vi.fn(), contextOpen: false, onToggleContext: vi.fn(),
         }));
     }
     render(createElement(Notes));
     fireEvent.click(screen.getByRole("button", { name: "Start local note" }));
+    await act(() => notesController.save());
     fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Discard changes" }));
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "New note" })));

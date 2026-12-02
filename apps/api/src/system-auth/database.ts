@@ -1,7 +1,7 @@
 import type { Pool, PoolClient } from "pg";
 
 /** Transaction-local RLS modes understood by the `arden_system` policies. */
-export type SystemAuthMode = "setup" | "sign_in" | "session" | "manager";
+export type SystemAuthMode = "setup" | "sign_in" | "session";
 
 export const systemAdministratorLifecycleLock = "SELECT pg_advisory_xact_lock(hashtextextended('arden:system-administrator-lifecycle', 0))";
 

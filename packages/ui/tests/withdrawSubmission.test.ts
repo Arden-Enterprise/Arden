@@ -37,7 +37,7 @@ function submission(status: api.KnowledgeSubmission["status"]): api.KnowledgeSub
   };
 }
 
-function renderContributions(status: api.KnowledgeSubmission["status"]) {
+function renderContributions(status: api.KnowledgeSubmission["status"], items = [submission(status)]) {
   vi.spyOn(api, "listKnowledgeDrafts").mockResolvedValue([draft]);
   vi.spyOn(api, "listPublishedKnowledge").mockResolvedValue([]);
   vi.spyOn(api, "listKnowledgeReviewBoard").mockResolvedValue({ items: [], decided: [] });
@@ -46,11 +46,11 @@ function renderContributions(status: api.KnowledgeSubmission["status"]) {
     audiences: [{ id: "readers", name: "Engineering", kind: "DEPARTMENT_ALL", departmentId: "dept" }],
     primaryDepartmentId: "dept", organizationReviewerAvailable: true,
   });
-  const submissions = vi.spyOn(api, "listKnowledgeSubmissions").mockResolvedValue([submission(status)]);
+  const submissions = vi.spyOn(api, "listKnowledgeSubmissions").mockResolvedValue(items);
   render(createElement(ServerKnowledgeFeaturePage, {
     platform: "web", organizationId: "org", organizationName: "Example", view: "knowledge",
-    active: true, createdDraftId: null, contextOpen: false, onToggleContext: vi.fn(),
-    routeRequest: { location: { kind: "my-documents" }, navigationId: "my-documents" },
+    active: true, contextOpen: false, onToggleContext: vi.fn(),
+    routeRequest: { location: { kind: "submissions" }, navigationId: "my-contributions" },
   }));
   return submissions;
 }
@@ -76,7 +76,8 @@ describe("T5.1 withdraw a pending review request", () => {
     // While confirming, the only "Withdraw request" button is the one inside the confirmation.
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Withdraw request" }));
     await waitFor(() => expect(withdraw).toHaveBeenCalledWith("web", "org", "submission"));
-    await screen.findByText("Request withdrawn");
+    const table = screen.getByRole("table", { name: "Submissions" });
+    await within(table).findByText("Request withdrawn");
     await waitFor(() => expect(screen.queryByRole("button", { name: "Withdraw request" })).toBeNull());
   });
 
@@ -84,5 +85,26 @@ describe("T5.1 withdraw a pending review request", () => {
     renderContributions(status);
     await openContribution();
     expect(screen.queryByRole("button", { name: "Withdraw request" })).toBeNull();
+  });
+
+  it("opens the submitted snapshot and status for the selected attempt, separately from the draft", async () => {
+    const previous = { ...submission("REJECTED"), id: "earlier-request", title: "Original guide",
+      snapshotVersionId: "earlier-version", decisionComment: "Add the approval step." };
+    const latest = { ...submission("PENDING_REVIEW"), submittedAt: "2026-10-04T00:00:00Z" };
+    const loadDraft = vi.spyOn(api, "loadKnowledgeDraft");
+    renderContributions("PENDING_REVIEW", [latest, previous]);
+    const loadVersion = vi.spyOn(api, "loadKnowledgeDraftVersion").mockResolvedValue({
+      id: "earlier-version", version: 1, createdAt: previous.submittedAt,
+      mimeType: "text/plain", body: "Original content",
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Open details for Original guide" }));
+    const history = within(screen.getByRole("table", { name: "Submissions" }));
+    expect(history.getAllByRole("row")).toHaveLength(3);
+    expect(screen.getByText("Add the approval step.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Withdraw request" })).toBeNull();
+    expect(loadDraft).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "View submitted version" }));
+    await waitFor(() => expect(loadVersion).toHaveBeenCalledWith("web", "org", draft.id, "earlier-version"));
   });
 });

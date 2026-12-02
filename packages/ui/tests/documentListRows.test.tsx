@@ -24,7 +24,7 @@ describe("document list rows", () => {
   it("shows the full title on hover and adds no empty meta line", () => {
     renderRegister([base]);
     const name = screen.getByRole("button", { name: `Read ${base.title}` });
-    expect(name.getAttribute("title")).toBe(base.title);
+    expect(name.getAttribute("data-tooltip")).toBe(base.title);
     expect(name.querySelector(".library-row-meta")).toBeNull();
   });
 
@@ -57,7 +57,7 @@ describe("document list rows", () => {
     renderRegister([{ ...item("a", {}), title: "Alpha", publishedAt: "2026-10-01T00:00:00Z", authorName: "Zed" },
       { ...item("b", {}), title: "Bravo", publishedAt: "2026-11-20T00:00:00Z", authorName: null },
       { ...item("c", {}), title: "Charlie", publishedAt: "2026-11-01T00:00:00Z", authorName: "Amy" }]);
-    const titles = () => screen.getAllByRole("button", { name: /^Read / }).map((button) => button.getAttribute("title"));
+    const titles = () => screen.getAllByRole("button", { name: /^Read / }).map((button) => button.getAttribute("data-tooltip"));
     expect(titles()).toEqual(["Bravo", "Charlie", "Alpha"]);
     expect(screen.getAllByRole("columnheader")[4]!.getAttribute("aria-sort")).toBe("descending");
     fireEvent.click(screen.getByRole("button", { name: "Sort by updated" }));

@@ -1,0 +1,304 @@
+{
+  "$defs": {
+    "MaintenanceAnalysisV3Request": {
+      "additionalProperties": false,
+      "properties": {
+        "anchorPage": {
+          "anyOf": [
+            {
+              "maximum": 10000,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Anchorpage"
+        },
+        "anchorPassage": {
+          "anyOf": [
+            {
+              "maxLength": 500,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Anchorpassage"
+        },
+        "caseId": {
+          "format": "uuid",
+          "title": "Caseid",
+          "type": "string"
+        },
+        "contractVersion": {
+          "const": 3,
+          "title": "Contractversion",
+          "type": "integer"
+        },
+        "reportedDescription": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Reporteddescription",
+          "type": "string"
+        },
+        "requestId": {
+          "format": "uuid",
+          "title": "Requestid",
+          "type": "string"
+        },
+        "reviewerInstructions": {
+          "anyOf": [
+            {
+              "maxLength": 1000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reviewerinstructions"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/MaintenanceEvidenceV3"
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "title": "Sources",
+          "type": "array"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "requestId",
+        "caseId",
+        "reportedDescription",
+        "sources"
+      ],
+      "title": "MaintenanceAnalysisV3Request",
+      "type": "object"
+    },
+    "MaintenanceAnalysisV3Response": {
+      "additionalProperties": false,
+      "properties": {
+        "contractVersion": {
+          "const": 3,
+          "title": "Contractversion",
+          "type": "integer"
+        },
+        "findings": {
+          "items": {
+            "$ref": "#/$defs/MaintenanceVerifiedFinding"
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "title": "Findings",
+          "type": "array"
+        },
+        "state": {
+          "const": "succeeded",
+          "title": "State",
+          "type": "string"
+        },
+        "usageContractVersion": {
+          "const": 1,
+          "default": 1,
+          "title": "Usagecontractversion",
+          "type": "integer"
+        },
+        "usageEvents": {
+          "items": {
+            "$ref": "#/$defs/UsageEvent"
+          },
+          "maxItems": 1,
+          "minItems": 1,
+          "title": "Usageevents",
+          "type": "array"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "state",
+        "findings",
+        "usageEvents"
+      ],
+      "title": "MaintenanceAnalysisV3Response",
+      "type": "object"
+    },
+    "MaintenanceEvidenceV3": {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "maxLength": 20000,
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
+        "textHash": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Texthash",
+          "type": "string"
+        },
+        "versionId": {
+          "format": "uuid",
+          "title": "Versionid",
+          "type": "string"
+        },
+        "versionLabel": {
+          "anyOf": [
+            {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Versionlabel"
+        }
+      },
+      "required": [
+        "versionId",
+        "textHash",
+        "text"
+      ],
+      "title": "MaintenanceEvidenceV3",
+      "type": "object"
+    },
+    "MaintenanceVerifiedFinding": {
+      "additionalProperties": false,
+      "properties": {
+        "quote": {
+          "maxLength": 240,
+          "minLength": 1,
+          "title": "Quote",
+          "type": "string"
+        },
+        "summary": {
+          "maxLength": 350,
+          "minLength": 1,
+          "title": "Summary",
+          "type": "string"
+        },
+        "textHash": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Texthash",
+          "type": "string"
+        },
+        "versionId": {
+          "format": "uuid",
+          "title": "Versionid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "versionId",
+        "summary",
+        "quote",
+        "textHash"
+      ],
+      "title": "MaintenanceVerifiedFinding",
+      "type": "object"
+    },
+    "UsageEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "eventId": {
+          "format": "uuid",
+          "title": "Eventid",
+          "type": "string"
+        },
+        "inputTokens": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Inputtokens"
+        },
+        "latencyMs": {
+          "anyOf": [
+            {
+              "maximum": 2147483647,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Latencyms"
+        },
+        "model": {
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Model",
+          "type": "string"
+        },
+        "operation": {
+          "enum": [
+            "CHAT_RETRIEVAL",
+            "CHAT_GENERATION",
+            "READER_QUESTION_RETRIEVAL",
+            "READER_QUESTION_GENERATION",
+            "READER_SUMMARY",
+            "INDEX_EMBEDDING",
+            "MAINTENANCE_ANALYSIS",
+            "MAINTENANCE_SIMILARITY",
+            "DRAFT_SUMMARY"
+          ],
+          "title": "Operation",
+          "type": "string"
+        },
+        "outputTokens": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Outputtokens"
+        },
+        "provider": {
+          "pattern": "^[A-Z0-9_-]{1,80}$",
+          "title": "Provider",
+          "type": "string"
+        },
+        "usageComplete": {
+          "title": "Usagecomplete",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "eventId",
+        "operation",
+        "provider",
+        "model",
+        "inputTokens",
+        "outputTokens",
+        "latencyMs",
+        "usageComplete"
+      ],
+      "title": "UsageEvent",
+      "type": "object"
+    }
+  },
+  "title": "Arden maintenance analysis contract v3"
+}

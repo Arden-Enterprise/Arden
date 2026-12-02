@@ -74,6 +74,15 @@ describe("TargetReaderPolicy.canRead", () => {
   const selected = { organizationId: "org", readers: { mode: "SELECTED_MEMBERS" as const, departmentId: null,
     memberIds: ["member-2", "member-3"] } };
 
+  it("lets server-verified Root read every publication of its organization only (decision 0041)", () => {
+    const root: ReaderActor = { ...actor, departmentIds: [], isRoot: true };
+    expect(canRead(root, department)).toBe(true);
+    expect(canRead(root, selected)).toBe(true);
+    expect(canRead(root, { ...selected, organizationId: "other" })).toBe(false);
+    expect(canRead({ ...root, status: "SUSPENDED" }, organization)).toBe(false);
+    expect(canRead(root, { organizationId: "org", readers: null })).toBe(false);
+  });
+
   it("lets any active member read an Organization publication", () => {
     expect(canRead(actor, organization)).toBe(true);
   });

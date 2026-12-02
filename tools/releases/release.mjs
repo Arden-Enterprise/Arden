@@ -129,7 +129,16 @@ export async function executeStagingRelease(env, manifest, archive, send, getHea
     const draftCutover = error.migrationIds.length === 1 && error.migrationIds[0] === "0093_working_version_live_draft"
       && manifest.migration_inventory.some(entry => entry.id === "0093"
         && entry.filename === "0093_working_version_live_draft.sql" && entry.rollout === "operator");
-    if (!schemaCutover && !draftCutover) throw error;
+    const pdfDetachmentIds = ["0106_remove_duplicate_pdf_share_index", "0107_detach_uploaded_pdf_files"];
+    const rootAndPdfIds = ["0104_admin_access_notices", "0105_single_root_and_recovery", ...pdfDetachmentIds];
+    const pdfCutover = [pdfDetachmentIds, rootAndPdfIds].some(ids =>
+      ids.join("\0") === error.migrationIds.join("\0") && ids.every(id =>
+        manifest.migration_inventory.some(entry => entry.filename === `${id}.sql` && entry.rollout === "operator")));
+    const unifiedPdfId = "0110_unify_workspace_pdfs";
+    const workspacePdfCutover = [[unifiedPdfId], ["0109_admin_self_approval_permission", unifiedPdfId]].some(ids =>
+      ids.join("\0") === error.migrationIds.join("\0") && ids.every(id =>
+        manifest.migration_inventory.some(entry => entry.filename === `${id}.sql` && entry.rollout === "operator")));
+    if (!schemaCutover && !draftCutover && !pdfCutover && !workspacePdfCutover) throw error;
     operatorBlock = error;
   }
   await assertCurrentHead(env, getHead);

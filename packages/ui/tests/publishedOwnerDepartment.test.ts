@@ -38,7 +38,7 @@ describe("published owner department display", () => {
     setup(owner);
     render(createElement(ServerKnowledgeFeaturePage, {
       platform, organizationId: "org", organizationName: "Example", view: "knowledge",
-      active: true, createdDraftId: null, contextOpen: false, onToggleContext: vi.fn(),
+      active: true, contextOpen: false, onToggleContext: vi.fn(),
     }));
     fireEvent.click(await screen.findByRole("tab", { name: /Other documents/ }));
     await screen.findByRole("button", { name: "Read Employee lifecycle guide" });
@@ -60,7 +60,7 @@ describe("published owner department display", () => {
     setup(name, "engineering");
     render(createElement(ServerKnowledgeFeaturePage, {
       platform: "web", organizationId: "org", organizationName: "Example", view: "knowledge",
-      active: true, createdDraftId: null, contextOpen: false, onToggleContext: vi.fn(),
+      active: true, contextOpen: false, onToggleContext: vi.fn(),
     }));
     fireEvent.click(await screen.findByRole("tab", { name: /Other documents/ }));
     await screen.findByRole("button", { name: "Read Employee lifecycle guide" });

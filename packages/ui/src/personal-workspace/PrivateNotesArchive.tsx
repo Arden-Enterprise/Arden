@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { Icon } from "../shared/Icon";
+import { IslandPagination } from "../shared/IslandPagination";
+import { useListPage } from "../shared/useListPage";
 import type { PrivateNotesController } from "./usePrivateNotes";
 import { arrangeArchived, UNTITLED_NOTE, type ArchiveSort } from "./privateNotesModel";
 
@@ -25,8 +27,13 @@ export function PrivateNotesArchive({ controller }: { controller: PrivateNotesCo
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<ArchiveSort>("archived");
   const groups = arrangeArchived(archive, query, sort);
+  const { visible, pager, transitionKey } = useListPage(groups.flatMap(group => group.items),
+    JSON.stringify([query.trim().toLocaleLowerCase(), sort]));
+  const visibleIds = new Set(visible.map(item => item.id));
+  const visibleGroups = groups.map(group => ({ ...group, items: group.items.filter(item => visibleIds.has(item.id)) }))
+    .filter(group => group.items.length > 0);
   const busy = busyAction === "unarchive" || busyAction === "trash";
-  const shown = groups.reduce((total, group) => total + group.items.length, 0);
+  const shown = pager.total;
 
   return <section className="pn-page pn-archive" aria-labelledby="private-archive-title">
     <div className="pn-page-heading">
@@ -55,7 +62,7 @@ export function PrivateNotesArchive({ controller }: { controller: PrivateNotesCo
     </p>}
     {archive.length > 0 && !shown && <p className="pn-empty-page">No archived notes match “{query.trim()}”.</p>}
     <span className="sr-only" role="status" aria-live="polite">{query.trim() ? `${shown} ${shown === 1 ? "note" : "notes"} found` : ""}</span>
-    {groups.map((group) => <section key={group.key} className="pn-archive-group" aria-label={`From ${group.title}`}>
+    {visibleGroups.map((group) => <section key={`${transitionKey}:${group.key}`} className="pn-archive-group list-results-enter" aria-label={`From ${group.title}`}>
       <div className="pn-archive-group-head">
         <Icon name={group.collectionId ? "folder" : "lock"} size={15} />
         <strong className="pn-ellipsis">{group.title}</strong>
@@ -73,7 +80,7 @@ export function PrivateNotesArchive({ controller }: { controller: PrivateNotesCo
                 <Icon name="unarchive" size={14} />Unarchive
               </button>
               <button type="button" className="secondary-button pn-danger-button" disabled={busy} aria-label={`Delete ${title}: move it to trash`}
-                title="Moves the note to Trash, where it stays for 30 days" onClick={() => void controller.trashArchived(item.id)}>
+                data-tooltip="Moves the note to Trash, where it stays for 30 days" onClick={() => void controller.trashArchived(item.id)}>
                 <Icon name="trash" size={14} />Delete
               </button>
             </span>
@@ -81,6 +88,7 @@ export function PrivateNotesArchive({ controller }: { controller: PrivateNotesCo
         })}
       </ul>
     </section>)}
+    {pager.total > pager.pageSize && <IslandPagination label="Archived notes" noun="notes" {...pager} />}
     {archiveHasMore && <p className="pn-page-meta">Showing the 1,000 most recently archived notes.</p>}
   </section>;
 }

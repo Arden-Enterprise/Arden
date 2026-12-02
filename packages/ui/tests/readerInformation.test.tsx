@@ -47,37 +47,33 @@ describe("reader document information (15 Nov 2026 layout)", () => {
     expect(screen.getByRole("combobox", { name: "Document version" })).toBeTruthy();
   });
 
-  it("omits empty <mark> in the focus banner when focusTarget has an empty or whitespace excerpt", () => {
+  it("opens block and page anchors without adding a citation banner to the reader", () => {
+    const source = createElement("p", { "data-source-block-id": "b-2" }, "Body");
     const view = render(createElement(KnowledgeDocumentDetail, {
       metadata: base,
-      content: createElement("p", null, "Body"),
+      content: source,
       onBack: () => undefined,
       focusTarget: { documentId: "doc-1", versionId: "v1", page: 3, excerpt: "" },
     }));
-    const banner = screen.getByRole("status");
-    expect(banner.textContent).toContain("Page 3");
-    expect(banner.textContent).not.toContain("Cited passage");
-    expect(banner.querySelector("mark")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
 
     view.rerender(createElement(KnowledgeDocumentDetail, {
       metadata: base,
-      content: createElement("p", null, "Body"),
+      content: source,
       onBack: () => undefined,
       focusTarget: { documentId: "doc-1", versionId: "v1", blockId: "b-2", excerpt: "   " },
     }));
-    expect(screen.getByRole("status").textContent).toContain("Focused section");
-    expect(screen.getByRole("status").querySelector("mark")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByText("Body").classList.contains("is-citation-source")).toBe(true);
 
     view.rerender(createElement(KnowledgeDocumentDetail, {
       metadata: base,
-      content: createElement("p", null, "Body"),
+      content: source,
       onBack: () => undefined,
-      focusTarget: { documentId: "doc-1", versionId: "v1", page: 3, excerpt: "Keep receipts for 14 days." },
+      focusTarget: { documentId: "doc-1", versionId: "v1", blockId: "b-2", excerpt: "Keep receipts for 14 days." },
     }));
-    const citedBanner = screen.getByRole("status");
-    expect(citedBanner.textContent).toContain("Cited passage");
-    expect(citedBanner.querySelector("mark")?.textContent).toBe("Keep receipts for 14 days.");
-    expect(citedBanner.textContent).toContain("Page 3");
+    expect(screen.getByRole("status").textContent).toBe("Couldn’t highlight the exact passage.");
+    expect(screen.queryByText("Keep receipts for 14 days.")).toBeNull();
   });
 });
 

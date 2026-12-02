@@ -142,7 +142,7 @@ describe("GraphLayoutEngine (computeGraphLayout)", () => {
     expect(uncategorized?.data.totalCount).toBe(1);
 
     const policyBranch = nodeById.get("type:dept-sec:POLICY_AND_STANDARD");
-    expect(policyBranch?.data.label).toBe("Policy & Standard");
+    expect(policyBranch?.data.label).toBe("Policy");
 
     // Document cards use fixed 248px Island width and left-to-right x depth progression.
     const doc1 = nodeById.get("doc:doc-1")!;

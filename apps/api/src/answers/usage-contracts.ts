@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 
 export type UsageOperation = "CHAT_RETRIEVAL" | "CHAT_GENERATION" | "READER_QUESTION_RETRIEVAL"
-  | "READER_QUESTION_GENERATION" | "READER_SUMMARY" | "INDEX_EMBEDDING" | "MAINTENANCE_ANALYSIS";
+  | "READER_QUESTION_GENERATION" | "READER_SUMMARY" | "INDEX_EMBEDDING"
+  | "MAINTENANCE_ANALYSIS" | "MAINTENANCE_SIMILARITY" | "DRAFT_SUMMARY";
 
 export type ProviderUsageEvent = {
   eventId: string;
@@ -26,7 +27,8 @@ export class UsageContractError extends Error {
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const operations = new Set<UsageOperation>([
   "CHAT_RETRIEVAL", "CHAT_GENERATION", "READER_QUESTION_RETRIEVAL",
-  "READER_QUESTION_GENERATION", "READER_SUMMARY", "INDEX_EMBEDDING", "MAINTENANCE_ANALYSIS",
+  "READER_QUESTION_GENERATION", "READER_SUMMARY", "INDEX_EMBEDDING",
+  "MAINTENANCE_ANALYSIS", "MAINTENANCE_SIMILARITY", "DRAFT_SUMMARY",
 ]);
 const eventKeys = ["eventId", "inputTokens", "latencyMs", "model", "operation", "outputTokens", "provider", "usageComplete"]
   .sort().join();

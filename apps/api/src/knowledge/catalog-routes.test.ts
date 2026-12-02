@@ -10,6 +10,7 @@ const applications: ReturnType<typeof Fastify>[] = [];
 afterEach(async () => { await Promise.all(applications.map(app => app.close())); applications.length = 0; });
 function setup(authenticated = true, available = true) {
   const app = Fastify({ ajv: { customOptions: { removeAdditional: false } } }); applications.push(app);
+  const reviewDepartment = vi.fn().mockResolvedValue(null);
   const store: KnowledgeCatalogStore = { list: vi.fn().mockResolvedValue({ canManage: true, collections: [] }),
     readers: vi.fn().mockResolvedValue([{ id, name: "Reader" }]), write: vi.fn().mockResolvedValue(entry),
     getPlacement: vi.fn().mockResolvedValue({ documentId: id, collectionId: null, revision: 0 }),
@@ -17,10 +18,20 @@ function setup(authenticated = true, available = true) {
   registerKnowledgeCatalogRoutes(app, available ? store : undefined, async (_request, reply) => {
     if (!authenticated) { reply.code(401).send({ error: { code: "UNAUTHENTICATED" } }); return null; }
     return { userId: "actor" };
-  }, "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$");
-  return { app, store, path: `/api/v1/organizations/${org}/knowledge/catalog` };
+  }, "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", reviewDepartment);
+  return { app, store, reviewDepartment, path: `/api/v1/organizations/${org}/knowledge/catalog` };
 }
 describe("knowledge catalog HTTP contract", () => {
+  it("filters by the assigned review's proposed department only after authorization", async () => {
+    const { app, path, store, reviewDepartment } = setup();
+    const url = `${path}/readers?q=Re&reviewId=${id}`;
+    expect((await app.inject(url)).statusCode).toBe(404);
+    expect(store.readers).not.toHaveBeenCalled();
+    reviewDepartment.mockResolvedValue("department");
+    expect((await app.inject(url)).statusCode).toBe(200);
+    expect(reviewDepartment).toHaveBeenLastCalledWith("actor", org, id);
+    expect(store.readers).toHaveBeenLastCalledWith("actor", org, "Re", [], "department");
+  });
   it("requires authentication and fails safely when the service is absent", async () => {
     const unauthenticated = setup(false); expect((await unauthenticated.app.inject(unauthenticated.path)).statusCode).toBe(401);
     const unavailable = setup(true, false); expect((await unavailable.app.inject(unavailable.path)).statusCode).toBe(503);

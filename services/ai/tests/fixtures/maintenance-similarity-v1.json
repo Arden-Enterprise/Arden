@@ -1,0 +1,60 @@
+{
+  "request": {
+    "contractVersion": 1,
+    "requestId": "42a9eb2e-efcc-4bc0-9d81-b8fc3eab6f02",
+    "sourceCase": {
+      "caseId": "2787171f-9777-42c2-be47-40d538821eee",
+      "documentId": "33333333-3333-4333-8333-333333333333",
+      "title": "IT Support Guide",
+      "description": "VPN reset step 3 references the retired token portal.",
+      "anchorPage": 3,
+      "anchorPassage": "Open the legacy token portal."
+    },
+    "candidates": [
+      {
+        "caseId": "99999999-9999-4999-8999-999999999991",
+        "documentId": "33333333-3333-4333-8333-333333333333",
+        "title": "IT Support Guide",
+        "description": "Token portal link in step 3 is broken.",
+        "anchorPage": 3,
+        "anchorPassage": "Open the legacy token portal."
+      },
+      {
+        "caseId": "99999999-9999-4999-8999-999999999992",
+        "documentId": "44444444-4444-4444-8444-444444444444",
+        "title": "Remote Access Policy",
+        "description": "Mentions the same retired VPN token portal.",
+        "anchorPage": null,
+        "anchorPassage": null
+      }
+    ]
+  },
+  "response": {
+    "contractVersion": 1,
+    "suggestions": [
+      {
+        "caseId": "99999999-9999-4999-8999-999999999991",
+        "score": 0.91,
+        "reason": "Both report the retired token portal on page 3 of IT Support Guide."
+      },
+      {
+        "caseId": "99999999-9999-4999-8999-999999999992",
+        "score": 0.74,
+        "reason": "Cross-document report referencing the same retired VPN token portal."
+      }
+    ],
+    "usageContractVersion": 1,
+    "usageEvents": [
+      {
+        "eventId": "22222222-2222-4222-8222-222222222222",
+        "operation": "MAINTENANCE_SIMILARITY",
+        "provider": "OPENAI",
+        "model": "gpt-6-luna",
+        "inputTokens": 95,
+        "outputTokens": 34,
+        "latencyMs": 240,
+        "usageComplete": true
+      }
+    ]
+  }
+}

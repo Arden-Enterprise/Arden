@@ -95,7 +95,8 @@ export function createDesktopApi(storage: DesktopSessionStorage, fetchResponse: 
   const getJar = async (origin: string) => cookieJar ??= await storage.read(origin);
 
   async function requestApi(request: DesktopApiRequest, epoch = sessionEpoch): Promise<DesktopApiResponse> {
-    const scope = request.path.startsWith("/api/v1/system/") ? "system" : "workspace";
+    // Decision 0041: Root's own routes and forwards use the isolated system session.
+    const scope = request.path.startsWith("/api/v1/system/") || request.path.startsWith("/api/v1/root/") ? "system" : "workspace";
     const result = await scheduler.schedule(request, async () => {
       assertCurrent(epoch);
       const origin = storage.origin();

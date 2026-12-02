@@ -51,6 +51,7 @@ describe("PDF reader failure and teardown", () => {
     const getPage = vi.fn(async (page: number) => ({
       getViewport: () => ({ width: 600, height: 800 }),
       render: () => ({ promise: Promise.resolve(), cancel() {} }),
+      getTextContent: async () => ({ items: [{ str: page <= 2 ? `${phrase} Other text. ${practice}` : "A different passage." }] }),
       streamTextContent: () => page <= 2 ? `${phrase} Other text. ${practice}` : "A different passage.",
     }));
     runtime.getDocument.mockReturnValue({
@@ -70,8 +71,17 @@ describe("PDF reader failure and teardown", () => {
     expect(await screen.findByText(/Part of the cited text could not be highlighted on page 2/)).toBeTruthy();
     expect(marks().map(mark => mark.textContent)).toEqual([phrase]);
     view.rerender(createElement(PdfReader, { ...props, focus: { page: 3, excerpt: phrase, samePage: true } }));
-    expect(await screen.findByText(/Opened page 3. Passage not found/)).toBeTruthy();
+    expect(await screen.findByText("Opened page 3. Couldn’t highlight the exact passage.")).toBeTruthy();
     expect(marks()).toHaveLength(0);
+
+    view.rerender(createElement(PdfReader, { ...props, focus: { page: 3, excerpt: "An excerpt absent from the PDF." } }));
+    expect(await screen.findByText("Opened page 3. Couldn’t highlight the exact passage.")).toBeTruthy();
+    expect(marks()).toHaveLength(0);
+
+    view.rerender(createElement(PdfReader, { ...props, focus: { page: 2, excerpt: phrase } }));
+    expect(await screen.findByText("Cited text highlighted on page 2.")).toHaveProperty("className", "sr-only");
+    expect(screen.queryByText(/Couldn’t highlight the exact passage/)).toBeNull();
+    expect(marks().map(mark => mark.closest("[data-page-number]")?.getAttribute("data-page-number"))).toEqual(["2"]);
   });
 
   it("scrolls to a page-only open_reader anchor when excerpt is empty without painting citation marks", async () => {

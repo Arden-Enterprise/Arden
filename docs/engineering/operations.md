@@ -7,6 +7,10 @@ staging cleanup or a physical legacy-schema drop.
 
 Read [AGENTS.md](../../AGENTS.md), [the technology guide](technology-guide.md), and [security/data rules](security-and-data.md). This is the operational policy for the intended product. The repository includes reviewed SQL migration/local database tooling and the [branch-based app release implementation](release-pipeline.md). Its [approved design and delivery status](release-pipeline-design.md) distinguish implementation from live activation. Worker, installer and backup automation remain separate work.
 
+### Planned organization deletion (ADR 0044)
+
+[F02-DEL](../features/organization-deletion/SPEC.md) and its [plan](../features/organization-deletion/PLAN.md) record an accepted Root-only workflow, not an available operator command or authorization to delete data. Migration `0111` is an operator migration applied as the trusted superuser; its three new `arden` definers join the owner-repair inventory and its five `arden_system` routines stay superuser-owned. Migration `0113` (lifecycle notices) is also operator-only: it adds four `arden` definers to the owner-repair inventory (67 routines) and one superuser-owned `arden_system` summary routine. The lifecycle email worker runs only when SMTP, `ARDEN_NOTIFICATION_DATABASE_URL` (the `arden_notification_worker` login, which no longer requires Realtime settings) and `ARDEN_PUBLIC_WEB_ORIGIN` are configured; without it, scheduling stays unavailable. It delivers at least once and records `SENT` when the mail server accepts a message. Before scheduling is enabled, configure backups and replicas to expire within 6 months and deletion receipts to be removed after 6 months, prove restart-safe AI fencing and cross-store purge, and rehearse real runtime/worker execution after the full ownership handoff. Restore old backups only in isolation and reconcile a newer deletion ledger before enabling traffic or reindexing. Rollback must preserve pending/purging access gates and progress; it cannot undo erased content. Staging rehearsal, deployment and production deletion each require their own authorization. Do not substitute ad-hoc SQL, volume removal or a shortened production recovery window.
+
 ### Reader AI diagnostic retention
 
 The Summary reliability follow-up emits operation/HTTP request IDs, stage, safe
@@ -152,7 +156,41 @@ Migrations `0039_in_app_notifications.sql` and `0061_document_share_notification
 
 Migrations `0071_system_console_least_privilege.sql`, `0072_system_admin_isolated_identity.sql`, `0073_grant_draft_version_size_update.sql` and `0074_system_admin_isolated_lifecycle.sql` are operator-class and forward-only. They need a superuser-equivalent migration connection: 0072 creates the `arden_system` schema and the non-login `arden_system_auth` role, and 0074 changes objects in that schema. Rehearse 0001–0074 and the owner handoff on a disposable PostgreSQL database first, then run the exact `security-definer-owner-repair.sql` inventory (57 `arden` routines). The owner handoff transfers only the `arden` schema; `arden_system` and its three SECURITY DEFINER routines (`installation_setup_status`, `protect_last_administrator`, `console_report`) stay with the bootstrap superuser, and the template refuses a transfer when they do not. Do not bulk-transfer their owners or relax RLS to make a probe pass.
 
-Under [decision 0010](../decisions/0010-audiences-and-system-administration.md) (2026-11-27 refinement), System Admins exist only in `arden_system.administrator`. Supabase-backed rows in the legacy `arden.system_administrator` table no longer open the Console or close setup. They are left in place and keep the database no-membership guard for those accounts. Each installation creates its first isolated manager through First-Time Setup at `/system/setup`. The former `system-admin:bootstrap` command is retired. Later administrators are created through the manager-only `/api/v1/system/administrators` API.
+Under [decision 0010](../decisions/0010-audiences-and-system-administration.md) (2026-11-27 refinement), System Admins exist only in `arden_system.administrator`. Supabase-backed rows in the legacy `arden.system_administrator` table no longer open the Console or close setup. They are left in place and keep the database no-membership guard for those accounts. Each installation creates its one **Root** ([decision 0041](../decisions/0041-root-and-iam-administration.md)) through First-Time Setup at `/system/setup`; setup also adds Root to every existing active organization. The former `system-admin:bootstrap` command is retired, and migration `0105` removes the `/api/v1/system/administrators` grant lifecycle, backfills any surviving active Root's hidden memberships across all active organizations, and enforces at most one active administrator in PostgreSQL. On an existing installation with more than one active System Admin in `arden_system.administrator`, revoke the extra administrators through the existing `/api/v1/system/administrators` revoke routes **before** upgrading and applying `0105_single_root_and_recovery.sql` (otherwise `0105` raises `23514`, and this release removes those revoke routes).
+
+#### Root workspace migration 0108
+
+Migration `0108_root_workspace_summary_and_renewal_guard.sql` is operator-class. It drops and recreates
+`arden_system.list_root_organizations(uuid)` with the Root workspace counts (the first four columns are unchanged) and
+re-grants it to `arden_system_auth` only. It adds the `trg_guard_root_renewal_on_behalf` trigger on `review_submission`
+and replaces `renewal_member_name`, `review_submission_authors` and `list_publication_author_names` so Root is named
+"Root". No table is added and no SECURITY DEFINER owner changes. Apply it as the trusted superuser, like `0104` and
+`0105`.
+
+#### Self-approval migration 0109
+
+Migration `0109_admin_self_approval_permission.sql` ([ADR 0043](../decisions/0043-self-approval-permission.md)) is
+operator-class. It seeds the `IAM_SELF_APPROVAL` system role and its permission, and replaces three routines with
+`CREATE OR REPLACE`, which keeps their owners and grants:
+
+- `validate_review_decision` refuses an own-submission decision unless the actor is Root or holds Self-approval.
+- `arden_system.set_iam_admin_permissions` accepts the new role.
+- `arden_system.list_root_organizations` counts Root's own pending submissions.
+
+No table, no new SECURITY DEFINER routine and no owner change. Nobody receives the new role, so no IAM admin gains
+self-approval on upgrade. After the upgrade, ordinary reviewers can no longer decide their own pending submissions or
+their own on-behalf renewals. Another matching reviewer or Root decides those. Apply it as the trusted superuser, like
+`0108`.
+
+#### Recovering a lost Root
+
+Members and IAM admins use the normal email password-reset flow. Root uses the isolated `arden_system` identity rather than Supabase Auth and has no email reset, so a forgotten Root password or lost Root account must be reset with the server recovery command on the API host, using the same `ARDEN_SYSTEM_AUTH_DATABASE_URL` the API uses; holding that secret is the proof of owning the installation. Pass the new password on standard input so it stays out of the process list and shell history:
+
+```sh
+printf '%s\n' "$NEW_ROOT_PASSWORD" | node dist/system-auth/recover-root.js --email root@example.org --full-name "Root"
+```
+
+(`pnpm --filter @arden/api root:recover -- ...` runs the same command from a checkout.) The command keeps Root's identity, organization memberships and history, ensures Root has hidden memberships in all active organizations, replaces its email, name and password with the policy of setup, ends every Root session and records `ROOT_RECOVERED` in `arden_system.administration_event`. Exit code 3 means no Root exists yet (run First-Time Setup), 2 invalid input, and 1 an unexpected failure where the outcome may be unknown if the connection dropped during commit (verify Root sign-in or `arden_system.administration_event` before retrying).
 
 Provision the System Admin login the same way as the notification and indexing logins: a separate `LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS` role, granted membership in `arden_system_auth` only and `CONNECT` on the database. Put its URL only in `ARDEN_SYSTEM_AUTH_DATABASE_URL` through the environment's secret manager. Never grant `arden_system_auth` to the `DATABASE_URL` login and never reuse that login, the migration login, or a worker login. Without the URL in production, the API keeps serving members and answers every System Admin route with 503. Set `ARDEN_SYSTEM_SETUP_TOKEN` to at least 32 random characters before opening setup in production; production never prints a generated token. Setup closes permanently once the first isolated administrator exists, even if that administrator is later revoked.
 

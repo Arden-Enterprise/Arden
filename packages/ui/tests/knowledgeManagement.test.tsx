@@ -66,8 +66,10 @@ describe("knowledge management components", () => {
     render(createElement(Browse));
     expect(screen.queryByRole("button", { name: /Manage handbooks/ })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Topics" })).toBeNull();
-    expect(screen.getByRole("button", { name: /Employee handbook/ }).querySelector("img")?.getAttribute("src")).toContain("employee-handbook.png");
-    fireEvent.click(screen.getByRole("button", { name: /Employee handbook/ }));
+    const handbook = screen.getByRole("button", { name: /Employee handbook/ });
+    expect(handbook.querySelector(".km-handbook-icon svg")?.getAttribute("aria-hidden")).toBe("true");
+    expect(handbook.querySelector("img")).toBeNull();
+    fireEvent.click(handbook);
     expect(screen.getByRole("table", { name: "Master List" })).toBeTruthy();
     expect(screen.queryByRole("combobox", { name: "Topic" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Read Working together" })); expect(onOpen).toHaveBeenCalledWith("readable");

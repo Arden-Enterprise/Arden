@@ -85,6 +85,9 @@ export function registerDraftDeletionVerification(pool: Pool | null, repo: Arden
     await repo!.withdrawKnowledgeSubmission(ids.owner, ids.organization, submitted.submission.id, "delete-withdraw");
     expect(await repo!.deleteKnowledgeDraft(ids.owner, ids.organization, draft.id, draft.currentVersion, "delete-withdrawn")).toEqual({ kind: "deleted" });
     expect((await pool!.query("SELECT file_uri,content_hash,working_version_id FROM arden.review_submission WHERE id=$1", [submitted.submission.id])).rows).toEqual(frozen);
+    expect(await repo!.getKnowledgeDraftVersion(ids.owner, ids.organization, draft.id, submitted.submission.snapshotVersionId))
+      .toMatchObject({ id: submitted.submission.snapshotVersionId, contentHash: draft.contentHash });
+    expect(await repo!.getKnowledgeDraftVersion(ids.manager, ids.organization, draft.id, submitted.submission.snapshotVersionId)).toBeNull();
   });
 
   it("F07-AC8 serializes deletion with concurrent save and submit", async () => {

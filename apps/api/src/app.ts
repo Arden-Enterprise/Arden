@@ -1,6 +1,6 @@
 import Fastify, { LogController, type FastifyError, type FastifyReply, type FastifyRequest } from "fastify";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { accountPasswordMaximumLength, accountPasswordMaximumLengthMessage, accountPasswordRequirementsMessage, meetsAccountPasswordRequirements, parseSemanticDocument, plainTextToSemanticDocument, serializeSemanticDocument, validateSemanticDocument, semanticDocumentHasText, matchesPublicationScope, publicationScopes, type PublicationScope } from "@arden/domain";
+import { accountPasswordMaximumLength, accountPasswordMaximumLengthMessage, accountPasswordRequirementsMessage, meetsAccountPasswordRequirements, parseSemanticDocument, plainTextToSemanticDocument, serializeSemanticDocument, validateSemanticDocument, semanticDocumentHasText, matchesPublicationScope, publicationScopes, suggestedKnowledgeType, type PublicationScope } from "@arden/domain";
 import type { AuthProvider, AuthSessionTokens } from "./auth/provider.js";
 import { SignInThrottle } from "./auth/sign-in-throttle.js";
 import { ReviewerGrantConflictError, ReviewerGrantSelfError, type ArdenDataRepository, type DraftCursor, type DraftPatch,
@@ -10,7 +10,6 @@ import { newSessionExpiry, readSessionExpiry, sealSession } from "./auth/session
 import type { PrivateContentStorage } from "./private-notes/content-storage.js";
 import type { InvitationMailer } from "./email/smtp-mailer.js";
 import { allKnowledgeClassifications, defaultKnowledgeClassification, type KnowledgeClassification } from "./knowledge/policy.js";
-import { registerSystemAdministrationRoutes } from "./system-administration/routes.js";
 import { registerSystemConsoleRoutes } from "./system-console/routes.js";
 import { createSystemActorResolver, registerSystemAuthRoutes } from "./system-auth/routes.js";
 import { PasswordWorkLimiter } from "./system-auth/password.js";
@@ -33,21 +32,34 @@ import { managementSchema, registerKnowledgeCatalogRoutes } from "./knowledge/ca
 import { registerNotificationRoutes } from "./notifications/routes.js";
 import type { NotificationRealtimeConfiguration } from "./notifications/realtime.js";
 import { controlledAnalysisAdapter, httpAnalysisAdapter } from "./maintenance/analysis.js";
+import { httpSimilarityAdapter } from "./maintenance/similarity.js";
 import { MaintenanceCaseService } from "./maintenance/case-service.js";
 import { registerMaintenanceRoutes } from "./maintenance/routes.js";
 import { registerPrivateOrganizationRoutes, representNoteSummary, representPrivateNote } from "./private-notes/organization-routes.js";
+import { registerUploadedPdfRoutes } from "./knowledge/uploaded-pdf-routes.js";
 import { registerDirectShareRoutes } from "./private-notes/direct-share-routes.js";
 import { isNormalizedEmail } from "./email-address.js";
 import { GraphProjectionService } from "./graph/graph-service.js";
 import { DocumentRelationshipService } from "./graph/relationship-service.js";
 import { registerGraphRoutes } from "./graph/graph-routes.js";
+import { createRootGateway, registerRootRoutes } from "./root/routes.js";
+import { registerOrganizationDeletionRoutes, type OrganizationDeletionCapability } from "./root/organization-deletion.js";
+import { createSystemPasswordConfirmer } from "./system-auth/confirmation.js";
+import { rootAccountEmail } from "./root/store.js";
 
 const maxBodyBytes = 100_000;
 const maxPdfBytes = 5 * 1024 * 1024;
 const maxPdfBase64Length = Math.ceil(maxPdfBytes / 3) * 4;
+/** Private PDF item uploads carry the file, its extracted text and metadata. */
+const pdfItemBodyLimit = maxPdfBase64Length + maxBodyBytes * 6 + 4096;
 const maxTitleCodePoints = 200;
 const defaultListLimit = 50;
 const uuidPattern = "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
+type PublishingQuery = { limit?: string; cursor?: string };
+const publishingQuerySchema = { type: "object", additionalProperties: false, properties: {
+  limit: { type: "string", pattern: "^(?:[1-9][0-9]?|100)$", maxLength: 3 },
+  cursor: { type: "string", minLength: 1, maxLength: 1024 },
+} };
 // Decision 0013: legacy classification is optional input and no longer routes review.
 const classificationSchema = { type: "string", enum: [...allKnowledgeClassifications] } as const;
 /** Request shape for Target Readers (draft save) and approved readers (review decision). */
@@ -82,6 +94,8 @@ type AppDependencies = {
   readerAi?: ReaderAiClient | null;
   notificationRealtime?: NotificationRealtimeConfiguration | null;
   testActor?: SessionContext;
+  /** ADR 0044: scheduling stays unavailable until purge and the AI fence exist, and whenever lifecycle mail is missing. */
+  organizationDeletion?: OrganizationDeletionCapability;
 };
 
 type SessionContext = { userId: string; email: string; fullName: string | null; emailVerified: boolean;
@@ -127,9 +141,22 @@ export function buildApp(dependencies: AppDependencies) {
       done(error as Error, undefined);
     }
   });
-  const requestActor = (request: FastifyRequest, reply: FastifyReply) =>
-    requireAuthenticatedActor(request, reply, dependencies.auth, dependencies.secureCookies, sessionKey, dependencies.testActor);
-  registerKnowledgeCatalogRoutes(app, dependencies.repository.knowledgeCatalog, requestActor, uuidPattern);
+  // Decision 0041: an in-process forward from the Root route group carries Root's linked account; no client can
+  // produce the per-process secret, so member sessions and external callers never take this branch.
+  const rootGateway = createRootGateway();
+  const requestActor = async (request: FastifyRequest, reply: FastifyReply): Promise<SessionContext | null> => {
+    const rootActorId = request.headers[rootGateway.actorHeader];
+    if (rootGateway.matches(request.headers[rootGateway.header]) && typeof rootActorId === "string") {
+      return { userId: rootActorId, email: rootAccountEmail(rootActorId), fullName: null, emailVerified: true };
+    }
+    return requireAuthenticatedActor(request, reply, dependencies.auth, dependencies.secureCookies, sessionKey,
+      dependencies.testActor);
+  };
+  registerKnowledgeCatalogRoutes(app, dependencies.repository.knowledgeCatalog, requestActor, uuidPattern,
+    async (userId, organizationId, reviewId) => {
+      const readers = (await dependencies.repository.getAssignedReview(userId, organizationId, reviewId))?.submission.proposedTargetReaders;
+      return readers?.mode === "DEPARTMENT" ? readers.departmentId : null;
+    });
   registerAnswerRoutes(app, dependencies.repository, dependencies.askArden ?? null, requestActor, uuidPattern,
     { useUiSurfaceV3: dependencies.useUiSurfaceV3 });
   registerReaderSummaryRoutes(app, dependencies.repository, dependencies.storage, dependencies.readerAi ?? null, requestActor, uuidPattern);
@@ -146,6 +173,20 @@ export function buildApp(dependencies: AppDependencies) {
     passwordWork,
   });
   const systemActor = createSystemActorResolver(systemServices?.auth, sessionKey, dependencies.secureCookies);
+  registerOrganizationDeletionRoutes(app, { store: systemServices?.organizationDeletion, systemActor,
+    confirmPassword: createSystemPasswordConfirmer(systemServices?.auth, passwordWork),
+    capability: dependencies.organizationDeletion ?? { schedulingEnabled: false, lifecycleMailAvailable: false } });
+  registerRootRoutes(app, { store: systemServices?.root, systemActor, gateway: rootGateway,
+    createOrganization: (userId, email, fullName, setup, requestId, options) =>
+      dependencies.repository.createOrganization(userId, email, fullName, setup, requestId, options),
+    // The same limits as the organization upload routes registered below.
+    uploadRoutes: [
+      { method: "POST", path: "knowledge/drafts/pdf", bodyLimit: maxPdfBase64Length + 4096 },
+      { method: "POST", path: "knowledge/uploaded-pdfs", bodyLimit: maxPdfBase64Length + 4096 },
+      { method: "PATCH", path: "knowledge/drafts/:draftId", bodyLimit: maxPdfBase64Length + maxBodyBytes },
+      { method: "POST", path: "private-workspace/drafts/pdf", bodyLimit: pdfItemBodyLimit },
+      { method: "PUT", path: "private-workspace/drafts/:draftId/pdf", bodyLimit: pdfItemBodyLimit },
+    ] });
   const privateAiOrganizations = dependencies.privateNoteAiOrganizations ?? new Set<string>();
   const feedbackTickets = privateFeedbackTickets(sessionKey);
   const ratePrivateAnswer = dependencies.repository.ratePrivateAnswer?.bind(dependencies.repository);
@@ -158,7 +199,6 @@ export function buildApp(dependencies: AppDependencies) {
   const reviewerAiOrganizations = dependencies.reviewerAiOrganizations ?? new Set<string>();
   registerReviewerAiRoutes(app, dependencies.repository, dependencies.storage, dependencies.askArden ?? null,
     requestActor, uuidPattern, reviewerAiOrganizations);
-  registerSystemAdministrationRoutes(app, systemServices?.administration, systemActor, uuidPattern, passwordWork);
   registerSystemConsoleRoutes(app, systemServices?.console, systemActor, uuidPattern,
     dependencies.systemHealthProbe ?? (async () => ({
       auth: { status: "not_configured", latencyMs: null }, ardenAi: { status: "not_configured", latencyMs: null } })));
@@ -166,6 +206,8 @@ export function buildApp(dependencies: AppDependencies) {
     store: dependencies.repository.notifications, requestActor, realtime: dependencies.notificationRealtime ?? null });
   registerPrivateOrganizationRoutes(app, { store: dependencies.repository.privateOrganization,
     storage: dependencies.storage, requestActor, uuidPattern });
+  registerUploadedPdfRoutes(app, { repository: dependencies.repository, storage: dependencies.storage, requestActor,
+    uuidPattern, maxPdfBase64Length, decodePdf: decodePdfBase64 });
   if (dependencies.repository.directShares) {
     registerDirectShareRoutes(app, { store: dependencies.repository.directShares, storage: dependencies.storage, requestActor, uuidPattern });
   }
@@ -179,19 +221,32 @@ export function buildApp(dependencies: AppDependencies) {
     uuidPattern,
   });
   const maintenanceMode = process.env.ARDEN_MAINTENANCE_ANALYSIS_ADAPTER;
-  const maintenanceAdapter = maintenanceMode === "http" || maintenanceMode === "http-provider"
+  const maintenanceAdapter = maintenanceMode === "http" || maintenanceMode === "http-provider" || maintenanceMode === "http-provider-v3"
     ? httpAnalysisAdapter(process.env.ARDEN_AI_URL ?? "", process.env.ARDEN_AI_SERVICE_TOKEN ?? "",
-      maintenanceMode === "http-provider" ? "provider" : "controlled")
+      maintenanceMode === "http-provider-v3" ? "provider-v3" : maintenanceMode === "http-provider" ? "provider" : "controlled")
     : process.env.ARDEN_MAINTENANCE_ANALYSIS_ADAPTER === "controlled"
     ? async (request: Parameters<typeof controlledAnalysisAdapter>[0]) => {
       const delay = Number(process.env.ARDEN_MAINTENANCE_ANALYSIS_DELAY_MS ?? 0);
       if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
       return controlledAnalysisAdapter(request);
     } : null;
-  registerMaintenanceRoutes(app, dependencies.repository.maintenance
+  const maintenanceSimilarityAdapter = maintenanceMode === "http-provider" || maintenanceMode === "http-provider-v3"
+    ? httpSimilarityAdapter(process.env.ARDEN_AI_URL ?? "", process.env.ARDEN_AI_SERVICE_TOKEN ?? "")
+    : null;
+  const maintenanceService = dependencies.repository.maintenance
     ? new MaintenanceCaseService(dependencies.repository.maintenance, maintenanceAdapter, (error) => app.log.warn({
-      operation: "MAINTENANCE_USAGE", errorType: error instanceof Error ? error.name : "Unknown" }, "AI telemetry write failed"))
-    : undefined, requestActor, uuidPattern);
+      operation: "MAINTENANCE_USAGE", errorType: error instanceof Error ? error.name : "Unknown" }, "AI telemetry write failed"), {
+      reviewerAiOrganizations: maintenanceMode === "http-provider" || maintenanceMode === "http-provider-v3"
+        ? reviewerAiOrganizations
+        : undefined,
+      asyncAnalysisWorker: true,
+      similarityAdapter: maintenanceSimilarityAdapter,
+    })
+    : undefined;
+  if (maintenanceService) {
+    app.addHook("onClose", () => maintenanceService.close());
+  }
+  registerMaintenanceRoutes(app, maintenanceService, requestActor, uuidPattern);
   app.setErrorHandler((error: FastifyError, request, reply) => {
     if (error.validation) {
       const isEmailError = error.validation.some((v) =>
@@ -727,6 +782,12 @@ export function buildApp(dependencies: AppDependencies) {
   }, async (request, reply) => {
     const context = await requestActor(request, reply);
     if (!context) return;
+    // Decision 0041: only Root creates organizations (POST /api/v1/root/organizations). The loopback-only local
+    // test actor (decision 0006) keeps this path so manual local testing can still seed an organization.
+    if (!dependencies.testActor) {
+      return reply.code(403).send(safeError("ROOT_ONLY",
+        "Only the installation Root can create organizations. Ask Root to create one or to invite you.", request.id));
+    }
     const name = request.body.name.trim();
     const departmentName = request.body.departmentName?.trim();
     if (!isValidLabel(name, 120) || (departmentName && !isValidLabel(departmentName, 80)) || !context.emailVerified || !isNormalizedEmail(context.email)) {
@@ -1054,6 +1115,7 @@ export function buildApp(dependencies: AppDependencies) {
         idempotencyKey: request.headers["idempotency-key"] as string,
         expectedSource: source,
         copiedContent: copied,
+        suggestedType: isPdf ? null : suggestedKnowledgeType(semanticBody),
         requestId: request.id,
       });
       if (result.kind === "unavailable" || result.kind === "idempotency-conflict") {
@@ -1151,7 +1213,7 @@ export function buildApp(dependencies: AppDependencies) {
       }
     });
 
-  app.post<{ Params: { organizationId: string }; Body: { title: string; pdfBase64: string; classification?: KnowledgeClassification } }>(
+  app.post<{ Params: { organizationId: string }; Body: { title: string; pdfBase64?: string; uploadedPdfId?: string; classification?: KnowledgeClassification } }>(
     "/api/v1/organizations/:organizationId/knowledge/drafts/pdf", {
       bodyLimit: maxPdfBase64Length + 4096,
       schema: {
@@ -1159,7 +1221,8 @@ export function buildApp(dependencies: AppDependencies) {
         headers: { type: "object", required: ["idempotency-key"], properties: {
           "idempotency-key": { type: "string", pattern: uuidPattern },
         } },
-        body: { type: "object", additionalProperties: false, required: ["title", "pdfBase64"], properties: {
+        body: { type: "object", additionalProperties: false, required: ["title"], properties: {
+          uploadedPdfId: { type: "string", pattern: uuidPattern },
           title: { type: "string", minLength: 1, maxLength: 800 },
           pdfBase64: { type: "string", minLength: 8, maxLength: maxPdfBase64Length },
           classification: classificationSchema,
@@ -1169,17 +1232,23 @@ export function buildApp(dependencies: AppDependencies) {
       const context = await requestActor(request, reply);
       if (!context) return;
       const title = request.body.title.trim();
-      const encoded = request.body.pdfBase64;
-      if (!title || !isValidText(title, 800, maxTitleCodePoints) || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
-        return reply.code(400).send(safeError("INVALID_PDF", "Choose a valid PDF file.", request.id));
+      const { pdfBase64: encoded, uploadedPdfId } = request.body;
+      if (!title || !isValidText(title, 800, maxTitleCodePoints) || Boolean(encoded) === Boolean(uploadedPdfId)) {
+        return reply.code(400).send(safeError("INVALID_PDF", "Choose one PDF source.", request.id));
       }
-      const bytes = decodePdfBase64(encoded);
-      if (!bytes) return reply.code(400).send(safeError("INVALID_PDF", "Choose a valid PDF file up to 5 MB.", request.id));
+      const uploadedBytes = encoded ? decodePdfBase64(encoded) : null;
+      if (encoded && !uploadedBytes) return reply.code(400).send(safeError("INVALID_PDF", "Choose a valid PDF file up to 5 MB.", request.id));
       let stored: Awaited<ReturnType<PrivateContentStorage["writePdf"]>> | null = null;
       let creationAttempted = false;
       try {
         const actor = await dependencies.repository.requireActiveMembership(context.userId, request.params.organizationId);
         if (!actor) return reply.code(404).send(resourceNotAvailable(request.id));
+        const bytes = uploadedPdfId
+          ? await dependencies.repository.uploadedPdfs?.read(context.userId, request.params.organizationId, uploadedPdfId,
+            (_file, uri, hash) => dependencies.storage.readPdf(uri, hash))
+          : uploadedBytes;
+        if (!bytes) return reply.code(404).send(resourceNotAvailable(request.id));
+        // The working version owns a separate object from the original upload.
         stored = await dependencies.storage.writePdf(bytes);
         creationAttempted = true;
         const result = await dependencies.repository.createNewKnowledgeDraft(context.userId, request.params.organizationId, {
@@ -1192,7 +1261,7 @@ export function buildApp(dependencies: AppDependencies) {
             : reply.code(409).send(safeError("IDEMPOTENCY_CONFLICT", "Use a new idempotency key for a different request.", request.id));
         }
         if (result.kind === "replayed") await dependencies.storage.remove(stored.sourceUri);
-        const pdfBase64 = result.kind === "created" ? encoded
+        const pdfBase64 = result.kind === "created" ? bytes.toString("base64")
           : (await dependencies.storage.readPdf(result.draft.sourceUri, result.draft.contentHash)).toString("base64");
         reply.header("Cache-Control", "no-store");
         reply.header("ETag", etag(result.draft.currentVersion));
@@ -1225,18 +1294,21 @@ export function buildApp(dependencies: AppDependencies) {
     }
   });
 
-  app.get<{ Params: { organizationId: string } }>("/api/v1/organizations/:organizationId/knowledge/drafts", {
+  app.get<{ Params: { organizationId: string }; Querystring: PublishingQuery }>("/api/v1/organizations/:organizationId/knowledge/drafts", {
     schema: { params: { type: "object", required: ["organizationId"], properties: {
       organizationId: { type: "string", pattern: uuidPattern },
-    } } },
+    } }, querystring: publishingQuerySchema },
   }, async (request, reply) => {
     const context = await requestActor(request, reply);
     if (!context) return;
     try {
-      const drafts = await dependencies.repository.listKnowledgeDrafts(context.userId, request.params.organizationId);
+      const cursor = request.query.cursor ? decodeCursor(request.query.cursor, true) : null;
+      if (request.query.cursor && !cursor) return reply.code(400).send(safeError("INVALID_REQUEST", "The cursor is invalid.", request.id));
+      const limit = Number(request.query.limit ?? 100);
+      const drafts = await dependencies.repository.listKnowledgeDrafts(context.userId, request.params.organizationId, { limit, cursor });
       if (!drafts) return reply.code(404).send(resourceNotAvailable(request.id));
       reply.header("Cache-Control", "no-store");
-      return { items: drafts.map(representSharedDraftSummary) };
+      return representPublishingPage(drafts, limit, representSharedDraftSummary);
     } catch (error) {
       request.log.error({ errorType: safeErrorType(error), requestId: request.id }, "Shared draft list failed");
       return reply.code(500).send(safeError("INTERNAL_ERROR", "The request could not be completed.", request.id));
@@ -1882,18 +1954,21 @@ export function buildApp(dependencies: AppDependencies) {
     }
   });
 
-  app.get<{ Params: { organizationId: string } }>("/api/v1/organizations/:organizationId/knowledge/submissions", {
+  app.get<{ Params: { organizationId: string }; Querystring: PublishingQuery }>("/api/v1/organizations/:organizationId/knowledge/submissions", {
     schema: { params: { type: "object", required: ["organizationId"], properties: {
       organizationId: { type: "string", pattern: uuidPattern },
-    } } },
+    } }, querystring: publishingQuerySchema },
   }, async (request, reply) => {
     const context = await requestActor(request, reply);
     if (!context) return;
     try {
-      const submissions = await dependencies.repository.listKnowledgeSubmissions(context.userId, request.params.organizationId);
+      const cursor = request.query.cursor ? decodeCursor(request.query.cursor, true) : null;
+      if (request.query.cursor && !cursor) return reply.code(400).send(safeError("INVALID_REQUEST", "The cursor is invalid.", request.id));
+      const limit = Number(request.query.limit ?? 100);
+      const submissions = await dependencies.repository.listKnowledgeSubmissions(context.userId, request.params.organizationId, { limit, cursor });
       if (!submissions) return reply.code(404).send(resourceNotAvailable(request.id));
       reply.header("Cache-Control", "no-store");
-      return { items: submissions.map(representSubmission) };
+      return representPublishingPage(submissions, limit, representSubmission);
     } catch (error) {
       request.log.error({ errorType: safeErrorType(error), requestId: request.id }, "Knowledge submission list failed");
       return reply.code(500).send(safeError("INTERNAL_ERROR", "The request could not be completed.", request.id));
@@ -2237,9 +2312,11 @@ export function buildApp(dependencies: AppDependencies) {
       try {
         const { organizationId, publishedVersionId } = request.params;
         // T1.3: unreadable and missing publications return the same 404 RESOURCE_NOT_AVAILABLE.
+        let readByRoot = false;
         const readablePublication = async () => {
           const actor = await dependencies.repository.getTargetReaderActor(context.userId, organizationId);
           if (!actor) return null;
+          readByRoot = actor.isRoot === true;
           const found = await dependencies.repository.getPublishedKnowledge(context.userId, organizationId, publishedVersionId);
           if (!found || !canRead(actor, { organizationId, readers: found.targetReaders })) return null;
           if (found.earlier) {
@@ -2275,6 +2352,8 @@ export function buildApp(dependencies: AppDependencies) {
           return reply.code(404).send(resourceNotAvailable(request.id));
         }
         if (stillAuthorized.expired) return expiredPublication(stillAuthorized);
+        // Decision 0041 B4: the author learns that Root opened the content; without the record, nothing is shown.
+        if (readByRoot) await dependencies.repository.recordRootDocumentView(context.userId, organizationId, publication.id);
         reply.header("Cache-Control", "no-store");
         return { id: publication.id, draftId: publication.draftId, title: publication.title,
           isAuthor: stillAuthorized.authoredByActor ?? false,
@@ -2450,7 +2529,6 @@ export function buildApp(dependencies: AppDependencies) {
       collectionId: { anyOf: [{ type: "string", pattern: uuidPattern }, { type: "null" }] },
     },
   } as const;
-  const pdfItemBodyLimit = maxPdfBase64Length + maxBodyBytes * 6 + 4096;
   type PdfItemBody = { title?: string; pdfBase64: string; text?: string; collectionId?: string | null };
   /** Validates the upload and stores the file and its text; returns null for an invalid request. */
   const storePdfItem = async (body: PdfItemBody): Promise<StoredContentFields | "invalid"> => {
@@ -2907,7 +2985,17 @@ function encodeCursor(cursor: DraftCursor): string {
   return Buffer.from(JSON.stringify(cursor), "utf8").toString("base64url");
 }
 
-function decodeCursor(value: string): DraftCursor | null {
+function representPublishingPage<T extends { id: string; listCursorAt?: string }, R>(
+  rows: T[], limit: number, represent: (row: T) => R,
+) {
+  const items = rows.slice(0, limit).map(represent);
+  const last = rows[limit - 1];
+  return rows.length > limit && last?.listCursorAt
+    ? { items, nextCursor: encodeCursor({ updatedAt: last.listCursorAt, draftId: last.id }) }
+    : { items };
+}
+
+function decodeCursor(value: string, exactTimestamp = false): DraftCursor | null {
   if (value.length > 1024 || !/^[A-Za-z0-9_-]+$/.test(value)) return null;
   try {
     const parsed: unknown = JSON.parse(Buffer.from(value, "base64url").toString("utf8"));
@@ -2915,7 +3003,10 @@ function decodeCursor(value: string): DraftCursor | null {
     const record = parsed as Record<string, unknown>;
     if (typeof record.updatedAt !== "string" || !Number.isFinite(Date.parse(record.updatedAt))) return null;
     if (typeof record.draftId !== "string" || !new RegExp(uuidPattern, "i").test(record.draftId)) return null;
-    return { updatedAt: new Date(record.updatedAt).toISOString(), draftId: record.draftId };
+    const normalized = new Date(record.updatedAt).toISOString();
+    if (exactTimestamp && (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/.test(record.updatedAt)
+      || `${record.updatedAt.slice(0, 23)}Z` !== normalized)) return null;
+    return { updatedAt: exactTimestamp ? record.updatedAt : normalized, draftId: record.draftId };
   } catch {
     return null;
   }

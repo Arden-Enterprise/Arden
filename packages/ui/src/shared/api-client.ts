@@ -30,7 +30,8 @@ export type NotificationItem = {
   type: "REVIEW_REQUESTED" | "REVIEW_APPROVED" | "REVIEW_REJECTED" | "PUBLICATION_ACTIVE"
     | "PUBLICATION_FAILED" | "DOCUMENT_SHARED_PERSONAL" | "DOCUMENT_SHARED_GROUP"
     | "PRIMARY_DEPARTMENT_CHANGED" | "REVIEWER_GRANT_CREATED" | "REVIEWER_GRANT_REVOKED" | "DOCUMENT_SHARED_DIRECT"
-    | "MAINTENANCE_CASE_UPDATED";
+    | "MAINTENANCE_CASE_UPDATED" | "PUBLICATION_EXPIRING" | "PUBLICATION_RENEWAL_ON_BEHALF"
+    | "DOCUMENT_INSPECTED" | "PUBLICATION_WITHDRAWN" | "ADMIN_DEPARTMENT_CHANGED";
   message: string;
   createdAt: string;
   readAt: string | null;
@@ -376,8 +377,32 @@ export function loadKnowledgeOptions(platform: Platform, organizationId: string)
   return request(platform, `${knowledgePath(organizationId)}/options`);
 }
 
-export async function listKnowledgeDrafts(platform: Platform, organizationId: string): Promise<KnowledgeDraftSummary[]> {
-  return (await request<{ items: KnowledgeDraftSummary[] }>(platform, `${knowledgePath(organizationId)}/drafts`)).items;
+async function loadPublishingList<T extends { id: string }>(platform: Platform, path: string): Promise<T[]> {
+  const items = new Map<string, T>();
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const page: { items: T[]; nextCursor?: string } = await request(platform,
+      cursor ? `${path}?${new URLSearchParams({ cursor })}` : path);
+    for (const item of page.items) if (!items.has(item.id)) items.set(item.id, item);
+    cursor = page.nextCursor;
+    if (cursor) {
+      if (seen.has(cursor)) throw new Error("The list couldn’t be loaded. Try again.");
+      seen.add(cursor);
+    }
+  } while (cursor);
+  return [...items.values()];
+}
+
+export function listKnowledgeDrafts(platform: Platform, organizationId: string): Promise<KnowledgeDraftSummary[]> {
+  return loadPublishingList(platform, `${knowledgePath(organizationId)}/drafts`);
+}
+
+export function deleteKnowledgeDraft(platform: Platform, organizationId: string,
+  draftId: string, version: number): Promise<{ deleted: true }> {
+  return request(platform, `${knowledgePath(organizationId)}/drafts/${draftId}/delete`, {
+    method: "POST", headers: { "If-Match": `"${version}"` },
+  });
 }
 
 export function loadKnowledgeDraft(platform: Platform, organizationId: string, draftId: string): Promise<KnowledgeDraftRecord> {
@@ -405,12 +430,32 @@ export function createNewKnowledgeDraft(platform: Platform, organizationId: stri
 }
 
 export async function createPdfKnowledgeDraft(platform: Platform, organizationId: string,
-  input: { title: string; file: File; classification?: KnowledgeClassification }, idempotencyKey: string): Promise<KnowledgeDraftRecord> {
-  const pdfBase64 = await encodeKnowledgePdf(input.file);
+  input: { title: string; classification?: KnowledgeClassification } & ({ file: File } | { uploadedPdfId: string }),
+  idempotencyKey: string): Promise<KnowledgeDraftRecord> {
+  const source = "file" in input ? { pdfBase64: await encodeKnowledgePdf(input.file) } : { uploadedPdfId: input.uploadedPdfId };
   return request(platform, `${knowledgePath(organizationId)}/drafts/pdf`, {
     method: "POST", headers: { "Idempotency-Key": idempotencyKey },
-    body: JSON.stringify({ title: input.title, classification: input.classification, pdfBase64 }),
+    body: JSON.stringify({ title: input.title, classification: input.classification, ...source }),
   });
+}
+
+export type UploadedPdf = { id: string; name: string; sizeBytes: number | null; createdAt: string };
+export type UploadedPdfContent = UploadedPdf & { pdfBase64: string };
+const uploadedPdfsPath = (organizationId: string) => `${knowledgePath(organizationId)}/uploaded-pdfs`;
+
+export async function listUploadedPdfs(platform: Platform, organizationId: string): Promise<UploadedPdf[]> {
+  return (await request<{ items: UploadedPdf[] }>(platform, uploadedPdfsPath(organizationId))).items;
+}
+
+export async function uploadPdf(platform: Platform, organizationId: string, file: File, name: string, key: string): Promise<UploadedPdf> {
+  const pdfBase64 = await encodeKnowledgePdf(file);
+  return request(platform, uploadedPdfsPath(organizationId), {
+    method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify({ name, pdfBase64 }),
+  });
+}
+
+export function loadUploadedPdf(platform: Platform, organizationId: string, id: string): Promise<UploadedPdfContent> {
+  return request(platform, `${uploadedPdfsPath(organizationId)}/${id}`);
 }
 
 async function encodeKnowledgePdf(file: File): Promise<string> {
@@ -438,13 +483,6 @@ export function saveKnowledgeDraft(platform: Platform, organizationId: string, d
     management?: KnowledgeMetadata; targetReaders?: TargetReaders }): Promise<KnowledgeDraftRecord> {
   return request(platform, `${knowledgePath(organizationId)}/drafts/${draftId}`, {
     method: "PATCH", headers: { "If-Match": `"${version}"` }, body: JSON.stringify(patch),
-  });
-}
-
-export function deleteKnowledgeDraft(platform: Platform, organizationId: string,
-  draftId: string, version: number): Promise<{ deleted: true }> {
-  return request(platform, `${knowledgePath(organizationId)}/drafts/${draftId}/delete`, {
-    method: "POST", headers: { "If-Match": `"${version}"` },
   });
 }
 
@@ -480,9 +518,10 @@ export function saveKnowledgeCatalogEntry(platform: Platform, organizationId: st
 }
 /** Decision 0021: a member of the organization found by name or email (Google Drive style). */
 export type KnowledgeReaderMatch = { id: string; name: string; email?: string; department?: string | null };
-export async function findKnowledgeReaders(platform: Platform, organizationId: string, query: string, ids: string[] = []) {
+export async function findKnowledgeReaders(platform: Platform, organizationId: string, query: string, ids: string[] = [], reviewId?: string) {
+  const reviewFilter = reviewId ? `&reviewId=${encodeURIComponent(reviewId)}` : "";
   return (await request<{ items: KnowledgeReaderMatch[] }>(platform,
-    `${knowledgePath(organizationId)}/catalog/readers?q=${encodeURIComponent(query)}&ids=${encodeURIComponent(ids.join(","))}`)).items;
+    `${knowledgePath(organizationId)}/catalog/readers?q=${encodeURIComponent(query)}&ids=${encodeURIComponent(ids.join(","))}${reviewFilter}`)).items;
 }
 
 export function submitKnowledgeDraft(platform: Platform, organizationId: string, draftId: string,
@@ -504,9 +543,8 @@ export function withdrawKnowledgeSubmission(platform: Platform, organizationId: 
   return request(platform, `${knowledgePath(organizationId)}/submissions/${submissionId}/withdraw`, { method: "POST" });
 }
 
-export async function listKnowledgeSubmissions(platform: Platform, organizationId: string): Promise<KnowledgeSubmission[]> {
-  const result = await request<{ items: KnowledgeSubmission[] }>(platform, `${knowledgePath(organizationId)}/submissions`);
-  return result.items;
+export function listKnowledgeSubmissions(platform: Platform, organizationId: string): Promise<KnowledgeSubmission[]> {
+  return loadPublishingList(platform, `${knowledgePath(organizationId)}/submissions`);
 }
 
 /** Pending queue plus the reviewer's decided submissions; servers before REV-02 return no history. */
@@ -734,9 +772,10 @@ export function removeDocumentRelationship(
 export function askArden(platform: Platform, organizationId: string, query: string, conversation?: {
   conversationId: string; requestId: string; expectedRevision: number; scopeFilter?: AnswerScopeFilter;
 }): Promise<AskArdenAnswer> {
+  // Answers can take up to the AI service's 120-second limit plus Core's own work; desktop's main process owns its deadline.
   return request(platform, `/api/v1/organizations/${organizationId}/ai/answers`, {
     method: "POST", body: JSON.stringify({ query, ...conversation }),
-  });
+  }, platform === "web" ? 135_000 : undefined);
 }
 export function submitAiAnswerFeedback(platform: Platform, organizationId: string, requestId: string,
   rating: "POSITIVE" | "NEGATIVE"): Promise<void> {
@@ -999,6 +1038,116 @@ export async function apiRequest<T>(platform: Platform, path: string, init: Requ
   return request<T>(platform, path, init);
 }
 
+export type IamPermission = "MEMBERS" | "DEPARTMENTS" | "REVIEWER_GRANTS" | "DOCUMENT_GOVERNANCE" | "SHARING" | "SELF_APPROVAL";
+export const iamPermissionOptions: ReadonlyArray<{ id: IamPermission; label: string; description: string }> = [
+  { id: "MEMBERS", label: "Members", description: "Invite and deactivate members, assign departments" },
+  { id: "DEPARTMENTS", label: "Departments", description: "Create, edit and delete departments" },
+  { id: "REVIEWER_GRANTS", label: "Reviewer grants", description: "Grant and revoke other members' review permission" },
+  { id: "DOCUMENT_GOVERNANCE", label: "Document governance", description: "Catalog, audited inspection, direct withdrawal" },
+  { id: "SHARING", label: "Sharing configuration", description: "Direct-share settings" },
+  { id: "SELF_APPROVAL", label: "Self-approval", description: "Approve or reject their own submissions without a reviewer grant" },
+];
+/** Decision 0043: a new IAM admin receives every permission except Self-approval, which Root enables separately. */
+export const defaultIamPermissions: readonly IamPermission[] = iamPermissionOptions
+  .map((option) => option.id).filter((id) => id !== "SELF_APPROVAL");
+export type RootOrganization = { id: string; name: string; status: string; createdAt: string; memberCount: number; departmentCount: number; pendingReviewCount: number;
+  unreadNoticeCount: number; iamAdminCount: number };
+export type IamAdmin = { membershipId: string; fullName: string; email: string; permissions: IamPermission[] };
+
+/** Decision 0041 Root route group; these calls need the isolated Root session. */
+export async function listRootOrganizations(platform: Platform): Promise<RootOrganization[]> {
+  return (await request<{ items: RootOrganization[] }>(platform, "/api/v1/root/organizations")).items;
+}
+
+export async function createRootOrganization(platform: Platform, input: { name: string; departmentName?: string }):
+  Promise<{ id: string; name: string }> {
+  return (await request<{ organization: { id: string; name: string } }>(platform, "/api/v1/root/organizations", {
+    method: "POST", body: JSON.stringify(input) })).organization;
+}
+
+export async function listIamAdmins(platform: Platform, organizationId: string): Promise<IamAdmin[]> {
+  return (await request<{ items: IamAdmin[] }>(platform, `/api/v1/root/organizations/${organizationId}/iam-admins`)).items;
+}
+
+/** An empty list removes IAM admin status. */
+export async function setIamAdminPermissions(platform: Platform, organizationId: string, membershipId: string,
+  permissions: readonly IamPermission[]): Promise<void> {
+  await request<void>(platform, `/api/v1/root/organizations/${organizationId}/iam-admins/${membershipId}`, {
+    method: "PUT", body: JSON.stringify({ permissions }) });
+}
+
+/** ADR 0044 organization deletion (Root only). Counts are aggregate; no titles or per-owner inventory. */
+export type OrganizationLifecycleStatus = "ACTIVE" | "SUSPENDED" | "ARCHIVED" | "PENDING_DELETION" | "PURGING";
+export type OrganizationDeletionPreview = {
+  organization: { id: string; name: string; status: OrganizationLifecycleStatus };
+  revision: string;
+  recoveryWindowHours: number;
+  scheduling: { available: true } | { available: false; reason: string };
+  impact: { memberCount: number; departmentCount: number; documentCount: number; publishedVersionCount: number;
+    privateItemCount: number; pendingReviewCount: number; activeIndexJobCount: number;
+    conversationCount: number; pendingInvitationCount: number };
+};
+export type OrganizationDeletionState = {
+  organization: { id: string; name: string; status: OrganizationLifecycleStatus };
+  revision: string;
+  operation: null | { id: string; requestedAt: string; deleteAfter: string; previousStatus: OrganizationLifecycleStatus;
+    stage: string | null; canCancel: boolean };
+  /** Scheduling emails for the current operation: waiting, accepted by the mail server, or not sent. */
+  notices?: null | { queued: number; accepted: number; failed: number };
+  checkedAt: string;
+};
+export type ScheduledOrganizationDeletion = { id: string; status: string; requestedAt: string; deleteAfter: string;
+  replayed: boolean };
+
+function organizationDeletionPath(organizationId: string, suffix: string): string {
+  return `/api/v1/root/organizations/${encodeURIComponent(organizationId)}/${suffix}`;
+}
+
+function validInstant(value: unknown): value is string {
+  return typeof value === "string" && !Number.isNaN(Date.parse(value));
+}
+
+export async function getOrganizationDeletionPreview(platform: Platform, organizationId: string):
+  Promise<OrganizationDeletionPreview> {
+  const preview = await request<OrganizationDeletionPreview>(platform, organizationDeletionPath(organizationId, "deletion-preview"));
+  if (preview?.organization?.id !== organizationId || typeof preview.revision !== "string"
+    || typeof preview.impact !== "object" || preview.impact === null
+    || Object.values(preview.impact).some((count) => !Number.isSafeInteger(count) || count < 0)) {
+    throw new ApiError(0, "Couldn’t load this information.");
+  }
+  return preview;
+}
+
+export async function getOrganizationDeletionState(platform: Platform, organizationId: string):
+  Promise<OrganizationDeletionState> {
+  const state = await request<OrganizationDeletionState>(platform, organizationDeletionPath(organizationId, "deletion"));
+  if (state?.organization?.id !== organizationId || !validInstant(state.checkedAt)
+    || (state.operation !== null && (!validInstant(state.operation?.requestedAt) || !validInstant(state.operation.deleteAfter)))) {
+    throw new ApiError(0, "Couldn’t load this information.");
+  }
+  return state;
+}
+
+/** Reuse the same idempotency key when retrying an uncertain result, so the server returns the original operation. */
+export async function scheduleOrganizationDeletion(platform: Platform, organizationId: string, input: {
+  confirmationName: string; reason: string; password: string; acknowledgePrivateItems: true; expectedRevision: string;
+}, idempotencyKey: string): Promise<ScheduledOrganizationDeletion> {
+  const result = await request<{ operation: ScheduledOrganizationDeletion }>(platform,
+    organizationDeletionPath(organizationId, "deletion"), {
+      method: "POST", headers: { "Idempotency-Key": idempotencyKey }, body: JSON.stringify(input) });
+  if (!result?.operation || !validInstant(result.operation.deleteAfter)) throw new ApiError(0, "Couldn’t confirm this action.");
+  return result.operation;
+}
+
+export async function cancelOrganizationDeletion(platform: Platform, organizationId: string, operationId: string,
+  password: string): Promise<{ status: OrganizationLifecycleStatus }> {
+  const result = await request<{ organization: { id: string; status: OrganizationLifecycleStatus } }>(platform,
+    organizationDeletionPath(organizationId, "deletion/cancel"), {
+      method: "POST", body: JSON.stringify({ operationId, password }) });
+  if (result?.organization?.id !== organizationId) throw new ApiError(0, "Couldn’t confirm this action.");
+  return { status: result.organization.status };
+}
+
 export async function listNotifications(platform: Platform, organizationId: string, input: {
   cursor?: string | null; unreadOnly?: boolean; limit?: number;
 } = {}): Promise<NotificationPage> {
@@ -1024,7 +1173,25 @@ export async function getNotificationRealtimeCredential(platform: Platform, orga
 
 type ApiResponse = { status: number; body: string; etag?: string; location?: string };
 
-async function request<T>(platform: Platform, path: string, init: RequestInit = {}, timeoutMs?: number): Promise<T> {
+/**
+ * Decision 0041: the Root console reuses the organization screens through Root's own route group. While it is
+ * mounted, organization-scoped paths are sent to `/api/v1/root/organizations/...`; member screens never set it.
+ */
+let organizationApiScope: "member" | "root" = "member";
+const memberOrganizationPrefix = "/api/v1/organizations/";
+const rootOrganizationPrefix = "/api/v1/root/organizations/";
+
+export function setOrganizationApiScope(scope: "member" | "root"): void {
+  organizationApiScope = scope;
+}
+
+export function scopedOrganizationPath(path: string): string {
+  return organizationApiScope === "root" && path.startsWith(memberOrganizationPrefix)
+    ? `${rootOrganizationPrefix}${path.slice(memberOrganizationPrefix.length)}` : path;
+}
+
+async function request<T>(platform: Platform, rawPath: string, init: RequestInit = {}, timeoutMs?: number): Promise<T> {
+  const path = scopedOrganizationPath(rawPath);
   const rawMethod = init.method ?? "GET";
   if (rawMethod !== "GET" && rawMethod !== "POST" && rawMethod !== "PATCH" && rawMethod !== "PUT") {
     throw new ApiError(0, "This request method is not available in the Arden client.");
