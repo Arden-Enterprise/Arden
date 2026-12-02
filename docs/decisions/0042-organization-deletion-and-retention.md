@@ -6,7 +6,7 @@ Record prepared: 2026-12-02
 Decision owner/approval: requesting maintainer, who accepted the proposed deletion workflow and requested its specification and plan on this date after the consequences were explained. This is documentation authorization, not permission to delete an organization or deploy the feature.
 Brainstorm originator / record author: the maintainer requested a flow grounded in current staging and external knowledge systems; the coding agent proposed it and authored this record. No Git identity or teammate agreement is inferred.
 Source revision: staging `41b5a79e0fadabbe3bb8f1e1b8f9196250999377`; inspected main `fdaba40c25eb889c8c1da29f7bb4786810d0135a` has the same tree.
-Implementation: not started; [specification](../features/organization-deletion/SPEC.md), [plan](../features/organization-deletion/PLAN.md). Retention follow-up decided by the maintainer on 2026-12-02 (point 7). No Linear tracking is required for this work.
+Implementation: partial (slice 1, migration `0109`, branch `feat/organization-deletion`; scheduling disabled outside tests); [specification](../features/organization-deletion/SPEC.md), [plan](../features/organization-deletion/PLAN.md). Retention follow-up decided by the maintainer on 2026-12-02 (point 7). No Linear tracking is required for this work.
 Supersedes / superseded by: extends F02 and ADR 0041. Refines only the deletion part of Root workspace G9's lifecycle deferral; suspend/archive/restore commands remain deferred. No accepted privacy, Target Readers, review or AI-runtime boundary is removed.
 
 ## Context and requirement

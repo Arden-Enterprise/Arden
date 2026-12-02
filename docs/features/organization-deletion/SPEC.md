@@ -1,6 +1,6 @@
 # F02-DEL: Organization deletion
 
-- Spec revision/date: 2 / 2026-12-02; product approval recorded 2026-12-01; retention, audit and AI-topology follow-up decided 2026-12-02.
+- Spec revision/date: 3 / 2026-12-02; product approval recorded 2026-12-01; retention, audit and AI-topology follow-up decided 2026-12-02.
 - Decision state: **accepted product workflow; proposed engineering design**. Proposed protocol details below are not accepted guarantees; the retention values are decided.
 - Originator: requesting maintainer asked for an organization-deletion flow based on current staging and comparable knowledge systems; the coding agent proposed the workflow.
 - Decision owner: requesting maintainer; personal identity is not inferred from Git configuration.
@@ -162,7 +162,7 @@ No hidden transfer of private items to Root or another organization. Private ite
 
 ## Proposed engineering contract
 
-These details make the workflow reviewable; they are not implemented routes, migrations or approved operational retention periods. Implementation may refine names while preserving requirements and updating this spec/ERD together.
+Slice 1 (migration `0109`) implements the lifecycle fields, preview, status, schedule and cancel routes below; retry and receipt routes remain proposed. Implementation may refine names while preserving requirements and updating this spec/ERD together.
 
 ### Root lifecycle API
 
@@ -188,15 +188,15 @@ No new PostgreSQL table is planned. Extend `organization` with proposed fields:
 | `deletion_operation_id` (nullable unique UUID) | Stable identity of the one active operation |
 | `deletion_requested_at`, `delete_after` (nullable timestamptz) | Authoritative request time and immutable deadline |
 | `deletion_previous_status` (nullable text) | Exact state to restore on cancellation |
-| `deletion_requested_by_id` (nullable UUID FK to `arden_system.administrator.id`) | Installation actor, independent of a hidden membership |
+| `deletion_requested_by_id` (nullable UUID) | Installation actor, independent of a hidden membership. Implemented without a cross-schema foreign key so `arden` and `arden_system` keep separate restore boundaries; the routine validates the active Root |
 | `deletion_reason` (nullable bounded text) | Operational reason; removed with tenant data, not copied into permanent receipts |
-| `deletion_progress_json` (bounded versioned JSONB) | Stage/cursor, lease, attempts, safe failure code, idempotency metadata and bounded pending-object batch; never content or passwords |
+| `deletion_progress` (bounded versioned JSONB, at most 8 KiB) | Stage/cursor, lease, attempts, safe failure code, idempotency metadata and bounded pending-object batch; never content or passwords |
 
 Enforce the state/field combinations, immutable deadline, one-operation concurrency and complete clearing after cancellation. Keep the normal lifecycle revision based on an atomic row/version comparison; impact counts are not a frozen data snapshot. Existing rows stay unchanged by migration/backfill. Derive terminal status from existing `arden_system.administration_event.details` (renamed by `0092`), with allowlisted operation/org IDs, actor, timestamps, stage and outcome. `target_id` keeps its administrator meaning; do not put an org ID in that FK. Receipt uniqueness/finalization must be serialized and tested. Allowlisted transition events preserve safe replay identity/result metadata after cancellation clears the active journal, so a lost response can be reconciled and an old schedule request cannot create a new operation. Passwords and their digests are excluded.
 
 Reuse existing notification/outbox storage for typed lifecycle delivery if it can preserve durable email, revocation and bounded fan-out without widening the current dispatcher's capabilities. This needs an implementation design and matching ERD update if those tables change; today's Realtime outbox is not already an email queue. Do not smuggle email work into invitation tokens or audit rows. A new table requires the repository's minimality justification and an explicit spec amendment.
 
-The [Flow 1 ERD](../../product/flows/erd/flow-1-identity-access.mmd) marks proposed fields separately from the physical baseline. Allocate migration numbers against refreshed staging when implementing; `0109` is not reserved by these docs.
+The [Flow 1 ERD](../../product/flows/erd/flow-1-identity-access.mmd) shows the fields added by `0109`. Later slices allocate migration numbers against refreshed staging.
 
 ### AI and storage interfaces
 
@@ -217,7 +217,25 @@ Decided by the maintainer on 2026-12-02:
 
 ## Acceptance and evidence
 
-All feature implementation/evidence below is **not started / not run** at revision 2. Documentation checks are recorded in the plan; they are not application evidence. Implementation owner is to be assigned by the requesting maintainer.
+Revision 3 records slice 1 on branch `feat/organization-deletion` (not merged or deployed). The evidence column names the checks actually run; any path not named there is still open. Implementation owner is to be assigned by the requesting maintainer.
+
+### Slice 1 evidence (2026-12-02)
+
+Scheduling is refused by the server (`503 DELETION_SCHEDULING_UNAVAILABLE`, preview `scheduling.available: false`) unless the app is built with `organizationDeletion.schedulingEnabled`, which only tests set. It stays off until purge, notices and the AI fence exist.
+
+| ID | Slice 1 status | Evidence |
+| --- | --- | --- |
+| AC1 | Implemented | `organization-deletion.integration.test.ts` (runtime and full IAM admin refused; non-Root id refused; direct runtime UPDATE changes nothing); route tests for missing Root session |
+| AC2 | Implemented, browser pending | Aggregate-only preview routine and route; `rootOrganizationDeletion.test.tsx` (counts, private warning, preview failure and retry, unavailable scheduling). No browser or Windows walkthrough yet |
+| AC3 | Implemented except origin/CSRF review | Wrong or case-changed name, blank/long reason, stale revision, bad key (real PostgreSQL); missing acknowledgement, wrong password, throttle, busy limiter, ended session (route and `confirmation.test.ts`). Root routes use the existing system-session cookie checks; no new origin check was added |
+| AC4 | Implemented | Exact 720-hour deadline; replay returns the same operation (also after cancel); a key reused for another org is refused; three concurrent requests create one operation |
+| AC5 | Partly | Restrictive membership policy: member list, drafts, IAM administration and Root provisioning all closed while pending. Connected clients clearing scoped state and the member unavailable screen are not built |
+| AC6 | Partly | Index claim skips locked orgs; a running job's activation is refused and requeued without using an attempt; trash retention and notice delivery paused and resumed after cancel. Core repository contexts hold `FOR KEY SHARE`; other stores rely on the membership policy without that lock. AI-service work is not fenced yet |
+| AC7 | Implemented | Cancel restores ACTIVE and ARCHIVED, keeps revoked invitations revoked, replay is idempotent, wrong operation refused; audit events exclude the reason |
+| AC8 | Partly | Cancellation and the trigger refuse at/after the deadline (clock moved in fixtures); PURGING before the deadline refused. Worker claim does not exist yet |
+| AC9-AC13, AC16 | Not started | Notices, purge, AI erasure, receipt and restore rehearsal are later slices |
+| AC14 | Partly | Shared UI tests for menu, dialogs, uncertain result, stale revision, due state. No browser/Windows, zoom or viewport check yet |
+| AC15 | Partly | Full ownership handoff (`migration-owner.py --full-schema`), schema-recovery rehearsal and the full API suite (864 passed) ran on disposable PostgreSQL 17. Mixed Core/AI versions are not relevant until the AI slice |
 
 | ID | Observable acceptance case | Verification seam / remaining owner |
 | --- | --- | --- |
@@ -242,6 +260,7 @@ All feature implementation/evidence below is **not started / not run** at revisi
 
 - 2026-12-02, revision 1: records the product proposal accepted on 2026-12-01, source comparison, proposed engineering design, acceptance and [implementation plan](PLAN.md). No feature code, migration or deployment is delivered.
 - Rejected product alternatives: immediate cascade-delete (no recovery or cross-store completion); archive-only (retains data rather than deleting); IAM deletion (widens ADR 0041); support-only deletion (unnecessary mandatory dependency for self-hosted Root).
+- 2026-12-02, revision 3: slice 1 implemented on `feat/organization-deletion` (migration `0109`, Root lifecycle routes, shared UI). Field `deletion_progress_json` is named `deletion_progress` to match the post-`0092` naming, and the requester id has no cross-schema foreign key.
 - 2026-12-02, revision 2: the maintainer decided that the org's audit history is erased with the org, the receipt and backups are kept 6 months, and no Linear tracking is needed. The maintainer also confirmed the coding agent's proposals the same day: v1 supports a single AI replica; pending invitees are not notified; missing mail transport disables scheduling; the 30-day window is never shortened, including on staging (tests use controlled clocks).
 - Open engineering prerequisites: restart-safe AI fence/drain on the single replica; typed durable external notices using existing storage; complete foreign-key/file-reference inventory; operator configuration of 6-month backup expiry. No implementation may hide these behind a completed checkbox.
 - Implementation, verification, publication, merge and deployment are separate. No PR, merge or deployment is authorized by the documentation request.
