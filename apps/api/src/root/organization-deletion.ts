@@ -37,6 +37,11 @@ export type OrganizationDeletionState = {
     id: string; requestedAt: Date; deleteAfter: Date; previousStatus: OrganizationLifecycleStatus;
     stage: string | null; canCancel: boolean;
   };
+  /**
+   * Delivery of the scheduling notices for the current operation (migration 0112): queued, accepted by the mail
+   * transport, or failed (including superseded and no longer applicable). Aggregate counts only.
+   */
+  notices: null | { queued: number; accepted: number; failed: number };
   checkedAt: Date;
 };
 
@@ -143,6 +148,9 @@ export class PgOrganizationDeletionStore implements OrganizationDeletionStore {
           previous_status: string | null; stage: string | null; can_cancel: boolean; checked_at: Date }>(
           "SELECT * FROM arden_system.organization_deletion_state($1, $2)", [adminId, organizationId])).rows[0];
         if (!row) throw new OrganizationDeletionError("ORGANIZATION_UNAVAILABLE");
+        const notices = row.operation_id ? (await client.query<{ queued: number; accepted: number; failed: number }>(
+          "SELECT * FROM arden_system.organization_deletion_notice_summary($1, $2)", [adminId, organizationId])).rows[0]
+          ?? null : null;
         return {
           organization: { id: row.organization_id, name: row.name, status: lifecycleStatus(row.status) },
           revision: row.revision,
@@ -150,6 +158,8 @@ export class PgOrganizationDeletionStore implements OrganizationDeletionStore {
             id: row.operation_id, requestedAt: row.requested_at, deleteAfter: row.delete_after,
             previousStatus: lifecycleStatus(row.previous_status), stage: row.stage, canCancel: row.can_cancel,
           } : null,
+          notices: notices && row.operation_id
+            ? { queued: notices.queued, accepted: notices.accepted, failed: notices.failed } : null,
           checkedAt: row.checked_at,
         };
       });
@@ -190,10 +200,18 @@ export class PgOrganizationDeletionStore implements OrganizationDeletionStore {
 }
 
 /**
- * Whether this installation may schedule deletion. Slice 1 ships without the purge worker, external notices and the
- * AI write fence, so production keeps scheduling unavailable; only tests enable it until those slices land.
+ * Whether this installation may schedule deletion. Purge and the AI write fence are not built yet, so production keeps
+ * `schedulingEnabled` off; only tests enable it until those slices land. Members must be told outside the locked
+ * workspace, so scheduling also needs the lifecycle mail worker (SMTP and the notification worker login).
  */
-export type OrganizationDeletionCapability = { schedulingEnabled: boolean };
+export type OrganizationDeletionCapability = { schedulingEnabled: boolean; lifecycleMailAvailable: boolean };
+
+function schedulingAvailability(capability: OrganizationDeletionCapability):
+  { available: true } | { available: false; reason: "CLEANUP_NOT_AVAILABLE" | "MAIL_NOT_CONFIGURED" } {
+  if (!capability.schedulingEnabled) return { available: false, reason: "CLEANUP_NOT_AVAILABLE" };
+  if (!capability.lifecycleMailAvailable) return { available: false, reason: "MAIL_NOT_CONFIGURED" };
+  return { available: true };
+}
 
 const uuid = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$";
 const idempotencyKeyPattern = /^[A-Za-z0-9_-]{16,128}$/;
@@ -279,6 +297,7 @@ export function registerOrganizationDeletionRoutes(app: FastifyInstance, options
         deleteAfter: state.operation.deleteAfter.toISOString(), previousStatus: state.operation.previousStatus,
         stage: state.operation.stage, canCancel: state.operation.canCancel,
       } : null,
+      notices: state.notices,
       checkedAt: state.checkedAt.toISOString(),
     };
   }
@@ -291,8 +310,7 @@ export function registerOrganizationDeletionRoutes(app: FastifyInstance, options
     try {
       const preview = await root.store.preview(root.actor.adminId, request.params.organizationId, request.id);
       return reply.send({ ...preview, recoveryWindowHours: organizationDeletionRecoveryWindowHours,
-        scheduling: capability.schedulingEnabled ? { available: true }
-          : { available: false, reason: "CLEANUP_NOT_AVAILABLE" } });
+        scheduling: schedulingAvailability(capability) });
     } catch (error) { return failure(error, request, reply); }
   });
 
@@ -338,9 +356,12 @@ export function registerOrganizationDeletionRoutes(app: FastifyInstance, options
         return reply.code(400).send(safeError("INVALID_CONFIRMATION",
           `Enter a reason of up to ${organizationDeletionReasonMaxLength} characters.`, request.id));
       }
-      if (!capability.schedulingEnabled) {
+      const availability = schedulingAvailability(capability);
+      if (!availability.available) {
         return reply.code(503).send(safeError("DELETION_SCHEDULING_UNAVAILABLE",
-          "Organization deletion cannot be scheduled on this installation yet.", request.id));
+          availability.reason === "MAIL_NOT_CONFIGURED"
+            ? "Organization deletion needs email delivery, which isn’t configured on this installation."
+            : "Organization deletion cannot be scheduled on this installation yet.", request.id));
       }
       if (!await passwordConfirmed(root.actor, request.body.password, request, reply)) return;
       try {

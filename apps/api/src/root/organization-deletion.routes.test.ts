@@ -32,7 +32,7 @@ class FakeDeletionStore implements OrganizationDeletionStore {
   async state() {
     return { organization: { id: organizationId, name: "Acme", status: "PENDING_DELETION" as const }, revision: "rev-2",
       operation: { id: operationId, requestedAt, deleteAfter, previousStatus: "ACTIVE" as const, stage: "WAITING",
-        canCancel: true }, checkedAt: requestedAt };
+        canCancel: true }, notices: { queued: 1, accepted: 2, failed: 0 }, checkedAt: requestedAt };
   }
   async schedule(_actor: RootSessionActor, organization: string, input: unknown) {
     if (this.failure) throw this.failure;
@@ -60,6 +60,7 @@ describe("Root organization deletion routes (ADR 0044 slice 1)", () => {
   let store: FakeDeletionStore;
   let signedIn: boolean;
   let schedulingEnabled: boolean;
+  let lifecycleMailAvailable: boolean;
   let confirmation: PasswordConfirmation;
   const passwords: string[] = [];
 
@@ -70,7 +71,7 @@ describe("Root organization deletion routes (ADR 0044 slice 1)", () => {
       reply.code(404).send({ error: { code: "SYSTEM_CONSOLE_UNAVAILABLE" } });
       return null;
     };
-    registerOrganizationDeletionRoutes(app, { store, systemActor, capability: { schedulingEnabled },
+    registerOrganizationDeletionRoutes(app, { store, systemActor, capability: { schedulingEnabled, lifecycleMailAvailable },
       confirmPassword: async (_actor, password) => { passwords.push(password); return confirmation; } });
     // The Root wildcard forward is registered too: the explicit lifecycle routes must win over it.
     registerRootRoutes(app, { store: unusedRootStore, systemActor, gateway: createRootGateway(),
@@ -85,6 +86,7 @@ describe("Root organization deletion routes (ADR 0044 slice 1)", () => {
     store = new FakeDeletionStore();
     signedIn = true;
     schedulingEnabled = true;
+    lifecycleMailAvailable = true;
     confirmation = { result: "CONFIRMED" };
     passwords.length = 0;
     await build();
@@ -123,12 +125,27 @@ describe("Root organization deletion routes (ADR 0044 slice 1)", () => {
     expect(store.scheduled).toEqual([]);
   });
 
+  it("keeps scheduling unavailable without lifecycle mail, because members must be told outside the workspace", async () => {
+    await app.close();
+    lifecycleMailAvailable = false;
+    await build();
+    const preview = await app.inject({ method: "GET", url: `/api/v1/root/organizations/${organizationId}/deletion-preview` });
+    expect(preview.json().scheduling).toEqual({ available: false, reason: "MAIL_NOT_CONFIGURED" });
+    const refused = await app.inject({ method: "POST", url: `/api/v1/root/organizations/${organizationId}/deletion`,
+      headers: { "idempotency-key": idempotencyKey }, payload: scheduleBody });
+    expect(refused.statusCode).toBe(503);
+    expect(refused.json().error).toMatchObject({ code: "DELETION_SCHEDULING_UNAVAILABLE",
+      message: "Organization deletion needs email delivery, which isn’t configured on this installation." });
+    expect(passwords).toEqual([]);
+    expect(store.scheduled).toEqual([]);
+  });
+
   it("returns the lifecycle state with exact UTC instants", async () => {
     const response = await app.inject({ method: "GET", url: `/api/v1/root/organizations/${organizationId}/deletion` });
     expect(response.json()).toEqual({ organization: { id: organizationId, name: "Acme", status: "PENDING_DELETION" },
       revision: "rev-2", operation: { id: operationId, requestedAt: requestedAt.toISOString(),
         deleteAfter: deleteAfter.toISOString(), previousStatus: "ACTIVE", stage: "WAITING", canCancel: true },
-      checkedAt: requestedAt.toISOString() });
+      notices: { queued: 1, accepted: 2, failed: 0 }, checkedAt: requestedAt.toISOString() });
   });
 
   it("schedules after the password confirms, with a trimmed reason and the idempotency key", async () => {

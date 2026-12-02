@@ -10,8 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "deploy" / "release
 from management import migration_role_name, migration_role_probe_sql, valid_migration_role_probe
 
 
-REVIEWED_FULL_SCHEMA_MIGRATION_COUNT = 111
-REVIEWED_BASELINE_DEFINER_COUNT = 51
+REVIEWED_FULL_SCHEMA_MIGRATION_COUNT = 112
+REVIEWED_BASELINE_DEFINER_COUNT = 55
 # Isolated System Admin executors (0072/0074). They stay superuser-owned and outside the transfer.
 REVIEWED_SYSTEM_DEFINERS = {
     "console_report(uuid, text, uuid, timestamp with time zone, timestamp with time zone, text, text, integer, integer)",
@@ -31,6 +31,8 @@ REVIEWED_SYSTEM_DEFINERS = {
     "organization_deletion_state(uuid, uuid)",
     "schedule_organization_deletion(uuid, uuid, text, text, text, text, text)",
     "cancel_organization_deletion(uuid, uuid, uuid, text)",
+    # ADR 0044 lifecycle notice delivery summary (0112).
+    "organization_deletion_notice_summary(uuid, uuid)",
 }
 REVIEWED_GRAPH_DEFINERS = {
     "current_readable_document_ids()",
@@ -94,6 +96,10 @@ def verify_full_schema(container):
         "organization_is_locked(uuid)",
         "private_workspace_is_locked(uuid)",
         "share_organization_lifecycle_lock(uuid)",
+        "enqueue_organization_lifecycle_notices()",
+        "claim_organization_lifecycle_notices(uuid, integer, integer)",
+        "complete_organization_lifecycle_notice(uuid, uuid)",
+        "fail_organization_lifecycle_notice(uuid, uuid, text)",
     }
     if (len(preserved) != REVIEWED_BASELINE_DEFINER_COUNT + len(REVIEWED_MAINTENANCE_DEFINERS)
             or not reviewed.issubset(preserved)

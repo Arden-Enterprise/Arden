@@ -93,7 +93,7 @@ type AppDependencies = {
   readerAi?: ReaderAiClient | null;
   notificationRealtime?: NotificationRealtimeConfiguration | null;
   testActor?: SessionContext;
-  /** ADR 0044 slice 1: scheduling stays unavailable until purge, notices and the AI fence exist. */
+  /** ADR 0044: scheduling stays unavailable until purge and the AI fence exist, and whenever lifecycle mail is missing. */
   organizationDeletion?: OrganizationDeletionCapability;
 };
 
@@ -174,7 +174,7 @@ export function buildApp(dependencies: AppDependencies) {
   const systemActor = createSystemActorResolver(systemServices?.auth, sessionKey, dependencies.secureCookies);
   registerOrganizationDeletionRoutes(app, { store: systemServices?.organizationDeletion, systemActor,
     confirmPassword: createSystemPasswordConfirmer(systemServices?.auth, passwordWork),
-    capability: dependencies.organizationDeletion ?? { schedulingEnabled: false } });
+    capability: dependencies.organizationDeletion ?? { schedulingEnabled: false, lifecycleMailAvailable: false } });
   registerRootRoutes(app, { store: systemServices?.root, systemActor, gateway: rootGateway,
     createOrganization: (userId, email, fullName, setup, requestId, options) =>
       dependencies.repository.createOrganization(userId, email, fullName, setup, requestId, options),
