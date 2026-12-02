@@ -54,10 +54,10 @@ import { MyReports } from "../maintenance/MyReports";
 import { MaintenanceQueue } from "../maintenance/MaintenanceQueue";
 import { MaintenanceCaseScreen, type MaintenanceOriginalView } from "../maintenance/MaintenanceCaseScreen";
 import { caseLoadVisible, startCaseLoad } from "../maintenance/case-load";
-import { describeVersionPair, type VersionPair } from "../maintenance/version-pair";
+import { describeVersionPair, formatMaintenanceVersionLabel, type VersionPair } from "../maintenance/version-pair";
 import {
-  cancelMaintenanceAnalysis, claimMaintenanceCase, compareMaintenanceCase, confirmMaintenancePublication, createMaintenanceCase, getMaintenanceCase, linkMaintenanceCase, linkMaintenancePublication, listEligibleReviewers, listMaintenanceCases,
-  listMaintenanceHistory, listMaintenanceLinks, listMaintenanceVersions, postMaintenanceMessage, readMaintenanceAnalysis, readMaintenanceOriginal, reassignMaintenanceCase, resolveMaintenanceCase, startMaintenanceAnalysis, type AnalysisRun, type EligibleReviewer, type MaintenanceCase, type MaintenanceComparison, type MaintenanceHistory, type MaintenanceOriginal, type MaintenanceVersion, type RelatedCase,
+  cancelMaintenanceAnalysis, claimMaintenanceCase, compareMaintenanceCase, confirmMaintenanceLink, confirmMaintenancePublication, createMaintenanceCase, dismissMaintenanceLink, getMaintenanceCase, linkMaintenanceCase, linkMaintenancePublication, listEligibleReviewers, listMaintenanceCasesPage,
+  listMaintenanceHistory, listMaintenanceLinks, listMaintenanceLinkSuggestions, listMaintenanceVersions, postMaintenanceMessage, readMaintenanceAnalysis, readMaintenanceOriginal, reassignMaintenanceCase, resolveMaintenanceCase, startMaintenanceAnalysis, type AnalysisRun, type EligibleReviewer, type LinkableCase, type MaintenanceCase, type MaintenanceComparison, type MaintenanceHistory, type MaintenanceOriginal, type MaintenanceVersion, type RelatedCase, type SuggestedCase,
 } from "../maintenance/maintenance-client";
 import { ApprovedReadersField, reviewReadAccessLabel } from "./ApprovedReadersField";
 import { ReviewReadAccessValue } from "./ReviewReadAccessValue";
@@ -210,23 +210,36 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const [reportOpen, setReportOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reports, setReports] = useState<MaintenanceCase[]>([]);
+  const [reportsNextCursor, setReportsNextCursor] = useState<string | null>(null);
+  const [reportsLoadingMore, setReportsLoadingMore] = useState(false);
   const [reportsLoading, setReportsLoading] = useState(false);
   const [reportsError, setReportsError] = useState("");
+  const [reportsLoadMoreError, setReportsLoadMoreError] = useState("");
+  const reportsRequestGen = useRef(0);
   const [reviewSection, setReviewSection] = useState<"publication" | "maintenance">("publication");
   const [maintenanceQueue, setMaintenanceQueue] = useState<MaintenanceCase[]>([]);
+  const [maintenanceQueueNextCursor, setMaintenanceQueueNextCursor] = useState<string | null>(null);
+  const [maintenanceQueueLoadingMore, setMaintenanceQueueLoadingMore] = useState(false);
   const [maintenanceFocus, setMaintenanceFocus] = useState<{ documentId: string; navigationId: string } | null>(null);
   const [maintenanceQueueLoading, setMaintenanceQueueLoading] = useState(false);
   const [maintenanceQueueError, setMaintenanceQueueError] = useState("");
+  const [maintenanceQueueLoadMoreError, setMaintenanceQueueLoadMoreError] = useState("");
+  const maintenanceQueueRequestGen = useRef(0);
   const [maintenanceCase, setMaintenanceCase] = useState<MaintenanceCase | null>(null);
   const [reviewerChoices, setReviewerChoices] = useState<EligibleReviewer[]>([]);
   const [maintenanceHistory, setMaintenanceHistory] = useState<MaintenanceHistory | null>(null);
   const [relatedCases, setRelatedCases] = useState<RelatedCase[]>([]);
+  const [suggestedCases, setSuggestedCases] = useState<SuggestedCase[]>([]);
+  const [linkableCases, setLinkableCases] = useState<LinkableCase[]>([]);
   const [analysisRun, setAnalysisRun] = useState<AnalysisRun | null>(null);
   const analysisKey = useRef<{ evidence: string; key: string } | null>(null);
   const analysisEpoch = useRef(0);
   const caseLoad = useRef({ request: 0 });
   const [maintenanceOriginal, setMaintenanceOriginal] = useState<MaintenanceOriginalView>(null);
+  const [maintenanceSecondaryOriginal, setMaintenanceSecondaryOriginal] = useState<MaintenanceOriginalView>(null);
   const linkKey = useRef<CommandKey | null>(null);
+  const confirmLinkKey = useRef<CommandKey | null>(null);
+  const dismissLinkKey = useRef<CommandKey | null>(null);
   const [maintenanceComparison, setMaintenanceComparison] = useState<MaintenanceComparison | null>(null);
   const [versionPair, setVersionPair] = useState<VersionPair | null>(null);
   const maintenanceVersions = useRef<MaintenanceVersion[]>([]);
@@ -237,6 +250,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const historyEpoch = useRef(0);
   const comparisonRequest = useRef(0);
   const originalRequest = useRef(0);
+  const suggestionsRequest = useRef(0);
   const [maintenanceLoading, setMaintenanceLoading] = useState(false);
   const [maintenanceError, setMaintenanceError] = useState("");
   // A failed load replaces the case; a failed action stays inline so the case and typed notes remain.
@@ -382,19 +396,81 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   }, [managingCatalog, catalogRequest.loading, catalog?.canManage]);
 
   const loadReports = useCallback(async () => {
+    const gen = ++reportsRequestGen.current;
     setReportsLoading(true);
+    setReportsLoadingMore(false);
     setReportsError("");
-    try { setReports(await listMaintenanceCases(platform, organizationId, "mine")); }
-    catch (caught) { setReportsError(errorMessage(caught)); }
-    finally { setReportsLoading(false); }
+    setReportsLoadMoreError("");
+    try {
+      const page = await listMaintenanceCasesPage(platform, organizationId, "mine", { limit: 50 });
+      if (reportsRequestGen.current !== gen) return;
+      setReports(page.items);
+      setReportsNextCursor(page.nextCursor);
+    } catch (caught) {
+      if (reportsRequestGen.current !== gen) return;
+      setReportsError(errorMessage(caught));
+    } finally {
+      if (reportsRequestGen.current === gen) setReportsLoading(false);
+    }
   }, [platform, organizationId]);
+  const loadMoreReports = useCallback(async () => {
+    if (!reportsNextCursor || reportsLoadingMore) return;
+    const gen = reportsRequestGen.current;
+    setReportsLoadingMore(true);
+    setReportsLoadMoreError("");
+    try {
+      const page = await listMaintenanceCasesPage(platform, organizationId, "mine", { cursor: reportsNextCursor, limit: 50 });
+      if (reportsRequestGen.current !== gen) return;
+      setReports((current) => {
+        const seen = new Set(current.map((item) => item.caseId));
+        return [...current, ...page.items.filter((item) => !seen.has(item.caseId))];
+      });
+      setReportsNextCursor(page.nextCursor);
+    } catch (caught) {
+      if (reportsRequestGen.current !== gen) return;
+      setReportsLoadMoreError(errorMessage(caught));
+    } finally {
+      if (reportsRequestGen.current === gen) setReportsLoadingMore(false);
+    }
+  }, [platform, organizationId, reportsNextCursor, reportsLoadingMore]);
   const loadMaintenanceQueue = useCallback(async () => {
+    const gen = ++maintenanceQueueRequestGen.current;
     setMaintenanceQueueLoading(true);
+    setMaintenanceQueueLoadingMore(false);
     setMaintenanceQueueError("");
-    try { setMaintenanceQueue(await listMaintenanceCases(platform, organizationId, "queue")); }
-    catch (caught) { setMaintenanceQueueError(errorMessage(caught)); }
-    finally { setMaintenanceQueueLoading(false); }
+    setMaintenanceQueueLoadMoreError("");
+    try {
+      const page = await listMaintenanceCasesPage(platform, organizationId, "queue", { limit: 50 });
+      if (maintenanceQueueRequestGen.current !== gen) return;
+      setMaintenanceQueue(page.items);
+      setMaintenanceQueueNextCursor(page.nextCursor);
+    } catch (caught) {
+      if (maintenanceQueueRequestGen.current !== gen) return;
+      setMaintenanceQueueError(errorMessage(caught));
+    } finally {
+      if (maintenanceQueueRequestGen.current === gen) setMaintenanceQueueLoading(false);
+    }
   }, [platform, organizationId]);
+  const loadMoreMaintenanceQueue = useCallback(async () => {
+    if (!maintenanceQueueNextCursor || maintenanceQueueLoadingMore) return;
+    const gen = maintenanceQueueRequestGen.current;
+    setMaintenanceQueueLoadingMore(true);
+    setMaintenanceQueueLoadMoreError("");
+    try {
+      const page = await listMaintenanceCasesPage(platform, organizationId, "queue", { cursor: maintenanceQueueNextCursor, limit: 50 });
+      if (maintenanceQueueRequestGen.current !== gen) return;
+      setMaintenanceQueue((current) => {
+        const seen = new Set(current.map((item) => item.caseId));
+        return [...current, ...page.items.filter((item) => !seen.has(item.caseId))];
+      });
+      setMaintenanceQueueNextCursor(page.nextCursor);
+    } catch (caught) {
+      if (maintenanceQueueRequestGen.current !== gen) return;
+      setMaintenanceQueueLoadMoreError(errorMessage(caught));
+    } finally {
+      if (maintenanceQueueRequestGen.current === gen) setMaintenanceQueueLoadingMore(false);
+    }
+  }, [platform, organizationId, maintenanceQueueNextCursor, maintenanceQueueLoadingMore]);
   const applyVersionPair = useCallback(async (caseId: string, items: MaintenanceVersion[], index: number, request: number,
     reportedVersionId?: string, toIndex = index + 1) => {
     if (caseLoad.current.request !== request) return;
@@ -414,6 +490,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     originalRequest.current += 1;
     const current = () => caseLoad.current.request === request && comparisonRequest.current === comparing;
     setMaintenanceOriginal(null);
+    setMaintenanceSecondaryOriginal(null);
     setMaintenanceComparison(null);
     setVersionPair(pair);
     try {
@@ -437,40 +514,64 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     const index = action === "previous" ? maintenancePairIndex.current - 1 : maintenancePairIndex.current + 1;
     void applyVersionPair(maintenanceCase.caseId, items, index, request, maintenanceCase.publishedVersionId);
   }, [maintenanceCase, applyVersionPair]);
+  const toOriginalView = (result: MaintenanceOriginal, label: string): MaintenanceOriginalView => {
+    if (result.unavailable) return { unavailable: true, label };
+    if (result.mimeType === "application/pdf" && result.pdfBase64) {
+      return { unavailable: false, label, mimeType: "application/pdf", pdfBase64: result.pdfBase64 };
+    }
+    return { unavailable: false, label, text: result.text ?? "" };
+  };
   const openExactOriginal = useCallback((versionId: string, label: string) => {
     if (!maintenanceCase) return;
     const request = caseLoad.current.request;
     const opening = ++originalRequest.current;
     const caseId = maintenanceCase.caseId;
     const current = () => caseLoad.current.request === request && originalRequest.current === opening;
+    setMaintenanceSecondaryOriginal(null);
     void readMaintenanceOriginal(platform, organizationId, caseId, versionId)
       .then((result: MaintenanceOriginal) => {
         if (!current()) return;
-        if (result.unavailable) {
-          setMaintenanceOriginal({ unavailable: true, label });
-          return;
-        }
-        if (result.mimeType === "application/pdf" && result.pdfBase64) {
-          setMaintenanceOriginal({ unavailable: false, label, mimeType: "application/pdf", pdfBase64: result.pdfBase64 });
-          return;
-        }
-        setMaintenanceOriginal({ unavailable: false, label, text: result.text ?? "" });
+        setMaintenanceOriginal(toOriginalView(result, label));
       })
       .catch(() => { if (current()) setMaintenanceOriginal({ unavailable: true, label }); });
   }, [maintenanceCase, organizationId, platform]);
+  const openBothOriginals = useCallback(() => {
+    if (!maintenanceCase) return;
+    const earlier = maintenanceVersions.current[maintenancePairIndex.current];
+    const later = maintenanceVersions.current[maintenancePairTo.current];
+    if (!earlier || !later) return;
+    const earlierLabel = formatMaintenanceVersionLabel(earlier);
+    const laterLabel = formatMaintenanceVersionLabel(later);
+    const request = caseLoad.current.request;
+    const opening = ++originalRequest.current;
+    const caseId = maintenanceCase.caseId;
+    const current = () => caseLoad.current.request === request && originalRequest.current === opening;
+    void Promise.all([
+      readMaintenanceOriginal(platform, organizationId, caseId, earlier.publishedVersionId)
+        .then((res) => toOriginalView(res, earlierLabel))
+        .catch((): MaintenanceOriginalView => ({ unavailable: true, label: earlierLabel })),
+      readMaintenanceOriginal(platform, organizationId, caseId, later.publishedVersionId)
+        .then((res) => toOriginalView(res, laterLabel))
+        .catch((): MaintenanceOriginalView => ({ unavailable: true, label: laterLabel })),
+    ]).then(([left, right]) => {
+      if (!current()) return;
+      setMaintenanceOriginal(left);
+      setMaintenanceSecondaryOriginal(right);
+    });
+  }, [maintenanceCase, organizationId, platform]);
   const openOriginal = (which: "earlier" | "later") => {
     const version = maintenanceVersions.current[which === "later" ? maintenancePairTo.current : maintenancePairIndex.current];
-    if (version) openExactOriginal(version.publishedVersionId, `Version ${version.versionNo}`);
+    if (version) openExactOriginal(version.publishedVersionId, formatMaintenanceVersionLabel(version));
   };
   const openReported = () => {
     const pinned = maintenanceCase?.publishedVersionId;
     if (!pinned) return;
     const version = maintenanceVersions.current.find((item) => item.publishedVersionId === pinned);
-    openExactOriginal(pinned, version ? `Version ${version.versionNo}` : "Reported version");
+    openExactOriginal(pinned, version ? formatMaintenanceVersionLabel(version) : "Reported version");
   };
   const openCitation = (versionId: string) => {
     const version = maintenanceVersions.current.find((item) => item.publishedVersionId === versionId);
-    openExactOriginal(versionId, version ? `Version ${version.versionNo}` : "Cited version");
+    openExactOriginal(versionId, version ? formatMaintenanceVersionLabel(version) : "Cited version");
   };
   /** Reads a queued or running analysis until it settles; a newer start, another case or leaving stops it. */
   const followAnalysis = useCallback(async (caseId: string, request: number, waitFirst = false) => {
@@ -493,9 +594,12 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     setMaintenanceCase(null);
     setMaintenanceHistory(null);
     setRelatedCases([]);
+    setSuggestedCases([]);
+    setLinkableCases([]);
     setAnalysisRun(null);
     setMaintenanceComparison(null);
     setMaintenanceOriginal(null);
+    setMaintenanceSecondaryOriginal(null);
     setVersionPair(null);
     maintenanceVersions.current = [];
     setReviewerChoices([]);
@@ -517,6 +621,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     publicationLinkKey.current = null;
     publicationRequestKey.current = null;
     linkKey.current = null;
+    confirmLinkKey.current = null;
+    dismissLinkKey.current = null;
     try {
       const [item, history] = await Promise.all([
         getMaintenanceCase(platform, organizationId, caseId),
@@ -536,6 +642,14 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
           if (caseLoad.current.request !== request) return;
           setRelatedCases([]);
         }
+        const sugSeq = ++suggestionsRequest.current;
+        void listMaintenanceLinkSuggestions(platform, organizationId, loaded.item.caseId)
+          .then((result) => {
+            if (caseLoad.current.request !== request || suggestionsRequest.current !== sugSeq) return;
+            setSuggestedCases(result.suggestions);
+            setLinkableCases(result.linkableCases);
+          })
+          .catch(() => undefined);
         if (loaded.item.kind === "assigned") {
           try {
             const run = await readMaintenanceAnalysis(platform, organizationId, loaded.item.caseId);
@@ -671,7 +785,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       throw caught;
     } finally { setBusy(false); }
   }, [maintenanceCase, platform, organizationId, refreshMaintenance, reloadMaintenanceInPlace]);
-  useEffect(() => { setReportOpen(false); setMaintenanceCase(null); setMaintenanceHistory(null); setRelatedCases([]); setMaintenanceComparison(null); setVersionPair(null); setReviewerChoices([]); }, [organizationId]);
+  useEffect(() => { setReportOpen(false); setMaintenanceCase(null); setMaintenanceHistory(null); setRelatedCases([]); setMaintenanceComparison(null); setVersionPair(null); setReviewerChoices([]); setReportsNextCursor(null); setMaintenanceQueueNextCursor(null); }, [organizationId]);
   useEffect(() => { if (onLibrary && libraryTab === "reports") void loadReports(); }, [onLibrary, libraryTab, loadReports]);
   useEffect(() => {
     if (active && view === "review-queue" && reviewSection === "maintenance" && (!maintenanceCase || caseSurface !== "reviews")) void loadMaintenanceQueue();
@@ -1398,7 +1512,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         </div>
         {(maintenanceCase || maintenanceLoading || maintenanceError) && caseSurface === "reviews" ? <MaintenanceCaseScreen key={maintenanceCase?.caseId ?? "maintenance-case"} item={maintenanceCase} history={maintenanceHistory}
           comparison={maintenanceComparison} versionPair={versionPair} onVersionPair={moveVersionPair}
-          original={maintenanceOriginal} onOpenOriginal={openOriginal} onOpenReported={openReported}
+          original={maintenanceOriginal} secondaryOriginal={maintenanceSecondaryOriginal}
+          onOpenOriginal={openOriginal} onOpenBothOriginals={versionPair ? openBothOriginals : undefined} onOpenReported={openReported}
           loading={maintenanceLoading} error={maintenanceError} actionError={maintenanceActionError} busy={busy} reviewers={reviewerChoices}
           analysis={analysisRun}
           onStartAnalysis={() => {
@@ -1439,18 +1554,58 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
               .finally(() => setBusy(false));
           }}
           relatedCases={relatedCases}
+          suggestedCases={suggestedCases}
+          linkableCases={linkableCases}
           onOpenRelated={(caseId) => void openMaintenanceCase(caseId, "reviews")}
           onLinkRelated={(relatedCaseId) => {
             if (!maintenanceCase) return;
             const caseId = maintenanceCase.caseId;
             const key = commandKey(linkKey, caseId, relatedCaseId);
+            const sugSeq = ++suggestionsRequest.current;
             runCaseWrite(async () => {
               const next = await linkMaintenanceCase(platform, organizationId, caseId, relatedCaseId, key);
               linkKey.current = null;
               return next;
             }, async (next, request) => {
               const links = await listMaintenanceLinks(platform, organizationId, next.caseId);
-              if (caseLoad.current.request === request) setRelatedCases(links.items);
+              if (caseLoad.current.request === request && suggestionsRequest.current === sugSeq) setRelatedCases(links.items);
+              void listMaintenanceLinkSuggestions(platform, organizationId, next.caseId)
+                .then((res) => { if (caseLoad.current.request === request && suggestionsRequest.current === sugSeq) { setSuggestedCases(res.suggestions); setLinkableCases(res.linkableCases); } })
+                .catch(() => undefined);
+            });
+          }}
+          onConfirmRelatedLink={(relatedCaseId) => {
+            if (!maintenanceCase) return;
+            const caseId = maintenanceCase.caseId;
+            const key = commandKey(confirmLinkKey, caseId, relatedCaseId);
+            const sugSeq = ++suggestionsRequest.current;
+            runCaseWrite(async () => {
+              const next = await confirmMaintenanceLink(platform, organizationId, caseId, relatedCaseId, key);
+              confirmLinkKey.current = null;
+              return next;
+            }, async (next, request) => {
+              const links = await listMaintenanceLinks(platform, organizationId, next.caseId);
+              if (caseLoad.current.request === request && suggestionsRequest.current === sugSeq) setRelatedCases(links.items);
+              void listMaintenanceLinkSuggestions(platform, organizationId, next.caseId)
+                .then((res) => { if (caseLoad.current.request === request && suggestionsRequest.current === sugSeq) { setSuggestedCases(res.suggestions); setLinkableCases(res.linkableCases); } })
+                .catch(() => undefined);
+            });
+          }}
+          onDismissRelatedLink={(relatedCaseId) => {
+            if (!maintenanceCase) return;
+            const caseId = maintenanceCase.caseId;
+            const key = commandKey(dismissLinkKey, caseId, relatedCaseId);
+            const sugSeq = ++suggestionsRequest.current;
+            runCaseWrite(async () => {
+              const next = await dismissMaintenanceLink(platform, organizationId, caseId, relatedCaseId, key);
+              dismissLinkKey.current = null;
+              return next;
+            }, async (next, request) => {
+              const links = await listMaintenanceLinks(platform, organizationId, next.caseId);
+              if (caseLoad.current.request === request && suggestionsRequest.current === sugSeq) setRelatedCases(links.items);
+              void listMaintenanceLinkSuggestions(platform, organizationId, next.caseId)
+                .then((res) => { if (caseLoad.current.request === request && suggestionsRequest.current === sugSeq) { setSuggestedCases(res.suggestions); setLinkableCases(res.linkableCases); } })
+                .catch(() => undefined);
             });
           }}
           onBack={leaveMaintenanceCase}
@@ -1531,6 +1686,9 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             });
           }} /> : <MaintenanceQueue key={maintenanceFocus?.navigationId} focusDocumentId={maintenanceFocus?.documentId}
           items={maintenanceQueue} loading={maintenanceQueueLoading} error={maintenanceQueueError}
+            loadMoreError={maintenanceQueueLoadMoreError}
+            hasMore={Boolean(maintenanceQueueNextCursor)} loadingMore={maintenanceQueueLoadingMore}
+            onLoadMore={() => void loadMoreMaintenanceQueue()}
             onOpen={(caseId) => void openMaintenanceCase(caseId, "reviews")} onRetry={() => void loadMaintenanceQueue()} />}
       </> : view === "review-queue" && !review ? <>
         <div className="island-seg maintenance-section-switch" role="group" aria-label="Review sections">
@@ -1976,6 +2134,9 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             onAsk={(message) => sendMaintenanceMessage(message)}
             onMoreHistory={loadMoreHistory} onClaim={() => undefined} onResolve={() => undefined} onReassign={() => undefined} />
           : <MyReports items={reports} loading={reportsLoading} error={reportsError}
+            loadMoreError={reportsLoadMoreError}
+            hasMore={Boolean(reportsNextCursor)} loadingMore={reportsLoadingMore}
+            onLoadMore={() => void loadMoreReports()}
             onOpen={(caseId) => void openMaintenanceCase(caseId, "reports")} onRetry={() => void loadReports()} />}</section>}
 
       </>}

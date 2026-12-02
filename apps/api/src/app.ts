@@ -32,6 +32,7 @@ import { managementSchema, registerKnowledgeCatalogRoutes } from "./knowledge/ca
 import { registerNotificationRoutes } from "./notifications/routes.js";
 import type { NotificationRealtimeConfiguration } from "./notifications/realtime.js";
 import { controlledAnalysisAdapter, httpAnalysisAdapter } from "./maintenance/analysis.js";
+import { httpSimilarityAdapter } from "./maintenance/similarity.js";
 import { MaintenanceCaseService } from "./maintenance/case-service.js";
 import { registerMaintenanceRoutes } from "./maintenance/routes.js";
 import { registerPrivateOrganizationRoutes, representNoteSummary, representPrivateNote } from "./private-notes/organization-routes.js";
@@ -220,19 +221,32 @@ export function buildApp(dependencies: AppDependencies) {
     uuidPattern,
   });
   const maintenanceMode = process.env.ARDEN_MAINTENANCE_ANALYSIS_ADAPTER;
-  const maintenanceAdapter = maintenanceMode === "http" || maintenanceMode === "http-provider"
+  const maintenanceAdapter = maintenanceMode === "http" || maintenanceMode === "http-provider" || maintenanceMode === "http-provider-v3"
     ? httpAnalysisAdapter(process.env.ARDEN_AI_URL ?? "", process.env.ARDEN_AI_SERVICE_TOKEN ?? "",
-      maintenanceMode === "http-provider" ? "provider" : "controlled")
+      maintenanceMode === "http-provider-v3" ? "provider-v3" : maintenanceMode === "http-provider" ? "provider" : "controlled")
     : process.env.ARDEN_MAINTENANCE_ANALYSIS_ADAPTER === "controlled"
     ? async (request: Parameters<typeof controlledAnalysisAdapter>[0]) => {
       const delay = Number(process.env.ARDEN_MAINTENANCE_ANALYSIS_DELAY_MS ?? 0);
       if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
       return controlledAnalysisAdapter(request);
     } : null;
-  registerMaintenanceRoutes(app, dependencies.repository.maintenance
+  const maintenanceSimilarityAdapter = maintenanceMode === "http-provider" || maintenanceMode === "http-provider-v3"
+    ? httpSimilarityAdapter(process.env.ARDEN_AI_URL ?? "", process.env.ARDEN_AI_SERVICE_TOKEN ?? "")
+    : null;
+  const maintenanceService = dependencies.repository.maintenance
     ? new MaintenanceCaseService(dependencies.repository.maintenance, maintenanceAdapter, (error) => app.log.warn({
-      operation: "MAINTENANCE_USAGE", errorType: error instanceof Error ? error.name : "Unknown" }, "AI telemetry write failed"))
-    : undefined, requestActor, uuidPattern);
+      operation: "MAINTENANCE_USAGE", errorType: error instanceof Error ? error.name : "Unknown" }, "AI telemetry write failed"), {
+      reviewerAiOrganizations: maintenanceMode === "http-provider" || maintenanceMode === "http-provider-v3"
+        ? reviewerAiOrganizations
+        : undefined,
+      asyncAnalysisWorker: true,
+      similarityAdapter: maintenanceSimilarityAdapter,
+    })
+    : undefined;
+  if (maintenanceService) {
+    app.addHook("onClose", () => maintenanceService.close());
+  }
+  registerMaintenanceRoutes(app, maintenanceService, requestActor, uuidPattern);
   app.setErrorHandler((error: FastifyError, request, reply) => {
     if (error.validation) {
       const isEmailError = error.validation.some((v) =>

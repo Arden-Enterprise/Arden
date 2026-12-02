@@ -198,6 +198,25 @@ describe("Root workspace shell", () => {
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
     expect(onSignOut).toHaveBeenCalledTimes(1);
   });
+
+  it("routes maintenance-case notices directly to the Root maintenance case URL (RW-AC12)", async () => {
+    const caseId = "66666666-6666-4666-8666-666666666666";
+    api.listNotifications.mockResolvedValue({
+      items: [{
+        id: "77777777-7777-4777-8777-777777777777",
+        type: "MAINTENANCE_CASE_UPDATED",
+        message: "A maintenance case is waiting for review.",
+        createdAt: "2026-12-01T00:00:00.000Z",
+        readAt: null,
+        target: { view: "maintenance-case", caseId },
+      }],
+      unreadCount: 1,
+      nextCursor: null,
+    });
+    renderWorkspace(`/root/organizations/${acme.id}/notices`);
+    fireEvent.click(await screen.findByRole("button", { name: /Open/i }));
+    await waitFor(() => expect(window.location.pathname).toBe(`/root/organizations/${acme.id}/reviews/maintenance/${caseId}`));
+  });
 });
 
 describe("Root workspace unsaved changes (G6, G10)", () => {

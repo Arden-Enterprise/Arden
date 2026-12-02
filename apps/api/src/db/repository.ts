@@ -1016,12 +1016,17 @@ export class ArdenRepository implements ArdenDataRepository {
        GROUP BY o.id, o.name, om.id, om.status
        ORDER BY o.name, o.id`, [userId, "PRIVATE_WORKSPACE_READ"]);
 
-    // Reviews is for Organization Admins and members with an active reviewer grant. Grants are readable only
-    // inside their organization's context, so each active membership is checked in its own context.
+    // Reviews is for Root, IAM admins holding Document governance or Self-approval, and members with an active
+    // reviewer grant (ADR 0041, ADR 0043, ADR 0045). Grants are readable only inside their organization's context.
     const reviewers = new Set<string>();
     for (const row of result.rows) {
       if (row.status !== "ACTIVE") continue;
-      if ((row.role_codes ?? []).includes("ORG_ADMIN")) { reviewers.add(row.organization_id); continue; }
+      const roles = row.role_codes ?? [];
+      if (roles.includes("ROOT") || (roles.includes("ORG_ADMIN")
+        && (roles.includes("IAM_DOCUMENT_GOVERNANCE") || roles.includes("IAM_SELF_APPROVAL")))) {
+        reviewers.add(row.organization_id);
+        continue;
+      }
       await client.query("SELECT set_config('arden.organization_id', $1, true)", [row.organization_id]);
       const grant = await client.query(`SELECT 1 FROM reviewer_grant g
         JOIN membership om ON om.id = g.reviewer_id

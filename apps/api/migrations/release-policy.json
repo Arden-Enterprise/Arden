@@ -666,6 +666,12 @@
       "filename": "0111_organization_deletion_lifecycle.sql",
       "sha256": "e17691c3aa40bef98b0c7843c8efa3a46dd70653064823812eb89fd4eec70de3",
       "rollout": "operator"
+    },
+    {
+      "id": "0112",
+      "filename": "0112_flow4_governance_expiry_and_case_links.sql",
+      "sha256": "6648299fd50c64c71f03828ba0f6829c4158d4bc7688442ef99901f559d90914",
+      "rollout": "operator"
     }
   ]
 }

@@ -289,7 +289,11 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
       {organization && route.view === "library" && <div className="arden-app-shell arden-island-embedded">
         <RootLibraryPage key={organization.id} platform={platform} organization={organization} /></div>}
       {organization && route.view === "reviews" && <div className="arden-app-shell arden-island-embedded">
-        <RootReviewsPage key={organization.id} platform={platform} organization={organization} /></div>}
+        <RootReviewsPage key={organization.id} platform={platform} organization={organization}
+          maintenanceCaseId={route.maintenanceCaseId}
+          onMaintenanceCaseChange={(caseId) => navigate(caseId
+            ? { view: "reviews", organizationId: organization.id, maintenanceCaseId: caseId }
+            : { view: "reviews", organizationId: organization.id }, true)} /></div>}
       {organization && route.view === "contribute" && <div className="arden-app-shell arden-island-embedded">
         <RootContributePage key={organization.id} platform={platform} organization={organization} tab={route.tab ?? "new"}
           onTab={(tab) => leaveTo({ view: "contribute", organizationId: organization.id, tab })}
@@ -301,8 +305,10 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
       </div>}
       {organization && route.view === "notices" && <RootNoticesPanel key={organization.id} platform={platform} organizationId={organization.id}
         onOpenTarget={(target) => {
-          // RW-AC9: open what the workspace can show; other targets stay as text.
+          // RW-AC9 & RW-AC12: open what the workspace can show, including direct Maintenance case targets.
           const next: RootRoute | null = target.view === "review-queue" ? { view: "reviews", organizationId: organization.id }
+            : target.view === "maintenance-case" || target.view === "reported-case"
+              ? { view: "reviews", organizationId: organization.id, maintenanceCaseId: target.caseId }
             : target.view === "knowledge" ? { view: "library", organizationId: organization.id }
             : target.view === "contribution" ? { view: "contribute", organizationId: organization.id, tab: "mine" } : null;
           if (next) leaveTo(next);

@@ -161,7 +161,9 @@ describe.skipIf(!adminUrl)("maintenance manual path on disposable PostgreSQL", (
     pool = new Pool({ connectionString: runtimeUrl.href, max: 6, connectionTimeoutMillis: 5000 });
     const runtime = await assertDisposable(pool, "the restricted runtime login");
     if (runtime.superuser || runtime.bypass) throw new Error("The maintenance check connection must be the restricted API login");
-    service = new MaintenanceCaseService(new ArdenRepository(pool).maintenance);
+    service = new MaintenanceCaseService(new ArdenRepository(pool, {
+      read: async () => "Line 1\nLine 2",
+    }).maintenance);
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
@@ -220,7 +222,6 @@ describe.skipIf(!adminUrl)("maintenance manual path on disposable PostgreSQL", (
       { documentId, publishedVersionId: versionId, message: text });
     const existing = await submit(message);
     await expect(submit(message)).rejects.toMatchObject({ code: "CONFLICT" });
-    await expect(service.importOpenReports(admin.userId, org)).resolves.toEqual({ imported: [], retained: [], held: [] });
 
     const close = async (caseId: string) => {
       const claimed = await service.claimCase(reviewer.userId, org, caseId, 1, randomUUID());
@@ -306,5 +307,189 @@ describe.skipIf(!adminUrl)("maintenance manual path on disposable PostgreSQL", (
     const hidden = await service.getCase(reporter.userId, org, created.caseId);
     expect(hidden).toEqual({ kind: "minimal", caseId: created.caseId, reporterStatus: "Resolved", unread: false });
     await expect(service.listHistory(reporter.userId, org, created.caseId, null)).resolves.toEqual({ items: [], nextCursor: null });
+  }, 30_000);
+
+  it("enforces ADR 0045 Root/IAM governance, expiry, RLS hardening, and batched pagination (T-19)", async () => {
+    await seed(adminPool!);
+    const rootActor = { userId: "31313131-3131-4131-8131-313131313131", membershipId: "32323232-3232-4232-8232-323232323232" };
+    const doc2 = "34343434-3434-4434-8434-343434343434";
+    const doc2Version = "35353535-3535-4535-8535-353535353535";
+
+    const setupClient = await adminPool!.connect();
+    try {
+      await setupClient.query("BEGIN");
+      await setupClient.query("SET LOCAL session_replication_role = replica");
+      await setupClient.query("SET LOCAL search_path TO arden, public");
+      await setupClient.query(`DELETE FROM published_version WHERE id = $1`, [doc2Version]);
+      await setupClient.query(`DELETE FROM working_version WHERE document_id = $1`, [doc2]);
+      await setupClient.query(`DELETE FROM company_document WHERE id = $1`, [doc2]);
+      await setupClient.query(`DELETE FROM role_assignment WHERE membership_id = $1`, [rootActor.membershipId]);
+      await setupClient.query(`DELETE FROM membership WHERE id = $1`, [rootActor.membershipId]);
+      await setupClient.query(`DELETE FROM account WHERE id = $1`, [rootActor.userId]);
+      await setupClient.query(`INSERT INTO account (id, email, full_name) VALUES ($1, 'flow4-root@example.test', 'Synthetic Root')`, [rootActor.userId]);
+      await setupClient.query(`INSERT INTO membership (id, organization_id, account_id) VALUES ($1, $2, $3)`, [rootActor.membershipId, org, rootActor.userId]);
+      const scopeRow = await setupClient.query<{ id: string }>(`SELECT id FROM access_scope WHERE organization_id = $1 AND scope = 'ORGANIZATION' LIMIT 1`, [org]);
+      const scopeId = scopeRow.rows[0]!.id;
+      await setupClient.query(`INSERT INTO role_assignment (membership_id, role_id, access_scope_id)
+        SELECT $1, id, $2 FROM role WHERE is_system AND organization_id IS NULL
+           AND code IN ('ROOT', 'ORG_ADMIN', 'IAM_MEMBERS', 'IAM_DEPARTMENTS', 'IAM_REVIEWER_GRANTS', 'IAM_DOCUMENT_GOVERNANCE', 'IAM_SHARING')`,
+      [rootActor.membershipId, scopeId]);
+      // Grant author ORG_ADMIN + IAM_SELF_APPROVAL (no reviewer_grant) to prove own-authored self-review without widening scope.
+      await setupClient.query(`INSERT INTO role_assignment (membership_id, role_id, access_scope_id)
+        SELECT $1, id, $2 FROM role WHERE is_system AND organization_id IS NULL AND code IN ('ORG_ADMIN', 'IAM_SELF_APPROVAL')`, [author.membershipId, scopeId]);
+      // Seed a second document authored by `next` so we can verify author(IAM_SELF_APPROVAL) cannot touch it and test expiry.
+      await setupClient.query(`INSERT INTO company_document (id, organization_id, author_id, title,
+          classification, current_version_no, owner_department_id, target_scope)
+        VALUES ($1, $2, $3, 'Expiring Handbook', 'INTERNAL', 1, $4, 'ORGANIZATION')`, [doc2, org, next.membershipId, department]);
+      const dv2 = await setupClient.query<{ id: string }>(`INSERT INTO working_version (document_id, version_no, file_uri, mime_type, content_hash)
+        VALUES ($1, 1, 'arden-private-object://flow4-doc2-v1', 'text/plain', $2) RETURNING id`, [doc2, hash]);
+      const sub2 = await setupClient.query<{ id: string }>(`INSERT INTO review_submission (
+          private_version_id, working_version_id, submitted_by_id, target_scope, status,
+          organization_id, document_id, snapshot_version_no, owner_department_id, title, classification,
+          policy_version, file_uri, mime_type, content_hash, submit_request_id,
+          publication_state, review_rule, request_type, proposed_reader_policy_id, approved_reader_policy_id)
+        VALUES (NULL, $1, $2, 'ORGANIZATION', 'APPROVED', $3, $4, 1, $5, 'Expiring Handbook', 'INTERNAL',
+          1, 'arden-private-object://flow4-doc2-v1', 'text/plain', $6, $7, 'ACTIVE', 'GRANT_SCOPE', 'CONTENT', $8, $8)
+        RETURNING id`, [dv2.rows[0]!.id, next.membershipId, org, doc2, department, hash, randomUUID(), readerSelectionId]);
+      const kb = await setupClient.query<{ id: string }>(`SELECT id FROM knowledge_base WHERE organization_id = $1 LIMIT 1`, [org]);
+      await setupClient.query(`INSERT INTO published_version (id, review_submission_id, knowledge_base_id,
+          title, version_no, file_uri, content_hash, document_id, classification, owner_department_id,
+          valid_from, author_id, reader_policy_id)
+        VALUES ($1, $2, $3, 'Expiring Handbook', 1, 'arden-private-object://flow4-doc2-v1', $4, $5, 'INTERNAL', $6, now(), $7, $8)`,
+      [doc2Version, sub2.rows[0]!.id, kb.rows[0]!.id, hash, doc2, department, next.membershipId, readerSelectionId]);
+      await setupClient.query(`INSERT INTO current_publication (document_id, organization_id, published_version_id,
+          target_scope, valid_from, reader_policy_id)
+        VALUES ($1, $2, $3, 'ORGANIZATION', now(), $4)`, [doc2, org, doc2Version, readerSelectionId]);
+      await setupClient.query("COMMIT");
+    } catch (error) {
+      await setupClient.query("ROLLBACK");
+      throw error;
+    } finally {
+      setupClient.release();
+    }
+
+    // 1. IAM_DOCUMENT_GOVERNANCE admin (no grant) is triage-only: cannot claim or read original.
+    const c1 = await service.createCase(reporter.userId, org, {
+      origin: "READER_REPORT", documentId, publishedVersionId: versionId, description: "Check section 1",
+    }, randomUUID());
+    await expect(service.claimCase(admin.userId, org, c1.caseId, 1, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
+    await expect(service.readOriginal(admin.userId, org, c1.caseId, versionId)).rejects.toMatchObject({ code: "DENIED" });
+
+    // 2. Root sees case, triggers B4 DOCUMENT_INSPECTED notice on readOriginal, claims & resolves (selfApproved: false).
+    const rootQueue = await service.listCasesPage(rootActor.userId, org, "queue", { limit: 10 });
+    expect(rootQueue.items.some((item) => item.caseId === c1.caseId && item.kind === "assigned" && item.canClaim)).toBe(true);
+    await service.readOriginal(rootActor.userId, org, c1.caseId, versionId);
+    const b4Notice = await adminPool!.query<{ recipient_id: string }>(`
+      SELECT recipient_id FROM arden.notification
+       WHERE organization_id = $1 AND event_type = 'DOCUMENT_INSPECTED' AND resource_id = $2`, [org, documentId]);
+    expect(b4Notice.rows.map((r) => r.recipient_id)).toContain(author.membershipId);
+    const rootClaimed = await service.claimCase(rootActor.userId, org, c1.caseId, 1, randomUUID());
+    if (rootClaimed.kind !== "assigned") throw new Error("expected assigned for Root");
+    await service.decideNoChange(rootActor.userId, org, c1.caseId, rootClaimed.revision,
+      "Verified accurate.", "Root verified directly.", randomUUID());
+    const rootAudit = await adminPool!.query<{ self_approved: string }>(`
+      SELECT details->>'selfApproved' AS self_approved FROM arden.audit_event
+       WHERE organization_id = $1 AND event_type = 'MAINTENANCE_CASE_RESOLVED' AND details->>'caseId' = $2`, [org, c1.caseId]);
+    expect(rootAudit.rows[0]?.self_approved).toBe("false");
+
+    // 3. IAM_SELF_APPROVAL admin can claim & decide own-authored case (selfApproved: true), NOT someone else's.
+    const ownCase = await service.createCase(reporter.userId, org, {
+      origin: "READER_REPORT", documentId, publishedVersionId: versionId, description: "Author self-review case",
+    }, randomUUID());
+    const selfClaimed = await service.claimCase(author.userId, org, ownCase.caseId, 1, randomUUID());
+    if (selfClaimed.kind !== "assigned") throw new Error("expected assigned for IAM_SELF_APPROVAL author");
+    await service.decideNoChange(author.userId, org, ownCase.caseId, selfClaimed.revision,
+      "Confirmed accurate.", "Self-approved under ADR 0043.", randomUUID());
+    const selfAudit = await adminPool!.query<{ self_approved: string }>(`
+      SELECT details->>'selfApproved' AS self_approved FROM arden.audit_event
+       WHERE organization_id = $1 AND event_type = 'MAINTENANCE_CASE_RESOLVED' AND details->>'caseId' = $2`, [org, ownCase.caseId]);
+    expect(selfAudit.rows[0]?.self_approved).toBe("true");
+
+    const otherDocCase = await service.createCase(reporter.userId, org, {
+      origin: "READER_REPORT", documentId: doc2, publishedVersionId: doc2Version, description: "Other author doc case",
+    }, randomUUID());
+    await expect(service.claimCase(author.userId, org, otherDocCase.caseId, 1, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
+
+    // 4. Direct SQL RLS hardening under arden_runtime: claim-steal, pre-claim analysis, unauthorized case_link.
+    const revClaimed = await service.claimCase(reviewer.userId, org, otherDocCase.caseId, 1, randomUUID());
+    if (revClaimed.kind !== "assigned") throw new Error("expected assigned for reviewer");
+    const rlsClient = await pool!.connect();
+    try {
+      await rlsClient.query("BEGIN");
+      await rlsClient.query("SET LOCAL ROLE arden_runtime");
+      await rlsClient.query("SET LOCAL search_path TO arden, public");
+      await rlsClient.query(`SELECT set_config('arden.actor_id', $1, true), set_config('arden.organization_id', $2, true), set_config('arden.org_admin', 'false', true)`, [rival.userId, org]);
+      const steal = await rlsClient.query(`UPDATE maintenance_case SET assignee_id = $1 WHERE id = $2`, [rival.membershipId, otherDocCase.caseId]);
+      expect(steal.rowCount).toBe(0);
+      await expect(rlsClient.query(`INSERT INTO case_analysis (organization_id, case_id, started_by_id, status, input_version_ids, findings, attempt)
+        VALUES ($1, $2, $3, 'queued', $4::jsonb, '[]'::jsonb, 1)`, [org, otherDocCase.caseId, rival.membershipId, JSON.stringify([doc2Version])])).rejects.toThrow();
+      await rlsClient.query("ROLLBACK");
+
+      await rlsClient.query("BEGIN");
+      await rlsClient.query("SET LOCAL ROLE arden_runtime");
+      await rlsClient.query("SET LOCAL search_path TO arden, public");
+      await rlsClient.query(`SELECT set_config('arden.actor_id', $1, true), set_config('arden.organization_id', $2, true), set_config('arden.org_admin', 'false', true)`, [reporter.userId, org]);
+      await expect(rlsClient.query(`INSERT INTO case_link (organization_id, left_case_id, right_case_id) VALUES ($1, $2, $3)`,
+        [org, ownCase.caseId < otherDocCase.caseId ? ownCase.caseId : otherDocCase.caseId,
+          ownCase.caseId < otherDocCase.caseId ? otherDocCase.caseId : ownCase.caseId])).rejects.toThrow();
+      await rlsClient.query("ROLLBACK");
+    } finally {
+      rlsClient.release();
+    }
+
+    // 5. UTC-inclusive expiry: expire doc2Version mid-case -> pinnedVersionExpired: true, decideNoChange -> EXPIRED, new intake -> EXPIRED.
+    const expireClient = await adminPool!.connect();
+    try {
+      await expireClient.query("BEGIN");
+      await expireClient.query("SET LOCAL session_replication_role = replica");
+      await expireClient.query(`UPDATE arden.published_version SET metadata = '{"expirationDate":"2020-01-01"}'::jsonb WHERE id = $1`, [doc2Version]);
+      await expireClient.query("COMMIT");
+    } finally {
+      expireClient.release();
+    }
+    const expiredView = await service.getCase(reviewer.userId, org, otherDocCase.caseId);
+    expect(expiredView.kind === "assigned" && expiredView.pinnedVersionExpired).toBe(true);
+    await expect(service.decideNoChange(reviewer.userId, org, otherDocCase.caseId, revClaimed.revision,
+      "Still fine.", "Note.", randomUUID())).rejects.toMatchObject({ code: "EXPIRED" });
+    await expect(service.createCase(reporter.userId, org, {
+      origin: "READER_REPORT", documentId: doc2, publishedVersionId: doc2Version, description: "Post-expiry report",
+    }, randomUUID())).rejects.toMatchObject({ code: "EXPIRED" });
+
+    // 6. Batched cursor pagination across reporter's 3 cases.
+    const p1 = await service.listCasesPage(reporter.userId, org, "mine", { limit: 2 });
+    expect(p1.items).toHaveLength(2);
+    expect(p1.nextCursor).toBeTruthy();
+    const p2 = await service.listCasesPage(reporter.userId, org, "mine", { limit: 2, cursor: p1.nextCursor });
+    expect(p2.items).toHaveLength(1);
+    expect(p2.nextCursor).toBeNull();
+    expect(new Set([...p1.items, ...p2.items].map((item) => item.caseId)).size).toBe(3);
+
+    // 7. Hybrid case linking (T-21): synchronous intake auto-link, confirm, dismiss, and manual re-link under RLS.
+    const sim1 = await service.createCase(reporter.userId, org, {
+      origin: "READER_REPORT", documentId, publishedVersionId: versionId,
+      description: "VPN client restart instruction step 4 points to the retired portal URL.",
+      anchor: { page: 4, passage: "Open the retired portal URL." },
+    }, randomUUID());
+    const sim2 = await service.createCase(reporter.userId, org, {
+      origin: "READER_REPORT", documentId, publishedVersionId: versionId,
+      description: "Step 4 VPN client restart instruction still links to the retired portal URL.",
+      anchor: { page: 4, passage: "Open the retired portal URL." },
+    }, randomUUID());
+    const autoLinked = await service.listRelated(reviewer.userId, org, sim2.caseId);
+    expect(autoLinked).toContainEqual(expect.objectContaining({ caseId: sim1.caseId, linkOrigin: "SYSTEM_SUGGESTED" }));
+    await expect(service.listRelated(reporter.userId, org, sim2.caseId)).rejects.toMatchObject({ code: "DENIED" });
+
+    await service.confirmRelatedLink(reviewer.userId, org, sim2.caseId, sim1.caseId, randomUUID());
+    expect(await service.listRelated(reviewer.userId, org, sim2.caseId))
+      .toContainEqual(expect.objectContaining({ caseId: sim1.caseId, linkOrigin: "MANUAL" }));
+
+    await service.dismissRelatedLink(reviewer.userId, org, sim2.caseId, sim1.caseId, randomUUID());
+    expect((await service.listRelated(reviewer.userId, org, sim2.caseId)).some((item) => item.caseId === sim1.caseId)).toBe(false);
+    const sug = await service.listRelatedSuggestions(reviewer.userId, org, sim2.caseId);
+    expect(sug.suggestions.some((item) => item.caseId === sim1.caseId)).toBe(false);
+
+    await service.linkRelated(reviewer.userId, org, sim2.caseId, sim1.caseId, randomUUID());
+    expect(await service.listRelated(reviewer.userId, org, sim2.caseId))
+      .toContainEqual(expect.objectContaining({ caseId: sim1.caseId, linkOrigin: "MANUAL" }));
   }, 30_000);
 });

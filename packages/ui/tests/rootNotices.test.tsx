@@ -27,16 +27,19 @@ describe("Root notices timeline (RW-AC9)", () => {
       .toEqual(["Department change", "Review request", "Inspection of your document", "Notice"]);
   });
 
-  it("opens supported notice targets inside the workspace", async () => {
+  it("opens supported notice targets inside the workspace (RW-AC9, RW-AC12)", async () => {
     const onOpenTarget = vi.fn(() => true);
     api.listNotifications.mockResolvedValue({ items: [
       { ...notice("1", "REVIEW_REQUESTED", "A submission is waiting."), target: { view: "review-queue", id: "s1" } },
       { ...notice("2", "MAINTENANCE_CASE_UPDATED", "A case changed."), target: { view: "maintenance-case", caseId: "c1" } },
-    ], unreadCount: 2, nextCursor: null });
+      { ...notice("3", "DOCUMENT_SHARED_DIRECT", "A private item was shared."), target: { view: "shared-item", itemId: "x1" } },
+    ], unreadCount: 3, nextCursor: null });
     render(createElement(RootNoticesPanel, { platform: "web", organizationId: "11111111-1111-4111-8111-111111111111", onOpenTarget }));
     const rows = await screen.findAllByRole("listitem");
     within(rows[0]!).getByRole("button", { name: "Open" }).click();
     expect(onOpenTarget).toHaveBeenCalledWith({ view: "review-queue", id: "s1" });
-    expect(within(rows[1]!).queryByRole("button", { name: "Open" })).toBeNull();
+    within(rows[1]!).getByRole("button", { name: "Open" }).click();
+    expect(onOpenTarget).toHaveBeenCalledWith({ view: "maintenance-case", caseId: "c1" });
+    expect(within(rows[2]!).queryByRole("button", { name: "Open" })).toBeNull();
   });
 });

@@ -9,7 +9,7 @@ SELECT pg_advisory_xact_lock(hashtext('arden:migrations'));
 DO $repair_internal_execution$
 DECLARE
     item record;
-    -- Exact `arden` inventory after migrations 0001-0111 (63 routines).
+    -- Exact `arden` inventory after migrations 0001-0112 (65 routines).
     -- `arden_system` routines are never transferred to the migration role (see the owner template).
     expected_names text[] := ARRAY[
         -- Reviewed baseline (0001-0022).
@@ -70,12 +70,14 @@ DECLARE
         'list_maintenance_eligible_reviewers(uuid)',
 
         'maintenance_actor_can_review_version(uuid)',
+        'maintenance_auto_link_similar_cases(uuid)',
 
         'maintenance_lock_document(uuid)',
         'maintenance_membership_can_review_version(uuid, uuid)',
         'maintenance_next_event_sequence(uuid)',
         'maintenance_publication_proof(uuid, uuid)',
-        'maintenance_version_source(uuid)'];
+        'maintenance_version_source(uuid)',
+        'maintenance_versions_expired(uuid[])'];
 BEGIN
     IF current_database() <> '__EXPECTED_DATABASE__'
        OR NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = current_user AND rolsuper)

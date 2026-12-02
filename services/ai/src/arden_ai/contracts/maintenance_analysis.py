@@ -7,6 +7,7 @@ from uuid import UUID
 from pydantic import Field, model_validator
 
 from arden_ai.contracts.indexing import ContractModel
+from arden_ai.contracts.usage import UsageEvent
 
 
 class MaintenanceAnalysisRequest(ContractModel):
@@ -81,3 +82,41 @@ class MaintenanceProviderResponse(ContractModel):
     contract_version: Literal[2]
     state: Literal["succeeded"]
     findings: Annotated[list[MaintenanceVerifiedFinding], Field(min_length=1, max_length=4)]
+
+
+class MaintenanceEvidenceV3(ContractModel):
+    version_id: UUID
+    version_label: Annotated[str, Field(min_length=1, max_length=120)] | None = None
+    text_hash: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+    text: Annotated[str, Field(min_length=1, max_length=20_000)]
+
+
+class MaintenanceAnalysisV3Request(ContractModel):
+    contract_version: Literal[3]
+    request_id: UUID
+    case_id: UUID
+    reported_description: Annotated[str, Field(min_length=1, max_length=4_000)]
+    anchor_page: Annotated[int, Field(ge=1, le=10_000)] | None = None
+    anchor_passage: Annotated[str, Field(min_length=1, max_length=500)] | None = None
+    reviewer_instructions: Annotated[str, Field(min_length=1, max_length=1_000)] | None = None
+    sources: Annotated[list[MaintenanceEvidenceV3], Field(min_length=1, max_length=4)]
+
+    @model_validator(mode="after")
+    def validate_v3_sources(self) -> "MaintenanceAnalysisV3Request":
+        if not self.reported_description.strip():
+            raise ValueError("Reported description must not be blank")
+        if len({source.version_id for source in self.sources}) != len(self.sources):
+            raise ValueError("Evidence versions must be distinct")
+        for source in self.sources:
+            source_hash = sha256(source.text.encode()).hexdigest()
+            if not source.text.strip() or source_hash != source.text_hash:
+                raise ValueError("Evidence text does not match its hash")
+        return self
+
+
+class MaintenanceAnalysisV3Response(ContractModel):
+    contract_version: Literal[3]
+    state: Literal["succeeded"]
+    findings: Annotated[list[MaintenanceVerifiedFinding], Field(min_length=1, max_length=4)]
+    usage_contract_version: Literal[1] = 1
+    usage_events: Annotated[list[UsageEvent], Field(min_length=1, max_length=1)]

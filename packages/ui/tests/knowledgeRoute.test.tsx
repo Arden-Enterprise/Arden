@@ -58,7 +58,7 @@ describe("Knowledge address reporting", () => {
 
   it("reports the maintenance queue when Reviews switches to Maintenance", async () => {
     mockWorkspace();
-    vi.spyOn(await import("../src/maintenance/maintenance-client"), "listMaintenanceCases").mockResolvedValue([]);
+    vi.spyOn(await import("../src/maintenance/maintenance-client"), "listMaintenanceCasesPage").mockResolvedValue({ items: [], nextCursor: null });
     const onRouteChange = vi.fn();
     const onRouteSettled = vi.fn();
     const props = { platform: "web" as const, organizationId: "org", organizationName: "Test", active: true, view: "review-queue" as const,
