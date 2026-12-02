@@ -131,18 +131,30 @@ Search, Ask Arden and Target Readers are unchanged. My Contributions continues t
 list the author's drafts and publications. A colleague in the same responsible
 department still sees readable Department/Selected publications in Shared.
 
-An authored document opened from a publication notification returns to
-Submissions. From a citation, the reader returns to Master List for a current
-Organization publication and to Home for a restricted or earlier publication.
-Ordinary entry from an Organization list retains that list as its Back
-destination. Home counts use the server's filtered list without a second
-authorship filter or display-name comparison in the UI.
+For notification/citation entry, the authorized publication detail includes only
+an actor-relative `isAuthor` boolean. An authored document returns to My
+Contributions; another author's document returns to Organization, Shared or Other
+according to its existing reader mode. Ordinary entry from an Organization list
+retains that list as its Back destination. Home counts use the server's filtered
+list without a second authorship filter or display-name comparison in the UI.
 
 Acceptance: KM2-P1-AUTH-1 (Department/Selected author excluded, colleague retained),
 -2 (own Organization/default readable lists unchanged), -3 (identity-safe detail,
 notification/citation return and server-list count), -4 (same display names do not
 affect classification). No schema or ERD change is needed; verification and rollout
 boundaries are recorded in the implementation inventory.
+
+#### Citation routing refinement — 2 December 2026
+
+The requesting maintainer approved replacing the authorship-based citation return
+from `3aa7afdc` after the staging routing diagnosis. This supersedes only the
+citation part of KM2-P1-AUTH-3. Its revised acceptance is that Ask Arden opens the
+exact readable version, uses the Master List reader and return for current
+Organization publications regardless of authorship, and uses the published reader
+and Home return for restricted or earlier sources. Publication notifications keep
+their existing destinations. This is a renderer change with no migration or
+change to read access. Regression coverage is in `workspaceRouting.test.tsx`
+and `knowledgeHome.test.tsx`.
 
 ### Metadata trace and limitation
 

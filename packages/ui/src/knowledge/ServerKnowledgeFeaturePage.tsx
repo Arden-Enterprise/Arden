@@ -1143,7 +1143,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             setReaderBack(loaded.isAuthor ? "submissions" : "library");
           }
           setLibraryTab(loaded.targetReaders?.mode === "ORGANIZATION" ? "organization" : loaded.targetReaders == null ? "other" : "shared");
-          setOpenedCitation(citation);
+          setOpenedCitation(citation?.blockId || citation?.page || citation?.excerpt ? citation : null);
           setDocument(loaded); setScreen("document");
         })
         .catch((cause: unknown) => {

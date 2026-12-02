@@ -13,7 +13,7 @@ Own Organization-wide publications remain in Organization; My Contributions,
 read permissions, Graph, Search and Ask Arden retain their existing scope.
 Notifications for a contribution can open its submission in Publishing. Published
 sources open in the reader according to the cited version and reader scope. See
-[KM2-P1-AUTH acceptance and provenance](../engineering/knowledge-organization-phases.md#authored-publications-refinement--29-november-2026).
+[the KM2-P1-AUTH-3 revision](../engineering/knowledge-organization-phases.md#citation-routing-refinement--2-december-2026).
 
 ### Knowledge organization restructuring (KM2, 19 November 2026)
 
@@ -192,9 +192,9 @@ when the highlight is incomplete or unavailable. For PDFs, it still opens the
 cited page when the page is valid and the passage cannot be resolved.
 
 Opening an Ask Arden source for a current Organization publication uses the
-Master List reader and returns to Master List for any author. Restricted
-publications and earlier versions open the exact readable version and return to
-Home.
+Master List reader and returns to Master List for any author. This includes
+Open primary source when it has no passage anchor. Restricted publications and
+earlier versions open the exact readable version and return to Home.
 
 ### F13-RESIZE Resizable Ask Arden side panel
 
