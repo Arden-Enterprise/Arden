@@ -228,6 +228,15 @@ export function registerDraftSummaryRoutes(
                 ? fail(409, "DRAFT_PENDING_REVIEW", "Withdraw the pending submission before generating a summary.")
                 : fail(404, "RESOURCE_NOT_AVAILABLE", "This draft is unavailable.");
           }
+          if (afterDispatch.draft.contentHash !== draft.contentHash
+            || afterDispatch.draft.title.trim() !== draft.title.trim()
+            || (afterDispatch.draft.management?.type ?? null) !== (draft.management?.type ?? null)) {
+            return fail(
+              409,
+              "DRAFT_CHANGED",
+              "This draft changed while the summary was generating. Try again.",
+            );
+          }
 
           const parsed = parseDraftSummaryResponse(rawResult, requestId);
           if (!parsed) {

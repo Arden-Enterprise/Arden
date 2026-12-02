@@ -211,6 +211,41 @@ describe("POST /knowledge/drafts/:draftId/summary-draft (T-24)", () => {
     await crashedAfterDispatch.app.close();
   });
 
+  it("rejects with 409 DRAFT_CHANGED when draft content changes during AI generation while still recording usage", async () => {
+    let calls = 0;
+    const baseDraft = makeDraft();
+    const recordAiUsageEvents = vi.fn().mockResolvedValue(true);
+    const app = Fastify();
+    registerDraftSummaryRoutes(
+      app,
+      {
+        getKnowledgeDraft: vi.fn().mockImplementation(async () => {
+          calls += 1;
+          return calls >= 3 ? { ...baseDraft, contentHash: "b".repeat(64) } : baseDraft;
+        }),
+        recordAiUsageEvents,
+      },
+      {
+        read: vi.fn().mockResolvedValue("Incident procedure text."),
+        readPdf: vi.fn(),
+      },
+      {
+        summarizeDraft: vi.fn().mockImplementation(async (req: unknown) => ({
+          ...fixture.response,
+          requestId: (req as { requestId: string }).requestId,
+        })),
+      },
+      async () => ({ userId }),
+      uuidPattern,
+      new Set([orgId]),
+    );
+    const res = await app.inject({ method: "POST", url });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.code).toBe("DRAFT_CHANGED");
+    expect(recordAiUsageEvents).toHaveBeenCalledTimes(1);
+    await app.close();
+  });
+
   it("rejects unexpected request body fields", async () => {
     const { app } = buildTestServer({});
     const res = await app.inject({

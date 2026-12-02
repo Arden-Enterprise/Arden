@@ -17,7 +17,7 @@ import { readerSelectionError } from "./TargetReadersField";
 const pdfTitle = (name: string) => name.replace(/\.pdf$/i, "").slice(0, 160);
 const initialMetadata = { ...emptyKnowledgeMetadata(), version: "1.0" };
 type Source = { kind: "upload"; file: File } | { kind: "library"; file: UploadedPdfContent };
-type CreateAttempt = { title: string; uploadKey: string; draftKey: string; uploadedPdfId?: string };
+type CreateAttempt = { title: string; uploadKey: string; draftKey: string; uploadedPdfId?: string; createAttempted?: boolean };
 type SavedDraft = { record: KnowledgeDraftRecord; details: string };
 type SubmitAttempt = { key: string; version: number };
 
@@ -53,6 +53,7 @@ export function RootPdfSubmissionForm({ platform, organizationId, authorName, au
   const [summarizing, setSummarizing] = useState(false);
   const [cancelConfirm, setCancelConfirm] = useState(false);
   const [conflict, setConflict] = useState(false);
+  const [retryCreate, setRetryCreate] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const previewHeading = useRef<HTMLHeadingElement>(null);
@@ -92,7 +93,12 @@ export function RootPdfSubmissionForm({ platform, organizationId, authorName, au
   function useSource(next: Source) {
     setTitle(previous => !source || !previous.trim() || previous === pdfTitle(source.file.name)
       ? pdfTitle(next.file.name) : previous);
-    if (saved.current) sourceDirty.current = true;
+    if (saved.current) {
+      sourceDirty.current = true;
+    } else {
+      creating.current = null;
+      setRetryCreate(false);
+    }
     setSource(next); setChoosing(false); setDetailsOpen(true); setAttempted(null);
     setFileError(""); setError(""); setSummaryError(""); setCancelConfirm(false);
   }
@@ -129,10 +135,12 @@ export function RootPdfSubmissionForm({ platform, organizationId, authorName, au
       }
       if (!mounted.current) return null;
       setStage("create");
+      attempt.createAttempted = true;
       const uploadedPdfId = currentSource.kind === "library" ? currentSource.file.id : attempt.uploadedPdfId!;
       const record = await createPdfKnowledgeDraft(platform, organizationId, { title: attempt.title, uploadedPdfId }, attempt.draftKey);
       saved.current = { record, details: "" };
       sourceDirty.current = false;
+      setRetryCreate(false);
       if (!mounted.current) return null;
     }
     if (!submitting.current) {
@@ -185,6 +193,15 @@ export function RootPdfSubmissionForm({ platform, organizationId, authorName, au
       setMetadata((previous) => ({ ...previous, summary: result.summary }));
     } catch (cause) {
       if (!mounted.current) return;
+      if (stageRef.current === "create" && !saved.current && creating.current?.createAttempted) {
+        const createStatus = cause instanceof ApiError ? cause.status : 0;
+        if (createStatus >= 400 && createStatus < 500) {
+          creating.current.createAttempted = false;
+          setRetryCreate(false);
+        } else {
+          setRetryCreate(true);
+        }
+      }
       if (cause instanceof ApiError && cause.code === "NO_TEXT") {
         setSummaryError("This PDF has no extractable text for AI summary. You can enter a summary manually.");
       } else if (cause instanceof ApiError && cause.code === "TOO_LARGE") {
@@ -239,6 +256,7 @@ export function RootPdfSubmissionForm({ platform, organizationId, authorName, au
       saved.current = null;
       creating.current = null;
       sourceDirty.current = false;
+      setRetryCreate(false);
       if (mounted.current) {
         setCancelConfirm(false);
         void uploads.refresh();
@@ -288,6 +306,7 @@ export function RootPdfSubmissionForm({ platform, organizationId, authorName, au
       const invalidDraft = cause instanceof ApiError && cause.code === "DRAFT_NOT_READY";
       if (stage === "upload" && [400, 413, 415, 422].includes(status)) {
         creating.current = null;
+        setRetryCreate(false);
         setSource(null);
         setChoosing(true);
         setFileError(cause instanceof ApiError ? cause.message : "Choose a valid PDF.");
@@ -295,11 +314,20 @@ export function RootPdfSubmissionForm({ platform, organizationId, authorName, au
       }
       if (stage === "create" && status === 404 && source.kind === "library") {
         creating.current = null;
+        setRetryCreate(false);
         setSource(null);
         setChoosing(true);
         setFileError("This PDF is no longer available. Choose another PDF.");
         void uploads.refresh();
         return;
+      }
+      if (stage === "create" && !saved.current && creating.current?.createAttempted) {
+        if (status >= 400 && status < 500) {
+          creating.current.createAttempted = false;
+          setRetryCreate(false);
+        } else {
+          setRetryCreate(true);
+        }
       }
       // An HTTP validation refusal is safe to edit. For an uncertain submission, replay the frozen request.
       if (stage === "submit" && (status === 400 || invalidDraft)) submitting.current = null;
@@ -392,7 +420,7 @@ export function RootPdfSubmissionForm({ platform, organizationId, authorName, au
         <header className="draft-document-toolbar">
           <h2 ref={previewHeading} tabIndex={-1} data-tooltip={fileName}>{fileName}</h2>
           {fileSize != null && <span className="island-meta">{pdfBytesLabel(fileSize)}</span>}
-          <button type="button" className="secondary-button" disabled={locked || summarizing}
+          <button type="button" className="secondary-button" disabled={locked || summarizing || retryCreate}
             onClick={() => setChoosing(true)}>Change PDF</button>
         </header>
         <div className="draft-document-body draft-pdf-preview">

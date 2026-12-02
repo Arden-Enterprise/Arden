@@ -1012,8 +1012,31 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         }
         current = saved;
       }
+      const targetId = current.id;
+      const targetContentHash = current.currentVersion.contentHash;
+      const targetVersion = current.currentVersion.version;
+      const targetBody = latestEditor.current?.body;
+      const targetTitle = latestEditor.current?.title;
+      const targetType = latestEditor.current?.management.type;
+      const targetPdf = latestPdf.current;
       const result = await generateDraftSummary(platform, organizationId, current.id);
+      const liveDraft = latestDraft.current;
+      const liveEditor = latestEditor.current;
       if (draftSessionEpoch.current !== sessionEpoch) return;
+      if (
+        !liveDraft
+        || !liveEditor
+        || liveDraft.id !== targetId
+        || liveDraft.currentVersion.contentHash !== targetContentHash
+        || liveDraft.currentVersion.version !== targetVersion
+        || liveEditor.body !== targetBody
+        || liveEditor.title !== targetTitle
+        || liveEditor.management.type !== targetType
+        || latestPdf.current !== targetPdf
+      ) {
+        setSummaryDraftError("This draft changed while the summary was generating. Generate again.");
+        return;
+      }
       setEditor((previous) => previous
         ? { ...previous, management: { ...previous.management, summary: result.summary } }
         : previous);
@@ -1029,6 +1052,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         setSummaryDraftError("AI summary is not enabled for this organization. You can still type a summary manually.");
       } else if (cause instanceof ApiError && cause.code === "DRAFT_SUMMARY_BUSY") {
         setSummaryDraftError("Please wait a moment before generating another summary.");
+      } else if (cause instanceof ApiError && cause.code === "DRAFT_CHANGED") {
+        setSummaryDraftError("This draft changed while the summary was generating. Generate again.");
       } else if (cause instanceof ApiError && cause.code === "DRAFT_LOCKED") {
         setSummaryDraftError(cause.message || "Another teammate is currently editing this document.");
       } else {
@@ -1048,6 +1073,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         if (settled && settled.id === draft.id) versionToDiscard = settled.currentVersion.version;
       }
       draftSessionEpoch.current += 1;
+      setSummarizingDraft(false);
+      setSummaryDraftError("");
       await discardUpdateDraft(platform, organizationId, draft.id, versionToDiscard);
       const reloaded = await loadKnowledgeDraft(platform, organizationId, draft.id);
       savedValues.current = null;
