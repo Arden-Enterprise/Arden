@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ArdenDataRepository } from "../db/repository.js";
+import { erasePurgedContent } from "../private-notes/trash-retention.js";
 import type { PrivateContentStorage, StoredContent } from "../private-notes/content-storage.js";
 
 type Organization = { organizationId: string };
@@ -93,11 +94,9 @@ export function registerUploadedPdfRoutes(app: FastifyInstance, input: {
     if (!actor) return;
     const result = await store.remove(actor.userId, request.params.organizationId, request.params.pdfId, request.id);
     if (!result) return missing(reply, request);
-    try { await storage.remove(result.eraseUri); }
-    catch (error) {
-      request.log.error({ errorType: error instanceof Error ? error.name : "UnknownError" }, "Uploaded PDF removal failed");
-      return fail(reply, request, 503, "PDF_REMOVAL_PENDING", "Access ended. Try again to finish removing the PDF.");
-    }
+    const erased = await erasePurgedContent(storage, [{ draftId: request.params.pdfId, sourceUris: result.sourceUris }], request.log);
+    if (!erased.length) return fail(reply, request, 503, "PDF_REMOVAL_PENDING", "Access ended. Try again to finish removing the PDF.");
+    await repository.privateOrganization.markContentPurged(actor.userId, request.params.organizationId, erased);
     return noStore(reply).send({ deleted: true });
   });
 }

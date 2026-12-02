@@ -98,7 +98,7 @@ describe("explicit cancellation", () => {
       const controller = usePrivateNotes([{ id: "saved", title: "Saved note", body: "Original", updatedLabel: "Saved" }]);
       notesController = controller;
       return createElement(PersonalWorkspacePage, {
-        controller, platform: "web", organizationId: "org", canUseNotes: true, authorEmail: "", onCreateReviewDraft: vi.fn(), contextOpen: false, onToggleContext: vi.fn(),
+        controller, platform: "web", organizationId: "org", authorEmail: "", onCreateReviewDraft: vi.fn(), contextOpen: false, onToggleContext: vi.fn(),
       });
     }
     render(createElement(Notes));
@@ -132,7 +132,7 @@ describe("explicit cancellation", () => {
       return createElement("div", null,
         createElement("button", { type: "button", onClick: () => controller.createNote() }, "Start local note"),
         createElement(PersonalWorkspacePage, {
-          controller, platform: "web", organizationId: "org", canUseNotes: true, authorEmail: "", onCreateReviewDraft: vi.fn(), contextOpen: false, onToggleContext: vi.fn(),
+          controller, platform: "web", organizationId: "org", authorEmail: "", onCreateReviewDraft: vi.fn(), contextOpen: false, onToggleContext: vi.fn(),
         }));
     }
     render(createElement(Notes));

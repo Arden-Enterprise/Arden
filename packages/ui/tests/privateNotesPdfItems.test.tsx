@@ -35,7 +35,7 @@ function Workspace() {
       privateNotes: { controller, pageVisible: true, onOpen: vi.fn() },
     }),
     createElement(PersonalWorkspacePage, {
-      controller, platform: "web", organizationId: "org", canUseNotes: true, authorEmail: "", onCreateReviewDraft: vi.fn(), contextOpen: false, onToggleContext: vi.fn(),
+      controller, platform: "web", organizationId: "org", authorEmail: "", onCreateReviewDraft: vi.fn(), contextOpen: false, onToggleContext: vi.fn(),
     }));
 }
 

@@ -3,7 +3,6 @@ import { Icon, type IconName } from "../shared/Icon";
 import type { Platform, WorkspaceView } from "../shared/types";
 import type { PrivateNotesController } from "../personal-workspace/usePrivateNotes";
 import { PrivateNotesNavSection } from "../personal-workspace/PrivateNotesTree";
-import type { UploadedPdfList } from "../knowledge/useKnowledgeScreenData";
 
 type AppSidebarProps = {
   activeView: WorkspaceView;
@@ -28,8 +27,7 @@ type AppSidebarProps = {
   onSignOut: () => void;
   onOpenSettings?: () => void;
   /** Private tree inside the main navigation (ADR 0029); omitted when the private workspace is unavailable. */
-  privateNotes?: { controller: PrivateNotesController; pageVisible: boolean; onOpen: () => void;
-    uploads?: UploadedPdfList; onOpenPdf?: (id: string) => void };
+  privateNotes?: { controller: PrivateNotesController; pageVisible: boolean; onOpen: () => void };
   /** Private trash, reached from the account menu. */
   trashCount?: number;
   onOpenTrash?: () => void;
@@ -238,8 +236,7 @@ export function AppSidebar({
         {workNavigation.map(item => {
           if (item.view === "personal-workspace" && privateNotes && !navigationDisabled(item, authenticated, isUnassigned)) {
             return <PrivateNotesNavSection key={item.label} controller={privateNotes.controller} navItem={navButton(item)}
-              pageVisible={privateNotes.pageVisible} collapsed={collapsed} onOpen={privateNotes.onOpen}
-              uploads={privateNotes.uploads} onOpenPdf={privateNotes.onOpenPdf} />;
+              pageVisible={privateNotes.pageVisible} collapsed={collapsed} onOpen={privateNotes.onOpen} />;
           }
           return navButton(item);
         })}

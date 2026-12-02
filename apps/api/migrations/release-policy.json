@@ -654,6 +654,12 @@
       "filename": "0109_admin_self_approval_permission.sql",
       "sha256": "830e088820140adca39b6411b555f54f5e737352b32b3ca7a58ccf50715161f4",
       "rollout": "operator"
+    },
+    {
+      "id": "0110",
+      "filename": "0110_unify_workspace_pdfs.sql",
+      "sha256": "0c873d538d4e5ed60ea0ea6a903d3b21227dad993a6096f176c77a5659e9629e",
+      "rollout": "operator"
     }
   ]
 }

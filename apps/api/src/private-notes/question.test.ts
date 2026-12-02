@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GenerationRequest, GenerationResponse } from "../answers/governed-contracts.js";
+import { comparisonPdf } from "../knowledge/pdf-text.test-support.js";
 import type { PrivateDraft } from "../db/repository.js";
 import { registerPrivateNoteQuestion } from "./question.js";
 import { privateFeedbackTickets, registerPrivateFeedbackRoute } from "./feedback.js";
@@ -21,6 +22,7 @@ function harness(body = "# Handover\nReturn the badge on Friday.", enabled = tru
   const getDraft = vi.fn(async (actor: string, org: string, draft: string): Promise<PrivateDraft | null> =>
     actor === userId && org === organizationId && draft === id ? { ...note } : null);
   const read = vi.fn(async () => body);
+  const readPdf = vi.fn(async () => comparisonPdf(""));
   const generate = vi.fn(async (input: GenerationRequest): Promise<GenerationResponse> => ({
     contractVersion: 2, requestId: input.requestId, status: "ANSWERED", answer: "Return the badge on Friday.",
     citations: [{ chunkId: input.evidence[0].chunkId, quote: "Return the badge on Friday." }],
@@ -35,7 +37,7 @@ function harness(body = "# Handover\nReturn the badge on Friday.", enabled = tru
   let now = 1_795_500_000_000;
   const tickets = privateFeedbackTickets(Buffer.alloc(32, 9), () => now);
   const write = vi.fn(async () => true);
-  registerPrivateNoteQuestion(app, { getDraft }, { read }, { generate }, actor, "^[0-9a-f-]{36}$", organizations, tickets.issue);
+  registerPrivateNoteQuestion(app, { getDraft }, { read, readPdf }, { generate }, actor, "^[0-9a-f-]{36}$", organizations, tickets.issue);
   registerPrivateFeedbackRoute(app, write, actor, "^[0-9a-f-]{36}$", organizations, tickets);
   const path = `/api/v1/organizations/${organizationId}/private-workspace/drafts/${id}/questions`;
   const feedbackUrl = `/api/v1/organizations/${organizationId}/ai/private-feedback`;
@@ -43,7 +45,7 @@ function harness(body = "# Handover\nReturn the badge on Friday.", enabled = tru
   const ask = (options = {}) => app.inject({ method: "POST", url: path, payload, ...options });
   const rate = (token: string, feedback: unknown, options = {}) => app.inject({ method: "PUT", url: feedbackUrl,
     payload: { token, feedback }, ...options });
-  return { note, getDraft, generate, read, ask, path, payload, userId, rate, write,
+  return { note, getDraft, generate, read, readPdf, ask, path, payload, userId, rate, write,
     expireTicket: () => { now += 24 * 60 * 60 * 1_000; } };
 }
 
@@ -72,12 +74,25 @@ describe("exact private note questions", () => {
     expect(answered.statusCode).toBe(200);
     expect(h.read.mock.calls).toEqual([[text.sourceUri, text.contentHash]]);
 
-    Object.assign(h.note, { text: null });
-    const refused = await h.ask({ payload: { ...h.payload, requestId: randomUUID() } });
+    const scanned = harness();
+    Object.assign(scanned.note, { mimeType: "application/pdf", text: null });
+    const refused = await scanned.ask();
     expect(refused.statusCode).toBe(422);
     expect(refused.json().error.message).toBe("AI is unavailable for this file because it has no text.");
-    expect(h.read).toHaveBeenCalledTimes(1);
-  });
+    expect(h.readPdf).not.toHaveBeenCalled();
+    expect(scanned.generate).not.toHaveBeenCalled();
+  }, 20_000);
+
+  it("extracts text from an authorized PDF that has no stored text sidecar", async () => {
+    const h = harness();
+    Object.assign(h.note, { mimeType: "application/pdf", text: null });
+    h.readPdf.mockResolvedValue(comparisonPdf("Return the badge on Friday."));
+    expect((await h.ask({ headers: { "x-other-member": "1" } })).statusCode).toBe(404);
+    expect(h.readPdf).not.toHaveBeenCalled();
+    expect((await h.ask()).json()).toMatchObject({ status: "ANSWERED", citations: [{ versionId: h.note.versionId }] });
+    expect(h.readPdf).toHaveBeenCalledExactlyOnceWith(h.note.sourceUri, h.note.contentHash);
+    expect(h.read).not.toHaveBeenCalled();
+  }, 20_000);
 
   it("reports partial coverage when a long note has text outside the selected passages", async () => {
     const h = harness("Return the badge on Friday. " + "🟣".repeat(9000) + " Final decision.");

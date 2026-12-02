@@ -16,7 +16,7 @@ function Workspace() {
   const controller = usePrivateNotes([], []);
   controllerRef = controller;
   return createElement("div", { className: "arden-app-shell" }, createElement(PersonalWorkspacePage, {
-    controller, platform: "web", organizationId: "org", canUseNotes: true, authorEmail: "", onCreateReviewDraft: onCreated, contextOpen: false, onToggleContext: vi.fn(),
+    controller, platform: "web", organizationId: "org", authorEmail: "", onCreateReviewDraft: onCreated, contextOpen: false, onToggleContext: vi.fn(),
   }));
 }
 

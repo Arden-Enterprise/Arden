@@ -46,7 +46,7 @@ function Workspace({ seedNotes = notes, seedCollections = collections, connect }
       trashCount: controller.trash.length, onOpenTrash: () => controller.openTrash(), onOpenArchive: () => controller.openArchive(),
     }),
     createElement(PersonalWorkspacePage, {
-      controller, platform: "web", organizationId: connect ? "org" : "", canUseNotes: true, authorEmail: "", onCreateReviewDraft: vi.fn(), contextOpen: false, onToggleContext: vi.fn(),
+      controller, platform: "web", organizationId: connect ? "org" : "", authorEmail: "", onCreateReviewDraft: vi.fn(), contextOpen: false, onToggleContext: vi.fn(),
     }));
 }
 
