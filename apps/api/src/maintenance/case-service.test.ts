@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { ActorRecord, AnchorRecord, CaseEventRecord, CaseRecord, NotificationRecord, PublicationSubmission } from "./contracts.js";
-import { MaintenanceCaseService, type MaintenanceTx } from "./case-service.js";
+import { MaintenanceCaseService, type MaintenancePort, type MaintenanceTx } from "./case-service.js";
 import { publicationProofFromPointer } from "./publication-proof.js";
 import { MaintenanceError, canonicalIds } from "./contracts.js";
 
@@ -928,5 +928,106 @@ describe("Flow 4 ADR 0045 governance, expiry, COI, B4 notices & pagination (T-19
     if (linked.kind !== "assigned") throw new Error("expected assigned");
     await expect(serviceWith(reviewer).confirmPublication(reviewer.userId, org, c1.caseId, linked.revision,
       "Updated.", "Confirmed.", v2, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
+  });
+});
+
+describe("Flow 4 T-20 PDF comparison, org AI opt-in, v3 quotes, and async background worker", () => {
+  it("compares extracted PDF text up to 200k, reports NO_TEXT for scan-only PDFs, enforces per-org AI opt-in, and runs analysis asynchronously off GET /analysis", async () => {
+    const memory = new MemoryMaintenance();
+    const orgId = org;
+    const otherVersion = randomUUID();
+    memory.anchors.set(`${documentId}:${versionId}`, {
+      organizationId: orgId, documentId, publishedVersionId: versionId, contentHash: "ab".repeat(32),
+      title: "PDF SOP", classification: "INTERNAL", departmentId: "dept",
+      authorMembershipId: author.membershipId, isExpired: false,
+    });
+    memory.grants.add(reviewer.membershipId);
+    const comparable = new Map<string, { documentId: string; text: string | null; isPdf?: boolean; reason?: "NO_TEXT" | "TOO_LARGE" }>();
+    comparable.set(versionId, { documentId, text: "Page 1\nOld step 1.\n" + "a".repeat(25_000), isPdf: true });
+    comparable.set(otherVersion, { documentId, text: "Page 1\nNew step 1.\n" + "a".repeat(25_000), isPdf: true });
+
+    const port: MaintenancePort = {
+      transaction: (userId, organizationId, work) => {
+        const actor = userId === reporter.userId ? reporter : reviewer;
+        return memory.transaction(userId, organizationId, (tx) => work({
+          ...tx,
+          readVersionComparableText: async (id) => comparable.get(id) ?? null,
+        }), actor);
+      },
+    };
+
+    const created = await new MaintenanceCaseService(port).createCase(reporter.userId, orgId, {
+      origin: "READER_REPORT", documentId, publishedVersionId: versionId, description: "Step 1 changed.",
+      anchor: { page: 1, passage: "Old step 1." },
+    }, randomUUID());
+    const claimed = await new MaintenanceCaseService(port).claimCase(reviewer.userId, orgId, created.caseId, 1, randomUUID());
+    if (claimed.kind !== "assigned") throw new Error("expected assigned");
+
+    // 1. Core-local PDF text diff succeeds even above plain-text 20k cap (up to 200k).
+    const diff = await new MaintenanceCaseService(port).compareCase(reviewer.userId, orgId, created.caseId, versionId, otherVersion);
+    expect(diff.unavailable).toBe(false);
+    if (!diff.unavailable) {
+      expect(diff.rows).toContainEqual({ kind: "removed", text: "Old step 1." });
+      expect(diff.rows).toContainEqual({ kind: "added", text: "New step 1." });
+    }
+
+    // 2. Scan-only PDF surfaces explicit NO_TEXT reason.
+    comparable.set(otherVersion, { documentId, text: null, isPdf: true, reason: "NO_TEXT" });
+    const scanDiff = await new MaintenanceCaseService(port).compareCase(reviewer.userId, orgId, created.caseId, versionId, otherVersion);
+    expect(scanDiff).toEqual({ unavailable: true, fromVersionId: versionId, toVersionId: otherVersion, reason: "NO_TEXT" });
+
+    // 3. Per-org AI opt-in: non-opted-in org sees analysisAvailable: false and rejects startAnalysis with UNAVAILABLE.
+    let releaseAdapter: (() => void) | null = null;
+    const seenRequests: Array<Parameters<import("./analysis.js").AnalysisAdapter>[0]> = [];
+    const slowAdapter: import("./analysis.js").AnalysisAdapter = Object.assign(async (req: Parameters<import("./analysis.js").AnalysisAdapter>[0]) => {
+      seenRequests.push(req);
+      await new Promise<void>((resolve) => { releaseAdapter = resolve; });
+      return {
+        contractVersion: 1 as const,
+        state: "succeeded" as const,
+        usageEvents: [],
+        findings: [{ versionId, summary: "Old step 1 is still present.", quote: "Old step 1." }],
+      };
+    }, { sourceTextLimit: 20_000 });
+
+    const notOptedIn = new MaintenanceCaseService(port, slowAdapter, undefined, {
+      reviewerAiOrganizations: new Set(["99999999-9999-4999-8999-999999999999"]),
+      asyncAnalysisWorker: true,
+    });
+    const noAiView = await notOptedIn.getCase(reviewer.userId, orgId, created.caseId);
+    expect(noAiView.kind === "assigned" && noAiView.analysisAvailable).toBe(false);
+    expect(() => notOptedIn.startAnalysis(reviewer.userId, orgId, created.caseId, [versionId], randomUUID())).toThrow("UNAVAILABLE");
+
+    // 4. Opted-in org with async background worker: startAnalysis & readAnalysis never block on the slow adapter.
+    comparable.set(versionId, { documentId, text: "Page 1\nOld step 1.", isPdf: true });
+    const optedIn = new MaintenanceCaseService(port, slowAdapter, undefined, {
+      reviewerAiOrganizations: new Set([orgId]),
+      asyncAnalysisWorker: true,
+    });
+    try {
+      const queued = await optedIn.startAnalysis(reviewer.userId, orgId, created.caseId, [versionId], randomUUID());
+      expect(queued.state).toBe("queued");
+
+      // Immediate read returns queued/running without waiting for releaseAdapter!
+      const poll1 = await optedIn.readAnalysis(reviewer.userId, orgId, created.caseId);
+      expect(["queued", "running"]).toContain(poll1.state);
+
+      // Wait one tick for background worker to invoke adapter, then release it.
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(seenRequests).toHaveLength(1);
+      expect(seenRequests[0]).toMatchObject({
+        reportedDescription: "Step 1 changed.",
+        anchorPage: 1,
+        anchorPassage: "Old step 1.",
+      });
+      releaseAdapter!();
+      await optedIn.drainAnalysisWorker();
+
+      const done = await optedIn.readAnalysis(reviewer.userId, orgId, created.caseId);
+      expect(done.state).toBe("succeeded");
+      expect(done.findings).toEqual([{ versionId, summary: "Old step 1 is still present.", quote: "Old step 1." }]);
+    } finally {
+      await optedIn.close();
+    }
   });
 });

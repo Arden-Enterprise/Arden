@@ -54,7 +54,7 @@ import { MyReports } from "../maintenance/MyReports";
 import { MaintenanceQueue } from "../maintenance/MaintenanceQueue";
 import { MaintenanceCaseScreen, type MaintenanceOriginalView } from "../maintenance/MaintenanceCaseScreen";
 import { caseLoadVisible, startCaseLoad } from "../maintenance/case-load";
-import { describeVersionPair, type VersionPair } from "../maintenance/version-pair";
+import { describeVersionPair, formatMaintenanceVersionLabel, type VersionPair } from "../maintenance/version-pair";
 import {
   cancelMaintenanceAnalysis, claimMaintenanceCase, compareMaintenanceCase, confirmMaintenancePublication, createMaintenanceCase, getMaintenanceCase, linkMaintenanceCase, linkMaintenancePublication, listEligibleReviewers, listMaintenanceCasesPage,
   listMaintenanceHistory, listMaintenanceLinks, listMaintenanceVersions, postMaintenanceMessage, readMaintenanceAnalysis, readMaintenanceOriginal, reassignMaintenanceCase, resolveMaintenanceCase, startMaintenanceAnalysis, type AnalysisRun, type EligibleReviewer, type MaintenanceCase, type MaintenanceComparison, type MaintenanceHistory, type MaintenanceOriginal, type MaintenanceVersion, type RelatedCase,
@@ -230,6 +230,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const analysisEpoch = useRef(0);
   const caseLoad = useRef({ request: 0 });
   const [maintenanceOriginal, setMaintenanceOriginal] = useState<MaintenanceOriginalView>(null);
+  const [maintenanceSecondaryOriginal, setMaintenanceSecondaryOriginal] = useState<MaintenanceOriginalView>(null);
   const linkKey = useRef<CommandKey | null>(null);
   const [maintenanceComparison, setMaintenanceComparison] = useState<MaintenanceComparison | null>(null);
   const [versionPair, setVersionPair] = useState<VersionPair | null>(null);
@@ -452,6 +453,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     originalRequest.current += 1;
     const current = () => caseLoad.current.request === request && comparisonRequest.current === comparing;
     setMaintenanceOriginal(null);
+    setMaintenanceSecondaryOriginal(null);
     setMaintenanceComparison(null);
     setVersionPair(pair);
     try {
@@ -475,40 +477,64 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     const index = action === "previous" ? maintenancePairIndex.current - 1 : maintenancePairIndex.current + 1;
     void applyVersionPair(maintenanceCase.caseId, items, index, request, maintenanceCase.publishedVersionId);
   }, [maintenanceCase, applyVersionPair]);
+  const toOriginalView = (result: MaintenanceOriginal, label: string): MaintenanceOriginalView => {
+    if (result.unavailable) return { unavailable: true, label };
+    if (result.mimeType === "application/pdf" && result.pdfBase64) {
+      return { unavailable: false, label, mimeType: "application/pdf", pdfBase64: result.pdfBase64 };
+    }
+    return { unavailable: false, label, text: result.text ?? "" };
+  };
   const openExactOriginal = useCallback((versionId: string, label: string) => {
     if (!maintenanceCase) return;
     const request = caseLoad.current.request;
     const opening = ++originalRequest.current;
     const caseId = maintenanceCase.caseId;
     const current = () => caseLoad.current.request === request && originalRequest.current === opening;
+    setMaintenanceSecondaryOriginal(null);
     void readMaintenanceOriginal(platform, organizationId, caseId, versionId)
       .then((result: MaintenanceOriginal) => {
         if (!current()) return;
-        if (result.unavailable) {
-          setMaintenanceOriginal({ unavailable: true, label });
-          return;
-        }
-        if (result.mimeType === "application/pdf" && result.pdfBase64) {
-          setMaintenanceOriginal({ unavailable: false, label, mimeType: "application/pdf", pdfBase64: result.pdfBase64 });
-          return;
-        }
-        setMaintenanceOriginal({ unavailable: false, label, text: result.text ?? "" });
+        setMaintenanceOriginal(toOriginalView(result, label));
       })
       .catch(() => { if (current()) setMaintenanceOriginal({ unavailable: true, label }); });
   }, [maintenanceCase, organizationId, platform]);
+  const openBothOriginals = useCallback(() => {
+    if (!maintenanceCase) return;
+    const earlier = maintenanceVersions.current[maintenancePairIndex.current];
+    const later = maintenanceVersions.current[maintenancePairTo.current];
+    if (!earlier || !later) return;
+    const earlierLabel = formatMaintenanceVersionLabel(earlier);
+    const laterLabel = formatMaintenanceVersionLabel(later);
+    const request = caseLoad.current.request;
+    const opening = ++originalRequest.current;
+    const caseId = maintenanceCase.caseId;
+    const current = () => caseLoad.current.request === request && originalRequest.current === opening;
+    void Promise.all([
+      readMaintenanceOriginal(platform, organizationId, caseId, earlier.publishedVersionId)
+        .then((res) => toOriginalView(res, earlierLabel))
+        .catch((): MaintenanceOriginalView => ({ unavailable: true, label: earlierLabel })),
+      readMaintenanceOriginal(platform, organizationId, caseId, later.publishedVersionId)
+        .then((res) => toOriginalView(res, laterLabel))
+        .catch((): MaintenanceOriginalView => ({ unavailable: true, label: laterLabel })),
+    ]).then(([left, right]) => {
+      if (!current()) return;
+      setMaintenanceOriginal(left);
+      setMaintenanceSecondaryOriginal(right);
+    });
+  }, [maintenanceCase, organizationId, platform]);
   const openOriginal = (which: "earlier" | "later") => {
     const version = maintenanceVersions.current[which === "later" ? maintenancePairTo.current : maintenancePairIndex.current];
-    if (version) openExactOriginal(version.publishedVersionId, `Version ${version.versionNo}`);
+    if (version) openExactOriginal(version.publishedVersionId, formatMaintenanceVersionLabel(version));
   };
   const openReported = () => {
     const pinned = maintenanceCase?.publishedVersionId;
     if (!pinned) return;
     const version = maintenanceVersions.current.find((item) => item.publishedVersionId === pinned);
-    openExactOriginal(pinned, version ? `Version ${version.versionNo}` : "Reported version");
+    openExactOriginal(pinned, version ? formatMaintenanceVersionLabel(version) : "Reported version");
   };
   const openCitation = (versionId: string) => {
     const version = maintenanceVersions.current.find((item) => item.publishedVersionId === versionId);
-    openExactOriginal(versionId, version ? `Version ${version.versionNo}` : "Cited version");
+    openExactOriginal(versionId, version ? formatMaintenanceVersionLabel(version) : "Cited version");
   };
   /** Reads a queued or running analysis until it settles; a newer start, another case or leaving stops it. */
   const followAnalysis = useCallback(async (caseId: string, request: number, waitFirst = false) => {
@@ -534,6 +560,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     setAnalysisRun(null);
     setMaintenanceComparison(null);
     setMaintenanceOriginal(null);
+    setMaintenanceSecondaryOriginal(null);
     setVersionPair(null);
     maintenanceVersions.current = [];
     setReviewerChoices([]);
@@ -1441,7 +1468,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         </div>
         {(maintenanceCase || maintenanceLoading || maintenanceError) && caseSurface === "reviews" ? <MaintenanceCaseScreen key={maintenanceCase?.caseId ?? "maintenance-case"} item={maintenanceCase} history={maintenanceHistory}
           comparison={maintenanceComparison} versionPair={versionPair} onVersionPair={moveVersionPair}
-          original={maintenanceOriginal} onOpenOriginal={openOriginal} onOpenReported={openReported}
+          original={maintenanceOriginal} secondaryOriginal={maintenanceSecondaryOriginal}
+          onOpenOriginal={openOriginal} onOpenBothOriginals={versionPair ? openBothOriginals : undefined} onOpenReported={openReported}
           loading={maintenanceLoading} error={maintenanceError} actionError={maintenanceActionError} busy={busy} reviewers={reviewerChoices}
           analysis={analysisRun}
           onStartAnalysis={() => {

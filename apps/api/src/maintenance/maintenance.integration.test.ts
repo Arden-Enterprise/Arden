@@ -417,8 +417,8 @@ describe.skipIf(!adminUrl)("maintenance manual path on disposable PostgreSQL", (
       await rlsClient.query(`SELECT set_config('arden.actor_id', $1, true), set_config('arden.organization_id', $2, true), set_config('arden.org_admin', 'false', true)`, [rival.userId, org]);
       const steal = await rlsClient.query(`UPDATE maintenance_case SET assignee_id = $1 WHERE id = $2`, [rival.membershipId, otherDocCase.caseId]);
       expect(steal.rowCount).toBe(0);
-      await expect(rlsClient.query(`INSERT INTO case_analysis (organization_id, case_id, started_by_id, state, version_ids, findings, attempt)
-        VALUES ($1, $2, $3, 'queued', ARRAY[$4]::uuid[], '[]'::jsonb, 1)`, [org, otherDocCase.caseId, rival.membershipId, doc2Version])).rejects.toThrow();
+      await expect(rlsClient.query(`INSERT INTO case_analysis (organization_id, case_id, started_by_id, status, input_version_ids, findings, attempt)
+        VALUES ($1, $2, $3, 'queued', $4::jsonb, '[]'::jsonb, 1)`, [org, otherDocCase.caseId, rival.membershipId, JSON.stringify([doc2Version])])).rejects.toThrow();
       await rlsClient.query("ROLLBACK");
 
       await rlsClient.query("BEGIN");

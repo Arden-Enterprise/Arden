@@ -192,6 +192,10 @@
 .maintenance-original > p { max-height: 260px; margin: 0; overflow: auto; color: var(--arden-text-primary); font-size: 15px; line-height: 1.65; white-space: pre-wrap; }
 .maintenance-original-pdf { display: grid; min-width: 0; border: 1px solid var(--arden-border); border-radius: var(--arden-radius-sm); overflow: hidden; }
 .maintenance-original-pdf > .pdf-reader { height: min(68vh, 720px); min-height: 420px; }
+.maintenance-originals-side-by-side { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+.maintenance-finding-quote { margin: 0; padding: 8px 12px; border-left: 3px solid var(--arden-border-strong, var(--arden-border)); color: var(--arden-text-secondary); font-size: 13px; line-height: 1.5; background: var(--arden-bg-subtle, transparent); border-radius: 0 var(--arden-radius-sm) var(--arden-radius-sm) 0; overflow-wrap: anywhere; }
+.maintenance-load-more { display: flex; justify-content: center; padding: 12px 0 4px; }
+.case-anchor { margin: 6px 0 0; color: var(--arden-text-secondary); font-size: 13px; }
 
 .maintenance-progress { position: relative; height: 2px; overflow: hidden; border-radius: 2px; background: var(--arden-accent-subtle); }
 .maintenance-progress > span { position: absolute; inset: 0 auto 0 0; width: 40%; border-radius: inherit; background: var(--arden-violet); }

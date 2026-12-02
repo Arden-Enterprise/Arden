@@ -152,10 +152,12 @@ export type MaintenanceVersion = {
   current: boolean;
   expirationDate?: string | null;
 };
-export type MaintenanceComparison = { unavailable: true } | {
-  unavailable: false; fromVersionId: string; toVersionId: string;
-  rows: Array<{ kind: "added" | "removed" | "context" | "collapsed"; text: string }>;
-};
+export type MaintenanceComparison =
+  | { unavailable: true; reason?: "NO_TEXT" | "TOO_LARGE" }
+  | {
+    unavailable: false; fromVersionId: string; toVersionId: string;
+    rows: Array<{ kind: "added" | "removed" | "context" | "collapsed"; text: string }>;
+  };
 
 export function listMaintenanceVersions(platform: Platform, organizationId: string, caseId: string): Promise<{
   items: MaintenanceVersion[]; currentPublishedVersionId: string | null;
@@ -175,7 +177,7 @@ export function readMaintenanceOriginal(platform: Platform, organizationId: stri
 export type AnalysisRun = {
   runId: string;
   state: "queued" | "running" | "succeeded" | "failed" | "cancelled";
-  findings: Array<{ versionId: string; summary: string }>;
+  findings: Array<{ versionId: string; summary: string; quote?: string }>;
   attempt: number;
 };
 

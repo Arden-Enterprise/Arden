@@ -16,6 +16,8 @@ from arden_ai.contracts.governed_v3 import (
 )
 from arden_ai.contracts.indexing import IndexGenerationManifest, IndexGenerationRequest
 from arden_ai.contracts.maintenance_analysis import (
+    MaintenanceAnalysisV3Request,
+    MaintenanceAnalysisV3Response,
     MaintenanceProviderRequest,
     MaintenanceProviderResponse,
 )
@@ -47,6 +49,14 @@ def build_schemas() -> dict[str, dict[str, object]]:
         title="Arden answer contract v1",
     )
     return {
+        "maintenance-analysis-v3.schema.json": models_json_schema(
+            [
+                (MaintenanceAnalysisV3Request, "validation"),
+                (MaintenanceAnalysisV3Response, "validation"),
+            ],
+            by_alias=True,
+            title="Arden maintenance analysis contract v3",
+        )[1],
         "maintenance-analysis-v2.schema.json": models_json_schema(
             [
                 (MaintenanceProviderRequest, "validation"),

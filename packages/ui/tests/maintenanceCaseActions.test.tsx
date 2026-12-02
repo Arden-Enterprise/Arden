@@ -242,6 +242,38 @@ describe("maintenance case actions", () => {
     expect(getCase).toHaveBeenCalled();
     expect((await screen.findByRole("button", { name: "No change needed" })).hasAttribute("disabled")).toBe(true);
   });
+
+  it("renders verified quotes in Findings, scan-only NO_TEXT copy, public version labels, and side-by-side originals (T-20)", async () => {
+    const { analysis, versions, openCase } = openReviews();
+    versions.mockResolvedValue({
+      currentPublishedVersionId: "v2",
+      items: [
+        { publishedVersionId: "v1", versionNo: 1, versionLabel: "v1.0", publishedAt: "2026-10-02T00:00:00Z", current: false },
+        { publishedVersionId: "v2", versionNo: 2, versionLabel: "v1.1", publishedAt: "2026-11-18T00:00:00Z", current: true },
+      ],
+    });
+    vi.spyOn(maintenance, "compareMaintenanceCase").mockResolvedValue({ unavailable: true, reason: "NO_TEXT" });
+    vi.spyOn(maintenance, "readMaintenanceOriginal")
+      .mockResolvedValueOnce({ unavailable: false, publishedVersionId: "v1", text: "Earlier text body" })
+      .mockResolvedValueOnce({ unavailable: false, publishedVersionId: "v2", text: "Later text body" });
+    analysis.mockResolvedValue({
+      runId: "run",
+      state: "succeeded",
+      attempt: 1,
+      findings: [{ versionId: "v1", summary: "Step 3 names the legacy menu.", quote: "Open the legacy menu." }],
+    });
+
+    await openCase();
+    expect(await screen.findByText(/No extractable text was found/)).toBeTruthy();
+    expect(screen.getAllByText(/v1\.0 · Oct 2, 2026/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/v1\.1 · Nov 18, 2026/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Version 1/)).toBeNull();
+    expect(await screen.findByText(/Open the legacy menu\./)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Side-by-side originals" }));
+    expect(await screen.findByText("Earlier text body")).toBeTruthy();
+    expect(await screen.findByText("Later text body")).toBeTruthy();
+  });
 });
 
 describe("start review from a document", () => {

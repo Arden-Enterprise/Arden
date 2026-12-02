@@ -54,6 +54,11 @@ def create_app(
             if service_settings.maintenance_provider_enabled
             else None
         ),
+        maintenance_v3_factory=(
+            (lambda: OpenAIMaintenanceAnalyzer(service_settings).analyze_v3)
+            if service_settings.maintenance_provider_enabled
+            else None
+        ),
         governed_factory=lambda: GovernedAnswerer(
             HybridRetriever(ChromaPermissionAwareRetriever(service_settings)),
             OpenAIGroundedAnswerGenerator(service_settings),

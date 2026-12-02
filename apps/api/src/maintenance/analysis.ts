@@ -3,10 +3,12 @@ import { readUsageEnvelope, type ProviderUsageEvent } from "../answers/usage-con
 
 export type AnalysisState = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 export const maintenanceSourceTextLimit = 8_000;
+export const maintenanceV3SourceTextLimit = 20_000;
 
 export type AnalysisFinding = {
   versionId: string;
   summary: string;
+  quote?: string;
 };
 
 export type AnalysisRequest = {
@@ -14,7 +16,11 @@ export type AnalysisRequest = {
   requestId: string;
   caseId: string;
   versionIds: string[];
-  sources?: { versionId: string; text: string }[];
+  reportedDescription?: string;
+  anchorPage?: number | null;
+  anchorPassage?: string | null;
+  reviewerInstructions?: string | null;
+  sources?: { versionId: string; versionLabel?: string | null; text: string }[];
 };
 
 export type AnalysisResult = {
@@ -34,7 +40,9 @@ export type AnalysisRun = {
   attempt: number;
 };
 
-export type AnalysisAdapter = (request: AnalysisRequest) => Promise<AnalysisResult>;
+export type AnalysisAdapter = ((request: AnalysisRequest) => Promise<AnalysisResult>) & {
+  sourceTextLimit?: number;
+};
 
 /**
  * The provider answered but its findings or citations were rejected. The provider call still
@@ -48,21 +56,46 @@ export class AnalysisRejectedError extends Error {
 }
 
 /** Posts the versioned maintenance contract to Arden-AI. The token and response body are not logged. */
-export function httpAnalysisAdapter(baseUrl: string, serviceToken: string, mode: "controlled" | "provider" = "controlled"): AnalysisAdapter {
-  return async (request) => {
-    const provider = mode === "provider";
-    const sources = provider ? request.sources?.map(({ versionId, text }) => ({
-      versionId, text, textHash: createHash("sha256").update(text).digest("hex"),
+export function httpAnalysisAdapter(
+  baseUrl: string,
+  serviceToken: string,
+  mode: "controlled" | "provider" | "provider-v3" = "controlled",
+): AnalysisAdapter {
+  const isV3 = mode === "provider-v3";
+  const provider = mode === "provider" || isV3;
+  const sourceLimit = isV3 ? maintenanceV3SourceTextLimit : maintenanceSourceTextLimit;
+  const adapter: AnalysisAdapter = async (request) => {
+    const sources = provider ? request.sources?.map(({ versionId, versionLabel, text }) => ({
+      versionId,
+      ...(isV3 && versionLabel ? { versionLabel } : {}),
+      text,
+      textHash: createHash("sha256").update(text).digest("hex"),
     })) : undefined;
     if (provider && (!sources || sources.length !== request.versionIds.length
       || sources.some((source, index) => source.versionId !== request.versionIds[index]
-        || !source.text.trim() || source.text.length > maintenanceSourceTextLimit))) {
+        || !source.text.trim() || source.text.length > sourceLimit))) {
       throw new Error("Maintenance analysis evidence is unavailable or too large.");
     }
-    const body = provider
-      ? { contractVersion: 2, requestId: request.requestId, caseId: request.caseId, sources }
-      : { contractVersion: 1, caseId: request.caseId, versionIds: request.versionIds };
-    const response = await fetch(new URL(provider ? "/v2/maintenance-analyses" : "/v1/maintenance-analyses", baseUrl), {
+    const body = isV3
+      ? {
+        contractVersion: 3,
+        requestId: request.requestId,
+        caseId: request.caseId,
+        reportedDescription: request.reportedDescription?.trim() || "Review this document version.",
+        ...(request.anchorPage !== undefined && request.anchorPage !== null ? { anchorPage: request.anchorPage } : {}),
+        ...(request.anchorPassage?.trim() ? { anchorPassage: request.anchorPassage.trim() } : {}),
+        ...(request.reviewerInstructions?.trim() ? { reviewerInstructions: request.reviewerInstructions.trim() } : {}),
+        sources,
+      }
+      : provider
+        ? { contractVersion: 2, requestId: request.requestId, caseId: request.caseId, sources }
+        : { contractVersion: 1, caseId: request.caseId, versionIds: request.versionIds };
+    const endpoint = isV3
+      ? "/v3/maintenance-analyses"
+      : provider
+        ? "/v2/maintenance-analyses"
+        : "/v1/maintenance-analyses";
+    const response = await fetch(new URL(endpoint, baseUrl), {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${serviceToken}` },
       body: JSON.stringify(body),
@@ -95,12 +128,15 @@ export function httpAnalysisAdapter(baseUrl: string, serviceToken: string, mode:
             || !finding.quote.trim() || finding.quote.length > 240 || !source.text.includes(finding.quote)) {
             throw new AnalysisRejectedError(usageEvents);
           }
+          return { versionId: finding.versionId, summary: finding.summary, quote: finding.quote };
         }
         return { versionId: finding.versionId, summary: finding.summary };
       }),
       usageEvents,
     };
   };
+  adapter.sourceTextLimit = sourceLimit;
+  return adapter;
 }
 
 /** Controlled stand-in for the versioned Arden-AI maintenance contract. It does not call a provider. */

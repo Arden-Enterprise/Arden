@@ -8,18 +8,20 @@ export type { MaintenanceOriginalView };
 import { MaintenanceStatus } from "./MaintenanceStatus";
 import type { VersionPair } from "./version-pair";
 
-type AnalysisRun = { state: "queued" | "running" | "succeeded" | "failed" | "cancelled"; findings: Array<{ versionId: string; summary: string }> };
+type AnalysisRun = { state: "queued" | "running" | "succeeded" | "failed" | "cancelled"; findings: Array<{ versionId: string; summary: string; quote?: string }> };
 
 export type MaintenanceCaseScreenProps = Omit<CaseRailProps, "item" | "reviewers" | "relatedCases"> & {
   item: MaintenanceCase | null;
   loading: boolean;
   error: string;
   onBack: () => void;
-  comparison?: { unavailable: true } | { unavailable: false; rows: VersionRow[] } | null;
+  comparison?: { unavailable: true; reason?: "NO_TEXT" | "TOO_LARGE" } | { unavailable: false; rows: VersionRow[] } | null;
   versionPair?: VersionPair | null;
   onVersionPair?: (action: "previous" | "next" | "current") => void;
   original?: MaintenanceOriginalView;
+  secondaryOriginal?: MaintenanceOriginalView;
   onOpenOriginal?: (which: "earlier" | "later") => void;
+  onOpenBothOriginals?: () => void;
   onOpenReported?: () => void;
   relatedCases?: CaseRailProps["relatedCases"];
   reviewers?: CaseRailProps["reviewers"];
@@ -46,7 +48,7 @@ function AnalysisAction({ run, busy, onStart, onCancel }: { run: AnalysisRun | n
 }
 
 export function MaintenanceCaseScreen({ item, loading, error, onBack, comparison = null, versionPair = null, onVersionPair, original = null,
-  onOpenOriginal, onOpenReported, relatedCases = [], reviewers = [], onStartAnalysis, onCancelAnalysis, onOpenCitation, analysis = null, ...rail }: MaintenanceCaseScreenProps) {
+  secondaryOriginal = null, onOpenOriginal, onOpenBothOriginals, onOpenReported, relatedCases = [], reviewers = [], onStartAnalysis, onCancelAnalysis, onOpenCitation, analysis = null, ...rail }: MaintenanceCaseScreenProps) {
   if (loading) return <div className="case-state" role="status" aria-busy="true"><span className="case-state-spinner" aria-hidden="true" />Loading case…</div>;
   if (error || !item) return <div className="case-state" role="alert">
     <h2>That case is unavailable</h2>
@@ -96,7 +98,8 @@ export function MaintenanceCaseScreen({ item, loading, error, onBack, comparison
         </p>}
         <figcaption>{item.kind === "reporter" ? "Your report" : "Reader report"}</figcaption>
       </figure>}
-      <VersionChanges comparison={comparison} original={original} documentTitle={item.title} onOpenOriginal={onOpenOriginal} pair={versionPair} onVersionPair={onVersionPair}
+      <VersionChanges comparison={comparison} original={original} secondaryOriginal={secondaryOriginal} documentTitle={item.title}
+        onOpenOriginal={onOpenOriginal} onOpenBothOriginals={onOpenBothOriginals} pair={versionPair} onVersionPair={onVersionPair}
         onOpenReported={item.kind === "reporter" ? undefined : onOpenReported} />
       {item.kind === "assigned" && <Findings run={analysis} onOpenCitation={onOpenCitation}
         action={canAnalyze && <AnalysisAction run={analysis} busy={rail.busy} onStart={onStartAnalysis} onCancel={onCancelAnalysis} />}

@@ -7,6 +7,7 @@ import type { AnalysisFinding, AnalysisRun, AnalysisState } from "./analysis.js"
 import type { MaintenancePort, MaintenanceTx } from "./case-service.js";
 import type { ProviderUsageEvent } from "../answers/usage-contracts.js";
 import { insertAiUsageEvents } from "../db/ai-usage.js";
+import { extractPdfComparisonText } from "../knowledge/pdf-text.js";
 import { visibleVersionText } from "./version-text.js";
 
 type MemberTransaction = <T>(userId: string, organizationId: string, work: (client: PoolClient) => Promise<T>) => Promise<T>;
@@ -413,6 +414,37 @@ class PgMaintenanceTx implements MaintenanceTx {
       return { documentId: row.document_id, text: visibleVersionText(body, row.mime_type) };
     } catch {
       return { documentId: row.document_id, text: null };
+    }
+  }
+
+  async readVersionComparableText(publishedVersionId: string): Promise<
+    { documentId: string; text: string | null; isPdf?: boolean; reason?: "NO_TEXT" | "TOO_LARGE" } | null
+  > {
+    const result = await this.client.query<{ document_id: string; content_uri: string; content_hash: string; mime_type: string }>(
+      `SELECT document_id, content_uri, content_hash, mime_type FROM maintenance_version_source($1)`, [publishedVersionId]);
+    const row = result.rows[0];
+    if (!row) return null;
+    if (row.mime_type === "application/pdf") {
+      if (!this.content?.readPdf) return { documentId: row.document_id, text: null, isPdf: true, reason: "NO_TEXT" };
+      try {
+        const bytes = await this.content.readPdf(row.content_uri, row.content_hash);
+        if (bytes.length > maxMaintenancePdfBytes) return { documentId: row.document_id, text: null, isPdf: true, reason: "TOO_LARGE" };
+        if (bytes.length === 0 || !bytes.subarray(0, 5).equals(pdfMagicHeader)) {
+          return { documentId: row.document_id, text: null, isPdf: true, reason: "NO_TEXT" };
+        }
+        const extracted = await extractPdfComparisonText(bytes);
+        if ("text" in extracted) return { documentId: row.document_id, text: extracted.text, isPdf: true };
+        return { documentId: row.document_id, text: null, isPdf: true, reason: extracted.reason };
+      } catch {
+        return { documentId: row.document_id, text: null, isPdf: true, reason: "NO_TEXT" };
+      }
+    }
+    if (!this.content) return { documentId: row.document_id, text: null, isPdf: false };
+    try {
+      const body = await this.content.read(row.content_uri, row.content_hash);
+      return { documentId: row.document_id, text: visibleVersionText(body, row.mime_type), isPdf: false };
+    } catch {
+      return { documentId: row.document_id, text: null, isPdf: false };
     }
   }
 

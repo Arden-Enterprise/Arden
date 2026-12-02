@@ -62,6 +62,9 @@ export interface MaintenanceTx {
   hasUnread(membershipId: string, caseId: string): Promise<boolean>;
   markRead(membershipId: string, caseId: string): Promise<void>;
   readVersionText(publishedVersionId: string): Promise<{ documentId: string; text: string | null } | null>;
+  readVersionComparableText?(publishedVersionId: string): Promise<
+    { documentId: string; text: string | null; isPdf?: boolean; reason?: "NO_TEXT" | "TOO_LARGE" } | null
+  >;
   readVersionOriginal?(publishedVersionId: string): Promise<
     { documentId: string; text: string | null; mimeType?: string; pdfBase64?: string | null } | null
   >;
@@ -99,8 +102,64 @@ function publicationEvidenceMatches(row: CaseRecord, proof: PublicationProof, su
 }
 
 export class MaintenanceCaseService {
-  constructor(private readonly port: MaintenancePort, private readonly adapter: AnalysisAdapter | null = null,
-    private readonly onUsageFailure?: (error: unknown) => void) {}
+  private readonly pendingAnalyses = new Map<string, Promise<void>>();
+  private closed = false;
+
+  constructor(
+    private readonly port: MaintenancePort,
+    private readonly adapter: AnalysisAdapter | null = null,
+    private readonly onUsageFailure?: (error: unknown) => void,
+    private readonly options: {
+      reviewerAiOrganizations?: ReadonlySet<string>;
+      asyncAnalysisWorker?: boolean;
+    } = {},
+  ) {}
+
+  async close(): Promise<void> {
+    this.closed = true;
+    await this.drainAnalysisWorker();
+  }
+
+  async drainAnalysisWorker(): Promise<void> {
+    while (this.pendingAnalyses.size > 0) {
+      await Promise.allSettled([...this.pendingAnalyses.values()]);
+    }
+  }
+
+  private isAnalysisAvailable(organizationId: string): boolean {
+    if (!this.adapter) return false;
+    if (this.options.reviewerAiOrganizations) {
+      return this.options.reviewerAiOrganizations.has(organizationId.toLowerCase());
+    }
+    return true;
+  }
+
+  private scheduleAnalysis(userId: string, organizationId: string, caseId: string): void {
+    if (this.closed || this.pendingAnalyses.has(caseId) || !this.isAnalysisAvailable(organizationId)) return;
+    const task = new Promise<void>((resolve) => {
+      setImmediate(() => {
+        if (this.closed) {
+          resolve();
+          return;
+        }
+        void this.advanceAnalysis(userId, organizationId, caseId)
+          .catch(() => undefined)
+          .finally(resolve);
+      });
+    });
+    this.pendingAnalyses.set(caseId, task);
+    void task.finally(() => {
+      if (this.pendingAnalyses.get(caseId) === task) this.pendingAnalyses.delete(caseId);
+    });
+  }
+
+  private readComparable(tx: MaintenanceTx, publishedVersionId: string): Promise<
+    { documentId: string; text: string | null; isPdf?: boolean; reason?: "NO_TEXT" | "TOO_LARGE" } | null
+  > {
+    return tx.readVersionComparableText
+      ? tx.readVersionComparableText(publishedVersionId)
+      : tx.readVersionText(publishedVersionId);
+  }
 
   createCase(userId: string, organizationId: string, input: IntakeInput, requestKey: string): Promise<CaseProjection> {
     assertUuid(organizationId);
@@ -518,14 +577,14 @@ export class MaintenanceCaseService {
       throw new MaintenanceError("INVALID");
     }
     for (const versionId of versionIds) assertUuid(versionId);
-    if (!this.adapter) throw new MaintenanceError("UNAVAILABLE");
+    if (!this.isAnalysisAvailable(organizationId)) throw new MaintenanceError("UNAVAILABLE");
     return this.withCommand(userId, organizationId, caseId, commandKey, ["analyze", ...versionIds], async (tx, actor, row) => {
       if (row.assigneeMembershipId !== actor.membershipId || !(await this.canActorReview(tx, actor, row))) throw new MaintenanceError("DENIED");
       if (row.reporterStatus === "Resolved") throw new MaintenanceError("CONFLICT");
       await tx.expireStaleAnalysis(row.caseId);
       if (await tx.activeAnalysis(row.caseId)) throw new MaintenanceError("CONFLICT");
       for (const versionId of versionIds) {
-        const source = await tx.readVersionText(versionId);
+        const source = await this.readComparable(tx, versionId);
         if (!source || source.documentId !== row.documentId || source.text === null) throw new MaintenanceError("DENIED");
       }
       const prior = await tx.latestAnalysis(row.caseId);
@@ -537,13 +596,18 @@ export class MaintenanceCaseService {
       const latest = await this.visibleRun(tx, actor, await this.readCaseRow(tx, caseId), await tx.latestAnalysis(caseId));
       if (!latest) throw new MaintenanceError("DENIED");
       return latest;
-    }));
+    })).then((latest) => {
+      if (this.options.asyncAnalysisWorker && latest.state === "queued") {
+        this.scheduleAnalysis(userId, organizationId, caseId);
+      }
+      return latest;
+    });
   }
 
   async readAnalysis(userId: string, organizationId: string, caseId: string): Promise<AnalysisRun> {
     assertUuid(organizationId);
     assertUuid(caseId);
-    const current = await this.port.transaction(userId, organizationId, async (tx) => {
+    const { current, actorMembershipId } = await this.port.transaction(userId, organizationId, async (tx) => {
       const actor = await this.requireActor(tx, organizationId);
       const row = await this.readCaseRow(tx, caseId);
       if (!row || row.assigneeMembershipId !== actor.membershipId || !(await this.canActorReview(tx, actor, row))) {
@@ -551,16 +615,24 @@ export class MaintenanceCaseService {
       }
       await tx.expireStaleAnalysis(caseId);
       const latest = await tx.latestAnalysis(caseId);
-      if (!latest?.findings.length) return latest;
+      if (!latest?.findings.length) return { current: latest, actorMembershipId: actor.membershipId };
       // Stored findings derive from their sources; losing any source withholds them.
       for (const versionId of latest.versionIds) {
-        const source = await tx.readVersionText(versionId);
-        if (!source || source.documentId !== row.documentId || source.text === null) return { ...latest, findings: [] };
+        const source = await this.readComparable(tx, versionId);
+        if (!source || source.documentId !== row.documentId || source.text === null) {
+          return { current: { ...latest, findings: [] }, actorMembershipId: actor.membershipId };
+        }
       }
-      return latest;
+      return { current: latest, actorMembershipId: actor.membershipId };
     });
     if (!current) throw new MaintenanceError("DENIED");
-    if (current.state !== "queued" || !this.adapter) return current;
+    if (current.state !== "queued" || !this.isAnalysisAvailable(organizationId)) return current;
+    if (this.options.asyncAnalysisWorker) {
+      if (current.startedByMembershipId === actorMembershipId) {
+        this.scheduleAnalysis(userId, organizationId, caseId);
+      }
+      return current;
+    }
     return this.advanceAnalysis(userId, organizationId, caseId);
   }
 
@@ -569,14 +641,15 @@ export class MaintenanceCaseService {
     if (!run?.findings.length) return run;
     if (!row || !(await this.canActorReview(tx, actor, row))) return { ...run, findings: [] };
     for (const versionId of run.versionIds) {
-      const source = await tx.readVersionText(versionId);
+      const source = await this.readComparable(tx, versionId);
       if (!source || source.documentId !== row.documentId || source.text === null) return { ...run, findings: [] };
     }
     return run;
   }
 
   private async advanceAnalysis(userId: string, organizationId: string, caseId: string): Promise<AnalysisRun> {
-    const { run: prepared, sources, claimed = false } = await this.port.transaction(userId, organizationId, async (tx) => {
+    const sourceLimit = this.adapter?.sourceTextLimit ?? maintenanceSourceTextLimit;
+    const { run: prepared, sources, context, claimed = false } = await this.port.transaction(userId, organizationId, async (tx) => {
       const actor = await this.requireActor(tx, organizationId);
       const row = await this.readCaseRow(tx, caseId);
       if (!row || row.assigneeMembershipId !== actor.membershipId) throw new MaintenanceError("DENIED");
@@ -587,18 +660,29 @@ export class MaintenanceCaseService {
         await tx.failActiveAnalysis(caseId);
         return { run: await tx.latestAnalysis(caseId) };
       }
+      const versions = await tx.listDocumentVersions(row.documentId, row.publishedVersionId).catch(() => []);
+      const labels = new Map(versions.map((v) => [v.publishedVersionId, v.versionLabel ?? null]));
       const sources: NonNullable<Parameters<AnalysisAdapter>[0]["sources"]> = [];
       for (const versionId of latest.versionIds) {
-        const source = await tx.readVersionText(versionId);
+        const source = await this.readComparable(tx, versionId);
         if (!source || source.documentId !== row.documentId || typeof source.text !== "string"
-          || !source.text.trim() || source.text.length > maintenanceSourceTextLimit) {
+          || !source.text.trim() || source.text.length > sourceLimit) {
           await tx.failActiveAnalysis(caseId);
           return { run: await tx.latestAnalysis(caseId) };
         }
-        sources.push({ versionId, text: source.text });
+        sources.push({ versionId, versionLabel: labels.get(versionId) ?? null, text: source.text });
       }
       const run = await tx.claimAnalysis(caseId, randomUUID());
-      return { run, sources, claimed: run !== null };
+      return {
+        run,
+        sources,
+        context: {
+          reportedDescription: row.description,
+          anchorPage: row.anchorPage,
+          anchorPassage: row.anchorPassage,
+        },
+        claimed: run !== null,
+      };
     });
     if (!claimed || !prepared || prepared.state !== "running" || !prepared.fence || !this.adapter) {
       return prepared ?? { runId: "", state: "failed", findings: [], versionIds: [], startedByMembershipId: "", fence: null, attempt: 0 };
@@ -608,13 +692,31 @@ export class MaintenanceCaseService {
     // Provider usage is kept even when the findings are rejected or the run is later fenced out.
     let usageEvents: ProviderUsageEvent[] = [];
     try {
-      const response = await this.adapter({ contractVersion: 1, requestId: prepared.runId,
-        caseId, versionIds: prepared.versionIds, sources });
+      const response = await this.adapter({
+        contractVersion: 1,
+        requestId: prepared.runId,
+        caseId,
+        versionIds: prepared.versionIds,
+        reportedDescription: context?.reportedDescription,
+        anchorPage: context?.anchorPage ?? null,
+        anchorPassage: context?.anchorPassage ?? null,
+        sources,
+      });
       const valid = response.contractVersion === 1 && response.state === "succeeded"
         && response.findings.length >= 1 && response.findings.length <= 4
-        && response.findings.every((item) => prepared.versionIds.includes(item.versionId) && item.summary.trim().length > 0 && item.summary.length <= 350);
+        && response.findings.every((item) => prepared.versionIds.includes(item.versionId)
+          && item.summary.trim().length > 0 && item.summary.length <= 350
+          && (item.quote === undefined || (item.quote.trim().length > 0 && item.quote.length <= 240)));
       usageEvents = response.usageEvents;
-      result = valid ? { findings: response.findings } : null;
+      result = valid
+        ? {
+          findings: response.findings.map((item) => ({
+            versionId: item.versionId,
+            summary: item.summary,
+            ...(item.quote !== undefined ? { quote: item.quote } : {}),
+          })),
+        }
+        : null;
     } catch (error) {
       if (error instanceof AnalysisRejectedError) usageEvents = error.usageEvents;
       result = null;
@@ -628,8 +730,8 @@ export class MaintenanceCaseService {
         this.onUsageFailure?.(new Error("Maintenance analysis usage was not recorded"));
       }
       if (latest.state !== "running" || latest.fence !== fence) return (await this.visibleRun(tx, actor, row, latest))!;
-      const sources = await Promise.all(prepared.versionIds.map((versionId) => tx.readVersionText(versionId)));
-      const sourcesReady = sources.every((source) => source && row && source.documentId === row.documentId && source.text !== null);
+      const checkedSources = await Promise.all(prepared.versionIds.map((versionId) => this.readComparable(tx, versionId)));
+      const sourcesReady = checkedSources.every((source) => source && row && source.documentId === row.documentId && source.text !== null);
       const stillAssigned = Boolean(row && row.assigneeMembershipId === actor.membershipId && row.assigneeMembershipId === prepared.startedByMembershipId
         && await this.canActorReview(tx, actor, row));
       await tx.commitAnalysis(caseId, fence, result && sourcesReady && stillAssigned ? "succeeded" : "failed", result && sourcesReady && stillAssigned ? result.findings : []);
@@ -698,7 +800,8 @@ export class MaintenanceCaseService {
   }
 
   compareCase(userId: string, organizationId: string, caseId: string, fromVersionId: string, toVersionId: string): Promise<
-    { unavailable: true; fromVersionId: string; toVersionId: string } | { unavailable: false; fromVersionId: string; toVersionId: string; rows: DiffRow[] }
+    | { unavailable: true; fromVersionId: string; toVersionId: string; reason?: "NO_TEXT" | "TOO_LARGE" }
+    | { unavailable: false; fromVersionId: string; toVersionId: string; rows: DiffRow[] }
   > {
     assertUuid(organizationId);
     assertUuid(caseId);
@@ -714,8 +817,8 @@ export class MaintenanceCaseService {
       if (!view || view.kind === "minimal" || view.kind === "reporter" || !actorCanReviewCase(row, actor, access)) {
         throw new MaintenanceError("DENIED");
       }
-      const from = await tx.readVersionText(fromVersionId);
-      const to = await tx.readVersionText(toVersionId);
+      const from = await this.readComparable(tx, fromVersionId);
+      const to = await this.readComparable(tx, toVersionId);
       if (!from || !to || from.documentId !== row.documentId || to.documentId !== row.documentId) {
         return { unavailable: true as const, fromVersionId, toVersionId };
       }
@@ -723,11 +826,19 @@ export class MaintenanceCaseService {
         await tx.recordRootDocumentView?.(fromVersionId);
         if (toVersionId !== fromVersionId) await tx.recordRootDocumentView?.(toVersionId);
       }
-      if (from.text === null || to.text === null || from.text.length > 20_000 || to.text.length > 20_000) {
-        return { unavailable: true as const, fromVersionId, toVersionId };
+      const fromLimit = from.isPdf ? 200_000 : 20_000;
+      const toLimit = to.isPdf ? 200_000 : 20_000;
+      if (from.text === null || to.text === null) {
+        const reason = from.reason === "TOO_LARGE" || to.reason === "TOO_LARGE"
+          ? "TOO_LARGE" as const
+          : from.reason ?? to.reason;
+        return { unavailable: true as const, fromVersionId, toVersionId, ...(reason ? { reason } : {}) };
+      }
+      if (from.text.length > fromLimit || to.text.length > toLimit) {
+        return { unavailable: true as const, fromVersionId, toVersionId, reason: "TOO_LARGE" as const };
       }
       const rows = compareLines(from.text, to.text);
-      return rows ? { unavailable: false as const, fromVersionId, toVersionId, rows } : { unavailable: true as const, fromVersionId, toVersionId };
+      return rows ? { unavailable: false as const, fromVersionId, toVersionId, rows } : { unavailable: true as const, fromVersionId, toVersionId, reason: "TOO_LARGE" as const };
     });
   }
 
@@ -919,7 +1030,7 @@ export class MaintenanceCaseService {
       ...view,
       ...(proof.pinnedExpired ? { pinnedVersionExpired: true } : {}),
       publicationProof: proof,
-      analysisAvailable: this.adapter !== null,
+      analysisAvailable: this.isAnalysisAvailable(row.organizationId),
       publicationReady: row.reporterStatus !== "Resolved" && publicationEvidenceMatches(row, proof, submission, proof.publishedVersionId),
     };
   }

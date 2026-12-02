@@ -41,6 +41,8 @@ from arden_ai.contracts.governed_v3 import GenerationV3Request, GenerationV3Resp
 from arden_ai.contracts.maintenance_analysis import (
     MaintenanceAnalysisRequest,
     MaintenanceAnalysisResponse,
+    MaintenanceAnalysisV3Request,
+    MaintenanceAnalysisV3Response,
     MaintenanceEvidence,
     MaintenanceProviderFindings,
     MaintenanceProviderRequest,
@@ -55,11 +57,15 @@ from arden_ai.contracts.submission_review import (
     SubmissionReviewResponse,
     SubmissionReviewResponseV2,
 )
+from arden_ai.contracts.usage import UsageEvent
 from arden_ai.contracts.writing import WritingRequest, WritingResponse
 from arden_ai.presentation.summary_failures import summary_failure
 
 logger = logging.getLogger(__name__)
 MaintenanceAnalyze = Callable[[Sequence[MaintenanceEvidence]], Awaitable[object]]
+MaintenanceAnalyzeV3 = Callable[
+    [MaintenanceAnalysisV3Request], Awaitable[tuple[object, UsageEvent]]
+]
 
 
 def create_api(
@@ -80,6 +86,7 @@ def create_api(
     submission_reviewer: SubmissionReviewer | None = None,
     submission_reviewer_factory: Callable[[], SubmissionReviewer] | None = None,
     maintenance_factory: Callable[[], MaintenanceAnalyze] | None = None,
+    maintenance_v3_factory: Callable[[], MaintenanceAnalyzeV3] | None = None,
 ) -> FastAPI:
     application = FastAPI(
         title="Arden AI",
@@ -94,6 +101,7 @@ def create_api(
     application.state.writer = writer
     application.state.submission_reviewer = submission_reviewer
     application.state.maintenance_analyzer = None
+    application.state.maintenance_analyzer_v3 = None
 
     def runtime_submission_reviewer() -> SubmissionReviewer:
         current: SubmissionReviewer | None = application.state.submission_reviewer
@@ -156,7 +164,7 @@ def create_api(
     ) -> JSONResponse:
         if request.url.path == "/v1/submission-reviews":
             return JSONResponse(status_code=422, content={"detail": "Invalid submission source"})
-        if request.url.path == "/v2/maintenance-analyses":
+        if request.url.path in ("/v2/maintenance-analyses", "/v3/maintenance-analyses"):
             return JSONResponse(status_code=422, content={"detail": "Invalid maintenance evidence"})
         return await request_validation_exception_handler(request, error)
 
@@ -174,6 +182,22 @@ def create_api(
                     status_code=503, detail="Maintenance analysis provider is unavailable"
                 ) from None
             application.state.maintenance_analyzer = current
+        return current
+
+    def runtime_maintenance_v3() -> MaintenanceAnalyzeV3:
+        current: MaintenanceAnalyzeV3 | None = application.state.maintenance_analyzer_v3
+        if current is None:
+            if maintenance_v3_factory is None:
+                raise HTTPException(
+                    status_code=503, detail="Maintenance analysis provider is unavailable"
+                )
+            try:
+                current = maintenance_v3_factory()
+            except ValueError:
+                raise HTTPException(
+                    status_code=503, detail="Maintenance analysis provider is unavailable"
+                ) from None
+            application.state.maintenance_analyzer_v3 = current
         return current
 
     @application.post(
@@ -230,6 +254,60 @@ def create_api(
                     {
                         "event": "maintenance_analysis_failed",
                         "operationId": str(request.request_id) if request.request_id else None,
+                        "caseId": str(request.case_id),
+                        "code": code,
+                        "durationMs": round((time.monotonic() - started) * 1_000),
+                    }
+                )
+            )
+            raise HTTPException(status_code=502, detail="Maintenance analysis failed") from None
+
+    @application.post(
+        "/v3/maintenance-analyses",
+        response_model=MaintenanceAnalysisV3Response,
+        response_model_by_alias=True,
+        dependencies=[Depends(authorize_service)],
+        tags=["maintenance"],
+    )
+    async def analyze_maintenance_v3(
+        request: MaintenanceAnalysisV3Request,
+        analyze: Annotated[MaintenanceAnalyzeV3, Depends(runtime_maintenance_v3)],
+    ) -> MaintenanceAnalysisV3Response:
+        started = time.monotonic()
+        try:
+            async with asyncio.timeout(24):
+                raw_findings, usage = await analyze(request)
+                result = MaintenanceProviderFindings.model_validate(raw_findings)
+                usage_event = UsageEvent.model_validate(usage)
+            sources = {source.version_id: source for source in request.sources}
+            if any(
+                finding.version_id not in sources
+                or not finding.summary.strip()
+                or not finding.quote.strip()
+                or finding.quote not in sources[finding.version_id].text
+                for finding in result.findings
+            ):
+                raise ValueError("Unverifiable maintenance citation")
+            return MaintenanceAnalysisV3Response.model_validate({
+                "contractVersion": 3,
+                "state": "succeeded",
+                "findings": [
+                    {
+                        **finding.model_dump(by_alias=True),
+                        "textHash": sources[finding.version_id].text_hash,
+                    }
+                    for finding in result.findings
+                ],
+                "usageContractVersion": 1,
+                "usageEvents": [usage_event.model_dump(by_alias=True)],
+            })
+        except Exception as error:
+            code = summary_failure(error)
+            logger.warning(
+                json.dumps(
+                    {
+                        "event": "maintenance_analysis_v3_failed",
+                        "operationId": str(request.request_id),
                         "caseId": str(request.case_id),
                         "code": code,
                         "durationMs": round((time.monotonic() - started) * 1_000),
