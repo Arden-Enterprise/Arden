@@ -104,7 +104,8 @@ const indexPool = askArden && indexDatabaseUrl
 const contentStorage = new LocalPrivateContentStorage(privateStorageRoot ?? defaultStorageRoot);
 const notificationRealtime = notificationRealtimeConfiguration(process.env);
 const notificationDatabaseUrl = process.env.ARDEN_NOTIFICATION_DATABASE_URL?.trim();
-if (Boolean(notificationRealtime) !== Boolean(notificationDatabaseUrl)) {
+// Realtime needs the notification worker login. The login alone is valid too: ADR 0044 lifecycle email uses it.
+if (notificationRealtime && !notificationDatabaseUrl) {
   throw new Error("Realtime notifications require both complete Realtime configuration and ARDEN_NOTIFICATION_DATABASE_URL");
 }
 const notificationPool = notificationDatabaseUrl

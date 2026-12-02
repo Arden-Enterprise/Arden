@@ -33,7 +33,10 @@ describe("Organization lifecycle email (ADR 0044)", () => {
     const cancelled = { kind: "CANCELLED" as const, to: "ada@example.test", recipientName: "Ada",
       organizationName: "Acme", signInUrl: "https://arden.example.test/" };
     expect(organizationLifecycleSubject(cancelled)).toBe("Deletion of Acme on Arden was cancelled");
-    expect(renderOrganizationLifecycleText(cancelled)).toContain("You can sign in and use the organization again.");
+    const text = renderOrganizationLifecycleText(cancelled);
+    // Cancellation can restore a suspended or archived organization, so the email never promises access.
+    expect(text).toContain("returns to the state it had before deletion was scheduled");
+    expect(text).not.toMatch(/use the organization again/);
   });
 
   it("records only a bounded transport code, never the transport message", () => {

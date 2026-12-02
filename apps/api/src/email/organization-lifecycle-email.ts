@@ -38,9 +38,9 @@ function paragraphs(message: OrganizationLifecycleEmail): string[] {
     ];
   }
   return [
-    `The scheduled deletion of ${message.organizationName} was cancelled.`,
-    "You can sign in and use the organization again. Invitations that were pending when deletion was scheduled "
-      + "remain cancelled.",
+    `The scheduled deletion of ${message.organizationName} was cancelled. The organization returns to the state it `
+      + "had before deletion was scheduled.",
+    "Invitations that were pending when deletion was scheduled remain cancelled.",
   ];
 }
 

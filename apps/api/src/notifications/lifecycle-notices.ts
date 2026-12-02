@@ -20,9 +20,13 @@ export class OrganizationLifecycleNoticeWorker {
     private readonly mailer: OrganizationLifecycleMailer, private readonly signInUrl: string,
     private readonly logger: NotificationWorkerLogger) {}
 
+  /**
+   * Leases and sends one notice. One at a time keeps each send well inside its lease (SMTP times out within about a
+   * minute), so a slow batch cannot outlive its leases and be sent twice; the caller polls again at once after work.
+   */
   async runOnce(): Promise<boolean> {
     const leased = await this.withWorkerRole((client) => client.query<LeasedLifecycleNotice>(
-      "SELECT * FROM arden.claim_organization_lifecycle_notices($1, $2, $3)", [this.workerId, 180, 10]));
+      "SELECT * FROM arden.claim_organization_lifecycle_notices($1, $2, $3)", [this.workerId, 180, 1]));
     if (!leased.rows.length) return false;
     for (const notice of leased.rows) {
       try {

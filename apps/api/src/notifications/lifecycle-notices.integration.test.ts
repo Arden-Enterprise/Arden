@@ -93,6 +93,17 @@ function worker(mailer: OrganizationLifecycleMailer) {
   return new OrganizationLifecycleNoticeWorker(randomUUID(), admin!, mailer, "https://arden.example.test/", quiet);
 }
 
+/** The worker sends one notice per poll; drain everything currently due. */
+async function drain(mailer: OrganizationLifecycleMailer): Promise<number> {
+  const running = worker(mailer);
+  let polls = 0;
+  while (await running.runOnce()) {
+    polls += 1;
+    if (polls > 100) throw new Error("Lifecycle notice queue did not drain");
+  }
+  return polls;
+}
+
 describe.skipIf(!databaseUrl)("Organization lifecycle notices with real PostgreSQL roles (ADR 0044 slice 2)", () => {
   beforeAll(async () => {
     const identity = await admin!.query<{ database_name: string; is_superuser: boolean }>(
@@ -180,7 +191,7 @@ describe.skipIf(!databaseUrl)("Organization lifecycle notices with real PostgreS
     // The first send fails at the transport: the envelope is retried later, with a bounded code and no address.
     const mailer = new RecordingMailer();
     mailer.failOnce.add(ivy.email);
-    expect(await worker(mailer).runOnce()).toBe(true);
+    expect(await drain(mailer)).toBeGreaterThanOrEqual(2);
     const afterFailure = await outbox(organization.id);
     expect(afterFailure.find((row) => row.email === ivy.email)).toMatchObject({ status: "PENDING", last_error_code: "SMTP_421" });
     expect(JSON.stringify(afterFailure)).not.toContain("try later");
@@ -202,7 +213,7 @@ describe.skipIf(!databaseUrl)("Organization lifecycle notices with real PostgreS
     const inbox = await repository!.notifications.list(ada.account, organization.id,
       { cursor: null, unreadOnly: false, limit: 20, visibleReviewIds: [] });
     expect(inbox).toMatchObject({ items: [], unreadCount: 0 });
-    await worker(mailer).runOnce();
+    await drain(mailer);
     expect(mailer.to(organization.name).at(-1)).toMatchObject({ kind: "CANCELLED", to: sentTo });
     expect((await outbox(organization.id)).filter((row) => row.status === "SENT")).toHaveLength(2);
   });
@@ -214,7 +225,7 @@ describe.skipIf(!databaseUrl)("Organization lifecycle notices with real PostgreS
     // The member was suspended before the worker ran.
     await admin!.query("UPDATE arden.membership SET status = 'SUSPENDED' WHERE id = $1", [bea.membership]);
     const mailer = new RecordingMailer();
-    await worker(mailer).runOnce();
+    await drain(mailer);
     expect(mailer.to(organization.name)).toEqual([]);
     expect(await outbox(organization.id)).toEqual([{ event_type: "ORGANIZATION_DELETION_SCHEDULED", email: bea.email,
       status: "FAILED", last_error_code: "NOTICE_STALE" }]);
