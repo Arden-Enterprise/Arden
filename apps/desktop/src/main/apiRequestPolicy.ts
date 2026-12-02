@@ -71,6 +71,7 @@ const maintenanceVersions = new RegExp(`^/api/v1/organizations/${uuid}/knowledge
 const maintenanceVersionItem = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/versions/${uuid}$`);
 const maintenanceLinks = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/links$`);
 const maintenanceAnalysis = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/analysis$`);
+const maintenanceCompare = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/compare$`);
 const maintenanceCommand = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/(claim|reassign|decisions|compare|messages|publication-confirmation|publication-link|links|analysis|analysis-cancellation)$`);
 const closedReportQuery = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/reports$`);
 const aiAnswerPath = new RegExp(`^/api/v1/organizations/${uuid}/ai/answers$`);
@@ -141,7 +142,8 @@ function parseRequestPathname(path: string): string | null {
 export function desktopApiResponseLimit(request: DesktopApiRequest): number {
   const pathname = parseRequestPathname(request.path);
   if (!pathname) return 1024 * 1024;
-  if (request.method === "GET" && knowledgeReviewChanges.test(pathname)) return 24 * 1024 * 1024;
+  if ((request.method === "GET" && knowledgeReviewChanges.test(pathname))
+    || (request.method === "POST" && maintenanceCompare.test(pathname))) return 24 * 1024 * 1024;
   const pdfCreate = request.method === "POST" && pdfKnowledgeDraft.test(pathname);
   const privatePdfRead = request.method === "GET" && (privatePdfFile.test(pathname) || sharedWithMePdf.test(pathname));
   const knowledgeDetail = ((request.method === "GET" || request.method === "PATCH")
@@ -159,6 +161,7 @@ export function desktopApiTimeout(request: DesktopApiRequest): number | undefine
   const pathname = parseRequestPathname(request.path);
   if (!pathname) return request.timeoutMs;
   if (request.method === "GET" && knowledgeReviewChanges.test(pathname)) return 45_000;
+  if (request.method === "POST" && (maintenanceCompare.test(pathname) || maintenanceAnalysis.test(pathname))) return 45_000;
   if (request.method === "POST" && knowledgeReviewAi.test(pathname)) return 85_000;
   if (request.method === "POST" && aiAnswerPath.test(pathname)) return 120_000;
   if (request.method === "POST" && writingActionPath.test(pathname)) return 90_000;
@@ -461,8 +464,7 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
     && ["ALL_READABLE", "ORGANIZATION", "SHARED"].includes(url.searchParams.get("scope") ?? "");
   const maintenanceList = maintenanceCollection.test(url.pathname) && request.method === "GET"
     && !request.body && !request.ifMatch && !request.idempotencyKey
-    && [...url.searchParams.keys()].every((key) => key === "scope")
-    && (url.searchParams.get("scope") === "mine" || url.searchParams.get("scope") === "queue");
+    && maintenanceListQuery(url);
   const maintenanceCreate = maintenanceCollection.test(url.pathname) && request.method === "POST"
     && Boolean(request.body) && Boolean(request.idempotencyKey) && !request.ifMatch && !url.search;
   const maintenanceRead = (maintenanceCase.test(url.pathname) || maintenanceHistory.test(url.pathname) || maintenanceReviewers.test(url.pathname) || maintenanceVersions.test(url.pathname) || maintenanceLinks.test(url.pathname) || maintenanceAnalysis.test(url.pathname))
@@ -606,4 +608,17 @@ function notificationQuery(url: URL): boolean {
     if (key === "limit" && (!/^[1-9][0-9]?$/.test(value) || Number(value) > 50)) return false;
   }
   return true;
+}
+
+function maintenanceListQuery(url: URL): boolean {
+  const allowed = new Set(["scope", "cursor", "limit"]);
+  const seen = new Set<string>();
+  for (const [key, value] of url.searchParams) {
+    if (!allowed.has(key) || seen.has(key)) return false;
+    seen.add(key);
+    if (key === "scope" && value !== "mine" && value !== "queue") return false;
+    if (key === "cursor" && (value.length < 1 || value.length > 120 || !/^[0-9T:.+Z|\-a-fA-F]+$/.test(value))) return false;
+    if (key === "limit" && (!/^[1-9][0-9]{0,2}$/.test(value) || Number(value) > 100)) return false;
+  }
+  return seen.has("scope");
 }

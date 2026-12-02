@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 import type {
-  ActorRecord, AnchorRecord, CaseEventRecord, CaseRecord, NotificationRecord, PublicationProof, PublicationSubmission,
+  ActorRecord, AnchorRecord, CaseEventRecord, CaseRecord, MaintenanceVersionItem, NotificationRecord, PublicationProof, PublicationSubmission,
 } from "./contracts.js";
 import { publicationProofFromPointer, type PublicationPointer } from "./publication-proof.js";
 import type { AnalysisFinding, AnalysisRun, AnalysisState } from "./analysis.js";
@@ -68,17 +68,29 @@ export class PgMaintenanceStore implements MaintenancePort {
 
   transaction<T>(userId: string, organizationId: string, work: (tx: MaintenanceTx) => Promise<T>): Promise<T> {
     return this.withMember(userId, organizationId, async (client) => {
-      const admin = await client.query<{ ok: boolean }>(
-        `SELECT maintenance_actor_is_admin($1) AS ok`, [organizationId]);
-      await client.query(`SELECT set_config('arden.org_admin', $1, true)`, [admin.rows[0]?.ok ? "true" : "false"]);
-      return work(new PgMaintenanceTx(client, organizationId, this.content));
+      const roles = await client.query<{ ok: boolean; is_root?: boolean; can_self_approve?: boolean }>(`
+        SELECT maintenance_actor_is_admin($1) AS ok,
+               iam_membership_has_permission(maintenance_actor_membership($1), $1, 'ROOT') AS is_root,
+               (iam_membership_has_permission(maintenance_actor_membership($1), $1, 'ROOT')
+                OR (org_admin_marker_held(maintenance_actor_membership($1), $1)
+                    AND iam_membership_has_permission(maintenance_actor_membership($1), $1, 'IAM_SELF_APPROVAL'))) AS can_self_approve`,
+        [organizationId]);
+      const isAdmin = Boolean(roles.rows[0]?.ok);
+      const isRoot = Boolean(roles.rows[0]?.is_root);
+      const canSelfApprove = Boolean(roles.rows[0]?.can_self_approve);
+      await client.query(`SELECT set_config('arden.org_admin', $1, true)`, [isAdmin ? "true" : "false"]);
+      return work(new PgMaintenanceTx(client, organizationId, { isAdmin, isRoot, canSelfApprove }, this.content));
     });
   }
 }
 
 class PgMaintenanceTx implements MaintenanceTx {
-  constructor(private readonly client: PoolClient, private readonly organizationId: string,
-    private readonly content?: VersionContentReader) {}
+  constructor(
+    private readonly client: PoolClient,
+    private readonly organizationId: string,
+    private readonly roles: { isAdmin: boolean; isRoot: boolean; canSelfApprove: boolean },
+    private readonly content?: VersionContentReader,
+  ) {}
 
   async actor(): Promise<ActorRecord | null> {
     const result = await this.client.query<{ membership_id: string; user_id: string; organization_id: string }>(`
@@ -95,9 +107,12 @@ class PgMaintenanceTx implements MaintenanceTx {
     const result = await this.client.query<{
       organization_id: string; document_id: string; published_version_id: string; content_hash: string; title: string;
       classification: AnchorRecord["classification"]; responsible_department_id: string; author_membership_id: string;
+      is_expired: boolean;
     }>(`
       SELECT cp.organization_id, pv.document_id AS document_id, pv.id AS published_version_id, pv.content_hash, pv.title,
-             pv.classification, pv.owner_department_id AS responsible_department_id, pv.author_id AS author_membership_id
+             pv.classification, pv.owner_department_id AS responsible_department_id, pv.author_id AS author_membership_id,
+             (publication_expiration_date(pv.id, pv.metadata) IS NOT NULL
+              AND publication_expiration_date(pv.id, pv.metadata) < (now() AT TIME ZONE 'UTC')::date) AS is_expired
         FROM published_version pv
         JOIN current_publication cp ON cp.published_version_id = pv.id
        WHERE pv.id = $1 AND pv.document_id = $2 AND cp.organization_id = $3`,
@@ -109,6 +124,7 @@ class PgMaintenanceTx implements MaintenanceTx {
       contentHash: row.content_hash, title: row.title, classification: row.classification,
       departmentId: row.responsible_department_id,
       authorMembershipId: row.author_membership_id,
+      isExpired: Boolean(row.is_expired),
     };
   }
 
@@ -127,8 +143,52 @@ class PgMaintenanceTx implements MaintenanceTx {
   }
 
   async isAdmin(): Promise<boolean> {
-    const result = await this.client.query<{ ok: boolean }>(`SELECT maintenance_actor_is_admin($1) AS ok`, [this.organizationId]);
-    return Boolean(result.rows[0]?.ok);
+    return this.roles.isAdmin;
+  }
+
+  async isRoot(): Promise<boolean> {
+    return this.roles.isRoot;
+  }
+
+  async canSelfApprove(): Promise<boolean> {
+    return this.roles.canSelfApprove;
+  }
+
+  async isVersionExpired(publishedVersionId: string): Promise<boolean> {
+    const result = await this.client.query<{ expired: boolean }>(`
+      SELECT (publication_expiration_date(pv.id, pv.metadata) IS NOT NULL
+              AND publication_expiration_date(pv.id, pv.metadata) < (now() AT TIME ZONE 'UTC')::date) AS expired
+        FROM published_version pv
+       WHERE pv.id = $1`, [publishedVersionId]);
+    return Boolean(result.rows[0]?.expired);
+  }
+
+  async recordRootDocumentView(publishedVersionId: string): Promise<void> {
+    if (!this.roles.isRoot) return;
+    await this.client.query(`SELECT record_root_document_view($1)`, [publishedVersionId]);
+  }
+
+  async recordResolutionAudit(input: {
+    actorMembershipId: string;
+    caseId: string;
+    documentId: string;
+    publishedVersionId: string;
+    outcome: "NO_CHANGE_NEEDED" | "UPDATED" | "WITHDRAWN";
+    selfApproved: boolean;
+  }): Promise<void> {
+    await this.client.query(`
+      INSERT INTO audit_event (organization_id, actor_id, event_type, outcome, details)
+      VALUES ($1, $2, 'MAINTENANCE_CASE_RESOLVED', 'SUCCESS', $3::jsonb)`, [
+      this.organizationId,
+      input.actorMembershipId,
+      JSON.stringify({
+        caseId: input.caseId,
+        documentId: input.documentId,
+        publishedVersionId: input.publishedVersionId,
+        outcome: input.outcome,
+        selfApproved: input.selfApproved,
+      }),
+    ]);
   }
 
   async lockRequest(membershipId: string, requestKey: string): Promise<void> {
@@ -175,6 +235,13 @@ class PgMaintenanceTx implements MaintenanceTx {
       row.firstClaimedAt, row.createdAt, row.resolvedAt]);
   }
 
+  async readCase(caseId: string): Promise<CaseRecord | null> {
+    const result = await this.client.query<CaseRow>(`SELECT ${caseColumns} FROM maintenance_case
+      WHERE id = $1 AND organization_id = $2`, [caseId, this.organizationId]);
+    const row = result.rows[0];
+    return row ? mapCase(row) : null;
+  }
+
   async lockCase(caseId: string): Promise<CaseRecord | null> {
     const result = await this.client.query<CaseRow>(`SELECT ${caseColumns} FROM maintenance_case
       WHERE id = $1 AND organization_id = $2 FOR UPDATE`, [caseId, this.organizationId]);
@@ -186,6 +253,74 @@ class PgMaintenanceTx implements MaintenanceTx {
     const result = await this.client.query<CaseRow>(`SELECT ${caseColumns} FROM maintenance_case
       WHERE organization_id = $1 ORDER BY created_at, id`, [this.organizationId]);
     return result.rows.map(mapCase);
+  }
+
+  async listCasesBatch(options: {
+    scope: "mine" | "queue";
+    cursor?: { createdAt: string; caseId: string } | null;
+    limit: number;
+  }): Promise<CaseRecord[]> {
+    const params: unknown[] = [this.organizationId, options.limit + 1];
+    const scopeClause = options.scope === "mine"
+      ? "AND reporter_id = maintenance_actor_membership($1)"
+      : "AND reporter_id IS DISTINCT FROM maintenance_actor_membership($1)";
+    let cursorClause = "";
+    if (options.cursor) {
+      params.push(options.cursor.createdAt, options.cursor.caseId);
+      cursorClause = `AND (created_at, id) > ($3::timestamptz, $4::uuid)`;
+    }
+    const result = await this.client.query<CaseRow>(`
+      SELECT ${caseColumns}
+        FROM maintenance_case
+       WHERE organization_id = $1
+         ${scopeClause}
+         ${cursorClause}
+       ORDER BY created_at, id
+       LIMIT $2`, params);
+    return result.rows.map(mapCase);
+  }
+
+  async batchCaseSignals(rows: CaseRecord[], actorMembershipId: string): Promise<{
+    readableDocs: Set<string>;
+    reviewableVersions: Set<string>;
+    unreadCases: Set<string>;
+    expiredVersions: Set<string>;
+  }> {
+    if (rows.length === 0) {
+      return { readableDocs: new Set(), reviewableVersions: new Set(), unreadCases: new Set(), expiredVersions: new Set() };
+    }
+    const docIds = [...new Set(rows.map((r) => r.documentId))];
+    const versionIds = [...new Set(rows.map((r) => r.publishedVersionId))];
+    const caseIds = rows.map((r) => r.caseId);
+    const [readableRes, reviewableRes, unreadRes, expiredRes] = await Promise.all([
+      this.client.query<{ document_id: string }>(`
+        SELECT DISTINCT cp.document_id
+          FROM current_publication cp
+          JOIN published_version pv ON pv.id = cp.published_version_id
+         WHERE cp.organization_id = $1 AND cp.document_id = ANY($2::uuid[])`, [this.organizationId, docIds]),
+      this.client.query<{ id: string }>(`
+        SELECT v.id
+          FROM unnest($1::uuid[]) AS v(id)
+         WHERE maintenance_actor_can_review_version(v.id)`, [versionIds]),
+      this.client.query<{ resource_id: string }>(`
+        SELECT DISTINCT resource_id
+          FROM notification
+         WHERE organization_id = $1 AND recipient_id = $2
+           AND event_type = 'MAINTENANCE_CASE_UPDATED' AND read_at IS NULL
+           AND resource_id = ANY($3::uuid[])`, [this.organizationId, actorMembershipId, caseIds]),
+      this.client.query<{ id: string }>(`
+        SELECT pv.id
+          FROM published_version pv
+         WHERE pv.id = ANY($1::uuid[])
+           AND publication_expiration_date(pv.id, pv.metadata) IS NOT NULL
+           AND publication_expiration_date(pv.id, pv.metadata) < (now() AT TIME ZONE 'UTC')::date`, [versionIds]),
+    ]);
+    return {
+      readableDocs: new Set(readableRes.rows.map((r) => r.document_id)),
+      reviewableVersions: new Set(reviewableRes.rows.map((r) => r.id)),
+      unreadCases: new Set(unreadRes.rows.map((r) => r.resource_id)),
+      expiredVersions: new Set(expiredRes.rows.map((r) => r.id)),
+    };
   }
 
   async nextSequence(caseId: string): Promise<number> {
@@ -309,13 +444,23 @@ class PgMaintenanceTx implements MaintenanceTx {
     }
   }
 
-  async listDocumentVersions(documentId: string, pinnedVersionId: string): Promise<Array<{ publishedVersionId: string; versionNo: number; publishedAt: string; current: boolean }>> {
-    const result = await this.client.query<{ published_version_id: string; version_no: number; published_at: Date; is_current: boolean }>(
-      `SELECT published_version_id, version_no, published_at, is_current FROM list_maintenance_document_versions($1, $2)`,
+  async listDocumentVersions(documentId: string, pinnedVersionId: string): Promise<MaintenanceVersionItem[]> {
+    const result = await this.client.query<{
+      published_version_id: string; version_no: number; version_label: string | null;
+      published_at: Date; is_current: boolean; expiration_date: string | Date | null;
+    }>(
+      `SELECT published_version_id, version_no, version_label, published_at, is_current, expiration_date
+         FROM list_maintenance_document_versions($1, $2)`,
       [documentId, pinnedVersionId]);
     return result.rows.map((row) => ({
-      publishedVersionId: row.published_version_id, versionNo: row.version_no,
-      publishedAt: row.published_at.toISOString(), current: row.is_current,
+      publishedVersionId: row.published_version_id,
+      versionNo: row.version_no,
+      versionLabel: row.version_label ?? null,
+      publishedAt: row.published_at.toISOString(),
+      current: row.is_current,
+      expirationDate: row.expiration_date instanceof Date
+        ? row.expiration_date.toISOString().slice(0, 10)
+        : row.expiration_date ?? null,
     }));
   }
 
@@ -343,11 +488,17 @@ class PgMaintenanceTx implements MaintenanceTx {
       current_version_id: string | null; current_version_no: number | null; reported_version_no: number | null;
       valid_from: Date | null; valid_until: Date | null; status: string | null; request_type: string | null;
       publication_state: string | null; rejected: boolean; withdrawn_version_id: string | null;
+      current_author_id: string | null; pinned_expired: boolean;
     }>(`SELECT current_version_id, current_version_no, reported_version_no, valid_from, valid_until,
-              status, request_type, publication_state, rejected, withdrawn_version_id
+              status, request_type, publication_state, rejected, withdrawn_version_id,
+              current_author_id, pinned_expired
          FROM maintenance_publication_proof($1, $2)`, [documentId, publishedVersionId]);
     const row = result.rows[0];
     if (!row) return { state: "pending", outcome: null, publishedVersionId: null };
+    const meta = {
+      currentAuthorId: row.current_author_id ?? null,
+      pinnedExpired: Boolean(row.pinned_expired),
+    };
     const pointer: PublicationPointer | null = row.current_version_id ? {
       currentVersionId: row.current_version_id,
       currentVersionNo: row.current_version_no ?? 0,
@@ -360,8 +511,10 @@ class PgMaintenanceTx implements MaintenanceTx {
       rejected: row.rejected,
       withdrawn: false,
     } : null;
-    if (!pointer && row.withdrawn_version_id) return { state: "applicable", outcome: "WITHDRAWN", publishedVersionId: row.withdrawn_version_id };
-    return publicationProofFromPointer(publishedVersionId, pointer);
+    if (!pointer && row.withdrawn_version_id) {
+      return { state: "applicable", outcome: "WITHDRAWN", publishedVersionId: row.withdrawn_version_id, ...meta };
+    }
+    return { ...publicationProofFromPointer(publishedVersionId, pointer), ...meta };
   }
 
   async saveLink(caseId: string, relatedCaseId: string): Promise<void> {
@@ -409,7 +562,7 @@ class PgMaintenanceTx implements MaintenanceTx {
   }
 
   async recordAiUsageEvents(requestId: string, events: ProviderUsageEvent[]): Promise<boolean> {
-    if (events.some((event) => event.operation !== "MAINTENANCE_ANALYSIS")) return false;
+    if (events.some((event) => event.operation !== "MAINTENANCE_ANALYSIS" && event.operation !== "MAINTENANCE_SIMILARITY")) return false;
     return insertAiUsageEvents(this.client, this.organizationId, requestId, events);
   }
 
@@ -433,7 +586,7 @@ class PgMaintenanceTx implements MaintenanceTx {
     const result = await this.client.query<{ related: string }>(`
       SELECT CASE WHEN left_case_id = $2 THEN right_case_id ELSE left_case_id END AS related
         FROM case_link
-       WHERE organization_id = $1 AND (left_case_id = $2 OR right_case_id = $2)`,
+       WHERE organization_id = $1 AND state = 'ACTIVE' AND (left_case_id = $2 OR right_case_id = $2)`,
     [this.organizationId, caseId]);
     return result.rows.map((row) => row.related);
   }

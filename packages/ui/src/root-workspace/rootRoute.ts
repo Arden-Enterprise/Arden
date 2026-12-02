@@ -10,7 +10,8 @@ export type ContributeTab = "new" | "mine";
 /** The part of a Root workspace screen that lives in the browser address (G15). */
 export type RootRoute =
   | { view: RootInstallationView }
-  | { view: Exclude<RootOrganizationView, "contribute">; organizationId: string }
+  | { view: Exclude<RootOrganizationView, "contribute" | "reviews">; organizationId: string }
+  | { view: "reviews"; organizationId: string; maintenanceCaseId?: string }
   | { view: "contribute"; organizationId: string; tab?: ContributeTab };
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -37,13 +38,22 @@ export function parseRootPath(pathname: string): RootRoute | null {
     if (parts.length === 4 && (parts[3] === "new" || parts[3] === "mine")) return { view, organizationId, tab: parts[3] };
     return null;
   }
+  if (view === "reviews") {
+    if (parts.length === 3) return { view, organizationId };
+    if (parts.length === 5 && parts[3] === "maintenance" && parts[4] && uuid.test(parts[4])) {
+      return { view, organizationId, maintenanceCaseId: parts[4].toLowerCase() };
+    }
+    return null;
+  }
   return parts.length === 3 ? { view, organizationId } : null;
 }
 
 export function rootPath(route: RootRoute): string {
   if (!("organizationId" in route)) return route.view === "organizations" ? "/root" : `/root/${route.view}`;
   const base = `/root/organizations/${route.organizationId}/${route.view}`;
-  return route.view === "contribute" && route.tab ? `${base}/${route.tab}` : base;
+  if (route.view === "contribute" && route.tab) return `${base}/${route.tab}`;
+  if (route.view === "reviews" && route.maintenanceCaseId) return `${base}/maintenance/${route.maintenanceCaseId}`;
+  return base;
 }
 
 const returnKey = "arden.root.returnPath";

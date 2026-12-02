@@ -36,7 +36,7 @@ class SchemaRecoveryInventoryTests(unittest.TestCase):
         self.assertIn("0089_retire_legacy_collection_links.sql", migration_names)
         self.assertIn("0105_single_root_and_recovery.sql", migration_names)
         self.assertIn("0106_remove_duplicate_pdf_share_index.sql", migration_names)
-        self.assertEqual(self.paths[-1].name, "0109_admin_self_approval_permission.sql")
+        self.assertEqual(self.paths[-1].name, "0110_flow4_governance_expiry_and_case_links.sql")
         module.validate_migration_inventory(self.paths)
 
     def test_previous_inventory_missing_catalog_is_rejected(self):
@@ -47,7 +47,7 @@ class SchemaRecoveryInventoryTests(unittest.TestCase):
 
     def test_unreviewed_future_migration_is_rejected(self):
         with self.assertRaises(ValueError):
-            module.validate_migration_inventory(self.paths + [Path("0110_unreviewed.sql")])
+            module.validate_migration_inventory(self.paths + [Path("0111_unreviewed.sql")])
 
     def test_missing_or_duplicate_history_is_rejected(self):
         for paths in (self.paths[:10] + self.paths[11:],

@@ -56,7 +56,7 @@ import { MaintenanceCaseScreen, type MaintenanceOriginalView } from "../maintena
 import { caseLoadVisible, startCaseLoad } from "../maintenance/case-load";
 import { describeVersionPair, type VersionPair } from "../maintenance/version-pair";
 import {
-  cancelMaintenanceAnalysis, claimMaintenanceCase, compareMaintenanceCase, confirmMaintenancePublication, createMaintenanceCase, getMaintenanceCase, linkMaintenanceCase, linkMaintenancePublication, listEligibleReviewers, listMaintenanceCases,
+  cancelMaintenanceAnalysis, claimMaintenanceCase, compareMaintenanceCase, confirmMaintenancePublication, createMaintenanceCase, getMaintenanceCase, linkMaintenanceCase, linkMaintenancePublication, listEligibleReviewers, listMaintenanceCasesPage,
   listMaintenanceHistory, listMaintenanceLinks, listMaintenanceVersions, postMaintenanceMessage, readMaintenanceAnalysis, readMaintenanceOriginal, reassignMaintenanceCase, resolveMaintenanceCase, startMaintenanceAnalysis, type AnalysisRun, type EligibleReviewer, type MaintenanceCase, type MaintenanceComparison, type MaintenanceHistory, type MaintenanceOriginal, type MaintenanceVersion, type RelatedCase,
 } from "../maintenance/maintenance-client";
 import { ApprovedReadersField, reviewReadAccessLabel } from "./ApprovedReadersField";
@@ -210,10 +210,14 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const [reportOpen, setReportOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reports, setReports] = useState<MaintenanceCase[]>([]);
+  const [reportsNextCursor, setReportsNextCursor] = useState<string | null>(null);
+  const [reportsLoadingMore, setReportsLoadingMore] = useState(false);
   const [reportsLoading, setReportsLoading] = useState(false);
   const [reportsError, setReportsError] = useState("");
   const [reviewSection, setReviewSection] = useState<"publication" | "maintenance">("publication");
   const [maintenanceQueue, setMaintenanceQueue] = useState<MaintenanceCase[]>([]);
+  const [maintenanceQueueNextCursor, setMaintenanceQueueNextCursor] = useState<string | null>(null);
+  const [maintenanceQueueLoadingMore, setMaintenanceQueueLoadingMore] = useState(false);
   const [maintenanceFocus, setMaintenanceFocus] = useState<{ documentId: string; navigationId: string } | null>(null);
   const [maintenanceQueueLoading, setMaintenanceQueueLoading] = useState(false);
   const [maintenanceQueueError, setMaintenanceQueueError] = useState("");
@@ -384,17 +388,51 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const loadReports = useCallback(async () => {
     setReportsLoading(true);
     setReportsError("");
-    try { setReports(await listMaintenanceCases(platform, organizationId, "mine")); }
-    catch (caught) { setReportsError(errorMessage(caught)); }
+    try {
+      const page = await listMaintenanceCasesPage(platform, organizationId, "mine", { limit: 50 });
+      setReports(page.items);
+      setReportsNextCursor(page.nextCursor);
+    } catch (caught) { setReportsError(errorMessage(caught)); }
     finally { setReportsLoading(false); }
   }, [platform, organizationId]);
+  const loadMoreReports = useCallback(async () => {
+    if (!reportsNextCursor || reportsLoadingMore) return;
+    setReportsLoadingMore(true);
+    setReportsError("");
+    try {
+      const page = await listMaintenanceCasesPage(platform, organizationId, "mine", { cursor: reportsNextCursor, limit: 50 });
+      setReports((current) => {
+        const seen = new Set(current.map((item) => item.caseId));
+        return [...current, ...page.items.filter((item) => !seen.has(item.caseId))];
+      });
+      setReportsNextCursor(page.nextCursor);
+    } catch (caught) { setReportsError(errorMessage(caught)); }
+    finally { setReportsLoadingMore(false); }
+  }, [platform, organizationId, reportsNextCursor, reportsLoadingMore]);
   const loadMaintenanceQueue = useCallback(async () => {
     setMaintenanceQueueLoading(true);
     setMaintenanceQueueError("");
-    try { setMaintenanceQueue(await listMaintenanceCases(platform, organizationId, "queue")); }
-    catch (caught) { setMaintenanceQueueError(errorMessage(caught)); }
+    try {
+      const page = await listMaintenanceCasesPage(platform, organizationId, "queue", { limit: 50 });
+      setMaintenanceQueue(page.items);
+      setMaintenanceQueueNextCursor(page.nextCursor);
+    } catch (caught) { setMaintenanceQueueError(errorMessage(caught)); }
     finally { setMaintenanceQueueLoading(false); }
   }, [platform, organizationId]);
+  const loadMoreMaintenanceQueue = useCallback(async () => {
+    if (!maintenanceQueueNextCursor || maintenanceQueueLoadingMore) return;
+    setMaintenanceQueueLoadingMore(true);
+    setMaintenanceQueueError("");
+    try {
+      const page = await listMaintenanceCasesPage(platform, organizationId, "queue", { cursor: maintenanceQueueNextCursor, limit: 50 });
+      setMaintenanceQueue((current) => {
+        const seen = new Set(current.map((item) => item.caseId));
+        return [...current, ...page.items.filter((item) => !seen.has(item.caseId))];
+      });
+      setMaintenanceQueueNextCursor(page.nextCursor);
+    } catch (caught) { setMaintenanceQueueError(errorMessage(caught)); }
+    finally { setMaintenanceQueueLoadingMore(false); }
+  }, [platform, organizationId, maintenanceQueueNextCursor, maintenanceQueueLoadingMore]);
   const applyVersionPair = useCallback(async (caseId: string, items: MaintenanceVersion[], index: number, request: number,
     reportedVersionId?: string, toIndex = index + 1) => {
     if (caseLoad.current.request !== request) return;
@@ -671,7 +709,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       throw caught;
     } finally { setBusy(false); }
   }, [maintenanceCase, platform, organizationId, refreshMaintenance, reloadMaintenanceInPlace]);
-  useEffect(() => { setReportOpen(false); setMaintenanceCase(null); setMaintenanceHistory(null); setRelatedCases([]); setMaintenanceComparison(null); setVersionPair(null); setReviewerChoices([]); }, [organizationId]);
+  useEffect(() => { setReportOpen(false); setMaintenanceCase(null); setMaintenanceHistory(null); setRelatedCases([]); setMaintenanceComparison(null); setVersionPair(null); setReviewerChoices([]); setReportsNextCursor(null); setMaintenanceQueueNextCursor(null); }, [organizationId]);
   useEffect(() => { if (onLibrary && libraryTab === "reports") void loadReports(); }, [onLibrary, libraryTab, loadReports]);
   useEffect(() => {
     if (active && view === "review-queue" && reviewSection === "maintenance" && (!maintenanceCase || caseSurface !== "reviews")) void loadMaintenanceQueue();
@@ -1536,6 +1574,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             });
           }} /> : <MaintenanceQueue key={maintenanceFocus?.navigationId} focusDocumentId={maintenanceFocus?.documentId}
           items={maintenanceQueue} loading={maintenanceQueueLoading} error={maintenanceQueueError}
+            hasMore={Boolean(maintenanceQueueNextCursor)} loadingMore={maintenanceQueueLoadingMore}
+            onLoadMore={() => void loadMoreMaintenanceQueue()}
             onOpen={(caseId) => void openMaintenanceCase(caseId, "reviews")} onRetry={() => void loadMaintenanceQueue()} />}
       </> : view === "review-queue" && !review ? <>
         <div className="island-seg maintenance-section-switch" role="group" aria-label="Review sections">
@@ -1983,6 +2023,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             onAsk={(message) => sendMaintenanceMessage(message)}
             onMoreHistory={loadMoreHistory} onClaim={() => undefined} onResolve={() => undefined} onReassign={() => undefined} />
           : <MyReports items={reports} loading={reportsLoading} error={reportsError}
+            hasMore={Boolean(reportsNextCursor)} loadingMore={reportsLoadingMore}
+            onLoadMore={() => void loadMoreReports()}
             onOpen={(caseId) => void openMaintenanceCase(caseId, "reports")} onRetry={() => void loadReports()} />}</section>}
 
       </>}

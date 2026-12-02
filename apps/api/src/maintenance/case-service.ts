@@ -1,30 +1,55 @@
 import { randomUUID } from "node:crypto";
 import {
   type ActorRecord, type AnchorRecord, type CaseEventRecord, type CaseProjection, type CaseRecord,
-  type HistoryPage, type IntakeInput, type NotificationRecord, type PublicationSubmission, MaintenanceError, assertUuid, commandHash, intakeHash, legacyRequestKey,
+  type HistoryPage, type IntakeInput, type MaintenanceCasePage, type MaintenanceVersionItem,
+  type NotificationRecord, type PublicationSubmission, MaintenanceError, assertUuid, commandHash, intakeHash, legacyRequestKey,
 } from "./contracts.js";
 import { AnalysisRejectedError, maintenanceSourceTextLimit, type AnalysisAdapter, type AnalysisFinding, type AnalysisRun } from "./analysis.js";
 import type { ProviderUsageEvent } from "../answers/usage-contracts.js";
 import { compareLines, type DiffRow } from "./diff.js";
 import { type PublicationProof } from "./publication-proof.js";
-import { projectCase, type CaseAccess } from "./policy.js";
+import { actorCanReviewCase, projectCase, type CaseAccess } from "./policy.js";
 
 export interface MaintenanceTx {
   actor(): Promise<ActorRecord | null>;
   readAnchor(documentId: string, publishedVersionId: string): Promise<AnchorRecord | null>;
   /** The caller can read the document's current publication; a replaced pin does not hide the case. */
   canReadDocument(documentId: string): Promise<boolean>;
-  /** The actor may review this exact published version (decision 0015 scope, classification and tags). */
+  /** The actor may review this exact published version (decision 0015/0043/0045). */
   hasReviewerGrant(publishedVersionId: string): Promise<boolean>;
   isAdmin(): Promise<boolean>;
+  isRoot?(): Promise<boolean>;
+  canSelfApprove?(): Promise<boolean>;
+  isVersionExpired?(publishedVersionId: string): Promise<boolean>;
+  recordRootDocumentView?(publishedVersionId: string): Promise<void>;
+  recordResolutionAudit?(input: {
+    actorMembershipId: string;
+    caseId: string;
+    documentId: string;
+    publishedVersionId: string;
+    outcome: "NO_CHANGE_NEEDED" | "UPDATED" | "WITHDRAWN";
+    selfApproved: boolean;
+  }): Promise<void>;
   lockRequest(membershipId: string, requestKey: string): Promise<void>;
   lockDocument(documentId: string): Promise<boolean>;
   lockCasePair(caseId: string, relatedCaseId: string): Promise<void>;
   idempotency(membershipId: string, requestKey: string): Promise<{ payloadHash: string; caseId: string } | null>;
   saveIdempotency(membershipId: string, requestKey: string, payloadHash: string, caseId: string): Promise<void>;
   insertCase(row: CaseRecord): Promise<void>;
+  readCase?(caseId: string): Promise<CaseRecord | null>;
   lockCase(caseId: string): Promise<CaseRecord | null>;
   listCases(): Promise<CaseRecord[]>;
+  listCasesBatch?(options: {
+    scope: "mine" | "queue";
+    cursor?: { createdAt: string; caseId: string } | null;
+    limit: number;
+  }): Promise<CaseRecord[]>;
+  batchCaseSignals?(rows: CaseRecord[], actorMembershipId: string): Promise<{
+    readableDocs: Set<string>;
+    reviewableVersions: Set<string>;
+    unreadCases: Set<string>;
+    expiredVersions: Set<string>;
+  }>;
   nextSequence(caseId: string): Promise<number>;
   insertEvent(event: CaseEventRecord): Promise<void>;
   listEvents(caseId: string, afterSequence: number, limit: number): Promise<CaseEventRecord[]>;
@@ -40,7 +65,7 @@ export interface MaintenanceTx {
   readVersionOriginal?(publishedVersionId: string): Promise<
     { documentId: string; text: string | null; mimeType?: string; pdfBase64?: string | null } | null
   >;
-  listDocumentVersions(documentId: string, pinnedVersionId: string): Promise<Array<{ publishedVersionId: string; versionNo: number; publishedAt: string; current: boolean }>>;
+  listDocumentVersions(documentId: string, pinnedVersionId: string): Promise<Array<Omit<MaintenanceVersionItem, "versionLabel" | "expirationDate"> & { versionLabel?: string | null; expirationDate?: string | null }>>;
   readPublicationProof(documentId: string, publishedVersionId: string): Promise<PublicationProof>;
   readPublicationSubmission(submissionId: string): Promise<PublicationSubmission | null>;
   saveLink(caseId: string, relatedCaseId: string): Promise<void>;
@@ -100,9 +125,17 @@ export class MaintenanceCaseService {
       }
       const anchor = await tx.readAnchor(input.documentId, input.publishedVersionId);
       if (!anchor || anchor.organizationId !== organizationId) throw new MaintenanceError("DENIED");
+      if (anchor.isExpired) throw new MaintenanceError("EXPIRED");
       if (input.origin === "REVIEWER_INTAKE") {
+        const isRoot = await tx.isRoot?.() ?? false;
+        const canSelfApprove = await tx.canSelfApprove?.() ?? false;
         const grant = await tx.hasReviewerGrant(anchor.publishedVersionId);
-        if (!grant || anchor.authorMembershipId === actor.membershipId) throw new MaintenanceError("DENIED");
+        const allowed = actorCanReviewCase(
+          { authorMembershipId: anchor.authorMembershipId, reporterMembershipId: null },
+          actor,
+          { hasGrant: grant, isRoot, canSelfApprove },
+        );
+        if (!allowed) throw new MaintenanceError("DENIED");
       }
       const now = new Date().toISOString();
       const row: CaseRecord = {
@@ -138,13 +171,14 @@ export class MaintenanceCaseService {
       await tx.lockReaderIntake(input.documentId, actor.membershipId);
       const anchor = await tx.readAnchor(input.documentId, input.publishedVersionId);
       if (!anchor || anchor.organizationId !== organizationId) throw new MaintenanceError("DENIED");
+      if (anchor.isExpired) throw new MaintenanceError("EXPIRED");
       if (await tx.hasOpenReaderReport(input.documentId, actor.membershipId)) throw new MaintenanceError("CONFLICT");
       let keyMessage = message;
       let requestKey = legacyRequestKey(organizationId, actor.membershipId, input.documentId, input.publishedVersionId, keyMessage);
       let prior = await tx.idempotency(actor.membershipId, requestKey);
       while (prior) {
-        const existing = await tx.lockCase(prior.caseId);
-        if (!existing || existing.reporterStatus !== "Resolved") return this.projectLocked(tx, actor, prior.caseId);
+        const existing = await this.readCaseRow(tx, prior.caseId);
+        if (!existing || existing.reporterStatus !== "Resolved") return this.projectReadable(tx, actor, prior.caseId);
         keyMessage = `${message}\n${prior.caseId}`;
         requestKey = legacyRequestKey(organizationId, actor.membershipId, input.documentId, input.publishedVersionId, keyMessage);
         prior = await tx.idempotency(actor.membershipId, requestKey);
@@ -166,44 +200,95 @@ export class MaintenanceCaseService {
     });
   }
 
-  importOpenReports(userId: string, organizationId: string): Promise<{
-    imported: Array<{ reportId: string; caseId: string }>; retained: string[]; held: string[];
-  }> {
-    return this.port.transaction(userId, organizationId, async (tx) => {
-      await this.requireActor(tx, organizationId);
-      if (!(await tx.isAdmin())) throw new MaintenanceError("DENIED");
-      // The database migration imports all reports. Keep older clients' completion response.
-      return { imported: [], retained: [], held: [] };
-    });
+  listCases(userId: string, organizationId: string, scope: "mine" | "queue"): Promise<CaseProjection[]> {
+    return this.listCasesPage(userId, organizationId, scope, { cursor: null, limit: 500 }).then((page) => page.items);
   }
 
-  listCases(userId: string, organizationId: string, scope: "mine" | "queue"): Promise<CaseProjection[]> {
+  async listCasesPage(userId: string, organizationId: string, scope: "mine" | "queue",
+    options: { cursor?: string | null; limit?: number } = {}): Promise<MaintenanceCasePage> {
     assertUuid(organizationId);
+    const limit = options.limit ?? 50;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new MaintenanceError("INVALID");
+    const parsedCursor = parseCaseCursor(options.cursor ?? null);
     return this.port.transaction(userId, organizationId, async (tx) => {
       const actor = await this.requireActor(tx, organizationId);
-      const rows = await tx.listCases();
-      const projected: CaseProjection[] = [];
-      for (const row of rows) {
-        const access = {
-          hasGrant: await tx.hasReviewerGrant(row.publishedVersionId),
-          isAdmin: await tx.isAdmin(),
-          canReadDocument: await tx.canReadDocument(row.documentId),
+      const isAdmin = await tx.isAdmin();
+      const isRoot = await tx.isRoot?.() ?? false;
+      const canSelfApprove = await tx.canSelfApprove?.() ?? false;
+
+      if (tx.listCasesBatch && tx.batchCaseSignals) {
+        const items: CaseProjection[] = [];
+        let cursor = parsedCursor;
+        let lastEmitted: CaseRecord | null = null;
+        let hasMore = false;
+        while (items.length <= limit) {
+          const batch = await tx.listCasesBatch({ scope, cursor, limit });
+          if (batch.length === 0) break;
+          const signals = await tx.batchCaseSignals(batch, actor.membershipId);
+          for (const row of batch) {
+            const view = projectCase(row, actor, {
+              hasGrant: signals.reviewableVersions.has(row.publishedVersionId),
+              isAdmin, isRoot, canSelfApprove,
+              canReadDocument: signals.readableDocs.has(row.documentId),
+              pinnedVersionExpired: signals.expiredVersions.has(row.publishedVersionId),
+            });
+            if (!view) continue;
+            if (scope === "mine" && row.reporterMembershipId !== actor.membershipId) continue;
+            if (scope === "queue" && (view.kind === "reporter" || view.kind === "minimal")) continue;
+            if (items.length === limit) {
+              hasMore = true;
+              break;
+            }
+            items.push({ ...view, unread: signals.unreadCases.has(view.caseId) });
+            lastEmitted = row;
+          }
+          if (hasMore || batch.length <= limit) break;
+          const tail = batch[batch.length - 1]!;
+          cursor = { createdAt: tail.createdAt, caseId: tail.caseId };
+        }
+        return {
+          items,
+          nextCursor: hasMore && lastEmitted ? encodeCaseCursor(lastEmitted) : null,
         };
-        const view = projectCase(row, actor, access);
-        if (!view) continue;
-        if (scope === "mine" && row.reporterMembershipId === actor.membershipId) projected.push(await this.withUnread(tx, actor, view));
-        if (scope === "queue" && view.kind !== "reporter" && view.kind !== "minimal") projected.push(await this.withUnread(tx, actor, view));
       }
-      return projected;
+
+      const rows = [...(await tx.listCases())]
+        .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.caseId.localeCompare(right.caseId))
+        .filter((row) => {
+          if (!parsedCursor) return true;
+          return row.createdAt > parsedCursor.createdAt
+            || (row.createdAt === parsedCursor.createdAt && row.caseId > parsedCursor.caseId);
+        });
+      const projected: Array<{ row: CaseRecord; view: CaseProjection }> = [];
+      for (const row of rows) {
+        const view = projectCase(row, actor, {
+          hasGrant: await tx.hasReviewerGrant(row.publishedVersionId),
+          isAdmin, isRoot, canSelfApprove,
+          canReadDocument: await tx.canReadDocument(row.documentId),
+          pinnedVersionExpired: await tx.isVersionExpired?.(row.publishedVersionId) ?? false,
+        });
+        if (!view) continue;
+        if (scope === "mine" && row.reporterMembershipId === actor.membershipId) {
+          projected.push({ row, view: await this.withUnread(tx, actor, view) });
+        }
+        if (scope === "queue" && view.kind !== "reporter" && view.kind !== "minimal") {
+          projected.push({ row, view: await this.withUnread(tx, actor, view) });
+        }
+        if (projected.length > limit) break;
+      }
+      const hasMore = projected.length > limit;
+      const page = projected.slice(0, limit);
+      return {
+        items: page.map((entry) => entry.view),
+        nextCursor: hasMore && page.length > 0 ? encodeCaseCursor(page[page.length - 1]!.row) : null,
+      };
     });
   }
 
   claimCase(userId: string, organizationId: string, caseId: string, expectedRevision: number, commandKey: string): Promise<CaseProjection> {
     return this.withCommand(userId, organizationId, caseId, commandKey, ["claim", String(expectedRevision)], async (tx, actor, row) => {
-      this.requireIndependent(actor, row);
-      if (actor.membershipId === row.reporterMembershipId || !(await tx.hasReviewerGrant(row.publishedVersionId))) {
-        throw new MaintenanceError("DENIED");
-      }
+      const canReview = await this.canActorReview(tx, actor, row);
+      if (!canReview) throw new MaintenanceError("DENIED");
       if (row.assigneeMembershipId && row.assigneeMembershipId !== actor.membershipId) throw new MaintenanceError("CONFLICT");
       if (row.revision !== expectedRevision) throw new MaintenanceError("STALE");
       if (row.assigneeMembershipId === actor.membershipId) return;
@@ -215,6 +300,15 @@ export class MaintenanceCaseService {
       await tx.saveCase(row);
       await this.append(tx, row, actor.membershipId, "CLAIMED", "PUBLIC", "Review started.", now);
       if (row.reporterMembershipId) await this.notify(tx, row, row.reporterMembershipId, `claimed:${row.caseId}`, "Your report is in progress.");
+    }, undefined, {
+      onLockMissed: async (tx, actor) => {
+        // Under hardened maintenance_case_update RLS, a concurrent claim loser's FOR UPDATE returns 0 rows.
+        const visible = await this.readCaseRow(tx, caseId);
+        if (visible && visible.assigneeMembershipId && visible.assigneeMembershipId !== actor.membershipId
+          && await this.canActorReview(tx, actor, visible)) {
+          throw new MaintenanceError("CONFLICT");
+        }
+      },
     });
   }
 
@@ -222,10 +316,12 @@ export class MaintenanceCaseService {
     assertUuid(organizationId);
     assertUuid(caseId);
     return this.port.transaction(userId, organizationId, async (tx) => {
-      await this.requireActor(tx, organizationId);
-      if (!(await tx.isAdmin())) throw new MaintenanceError("DENIED");
-      const row = (await tx.listCases()).find((item) => item.caseId === caseId);
-      if (!row) throw new MaintenanceError("DENIED");
+      const actor = await this.requireActor(tx, organizationId);
+      const isAdmin = await tx.isAdmin();
+      const isRoot = await tx.isRoot?.() ?? false;
+      if (!isAdmin) throw new MaintenanceError("DENIED");
+      const row = await this.readCaseRow(tx, caseId);
+      if (!row || (row.authorMembershipId === actor.membershipId && !isRoot)) throw new MaintenanceError("DENIED");
       return (await tx.eligibleReviewers(row)).filter((reviewer) => reviewer.membershipId !== row.reporterMembershipId);
     });
   }
@@ -237,7 +333,9 @@ export class MaintenanceCaseService {
     if (cleanReason.length < 1 || cleanReason.length > 500) throw new MaintenanceError("INVALID");
     return this.withCommand(userId, organizationId, caseId, commandKey,
       ["reassign", String(expectedRevision), membershipId, cleanReason], async (tx, actor, row) => {
-        if (!(await tx.isAdmin())) throw new MaintenanceError("DENIED");
+        const isAdmin = await tx.isAdmin();
+        const isRoot = await tx.isRoot?.() ?? false;
+        if (!isAdmin || (row.authorMembershipId === actor.membershipId && !isRoot)) throw new MaintenanceError("DENIED");
         if (row.revision !== expectedRevision) throw new MaintenanceError("STALE");
         if (row.reporterStatus === "Resolved") throw new MaintenanceError("CONFLICT");
         if (membershipId === row.authorMembershipId || membershipId === row.reporterMembershipId
@@ -263,7 +361,7 @@ export class MaintenanceCaseService {
     if (text.length < 1 || text.length > 2000) throw new MaintenanceError("INVALID");
     return this.withCommand(userId, organizationId, caseId, commandKey, ["message", String(expectedRevision), text], async (tx, actor, row) => {
       if (row.reporterStatus === "Resolved") throw new MaintenanceError("CONFLICT");
-      const reviewer = row.assigneeMembershipId === actor.membershipId && await tx.hasReviewerGrant(row.publishedVersionId);
+      const reviewer = row.assigneeMembershipId === actor.membershipId && await this.canActorReview(tx, actor, row);
       const reporter = row.reporterMembershipId === actor.membershipId;
       if (!reviewer && !reporter) throw new MaintenanceError("DENIED");
       if (row.revision !== expectedRevision) throw new MaintenanceError("STALE");
@@ -271,7 +369,7 @@ export class MaintenanceCaseService {
       const sequence = await this.append(tx, row, actor.membershipId, "MESSAGE", "PUBLIC", text, new Date().toISOString());
       if (reporter && row.assigneeMembershipId) await this.notify(tx, row, row.assigneeMembershipId, `reply:${row.caseId}:${sequence}`, "A reply is waiting.");
       if (reviewer && row.reporterMembershipId) await this.notify(tx, row, row.reporterMembershipId, `question:${row.caseId}:${sequence}`, "A reviewer asked a question.");
-    });
+    }, undefined, { lockForUpdate: false });
   }
 
   linkPublication(userId: string, organizationId: string, caseId: string, expectedRevision: number,
@@ -284,8 +382,7 @@ export class MaintenanceCaseService {
     if (submissionId) assertUuid(submissionId);
     return this.withCommand(userId, organizationId, caseId, commandKey,
       ["publication-link", String(expectedRevision), publishedVersionId ?? "", submissionId ?? "", cleanReason], async (tx, actor, row) => {
-        this.requireIndependent(actor, row);
-        if (row.assigneeMembershipId !== actor.membershipId || !(await tx.hasReviewerGrant(row.publishedVersionId))) throw new MaintenanceError("DENIED");
+        if (row.assigneeMembershipId !== actor.membershipId || !(await this.canActorReview(tx, actor, row))) throw new MaintenanceError("DENIED");
         if (row.revision !== expectedRevision || row.reporterStatus === "Resolved") throw new MaintenanceError("CONFLICT");
         if (publishedVersionId) {
           if (!(await tx.lockDocument(row.documentId))) throw new MaintenanceError("CONFLICT");
@@ -318,8 +415,7 @@ export class MaintenanceCaseService {
     assertUuid(evidencePublishedVersionId);
     return this.withCommand(userId, organizationId, caseId, commandKey,
       ["confirm-publication", String(expectedRevision), explanation, rationale, evidencePublishedVersionId], async (tx, actor, row) => {
-        this.requireIndependent(actor, row);
-        if (row.assigneeMembershipId !== actor.membershipId || !(await tx.hasReviewerGrant(row.publishedVersionId))) throw new MaintenanceError("DENIED");
+        if (row.assigneeMembershipId !== actor.membershipId || !(await this.canActorReview(tx, actor, row))) throw new MaintenanceError("DENIED");
         if (row.revision !== expectedRevision) throw new MaintenanceError("STALE");
         if (row.reporterStatus === "Resolved") throw new MaintenanceError("CONFLICT");
         // Holds Flow 2's document lock until the decision commits, so the proof cannot go stale.
@@ -328,6 +424,11 @@ export class MaintenanceCaseService {
         const submission = row.publicationLinkSubmissionId ? await tx.readPublicationSubmission(row.publicationLinkSubmissionId) : null;
         if (!publicationEvidenceMatches(row, proof, submission, evidencePublishedVersionId) || !proof.outcome) {
           throw new MaintenanceError("CONFLICT");
+        }
+        const isRoot = await tx.isRoot?.() ?? false;
+        const canSelfApprove = await tx.canSelfApprove?.() ?? false;
+        if (proof.outcome === "UPDATED" && proof.currentAuthorId === actor.membershipId && !isRoot && !canSelfApprove) {
+          throw new MaintenanceError("DENIED");
         }
         const now = new Date().toISOString();
         row.reporterStatus = "Resolved";
@@ -339,6 +440,15 @@ export class MaintenanceCaseService {
         await tx.saveCase(row);
         await this.append(tx, row, actor.membershipId, "RESOLVED", "PUBLIC", explanation, now);
         await this.append(tx, row, actor.membershipId, "RESOLVED", "REVIEWER", rationale, now);
+        await tx.recordResolutionAudit?.({
+          actorMembershipId: actor.membershipId,
+          caseId: row.caseId,
+          documentId: row.documentId,
+          publishedVersionId: row.publishedVersionId,
+          outcome: proof.outcome,
+          selfApproved: actor.membershipId === row.authorMembershipId
+            || (proof.outcome === "UPDATED" && proof.currentAuthorId === actor.membershipId),
+        });
         if (row.reporterMembershipId) await this.notify(tx, row, row.reporterMembershipId, `resolved:${row.caseId}`, "Your report was resolved.");
       });
   }
@@ -350,10 +460,11 @@ export class MaintenanceCaseService {
     if (explanation.length < 1 || explanation.length > 2000 || rationale.length < 1 || rationale.length > 2000) throw new MaintenanceError("INVALID");
     return this.withCommand(userId, organizationId, caseId, commandKey,
       ["no-change", String(expectedRevision), explanation, rationale], async (tx, actor, row) => {
-        this.requireIndependent(actor, row);
-        if (row.assigneeMembershipId !== actor.membershipId || !(await tx.hasReviewerGrant(row.publishedVersionId))) throw new MaintenanceError("DENIED");
+        if (row.assigneeMembershipId !== actor.membershipId || !(await this.canActorReview(tx, actor, row))) throw new MaintenanceError("DENIED");
         if (row.revision !== expectedRevision) throw new MaintenanceError("STALE");
         if (row.reporterStatus === "Resolved") throw new MaintenanceError("CONFLICT");
+        const proof = await tx.readPublicationProof(row.documentId, row.publishedVersionId);
+        if (proof.pinnedExpired) throw new MaintenanceError("EXPIRED");
         const now = new Date().toISOString();
         row.reporterStatus = "Resolved";
         row.outcome = "NO_CHANGE_NEEDED";
@@ -364,6 +475,14 @@ export class MaintenanceCaseService {
         await tx.saveCase(row);
         await this.append(tx, row, actor.membershipId, "RESOLVED", "PUBLIC", explanation, now);
         await this.append(tx, row, actor.membershipId, "RESOLVED", "REVIEWER", rationale, now);
+        await tx.recordResolutionAudit?.({
+          actorMembershipId: actor.membershipId,
+          caseId: row.caseId,
+          documentId: row.documentId,
+          publishedVersionId: row.publishedVersionId,
+          outcome: "NO_CHANGE_NEEDED",
+          selfApproved: actor.membershipId === row.authorMembershipId,
+        });
         if (row.reporterMembershipId) await this.notify(tx, row, row.reporterMembershipId, `resolved:${row.caseId}`, "Your report was resolved.");
       });
   }
@@ -375,13 +494,9 @@ export class MaintenanceCaseService {
     if (!Number.isSafeInteger(after) || after < 0) throw new MaintenanceError("INVALID");
     return this.port.transaction(userId, organizationId, async (tx) => {
       const actor = await this.requireActor(tx, organizationId);
-      const locked = await tx.lockCase(caseId);
-      const view = locked ? projectCase(locked, actor, {
-        hasGrant: await tx.hasReviewerGrant(locked.publishedVersionId),
-        isAdmin: await tx.isAdmin(),
-        canReadDocument: await tx.canReadDocument(locked.documentId),
-      }) : null;
-      if (!locked || !view) throw new MaintenanceError("DENIED");
+      const row = await this.readCaseRow(tx, caseId);
+      const view = row ? await this.safeView(tx, actor, row) : null;
+      if (!row || !view) throw new MaintenanceError("DENIED");
       if (view.kind === "minimal") return { items: [], nextCursor: null };
       const visible: CaseEventRecord[] = [];
       for (let from = after; visible.length < 21;) {
@@ -405,7 +520,7 @@ export class MaintenanceCaseService {
     for (const versionId of versionIds) assertUuid(versionId);
     if (!this.adapter) throw new MaintenanceError("UNAVAILABLE");
     return this.withCommand(userId, organizationId, caseId, commandKey, ["analyze", ...versionIds], async (tx, actor, row) => {
-      if (row.assigneeMembershipId !== actor.membershipId || !(await tx.hasReviewerGrant(row.publishedVersionId))) throw new MaintenanceError("DENIED");
+      if (row.assigneeMembershipId !== actor.membershipId || !(await this.canActorReview(tx, actor, row))) throw new MaintenanceError("DENIED");
       if (row.reporterStatus === "Resolved") throw new MaintenanceError("CONFLICT");
       await tx.expireStaleAnalysis(row.caseId);
       if (await tx.activeAnalysis(row.caseId)) throw new MaintenanceError("CONFLICT");
@@ -417,8 +532,9 @@ export class MaintenanceCaseService {
       await tx.queueAnalysis(row.caseId, {
         runId: randomUUID(), versionIds, startedByMembershipId: actor.membershipId, attempt: (prior?.attempt ?? 0) + 1,
       });
-    }).then(() => this.port.transaction(userId, organizationId, async (tx) => {
-      const latest = await this.visibleRun(tx, await tx.lockCase(caseId), await tx.latestAnalysis(caseId));
+    }, undefined, { lockForUpdate: false }).then(() => this.port.transaction(userId, organizationId, async (tx) => {
+      const actor = await this.requireActor(tx, organizationId);
+      const latest = await this.visibleRun(tx, actor, await this.readCaseRow(tx, caseId), await tx.latestAnalysis(caseId));
       if (!latest) throw new MaintenanceError("DENIED");
       return latest;
     }));
@@ -429,8 +545,8 @@ export class MaintenanceCaseService {
     assertUuid(caseId);
     const current = await this.port.transaction(userId, organizationId, async (tx) => {
       const actor = await this.requireActor(tx, organizationId);
-      const row = await tx.lockCase(caseId);
-      if (!row || row.assigneeMembershipId !== actor.membershipId || !(await tx.hasReviewerGrant(row.publishedVersionId))) {
+      const row = await this.readCaseRow(tx, caseId);
+      if (!row || row.assigneeMembershipId !== actor.membershipId || !(await this.canActorReview(tx, actor, row))) {
         throw new MaintenanceError("DENIED");
       }
       await tx.expireStaleAnalysis(caseId);
@@ -448,10 +564,10 @@ export class MaintenanceCaseService {
     return this.advanceAnalysis(userId, organizationId, caseId);
   }
 
-  /** Findings derive from their sources: the caller needs the grant and every source, or they are withheld. */
-  private async visibleRun(tx: MaintenanceTx, row: CaseRecord | null, run: AnalysisRun | null): Promise<AnalysisRun | null> {
+  /** Findings derive from their sources: the caller needs active review authority and every source, or they are withheld. */
+  private async visibleRun(tx: MaintenanceTx, actor: ActorRecord, row: CaseRecord | null, run: AnalysisRun | null): Promise<AnalysisRun | null> {
     if (!run?.findings.length) return run;
-    if (!row || !(await tx.hasReviewerGrant(row.publishedVersionId))) return { ...run, findings: [] };
+    if (!row || !(await this.canActorReview(tx, actor, row))) return { ...run, findings: [] };
     for (const versionId of run.versionIds) {
       const source = await tx.readVersionText(versionId);
       if (!source || source.documentId !== row.documentId || source.text === null) return { ...run, findings: [] };
@@ -462,12 +578,12 @@ export class MaintenanceCaseService {
   private async advanceAnalysis(userId: string, organizationId: string, caseId: string): Promise<AnalysisRun> {
     const { run: prepared, sources, claimed = false } = await this.port.transaction(userId, organizationId, async (tx) => {
       const actor = await this.requireActor(tx, organizationId);
-      const row = await tx.lockCase(caseId);
+      const row = await this.readCaseRow(tx, caseId);
       if (!row || row.assigneeMembershipId !== actor.membershipId) throw new MaintenanceError("DENIED");
       const latest = await tx.latestAnalysis(caseId);
       // Another poll may have finished the run meanwhile; return it with the same visibility gate as a read.
-      if (!latest || latest.state !== "queued") return { run: await this.visibleRun(tx, row, latest) };
-      if (latest.startedByMembershipId !== actor.membershipId || !(await tx.hasReviewerGrant(row.publishedVersionId))) {
+      if (!latest || latest.state !== "queued") return { run: await this.visibleRun(tx, actor, row, latest) };
+      if (latest.startedByMembershipId !== actor.membershipId || !(await this.canActorReview(tx, actor, row))) {
         await tx.failActiveAnalysis(caseId);
         return { run: await tx.latestAnalysis(caseId) };
       }
@@ -505,17 +621,17 @@ export class MaintenanceCaseService {
     }
     return this.port.transaction(userId, organizationId, async (tx) => {
       const actor = await this.requireActor(tx, organizationId);
-      const row = await tx.lockCase(caseId);
+      const row = await this.readCaseRow(tx, caseId);
       const latest = await tx.latestAnalysis(caseId);
       if (!latest) throw new MaintenanceError("DENIED");
       if (usageEvents.length && tx.recordAiUsageEvents && !await tx.recordAiUsageEvents(prepared.runId, usageEvents)) {
         this.onUsageFailure?.(new Error("Maintenance analysis usage was not recorded"));
       }
-      if (latest.state !== "running" || latest.fence !== fence) return (await this.visibleRun(tx, row, latest))!;
+      if (latest.state !== "running" || latest.fence !== fence) return (await this.visibleRun(tx, actor, row, latest))!;
       const sources = await Promise.all(prepared.versionIds.map((versionId) => tx.readVersionText(versionId)));
       const sourcesReady = sources.every((source) => source && row && source.documentId === row.documentId && source.text !== null);
       const stillAssigned = Boolean(row && row.assigneeMembershipId === actor.membershipId && row.assigneeMembershipId === prepared.startedByMembershipId
-        && await tx.hasReviewerGrant(row.publishedVersionId));
+        && await this.canActorReview(tx, actor, row));
       await tx.commitAnalysis(caseId, fence, result && sourcesReady && stillAssigned ? "succeeded" : "failed", result && sourcesReady && stillAssigned ? result.findings : []);
       const saved = await tx.latestAnalysis(caseId);
       if (!saved) throw new MaintenanceError("DENIED");
@@ -527,8 +643,9 @@ export class MaintenanceCaseService {
     return this.withCommand(userId, organizationId, caseId, commandKey, ["cancel-analysis"], async (tx, actor, row) => {
       if (row.assigneeMembershipId !== actor.membershipId) throw new MaintenanceError("DENIED");
       await tx.cancelActiveAnalysis(row.caseId);
-    }).then(() => this.port.transaction(userId, organizationId, async (tx) => {
-      const latest = await this.visibleRun(tx, await tx.lockCase(caseId), await tx.latestAnalysis(caseId));
+    }, undefined, { lockForUpdate: false }).then(() => this.port.transaction(userId, organizationId, async (tx) => {
+      const actor = await this.requireActor(tx, organizationId);
+      const latest = await this.visibleRun(tx, actor, await this.readCaseRow(tx, caseId), await tx.latestAnalysis(caseId));
       if (!latest) throw new MaintenanceError("DENIED");
       return latest;
     }));
@@ -539,14 +656,17 @@ export class MaintenanceCaseService {
     assertUuid(caseId);
     return this.port.transaction(userId, organizationId, async (tx) => {
       const actor = await this.requireActor(tx, organizationId);
-      const rows = await tx.listCases();
-      const source = rows.find((item) => item.caseId === caseId);
+      const source = await this.readCaseRow(tx, caseId);
       if (!source) throw new MaintenanceError("DENIED");
       const sourceView = await this.safeView(tx, actor, source);
       if (!sourceView || sourceView.kind === "reporter" || sourceView.kind === "minimal") throw new MaintenanceError("DENIED");
+      const linkedIds = await tx.listLinks(caseId);
+      if (linkedIds.length === 0) return [];
+      const rows = await tx.listCases();
+      const byId = new Map(rows.map((item) => [item.caseId, item]));
       const visible = [];
-      for (const relatedId of await tx.listLinks(caseId)) {
-        const related = rows.find((item) => item.caseId === relatedId);
+      for (const relatedId of linkedIds) {
+        const related = byId.get(relatedId);
         if (!related) continue;
         const view = await this.safeView(tx, actor, related);
         if (!view || view.kind === "reporter" || view.kind === "minimal") continue;
@@ -560,25 +680,21 @@ export class MaintenanceCaseService {
     assertUuid(relatedCaseId);
     if (caseId === relatedCaseId) throw new MaintenanceError("INVALID");
     return this.withCommand(userId, organizationId, caseId, commandKey, ["link", relatedCaseId], async (tx, actor, row) => {
-      const related = await tx.lockCase(relatedCaseId);
+      const related = await this.readCaseRow(tx, relatedCaseId);
       if (!related) throw new MaintenanceError("DENIED");
-      const visible = async (item: CaseRecord) => projectCase(item, actor, {
-        hasGrant: await tx.hasReviewerGrant(item.publishedVersionId),
-        isAdmin: await tx.isAdmin(),
-        canReadDocument: await tx.canReadDocument(item.documentId),
-      });
-      const left = await visible(row);
-      const right = await visible(related);
+      const left = await this.safeView(tx, actor, row);
+      const right = await this.safeView(tx, actor, related);
       if (!left || left.kind === "reporter" || left.kind === "minimal" || !right || right.kind === "reporter" || right.kind === "minimal") {
         throw new MaintenanceError("DENIED");
       }
       const before = { left: row.reporterStatus, right: related.reporterStatus, outcome: row.outcome };
       await tx.saveLink(row.caseId, related.caseId);
-      await this.append(tx, row, actor.membershipId, "MESSAGE", "REVIEWER", `Linked case ${related.caseId}.`, new Date().toISOString());
+      const now = new Date().toISOString();
+      await this.append(tx, row, actor.membershipId, "LINK_UPDATED", "REVIEWER", `Linked case ${related.caseId}.`, now);
       if (row.reporterStatus !== before.left || related.reporterStatus !== before.right || row.outcome !== before.outcome) {
         throw new MaintenanceError("CONFLICT");
       }
-    }, (tx) => tx.lockCasePair(caseId, relatedCaseId));
+    }, (tx) => tx.lockCasePair(caseId, relatedCaseId), { lockForUpdate: false });
   }
 
   compareCase(userId: string, organizationId: string, caseId: string, fromVersionId: string, toVersionId: string): Promise<
@@ -590,20 +706,24 @@ export class MaintenanceCaseService {
     assertUuid(toVersionId);
     return this.port.transaction(userId, organizationId, async (tx) => {
       const actor = await this.requireActor(tx, organizationId);
-      const row = await tx.lockCase(caseId);
+      const row = await this.readCaseRow(tx, caseId);
       if (!row) throw new MaintenanceError("DENIED");
-      const access = {
-        hasGrant: await tx.hasReviewerGrant(row.publishedVersionId),
-        isAdmin: await tx.isAdmin(),
-        canReadDocument: await tx.canReadDocument(row.documentId),
-      };
+      const access = await this.accessFor(tx, row);
       const view = projectCase(row, actor, access);
-      // Sources need reviewer authority for the pin; Org Admin alone reads metadata only (decisions 0010, 0023).
-      if (!view || view.kind === "minimal" || view.kind === "reporter" || !access.hasGrant) throw new MaintenanceError("DENIED");
+      // Sources need active review authority (grant, Root, or self-approval on own version); IAM admin alone reads metadata only.
+      if (!view || view.kind === "minimal" || view.kind === "reporter" || !actorCanReviewCase(row, actor, access)) {
+        throw new MaintenanceError("DENIED");
+      }
       const from = await tx.readVersionText(fromVersionId);
       const to = await tx.readVersionText(toVersionId);
-      if (!from || !to || from.documentId !== row.documentId || to.documentId !== row.documentId
-        || from.text === null || to.text === null || from.text.length > 20_000 || to.text.length > 20_000) {
+      if (!from || !to || from.documentId !== row.documentId || to.documentId !== row.documentId) {
+        return { unavailable: true as const, fromVersionId, toVersionId };
+      }
+      if (access.isRoot) {
+        await tx.recordRootDocumentView?.(fromVersionId);
+        if (toVersionId !== fromVersionId) await tx.recordRootDocumentView?.(toVersionId);
+      }
+      if (from.text === null || to.text === null || from.text.length > 20_000 || to.text.length > 20_000) {
         return { unavailable: true as const, fromVersionId, toVersionId };
       }
       const rows = compareLines(from.text, to.text);
@@ -621,21 +741,22 @@ export class MaintenanceCaseService {
     assertUuid(publishedVersionId);
     return this.port.transaction(userId, organizationId, async (tx) => {
       const actor = await this.requireActor(tx, organizationId);
-      const row = await tx.lockCase(caseId);
+      const row = await this.readCaseRow(tx, caseId);
       if (!row) throw new MaintenanceError("DENIED");
-      const access = {
-        hasGrant: await tx.hasReviewerGrant(row.publishedVersionId),
-        isAdmin: await tx.isAdmin(),
-        canReadDocument: await tx.canReadDocument(row.documentId),
-      };
+      const access = await this.accessFor(tx, row);
       const view = projectCase(row, actor, access);
-      // Sources need reviewer authority for the pin; Org Admin alone reads metadata only (decisions 0010, 0023).
-      if (!view || view.kind === "minimal" || view.kind === "reporter" || !access.hasGrant) throw new MaintenanceError("DENIED");
+      // Sources need active review authority (grant, Root, or self-approval on own version); IAM admin alone reads metadata only.
+      if (!view || view.kind === "minimal" || view.kind === "reporter" || !actorCanReviewCase(row, actor, access)) {
+        throw new MaintenanceError("DENIED");
+      }
       const source: { documentId: string; text: string | null; mimeType?: string; pdfBase64?: string | null } | null = tx.readVersionOriginal
         ? await tx.readVersionOriginal(publishedVersionId)
         : await tx.readVersionText(publishedVersionId);
       if (!source || source.documentId !== row.documentId) {
         return { unavailable: true as const, publishedVersionId };
+      }
+      if (access.isRoot) {
+        await tx.recordRootDocumentView?.(publishedVersionId);
       }
       if (source.mimeType === "application/pdf" && typeof source.pdfBase64 === "string" && source.pdfBase64.length > 0) {
         return { unavailable: false as const, publishedVersionId, mimeType: "application/pdf" as const, pdfBase64: source.pdfBase64 };
@@ -648,25 +769,30 @@ export class MaintenanceCaseService {
   }
 
   listVersions(userId: string, organizationId: string, caseId: string): Promise<{
-    items: Array<{ publishedVersionId: string; versionNo: number; publishedAt: string; current: boolean }>;
+    items: MaintenanceVersionItem[];
     currentPublishedVersionId: string | null;
   }> {
     assertUuid(organizationId);
     assertUuid(caseId);
     return this.port.transaction(userId, organizationId, async (tx) => {
       const actor = await this.requireActor(tx, organizationId);
-      const row = await tx.lockCase(caseId);
+      const row = await this.readCaseRow(tx, caseId);
       if (!row) throw new MaintenanceError("DENIED");
-      const access = {
-        hasGrant: await tx.hasReviewerGrant(row.publishedVersionId),
-        isAdmin: await tx.isAdmin(),
-        canReadDocument: await tx.canReadDocument(row.documentId),
-      };
+      const access = await this.accessFor(tx, row);
       const view = projectCase(row, actor, access);
-      if (!view || view.kind === "minimal" || view.kind === "reporter" || (!access.hasGrant && !access.isAdmin)) {
+      if (!view || view.kind === "minimal" || view.kind === "reporter"
+        || (!actorCanReviewCase(row, actor, access) && !access.isAdmin)) {
         throw new MaintenanceError("DENIED");
       }
-      const items = await tx.listDocumentVersions(row.documentId, row.publishedVersionId);
+      const raw = await tx.listDocumentVersions(row.documentId, row.publishedVersionId);
+      const items: MaintenanceVersionItem[] = raw.map((item) => ({
+        publishedVersionId: item.publishedVersionId,
+        versionNo: item.versionNo,
+        versionLabel: item.versionLabel ?? null,
+        publishedAt: item.publishedAt,
+        current: item.current,
+        expirationDate: item.expirationDate ?? null,
+      }));
       return { items, currentPublishedVersionId: items.find((item) => item.current)?.publishedVersionId ?? null };
     });
   }
@@ -676,7 +802,7 @@ export class MaintenanceCaseService {
     assertUuid(caseId);
     return this.port.transaction(userId, organizationId, async (tx) => {
       const actor = await this.requireActor(tx, organizationId);
-      const view = await this.projectLocked(tx, actor, caseId);
+      const view = await this.projectReadable(tx, actor, caseId);
       await tx.markRead(actor.membershipId, caseId);
       return { ...view, unread: false };
     });
@@ -684,10 +810,12 @@ export class MaintenanceCaseService {
 
   private withCommand(userId: string, organizationId: string, caseId: string, commandKey: string, parts: string[],
     mutate: (tx: MaintenanceTx, actor: ActorRecord, row: CaseRecord) => Promise<void>,
-    beforeLock?: (tx: MaintenanceTx) => Promise<void>): Promise<CaseProjection> {
+    beforeLock?: (tx: MaintenanceTx) => Promise<void>,
+    options: { lockForUpdate?: boolean; onLockMissed?: (tx: MaintenanceTx, actor: ActorRecord) => Promise<void> } = {}): Promise<CaseProjection> {
     assertUuid(organizationId);
     assertUuid(caseId);
     assertUuid(commandKey);
+    const lockForUpdate = options.lockForUpdate ?? true;
     const hash = commandHash([caseId, ...parts]);
     return this.port.transaction(userId, organizationId, async (tx) => {
       const actor = await this.requireActor(tx, organizationId);
@@ -696,11 +824,14 @@ export class MaintenanceCaseService {
       const prior = await tx.idempotency(actor.membershipId, commandKey);
       if (prior) {
         if (prior.payloadHash !== hash || prior.caseId !== caseId) throw new MaintenanceError("CONFLICT");
-        return this.projectLocked(tx, actor, caseId);
+        return this.projectReadable(tx, actor, caseId);
       }
       await beforeLock?.(tx);
-      const row = await tx.lockCase(caseId);
-      if (!row) throw new MaintenanceError("DENIED");
+      const row = lockForUpdate ? await tx.lockCase(caseId) : await this.readCaseRow(tx, caseId);
+      if (!row) {
+        await options.onLockMissed?.(tx, actor);
+        throw new MaintenanceError("DENIED");
+      }
       await mutate(tx, actor, row);
       await tx.saveIdempotency(actor.membershipId, commandKey, hash, caseId);
       return this.projectRow(tx, actor, row);
@@ -722,8 +853,25 @@ export class MaintenanceCaseService {
     };
   }
 
-  private requireIndependent(actor: ActorRecord, row: CaseRecord): void {
-    if (actor.membershipId === row.authorMembershipId) throw new MaintenanceError("DENIED");
+  private async readCaseRow(tx: MaintenanceTx, caseId: string): Promise<CaseRecord | null> {
+    return tx.readCase ? tx.readCase(caseId) : tx.lockCase(caseId);
+  }
+
+  private async accessFor(tx: MaintenanceTx, row: CaseRecord): Promise<CaseAccess> {
+    return {
+      hasGrant: await tx.hasReviewerGrant(row.publishedVersionId),
+      isAdmin: await tx.isAdmin(),
+      isRoot: await tx.isRoot?.() ?? false,
+      canSelfApprove: await tx.canSelfApprove?.() ?? false,
+      canReadDocument: await tx.canReadDocument(row.documentId),
+    };
+  }
+
+  private async canActorReview(tx: MaintenanceTx, actor: ActorRecord, row: CaseRecord): Promise<boolean> {
+    const isRoot = await tx.isRoot?.() ?? false;
+    const canSelfApprove = await tx.canSelfApprove?.() ?? false;
+    const hasGrant = await tx.hasReviewerGrant(row.publishedVersionId);
+    return actorCanReviewCase(row, actor, { hasGrant, isRoot, canSelfApprove });
   }
 
   private async append(tx: MaintenanceTx, row: CaseRecord, actorMembershipId: string, eventType: CaseEventRecord["eventType"],
@@ -743,32 +891,37 @@ export class MaintenanceCaseService {
   }
 
   private async safeView(tx: MaintenanceTx, actor: ActorRecord, row: CaseRecord): Promise<CaseProjection | null> {
-    return projectCase(row, actor, {
-      hasGrant: await tx.hasReviewerGrant(row.publishedVersionId),
-      isAdmin: await tx.isAdmin(),
-      canReadDocument: await tx.canReadDocument(row.documentId),
-    });
+    return projectCase(row, actor, await this.accessFor(tx, row));
   }
 
   private async projectLocked(tx: MaintenanceTx, actor: ActorRecord, caseId: string): Promise<CaseProjection> {
-    const row = await tx.lockCase(caseId);
+    return this.projectReadable(tx, actor, caseId);
+  }
+
+  private async projectReadable(tx: MaintenanceTx, actor: ActorRecord, caseId: string): Promise<CaseProjection> {
+    const row = await this.readCaseRow(tx, caseId);
     if (!row) throw new MaintenanceError("DENIED");
     return this.projectRow(tx, actor, row);
   }
 
   private async projectRow(tx: MaintenanceTx, actor: ActorRecord, row: CaseRecord): Promise<CaseProjection> {
-    const access: CaseAccess = {
-      hasGrant: await tx.hasReviewerGrant(row.publishedVersionId),
-      isAdmin: await tx.isAdmin(),
-      canReadDocument: await tx.canReadDocument(row.documentId),
-    };
+    const access = await this.accessFor(tx, row);
     const view = projectCase(row, actor, access);
     if (!view) throw new MaintenanceError("DENIED");
+    if (view.kind === "reporter") {
+      const pinnedVersionExpired = await tx.isVersionExpired?.(row.publishedVersionId) ?? false;
+      return pinnedVersionExpired ? { ...view, pinnedVersionExpired: true } : view;
+    }
     if (view.kind !== "assigned") return view;
     const proof = await tx.readPublicationProof(row.documentId, row.publishedVersionId);
     const submission = row.publicationLinkSubmissionId ? await tx.readPublicationSubmission(row.publicationLinkSubmissionId) : null;
-    return { ...view, publicationProof: proof, analysisAvailable: this.adapter !== null,
-      publicationReady: row.reporterStatus !== "Resolved" && publicationEvidenceMatches(row, proof, submission, proof.publishedVersionId) };
+    return {
+      ...view,
+      ...(proof.pinnedExpired ? { pinnedVersionExpired: true } : {}),
+      publicationProof: proof,
+      analysisAvailable: this.adapter !== null,
+      publicationReady: row.reporterStatus !== "Resolved" && publicationEvidenceMatches(row, proof, submission, proof.publishedVersionId),
+    };
   }
 
   private async withUnread(tx: MaintenanceTx, actor: ActorRecord, view: CaseProjection): Promise<CaseProjection> {
@@ -782,4 +935,19 @@ export class MaintenanceCaseService {
       recipientMembershipId: recipient, logicalKey, message,
     });
   }
+}
+
+function encodeCaseCursor(row: Pick<CaseRecord, "createdAt" | "caseId">): string {
+  return `${row.createdAt}|${row.caseId}`;
+}
+
+function parseCaseCursor(cursor: string | null): { createdAt: string; caseId: string } | null {
+  if (cursor === null || cursor === "") return null;
+  const sep = cursor.indexOf("|");
+  if (sep <= 0 || sep !== cursor.lastIndexOf("|")) throw new MaintenanceError("INVALID");
+  const createdAt = cursor.slice(0, sep);
+  const caseId = cursor.slice(sep + 1);
+  if (!Number.isFinite(Date.parse(createdAt))) throw new MaintenanceError("INVALID");
+  assertUuid(caseId);
+  return { createdAt, caseId: caseId.toLowerCase() };
 }

@@ -10,21 +10,35 @@ export type MaintenanceCase = {
   publishedVersionId?: string;
   title?: string | null;
   description?: string;
+  anchorPage?: number | null;
+  anchorPassage?: string | null;
+  pinnedVersionExpired?: boolean;
   reporterExplanation?: string | null;
   reviewerRationale?: string | null;
   revision?: number;
   assigneeMembershipId?: string | null;
   canDecide?: boolean;
+  canClaim?: boolean;
   needsReassignment?: boolean;
   canReassign?: boolean;
   unread?: boolean;
-  publicationProof?: { state: "pending" | "applicable" | "rejected" | "upcoming"; outcome: "UPDATED" | "WITHDRAWN" | null; publishedVersionId: string | null };
+  publicationProof?: {
+    state: "pending" | "applicable" | "rejected" | "upcoming";
+    outcome: "UPDATED" | "WITHDRAWN" | null;
+    publishedVersionId: string | null;
+    currentAuthorId?: string | null;
+    pinnedExpired?: boolean;
+  };
   publicationLinkVersionId?: string | null;
   publicationLinkSubmissionId?: string | null;
   /** False when the server has no analysis adapter configured. */
   analysisAvailable?: boolean;
   /** The linked evidence names the applicable outcome; the confirmation write uses the same rule. */
   publicationReady?: boolean;
+};
+export type MaintenanceCasePage = {
+  items: MaintenanceCase[];
+  nextCursor: string | null;
 };
 export type MaintenanceHistory = {
   items: Array<{ sequence: number; eventType: string; message: string; occurredAt: string }>;
@@ -35,6 +49,16 @@ const base = (organizationId: string) => `/api/v1/organizations/${organizationId
 
 export function listMaintenanceCases(platform: Platform, organizationId: string, scope: "mine" | "queue"): Promise<MaintenanceCase[]> {
   return apiRequest(platform, `${base(organizationId)}/cases?scope=${scope}`);
+}
+
+export async function listMaintenanceCasesPage(platform: Platform, organizationId: string, scope: "mine" | "queue",
+  options: { cursor?: string | null; limit?: number } = {}): Promise<MaintenanceCasePage> {
+  const params = new URLSearchParams({ scope, limit: String(options.limit ?? 50) });
+  if (options.cursor) params.set("cursor", options.cursor);
+  const response = await apiRequest<MaintenanceCasePage | MaintenanceCase[]>(
+    platform, `${base(organizationId)}/cases?${params.toString()}`,
+  );
+  return Array.isArray(response) ? { items: response, nextCursor: null } : response;
 }
 
 export function createMaintenanceCase(platform: Platform, organizationId: string, input: {
@@ -120,7 +144,14 @@ export function listMaintenanceHistory(platform: Platform, organizationId: strin
   return apiRequest(platform, `${base(organizationId)}/cases/${caseId}/history${query}`);
 }
 
-export type MaintenanceVersion = { publishedVersionId: string; versionNo: number; publishedAt: string; current: boolean };
+export type MaintenanceVersion = {
+  publishedVersionId: string;
+  versionNo: number;
+  versionLabel?: string | null;
+  publishedAt: string;
+  current: boolean;
+  expirationDate?: string | null;
+};
 export type MaintenanceComparison = { unavailable: true } | {
   unavailable: false; fromVersionId: string; toVersionId: string;
   rows: Array<{ kind: "added" | "removed" | "context" | "collapsed"; text: string }>;

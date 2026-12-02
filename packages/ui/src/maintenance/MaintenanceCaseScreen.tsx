@@ -77,6 +77,9 @@ export function MaintenanceCaseScreen({ item, loading, error, onBack, comparison
         </p>
         <CaseJourney status={item.reporterStatus} />
       </header>
+      {item.pinnedVersionExpired && open && <p className="island-note is-warning" role="status">
+        <Icon name="warning" size={14} />Original version expired. Renew the document, link an unexpired replacement, or confirm withdrawal to resolve this case.
+      </p>}
       {item.reporterExplanation && <section className="case-outcome" aria-label="Outcome">
         <span className="case-outcome-mark" aria-hidden="true"><Icon name="check" size={16} /></span>
         <div>
@@ -86,6 +89,11 @@ export function MaintenanceCaseScreen({ item, loading, error, onBack, comparison
       </section>}
       {item.description && <figure className="case-quote">
         <blockquote>{item.description}</blockquote>
+        {(item.anchorPage !== null && item.anchorPage !== undefined || item.anchorPassage) && <p className="case-anchor">
+          {item.anchorPage !== null && item.anchorPage !== undefined && <span>Page {item.anchorPage}</span>}
+          {item.anchorPage !== null && item.anchorPage !== undefined && item.anchorPassage && <span> · </span>}
+          {item.anchorPassage && <span>“{item.anchorPassage}”</span>}
+        </p>}
         <figcaption>{item.kind === "reporter" ? "Your report" : "Reader report"}</figcaption>
       </figure>}
       <VersionChanges comparison={comparison} original={original} documentTitle={item.title} onOpenOriginal={onOpenOriginal} pair={versionPair} onVersionPair={onVersionPair}

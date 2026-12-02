@@ -103,8 +103,8 @@ export function CaseRail({ item, history, busy, reviewers, relatedCases, actionE
     {actionError && <p className="island-note is-warning" role="alert"><Icon name="warning" size={14} />{actionError}</p>}
     {item.needsReassignment && <p className="island-note is-warning" role="status">
       <Icon name="warning" size={14} />Needs reassignment. You can no longer decide this case.</p>}
-    {item.kind === "queue" && <div className="maintenance-claim">
-      <p className="maintenance-rail-copy">Read-only until you claim it.</p>
+    {open && !item.needsReassignment && (item.kind === "queue" || item.canClaim) && <div className="maintenance-claim">
+      <p className="maintenance-rail-copy">{item.kind === "queue" ? "Read-only until you claim it." : "Claim this case to review and resolve it."}</p>
       <button type="button" className="primary-button" disabled={busy} aria-busy={busy || undefined} onClick={onClaim}>
         {busy ? "Claiming…" : "Claim"}
       </button>

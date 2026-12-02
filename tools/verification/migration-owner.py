@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "deploy" / "release
 from management import migration_role_name, migration_role_probe_sql, valid_migration_role_probe
 
 
-REVIEWED_FULL_SCHEMA_MIGRATION_COUNT = 109
+REVIEWED_FULL_SCHEMA_MIGRATION_COUNT = 110
 REVIEWED_BASELINE_DEFINER_COUNT = 48
 # Isolated System Admin executors (0072/0074). They stay superuser-owned and outside the transfer.
 REVIEWED_SYSTEM_DEFINERS = {
@@ -43,6 +43,7 @@ REVIEWED_MAINTENANCE_DEFINERS = {
     "list_maintenance_eligible_reviewers(uuid)",
 
     "maintenance_actor_can_review_version(uuid)",
+    "maintenance_auto_link_similar_cases(uuid)",
 
     "maintenance_lock_document(uuid)",
     "maintenance_membership_can_review_version(uuid, uuid)",

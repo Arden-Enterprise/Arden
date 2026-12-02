@@ -768,12 +768,8 @@ describe("maintenance report cutover", () => {
 
   });
 
-  it("acknowledges the completed migration for an admin and accepts repeat reports after closure", async () => {
+  it("accepts repeat reports after closure on legacy intake", async () => {
     const memory = setup();
-    const admin = serviceFor(memory, reviewer);
-    await expect(admin.importOpenReports(reviewer.userId, org)).resolves.toEqual({ imported: [], retained: [], held: [] });
-    await expect(serviceFor(memory, reporter).importOpenReports(reporter.userId, org)).rejects.toMatchObject({ code: "DENIED" });
-
     const reader = serviceFor(memory, reporter);
     const first = await reader.acceptLegacyReport(reporter.userId, org, {
       documentId, publishedVersionId: versionId, message: "Same wording",
@@ -785,5 +781,152 @@ describe("maintenance report cutover", () => {
     });
     expect(second.caseId).not.toBe(first.caseId);
     expect(memory.cases.filter((item) => item.description === "Same wording")).toHaveLength(2);
+  });
+});
+
+describe("Flow 4 ADR 0045 governance, expiry, COI, B4 notices & pagination (T-19)", () => {
+  function setupRich() {
+    const memory = new MemoryMaintenance();
+    const roots = new Set<string>();
+    const selfApprovers = new Set<string>();
+    const rootViews: string[] = [];
+    const audits: Array<{ caseId: string; outcome: string; selfApproved: boolean }> = [];
+    memory.anchors.set(`${documentId}:${versionId}`, {
+      organizationId: org, documentId, publishedVersionId: versionId, contentHash: "ab".repeat(32),
+      title: "IT Support Guide", classification: "INTERNAL", departmentId: "dept",
+      authorMembershipId: author.membershipId, isExpired: false,
+    });
+    memory.versions.set(versionId, { documentId, text: "Line 1\nLine 2" });
+    const serviceWith = (actor: ActorRecord) => new MaintenanceCaseService({
+      transaction: (userId, organizationId, work) => memory.transaction(userId, organizationId, async (baseTx) => work({
+        ...baseTx,
+        isRoot: async () => roots.has(actor.membershipId),
+        canSelfApprove: async () => roots.has(actor.membershipId) || selfApprovers.has(actor.membershipId),
+        recordRootDocumentView: async (pvId) => { if (roots.has(actor.membershipId)) rootViews.push(pvId); },
+        recordResolutionAudit: async (entry) => {
+          audits.push({ caseId: entry.caseId, outcome: entry.outcome, selfApproved: entry.selfApproved });
+        },
+      }), actor),
+    });
+    return { memory, roots, selfApprovers, rootViews, audits, serviceWith };
+  }
+
+  it("blocks new intake on expired versions and blocks decideNoChange on unrenewed expired pins", async () => {
+    const { memory, serviceWith } = setupRich();
+    memory.grants.add(reviewer.membershipId);
+    memory.anchors.get(`${documentId}:${versionId}`)!.isExpired = true;
+    await expect(serviceWith(reporter).createCase(reporter.userId, org, {
+      origin: "READER_REPORT", documentId, publishedVersionId: versionId, description: "Expired doc",
+    }, randomUUID())).rejects.toMatchObject({ code: "EXPIRED" });
+
+    // Opened before expiry, then expires mid-investigation: decideNoChange refused with EXPIRED.
+    memory.anchors.get(`${documentId}:${versionId}`)!.isExpired = false;
+    const created = await serviceWith(reporter).createCase(reporter.userId, org, {
+      origin: "READER_REPORT", documentId, publishedVersionId: versionId, description: "Expires mid-case",
+      anchor: { page: 4, passage: "Restart service" },
+    }, randomUUID());
+    expect(created).toMatchObject({ kind: "reporter", anchorPage: 4, anchorPassage: "Restart service" });
+    const claimed = await serviceWith(reviewer).claimCase(reviewer.userId, org, created.caseId, 1, randomUUID());
+    if (claimed.kind !== "assigned") throw new Error("expected assigned");
+    memory.proofs.set(documentId, { state: "pending", outcome: null, publishedVersionId: null, pinnedExpired: true } as never);
+    await expect(serviceWith(reviewer).decideNoChange(reviewer.userId, org, created.caseId, claimed.revision,
+      "Still ok", "Checked", randomUUID())).rejects.toMatchObject({ code: "EXPIRED" });
+  });
+
+  it("enforces UTC-inclusive expiry boundary on publicationProofFromPointer", () => {
+    const replacementId = randomUUID();
+    // Expires on 2026-12-02 UTC => exclusive boundary is 2026-12-03T00:00:00.000Z.
+    const pointer = {
+      currentVersionId: replacementId, currentVersionNo: 2, reportedVersionNo: 1,
+      validFrom: "2026-12-01T00:00:00.000Z", validUntil: "2026-12-03T00:00:00.000Z",
+      status: "APPROVED", requestType: "CONTENT", publicationState: "ACTIVE", rejected: false, withdrawn: false,
+    };
+    expect(publicationProofFromPointer(versionId, pointer, new Date("2026-12-02T23:59:59.000Z")))
+      .toEqual({ state: "applicable", outcome: "UPDATED", publishedVersionId: replacementId });
+    expect(publicationProofFromPointer(versionId, pointer, new Date("2026-12-03T00:00:00.000Z")))
+      .toEqual({ state: "pending", outcome: null, publishedVersionId: replacementId });
+  });
+
+  it("allows Root full Flow 4 authority with B4 view notices and selfApproved audit, while keeping IAM_DOCUMENT_GOVERNANCE triage-only", async () => {
+    const { memory, roots, selfApprovers, rootViews, audits, serviceWith } = setupRich();
+    const rootActor: ActorRecord = { userId: randomUUID(), organizationId: org, membershipId: randomUUID() };
+    const govAdmin: ActorRecord = { userId: randomUUID(), organizationId: org, membershipId: randomUUID() };
+    roots.add(rootActor.membershipId);
+    memory.admins.add(rootActor.membershipId);
+    memory.admins.add(govAdmin.membershipId);
+    selfApprovers.add(author.membershipId);
+
+    const created = await serviceWith(reporter).createCase(reporter.userId, org, {
+      origin: "READER_REPORT", documentId, publishedVersionId: versionId, description: "Check section 2",
+    }, randomUUID());
+
+    // IAM_DOCUMENT_GOVERNANCE without grant cannot claim, compare, read original, or decide.
+    await expect(serviceWith(govAdmin).claimCase(govAdmin.userId, org, created.caseId, 1, randomUUID()))
+      .rejects.toMatchObject({ code: "DENIED" });
+    await expect(serviceWith(govAdmin).readOriginal(govAdmin.userId, org, created.caseId, versionId))
+      .rejects.toMatchObject({ code: "DENIED" });
+
+    // Root opens original and compares -> triggers B4 recordRootDocumentView.
+    const original = await serviceWith(rootActor).readOriginal(rootActor.userId, org, created.caseId, versionId);
+    expect(original).toMatchObject({ unavailable: false, text: "Line 1\nLine 2" });
+    expect(rootViews).toEqual([versionId]);
+
+    // Root claims and resolves another author's case -> selfApproved: false.
+    const claimed = await serviceWith(rootActor).claimCase(rootActor.userId, org, created.caseId, 1, randomUUID());
+    if (claimed.kind !== "assigned") throw new Error("expected assigned");
+    expect(claimed.canDecide).toBe(true);
+    await serviceWith(rootActor).decideNoChange(rootActor.userId, org, created.caseId, claimed.revision,
+      "Verified accurate.", "Checked directly.", randomUUID());
+    expect(audits.at(-1)).toEqual({ caseId: created.caseId, outcome: "NO_CHANGE_NEEDED", selfApproved: false });
+
+    // IAM_SELF_APPROVAL admin claims and resolves own authored case -> selfApproved: true.
+    const ownCase = await serviceWith(reporter).createCase(reporter.userId, org, {
+      origin: "READER_REPORT", documentId, publishedVersionId: versionId, description: "Second check",
+    }, randomUUID());
+    const selfClaimed = await serviceWith(author).claimCase(author.userId, org, ownCase.caseId, 1, randomUUID());
+    if (selfClaimed.kind !== "assigned") throw new Error("expected assigned");
+    await serviceWith(author).decideNoChange(author.userId, org, ownCase.caseId, selfClaimed.revision,
+      "Confirmed accurate.", "Author self-review under ADR 0043.", randomUUID());
+    expect(audits.at(-1)).toEqual({ caseId: ownCase.caseId, outcome: "NO_CHANGE_NEEDED", selfApproved: true });
+  });
+
+  it("blocks an ordinary reviewer from closing UPDATED with a replacement they authored, and supports cursor pagination", async () => {
+    const { memory, serviceWith } = setupRich();
+    memory.grants.add(reviewer.membershipId);
+    const v2 = randomUUID();
+    memory.versions.set(v2, { documentId, text: "Updated text" });
+
+    const c1 = await serviceWith(reporter).createCase(reporter.userId, org, {
+      origin: "READER_REPORT", documentId, publishedVersionId: versionId, description: "Case 1",
+    }, randomUUID());
+    const c2 = await serviceWith(reporter).createCase(reporter.userId, org, {
+      origin: "READER_REPORT", documentId, publishedVersionId: versionId, description: "Case 2",
+    }, randomUUID());
+
+    // Pagination (ordered by createdAt ASC, caseId ASC)
+    const orderedIds = [c1, c2]
+      .sort((a, b) => a.caseId.localeCompare(b.caseId))
+      .map((item) => item.caseId);
+    const page1 = await serviceWith(reporter).listCasesPage(reporter.userId, org, "mine", { limit: 1 });
+    expect(page1.items).toHaveLength(1);
+    expect(page1.nextCursor).toBeTruthy();
+    const page2 = await serviceWith(reporter).listCasesPage(reporter.userId, org, "mine", { limit: 1, cursor: page1.nextCursor });
+    expect(page2.items).toHaveLength(1);
+    expect(page2.nextCursor).toBeNull();
+    expect([page1.items[0]!.caseId, page2.items[0]!.caseId].sort()).toEqual(orderedIds);
+    await expect(serviceWith(reporter).listCasesPage(reporter.userId, org, "mine", { cursor: "malformed" }))
+      .rejects.toMatchObject({ code: "INVALID" });
+
+    // Remedy-author COI block
+    const claimed = await serviceWith(reviewer).claimCase(reviewer.userId, org, c1.caseId, 1, randomUUID());
+    if (claimed.kind !== "assigned") throw new Error("expected assigned");
+    memory.proofs.set(documentId, {
+      state: "applicable", outcome: "UPDATED", publishedVersionId: v2, currentAuthorId: reviewer.membershipId,
+    } as never);
+    const linked = await serviceWith(reviewer).linkPublication(reviewer.userId, org, c1.caseId, claimed.revision,
+      { publishedVersionId: v2 }, "Linked replacement", randomUUID());
+    if (linked.kind !== "assigned") throw new Error("expected assigned");
+    await expect(serviceWith(reviewer).confirmPublication(reviewer.userId, org, c1.caseId, linked.revision,
+      "Updated.", "Confirmed.", v2, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
   });
 });

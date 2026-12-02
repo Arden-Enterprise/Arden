@@ -20,13 +20,16 @@ function caseTitle(item: MaintenanceCase) {
   return item.kind === "minimal" ? "Document unavailable" : item.title || "Untitled document";
 }
 
-export function MaintenanceQueue({ items, loading, error, onOpen, onRetry, focusDocumentId }: {
+export function MaintenanceQueue({ items, loading, error, onOpen, onRetry, focusDocumentId, hasMore, loadingMore, onLoadMore }: {
   items: MaintenanceCase[];
   loading: boolean;
   error: string;
   onOpen: (caseId: string) => void;
   onRetry: () => void;
   focusDocumentId?: string;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
 }) {
   const [filter, setFilter] = useState<(typeof filters)[number]["id"]>(focusDocumentId ? "all" : "unassigned");
   const isFocused = (item: MaintenanceCase) => Boolean(focusDocumentId && item.documentId === focusDocumentId);
@@ -78,6 +81,11 @@ export function MaintenanceQueue({ items, loading, error, onOpen, onRetry, focus
           </li>;
         })}
       </ul>}
+      {hasMore && onLoadMore && <div className="maintenance-load-more">
+        <button type="button" className="secondary-button" disabled={loadingMore} onClick={onLoadMore}>
+          {loadingMore ? "Loading…" : "Load more"}
+        </button>
+      </div>}
     </div>
   </section>;
 }

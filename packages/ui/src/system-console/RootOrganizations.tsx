@@ -269,7 +269,7 @@ export function RootNoticesPanel({ platform, organizationId, onOpenTarget }: { p
             <span className={`root-status-tag tone-${noticeTag(item.type).tone}`}>{noticeTag(item.type).label}</span>
             <span>{item.message}</span>
             <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time>
-            {item.target && onOpenTarget && ["review-queue", "knowledge", "contribution"].includes(item.target.view) && <button type="button" className="system-console-link"
+            {item.target && onOpenTarget && ["review-queue", "maintenance-case", "reported-case", "knowledge", "contribution"].includes(item.target.view) && <button type="button" className="system-console-link"
               onClick={() => { if (item.target) onOpenTarget(item.target); }}>Open</button>}
           </li>)}</ul>
           {nextCursor && <div className="root-notices-more">

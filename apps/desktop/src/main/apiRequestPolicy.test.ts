@@ -904,6 +904,31 @@ it("budgets two review PDF originals only for the exact GET changes endpoint", (
  assert.equal(desktopApiResponseLimit({path, method:"GET"}), 24 * 1024 * 1024);
  assert.equal(desktopApiTimeout({path, method:"GET"}), 45_000);
  assert.equal(desktopApiResponseLimit({path, method:"POST"}), 1024 * 1024);
- assert.equal(desktopApiResponseLimit({path: `/api/v1/organizations/${organizationId}/knowledge/documents/${sourcePrivateVersionId}/versions`, method:"GET"}), 1024 * 1024);
- assert.equal(validateDesktopApiRequest({path, method:"GET", timeoutMs: 60_000}), false);
+  assert.equal(desktopApiResponseLimit({path: `/api/v1/organizations/${organizationId}/knowledge/documents/${sourcePrivateVersionId}/versions`, method:"GET"}), 1024 * 1024);
+  assert.equal(validateDesktopApiRequest({path, method:"GET", timeoutMs: 60_000}), false);
+});
+
+it("allows maintenance pagination queries and enforces 24 MiB / 45s limits on member and Root compare/analysis", () => {
+  const memberList = `/api/v1/organizations/${organizationId}/knowledge/maintenance/cases`;
+  const rootList = `/api/v1/root/organizations/${organizationId}/knowledge/maintenance/cases`;
+  for (const base of [memberList, rootList]) {
+    assert.equal(validateDesktopApiRequest({ path: `${base}?scope=queue&limit=50`, method: "GET" }), true);
+    assert.equal(validateDesktopApiRequest({
+      path: `${base}?scope=mine&limit=25&cursor=2026-12-02T00:00:00.000Z|${sourcePrivateVersionId}`,
+      method: "GET",
+    }), true);
+    assert.equal(validateDesktopApiRequest({ path: `${base}?scope=queue&limit=101`, method: "GET" }), false);
+    assert.equal(validateDesktopApiRequest({ path: `${base}?limit=10`, method: "GET" }), false);
+    assert.equal(validateDesktopApiRequest({ path: `${base}?scope=queue&extra=1`, method: "GET" }), false);
+  }
+  const memberCompare = `/api/v1/organizations/${organizationId}/knowledge/maintenance/cases/${sourcePrivateVersionId}/compare`;
+  const rootCompare = `/api/v1/root/organizations/${organizationId}/knowledge/maintenance/cases/${sourcePrivateVersionId}/compare`;
+  const rootAnalysis = `/api/v1/root/organizations/${organizationId}/knowledge/maintenance/cases/${sourcePrivateVersionId}/analysis`;
+  for (const path of [memberCompare, rootCompare]) {
+    const req = { path, method: "POST" as const, idempotencyKey, body: JSON.stringify({ fromPublishedVersionId: sourcePrivateVersionId, toPublishedVersionId: sourcePrivateVersionId }) };
+    assert.equal(validateDesktopApiRequest(req), true);
+    assert.equal(desktopApiResponseLimit(req), 24 * 1024 * 1024);
+    assert.equal(desktopApiTimeout(req), 45_000);
+  }
+  assert.equal(desktopApiTimeout({ path: rootAnalysis, method: "POST", idempotencyKey, body: JSON.stringify({ versionIds: [sourcePrivateVersionId] }) }), 45_000);
 });

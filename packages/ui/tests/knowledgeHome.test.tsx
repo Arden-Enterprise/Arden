@@ -294,12 +294,12 @@ describe("connected Home composition", () => {
     const tabs = screen.getByRole("tablist", { name: "Home knowledge" });
     const start = within(tabs).getByRole("tab", { name: /Organization/ }); start.focus(); fireEvent.keyDown(start, { key: "ArrowRight" });
     expect(tab(/Shared with me/)).toBe(document.activeElement);
-    const listReports = vi.spyOn(maintenance, "listMaintenanceCases").mockResolvedValue([]);
+    const listReports = vi.spyOn(maintenance, "listMaintenanceCasesPage").mockResolvedValue({ items: [], nextCursor: null });
     fireEvent.keyDown(document.activeElement!, { key: "End" });
     expect(tab(/My reports/)).toBe(document.activeElement);
     expect(screen.getByRole("tabpanel", { name: "My reports" })).toBeTruthy();
     expect(read(common.title)).toBeNull();
-    await waitFor(() => expect(listReports).toHaveBeenCalledWith("web", "org", "mine"));
+    await waitFor(() => expect(listReports).toHaveBeenCalledWith("web", "org", "mine", { limit: 50 }));
     fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
     expect(tab(/Other documents/)).toBe(document.activeElement);
     expect(screen.queryByRole("tab", { name: "Submissions" })).toBeNull();

@@ -16,7 +16,7 @@ import uuid
 
 def validate_migration_inventory(migrations):
     """Keep this destructive disposable rehearsal bounded to reviewed history."""
-    if [p.name[:4] for p in migrations] != [f"{n:04}" for n in range(1, 110)]:
+    if [p.name[:4] for p in migrations] != [f"{n:04}" for n in range(1, 111)]:
         raise ValueError("Revisit this bounded rehearsal before changing migration inventory")
 
 
@@ -112,11 +112,11 @@ def main():
         except subprocess.CalledProcessError:
             assert snapshot() == before_reviewer_upgrade, "Failed reviewer upgrade changed baseline"
         sql(forward + "COMMIT;")
-        assert sql("SELECT count(*) FROM public.arden_schema_migrations;").strip() == b"109"
+        assert sql("SELECT count(*) FROM public.arden_schema_migrations;").strip() == b"110"
         assert sql("SELECT count(*) FROM pg_tables WHERE schemaname IN ('arden','arden_system');").strip() == b"55"
         assert sql("SELECT count(*) FROM information_schema.columns WHERE table_schema IN "
                    "('arden','arden_system') AND (table_schema,table_name) IN "
-                   "(SELECT schemaname,tablename FROM pg_tables);").strip() == b"542"
+                   "(SELECT schemaname,tablename FROM pg_tables);").strip() == b"549"
         assert sql("SELECT to_regclass('arden.audience') IS NULL AND "
                    "to_regclass('arden.shared_submission') IS NULL;").strip() == b"t"
         assert sql("SELECT to_regclass('arden.uq_company_document_share_active') IS NULL AND "

@@ -38,8 +38,9 @@ function mockWorkspace(drafts: api.KnowledgeDraftSummary[] = []) {
 
 function openReviews() {
   mockWorkspace();
-  vi.spyOn(maintenance, "listMaintenanceCases").mockImplementation(async (_platform, _org, scope) => scope === "mine" ? []
-    : [{ kind: "queue", caseId, reporterStatus: "Submitted", title: "Synthetic policy", revision: 1 }]);
+  vi.spyOn(maintenance, "listMaintenanceCasesPage").mockImplementation(async (_platform, _org, scope) => scope === "mine"
+    ? { items: [], nextCursor: null }
+    : { items: [{ kind: "queue", caseId, reporterStatus: "Submitted", title: "Synthetic policy", revision: 1 }], nextCursor: null });
   const getCase = vi.spyOn(maintenance, "getMaintenanceCase").mockResolvedValue(assigned);
   vi.spyOn(maintenance, "listMaintenanceHistory").mockResolvedValue({ items: [], nextCursor: null });
   vi.spyOn(maintenance, "listMaintenanceLinks").mockResolvedValue({ items: [] });
@@ -184,6 +185,62 @@ describe("maintenance case actions", () => {
     expect(reader.getAttribute("data-base64")).toBe(pdfBase64);
     expect(screen.queryByText("This original is unavailable.")).toBeNull();
     expect((await screen.findByRole("link", { name: "Download PDF" })).getAttribute("href")).toBe("blob:reported-pdf");
+  });
+
+  it("shows the expired banner, disables No change needed, displays anchor location, and supports Claim & Load more (T-19)", async () => {
+    mockWorkspace();
+    const case2Id = "22222222-2222-4222-8222-222222222222";
+    const listPage = vi.spyOn(maintenance, "listMaintenanceCasesPage")
+      .mockResolvedValueOnce({
+        items: [{ kind: "queue", caseId, reporterStatus: "Submitted", title: "Synthetic policy", revision: 1 }],
+        nextCursor: "2026-12-01T00:00:00.000Z|11111111-1111-4111-8111-111111111111",
+      })
+      .mockResolvedValueOnce({
+        items: [{ kind: "queue", caseId: case2Id, reporterStatus: "Submitted", title: "Second policy", revision: 1 }],
+        nextCursor: null,
+      });
+    const claimable: maintenance.MaintenanceCase = {
+      ...assigned,
+      reporterStatus: "Submitted",
+      assigneeMembershipId: null,
+      canDecide: false,
+      canClaim: true,
+      canReassign: true,
+      anchorPage: 4,
+      anchorPassage: "Section 4.2",
+      pinnedVersionExpired: true,
+    };
+    const getCase = vi.spyOn(maintenance, "getMaintenanceCase").mockResolvedValue(claimable);
+    const claim = vi.spyOn(maintenance, "claimMaintenanceCase").mockResolvedValue({
+      ...claimable, reporterStatus: "In Progress", assigneeMembershipId: "root", canDecide: true, canClaim: undefined, revision: 3,
+    });
+    vi.spyOn(maintenance, "listMaintenanceHistory").mockResolvedValue({ items: [], nextCursor: null });
+    vi.spyOn(maintenance, "listMaintenanceLinks").mockResolvedValue({ items: [] });
+    vi.spyOn(maintenance, "readMaintenanceAnalysis").mockResolvedValue(null as unknown as maintenance.AnalysisRun);
+    vi.spyOn(maintenance, "listMaintenanceVersions").mockResolvedValue({ items: [], currentPublishedVersionId: null });
+    vi.spyOn(maintenance, "listEligibleReviewers").mockResolvedValue([]);
+
+    render(createElement(ServerKnowledgeFeaturePage, { ...props, view: "review-queue" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Maintenance" }));
+    expect(await screen.findByRole("button", { name: "Open Synthetic policy, Submitted" })).toBeTruthy();
+
+    // Load more appends page 2.
+    fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    expect(await screen.findByRole("button", { name: "Open Second policy, Submitted" })).toBeTruthy();
+    expect(listPage).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+
+    // Open case: anchor, expired banner, and Claim button on unassigned assigned-shape (Root/admin) case.
+    fireEvent.click(screen.getByRole("button", { name: "Open Synthetic policy, Submitted" }));
+    expect(await screen.findByText(/Original version expired/)).toBeTruthy();
+    expect(screen.getByText(/Page 4/)).toBeTruthy();
+    expect(screen.getByText(/Section 4\.2/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Claim" }));
+    await waitFor(() => expect(claim).toHaveBeenCalledTimes(1));
+
+    // After claiming, No change needed stays disabled because pinnedVersionExpired is true.
+    expect(getCase).toHaveBeenCalled();
+    expect((await screen.findByRole("button", { name: "No change needed" })).hasAttribute("disabled")).toBe(true);
   });
 });
 

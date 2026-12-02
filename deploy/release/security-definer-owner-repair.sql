@@ -68,6 +68,7 @@ DECLARE
         'list_maintenance_eligible_reviewers(uuid)',
 
         'maintenance_actor_can_review_version(uuid)',
+        'maintenance_auto_link_similar_cases(uuid)',
 
         'maintenance_lock_document(uuid)',
         'maintenance_membership_can_review_version(uuid, uuid)',

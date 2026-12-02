@@ -25,10 +25,15 @@ export function registerMaintenanceRoutes(app: FastifyInstance, service: Mainten
     } catch (error) {
       if (!(error instanceof MaintenanceError)) throw error;
       const status = error.code === "INVALID" ? 400 : error.code === "DENIED" ? 404 : error.code === "UNAVAILABLE" ? 503 : 409;
-      const code = error.code === "DENIED" ? "MAINTENANCE_UNAVAILABLE" : error.code === "STALE" ? "MAINTENANCE_STALE"
-        : error.code === "CONFLICT" ? "MAINTENANCE_CONFLICT" : error.code === "UNAVAILABLE" ? "MAINTENANCE_ANALYSIS_UNAVAILABLE" : "INVALID_REQUEST";
+      const code = error.code === "DENIED" ? "MAINTENANCE_UNAVAILABLE"
+        : error.code === "STALE" ? "MAINTENANCE_STALE"
+        : error.code === "EXPIRED" ? "MAINTENANCE_VERSION_EXPIRED"
+        : error.code === "CONFLICT" ? "MAINTENANCE_CONFLICT"
+        : error.code === "UNAVAILABLE" ? "MAINTENANCE_ANALYSIS_UNAVAILABLE"
+        : "INVALID_REQUEST";
       return reply.code(status).send({ error: { code, message: error.code === "DENIED" ? "That case is unavailable."
         : error.code === "UNAVAILABLE" ? "Analysis is not available. Continue the review manually."
+        : error.code === "EXPIRED" ? "This document version has expired. Renew or withdraw it instead."
         : error.code === "CONFLICT" ? "This request conflicts with an existing case."
           : error.code === "STALE" ? "This case changed. Reload it and try again."
             : "Check the report and try again." } });
@@ -54,12 +59,22 @@ export function registerMaintenanceRoutes(app: FastifyInstance, service: Mainten
       return body;
     });
   }));
-  app.get<{ Params: { organizationId: string }; Querystring: { scope?: string } }>(`${base}/cases`, {
+  app.get<{ Params: { organizationId: string }; Querystring: { scope?: string; cursor?: string; limit?: number } }>(`${base}/cases`, {
     schema: { params: orgParams, querystring: { type: "object", additionalProperties: false, properties: {
       scope: { enum: ["mine", "queue"] },
+      cursor: { type: "string", minLength: 1, maxLength: 120 },
+      limit: { type: "integer", minimum: 1, maximum: 100 },
     } } },
-  }, (request, reply) => run(request, reply, (userId) => service!.listCases(userId, request.params.organizationId,
-    request.query.scope === "queue" ? "queue" : "mine")));
+  }, (request, reply) => run(request, reply, (userId) => {
+    const scope = request.query.scope === "queue" ? "queue" : "mine";
+    if (request.query.cursor !== undefined || request.query.limit !== undefined) {
+      return service!.listCasesPage(userId, request.params.organizationId, scope, {
+        cursor: request.query.cursor ?? null,
+        limit: request.query.limit ?? 50,
+      });
+    }
+    return service!.listCases(userId, request.params.organizationId, scope);
+  }));
   app.get<{ Params: { organizationId: string; caseId: string } }>(`${base}/cases/:caseId`, { schema: { params: caseParams } },
     (request, reply) => run(request, reply, (userId) => service!.getCase(userId, request.params.organizationId, request.params.caseId)));
   const command = (request: FastifyRequest) => {
@@ -175,8 +190,6 @@ export function registerMaintenanceRoutes(app: FastifyInstance, service: Mainten
     } } },
   }, (request, reply) => run(request, reply, (userId) => service!.compareCase(userId, request.params.organizationId, request.params.caseId,
     request.body.fromPublishedVersionId, request.body.toPublishedVersionId)));
-  app.post<{ Params: { organizationId: string } }>(`${base}/imports`, { schema: { params: orgParams } },
-    (request, reply) => run(request, reply, (userId) => service!.importOpenReports(userId, request.params.organizationId)));
   app.get<{ Params: { organizationId: string; caseId: string } }>(`${base}/cases/:caseId/reviewers`, { schema: { params: caseParams } },
     (request, reply) => run(request, reply, (userId) => service!.listEligibleReviewers(userId, request.params.organizationId, request.params.caseId)));
   app.get<{ Params: { organizationId: string; caseId: string }; Querystring: { cursor?: string } }>(`${base}/cases/:caseId/history`, {
