@@ -68,8 +68,9 @@ async function sqlState(work: (client: PoolClient) => Promise<unknown>): Promise
   }
 }
 
-
-describe.skipIf(!databaseUrl)("Target Readers with real PostgreSQL (migration 0024)", () => {
+// Each test builds a fresh organization, departments and reviewer grants in real PostgreSQL,
+// which takes 3–5 s on CI runners; the 5 s vitest default made the slowest cases flaky.
+describe.skipIf(!databaseUrl)("Target Readers with real PostgreSQL (migration 0024)", { timeout: 30_000 }, () => {
   beforeAll(async () => {
     if (!pool) throw new Error("ARDEN_TEST_DATABASE_URL was not provided");
     const identity = await pool.query<{ database_name: string; is_superuser: boolean }>(`
