@@ -33,6 +33,7 @@ export interface MaintenanceTx {
     selfApproved: boolean;
   }): Promise<void>;
   lockRequest(membershipId: string, requestKey: string): Promise<void>;
+  lockCaseEvent?(caseId: string): Promise<void>;
   lockDocument(documentId: string): Promise<boolean>;
   lockCasePair(caseId: string, relatedCaseId: string): Promise<void>;
   idempotency(membershipId: string, requestKey: string): Promise<{ payloadHash: string; caseId: string } | null>;
@@ -280,8 +281,15 @@ export class MaintenanceCaseService {
     });
   }
 
-  listCases(userId: string, organizationId: string, scope: "mine" | "queue"): Promise<CaseProjection[]> {
-    return this.listCasesPage(userId, organizationId, scope, { cursor: null, limit: 500 }).then((page) => page.items);
+  async listCases(userId: string, organizationId: string, scope: "mine" | "queue"): Promise<CaseProjection[]> {
+    const items: CaseProjection[] = [];
+    let cursor: string | null = null;
+    do {
+      const page = await this.listCasesPage(userId, organizationId, scope, { cursor, limit: 500 });
+      items.push(...page.items);
+      cursor = page.nextCursor;
+    } while (cursor);
+    return items;
   }
 
   async listCasesPage(userId: string, organizationId: string, scope: "mine" | "queue",
@@ -608,9 +616,11 @@ export class MaintenanceCaseService {
       if (row.reporterStatus === "Resolved") throw new MaintenanceError("CONFLICT");
       await tx.expireStaleAnalysis(row.caseId);
       if (await tx.activeAnalysis(row.caseId)) throw new MaintenanceError("CONFLICT");
+      const sourceLimit = this.adapter?.sourceTextLimit ?? maintenanceSourceTextLimit;
       for (const versionId of versionIds) {
         const source = await this.readComparable(tx, versionId);
         if (!source || source.documentId !== row.documentId || source.text === null) throw new MaintenanceError("DENIED");
+        if (!source.text.trim() || source.text.length > sourceLimit) throw new MaintenanceError("INVALID");
       }
       const prior = await tx.latestAnalysis(row.caseId);
       await tx.queueAnalysis(row.caseId, {
@@ -733,7 +743,7 @@ export class MaintenanceCaseService {
         && response.findings.length >= 1 && response.findings.length <= 4
         && response.findings.every((item) => prepared.versionIds.includes(item.versionId)
           && item.summary.trim().length > 0 && item.summary.length <= 350
-          && (item.quote === undefined || (item.quote.trim().length > 0 && item.quote.length <= 240)));
+          && (item.quote === undefined || (item.quote.trim().length > 0 && [...item.quote].length <= 240)));
       usageEvents = response.usageEvents;
       result = valid
         ? {
@@ -1280,6 +1290,7 @@ export class MaintenanceCaseService {
         return this.projectReadable(tx, actor, caseId);
       }
       await beforeLock?.(tx);
+      await tx.lockCaseEvent?.(caseId);
       const row = lockForUpdate ? await tx.lockCase(caseId) : await this.readCaseRow(tx, caseId);
       if (!row) {
         await options.onLockMissed?.(tx, actor);
@@ -1400,7 +1411,8 @@ function parseCaseCursor(cursor: string | null): { createdAt: string; caseId: st
   if (sep <= 0 || sep !== cursor.lastIndexOf("|")) throw new MaintenanceError("INVALID");
   const createdAt = cursor.slice(0, sep);
   const caseId = cursor.slice(sep + 1);
-  if (!Number.isFinite(Date.parse(createdAt))) throw new MaintenanceError("INVALID");
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/.test(createdAt)
+    || !Number.isFinite(Date.parse(createdAt))) throw new MaintenanceError("INVALID");
   assertUuid(caseId);
   return { createdAt, caseId: caseId.toLowerCase() };
 }

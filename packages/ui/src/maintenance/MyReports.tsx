@@ -6,10 +6,11 @@ function reportTitle(item: MaintenanceCase) {
   return item.kind === "minimal" ? "Document unavailable" : item.title || "Untitled document";
 }
 
-export function MyReports({ items, loading, error, onOpen, onRetry, hasMore, loadingMore, onLoadMore }: {
+export function MyReports({ items, loading, error, loadMoreError, onOpen, onRetry, hasMore, loadingMore, onLoadMore }: {
   items: MaintenanceCase[];
   loading: boolean;
   error: string;
+  loadMoreError?: string;
   onOpen: (caseId: string) => void;
   onRetry: () => void;
   hasMore?: boolean;
@@ -45,8 +46,9 @@ export function MyReports({ items, loading, error, onOpen, onRetry, hasMore, loa
       })}
     </ul>
     {hasMore && onLoadMore && <div className="maintenance-load-more">
+      {loadMoreError && <p className="field-error" role="alert">{loadMoreError}</p>}
       <button type="button" className="secondary-button" disabled={loadingMore} onClick={onLoadMore}>
-        {loadingMore ? "Loading…" : "Load more"}
+        {loadingMore ? "Loading…" : loadMoreError ? "Retry" : "Load more"}
       </button>
     </div>}
   </>;

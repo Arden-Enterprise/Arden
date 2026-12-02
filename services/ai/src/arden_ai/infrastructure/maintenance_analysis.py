@@ -12,7 +12,11 @@ from arden_ai.contracts.maintenance_analysis import (
     MaintenanceEvidence,
     MaintenanceProviderFindings,
 )
-from arden_ai.contracts.usage import UsageEvent, build_openai_usage_event
+from arden_ai.contracts.usage import (
+    ProviderOutputRejectedError,
+    UsageEvent,
+    build_openai_usage_event,
+)
 from arden_ai.infrastructure.settings import Settings
 
 
@@ -96,11 +100,16 @@ class OpenAIMaintenanceAnalyzer:
         latency_ms = round((time.monotonic() - started) * 1_000)
         parsed = response.get("parsed") if isinstance(response, dict) else response
         raw = response.get("raw") if isinstance(response, dict) else None
-        findings = MaintenanceProviderFindings.model_validate(parsed)
         usage = build_openai_usage_event(
             operation="MAINTENANCE_ANALYSIS",
             model=self._model_name,
             raw_message=raw,
             latency_ms=latency_ms,
         )
+        try:
+            findings = MaintenanceProviderFindings.model_validate(parsed)
+        except Exception as error:
+            raise ProviderOutputRejectedError(
+                "Invalid maintenance provider findings", usage
+            ) from error
         return findings, usage

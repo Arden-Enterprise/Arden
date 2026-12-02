@@ -102,7 +102,26 @@ export function httpAnalysisAdapter(
       signal: AbortSignal.timeout(27_000),
       redirect: "error",
     });
-    if (!response.ok) throw new Error("Maintenance analysis is unavailable.");
+    if (!response.ok) {
+      if (provider) {
+        const failedBody: unknown = await response.json().catch(() => null);
+        if (failedBody && typeof failedBody === "object" && !Array.isArray(failedBody)
+          && "usageContractVersion" in failedBody && "usageEvents" in failedBody) {
+          const rejectedUsage = readUsageEnvelope(failedBody as Record<string, unknown>, {
+            scopeId: request.requestId,
+            allowed: ["MAINTENANCE_ANALYSIS"],
+            fallback: "MAINTENANCE_ANALYSIS",
+            providerCallRequired: true,
+          });
+          if (rejectedUsage.length > 0) {
+            throw new AnalysisRejectedError(rejectedUsage.length > 1
+              ? rejectedUsage.slice(0, 1).map((event) => ({ ...event, usageComplete: false }))
+              : rejectedUsage);
+          }
+        }
+      }
+      throw new Error("Maintenance analysis is unavailable.");
+    }
     const parsed: unknown = await response.json();
     const result = (parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {}) as {
       contractVersion?: unknown; state?: unknown; findings?: unknown };
@@ -125,7 +144,7 @@ export function httpAnalysisAdapter(
         if (sources) {
           const source = sources.find((entry) => entry.versionId === finding.versionId);
           if (!source || source.textHash !== finding.textHash || typeof finding.quote !== "string"
-            || !finding.quote.trim() || finding.quote.length > 240 || !source.text.includes(finding.quote)) {
+            || !finding.quote.trim() || [...finding.quote].length > 240 || !source.text.includes(finding.quote)) {
             throw new AnalysisRejectedError(usageEvents);
           }
           return { versionId: finding.versionId, summary: finding.summary, quote: finding.quote };

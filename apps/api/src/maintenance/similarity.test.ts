@@ -41,6 +41,23 @@ describe("maintenance similarity matching (T-21)", () => {
       anchorPassage: null,
     });
     expect(unrelated).toBeNull();
+
+    // Unicode-only report text (e.g. CJK without ASCII tokens) still produces deterministic similarity matches.
+    const unicodeSource: SimilarityCaseInput = {
+      caseId: "22222222-2222-4222-8222-222222222225",
+      documentId: "66666666-6666-4666-8666-666666666666",
+      title: "操作指南",
+      description: "第三步中的令牌门户链接已经失效。",
+      anchorPage: 3,
+      anchorPassage: "请打开旧版令牌门户。",
+    };
+    const unicodeMatch = scoreDeterministicSimilarity(unicodeSource, {
+      ...unicodeSource,
+      caseId: "22222222-2222-4222-8222-222222222226",
+      description: "令牌门户地址需要更新。",
+    });
+    expect(unicodeMatch).not.toBeNull();
+    expect(unicodeMatch!.reason).toContain("matching quoted passage");
   });
 
   it("posts /v1/maintenance-similarities matching the parity fixture, drops unknown IDs, and parses usageEvents", async () => {

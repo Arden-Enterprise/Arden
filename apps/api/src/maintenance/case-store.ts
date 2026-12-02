@@ -198,7 +198,7 @@ class PgMaintenanceTx implements MaintenanceTx {
     [this.organizationId, membershipId, requestKey]);
   }
 
-  private async lockCaseEvent(caseId: string): Promise<void> {
+  async lockCaseEvent(caseId: string): Promise<void> {
     await this.client.query(`SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
       concat_ws(':', 'maintenance-event', $1::uuid::text, $2::uuid::text), 0))`,
     [this.organizationId, caseId.toLowerCase()]);

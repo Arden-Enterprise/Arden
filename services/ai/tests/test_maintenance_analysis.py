@@ -13,7 +13,7 @@ from arden_ai.contracts.maintenance_analysis import (
     MaintenanceAnalysisV3Response,
     MaintenanceEvidence,
 )
-from arden_ai.contracts.usage import UsageEvent
+from arden_ai.contracts.usage import UsageEvent, build_openai_usage_event
 from arden_ai.presentation.api import create_api
 
 
@@ -178,8 +178,27 @@ def test_maintenance_v3_validates_fixture_quotes_20k_cap_and_usage_envelope() ->
     assert big_bad.status_code == 422
     assert too_big[:20] not in big_bad.text
 
-    # Fabricated quote -> 502 without leaking quote.
+    # Fabricated quote -> 502 without leaking quote, while preserving validated provider usage.
     quote = "Not present in evidence"
     bad_quote = enabled.post(path, json=fixture["request"], headers=headers)
     assert bad_quote.status_code == 502
     assert quote not in bad_quote.text
+    assert bad_quote.json()["usageContractVersion"] == 1
+    assert bad_quote.json()["usageEvents"] == fixture["response"]["usageEvents"]
+
+
+def test_build_openai_usage_event_uses_camel_case_contract_aliases() -> None:
+    class FakeRawMessage:
+        def __init__(self) -> None:
+            self.usage_metadata = {"input_tokens": 120, "output_tokens": 45}
+
+    event = build_openai_usage_event(
+        operation="MAINTENANCE_ANALYSIS",
+        model="gpt-6-luna",
+        raw_message=FakeRawMessage(),
+        latency_ms=340,
+    )
+    assert event.provider == "OPENAI"
+    assert event.input_tokens == 120
+    assert event.output_tokens == 45
+    assert event.usage_complete is True

@@ -49,6 +49,14 @@ def _non_negative_int(value: object) -> int | None:
     return value
 
 
+class ProviderOutputRejectedError(ValueError):
+    """Raised when a billed provider call returns structured output that fails validation."""
+
+    def __init__(self, message: str, usage_event: UsageEvent) -> None:
+        super().__init__(message)
+        self.usage_event = usage_event
+
+
 def build_openai_usage_event(
     *,
     operation: UsageOperation,
@@ -64,13 +72,15 @@ def build_openai_usage_event(
         input_tokens = _non_negative_int(usage_meta.get("input_tokens"))
         output_tokens = _non_negative_int(usage_meta.get("output_tokens"))
     bounded_latency = max(0, min(latency_ms, POSTGRES_INTEGER_MAX))
-    return UsageEvent(
-        event_id=uuid4(),
-        operation=operation,
-        provider="OPENAI",
-        model=model.strip()[:120] or "unknown",
-        input_tokens=input_tokens,
-        output_tokens=output_tokens,
-        latency_ms=bounded_latency,
-        usage_complete=input_tokens is not None and output_tokens is not None,
+    return UsageEvent.model_validate(
+        {
+            "eventId": str(uuid4()),
+            "operation": operation,
+            "provider": "OPENAI",
+            "model": model.strip()[:120] or "unknown",
+            "inputTokens": input_tokens,
+            "outputTokens": output_tokens,
+            "latencyMs": bounded_latency,
+            "usageComplete": input_tokens is not None and output_tokens is not None,
+        }
     )

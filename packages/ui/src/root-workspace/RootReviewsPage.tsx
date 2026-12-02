@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { KnowledgeRouteRequest } from "../knowledge/knowledgeRoute";
 import { ServerKnowledgeFeaturePage } from "../knowledge/ServerKnowledgeFeaturePage";
 import type { RootOrganization } from "../shared/api-client";
@@ -18,24 +18,35 @@ export function RootReviewsPage({ platform, organization, maintenanceCaseId, onM
 }) {
   const unsaved = useRootUnsavedChanges();
   const [contextOpen, setContextOpen] = useState(false);
-  const pendingCaseId = useRef<string | null>(null);
+  const [routeRequest, setRouteRequest] = useState<KnowledgeRouteRequest | null>(() => (
+    maintenanceCaseId
+      ? { location: { kind: "maintenance-case", caseId: maintenanceCaseId }, navigationId: `root-maintenance:${maintenanceCaseId}` }
+      : null
+  ));
+  const pendingCaseId = useRef<string | null>(maintenanceCaseId ?? null);
   const prevCaseId = useRef<string | undefined>(maintenanceCaseId);
   const clearSeq = useRef(0);
   const clearedByChild = useRef(false);
-  const routeRequest = useMemo<KnowledgeRouteRequest | null>(() => {
+  useEffect(() => {
     const previous = prevCaseId.current;
     prevCaseId.current = maintenanceCaseId;
     if (maintenanceCaseId) {
       clearedByChild.current = false;
       pendingCaseId.current = maintenanceCaseId;
-      return { location: { kind: "maintenance-case", caseId: maintenanceCaseId }, navigationId: `root-maintenance:${maintenanceCaseId}` };
+      setRouteRequest((current) => (
+        current?.location.kind === "maintenance-case" && current.location.caseId === maintenanceCaseId
+          ? current
+          : { location: { kind: "maintenance-case", caseId: maintenanceCaseId }, navigationId: `root-maintenance:${maintenanceCaseId}` }
+      ));
+      return;
     }
     pendingCaseId.current = null;
     if (previous && !clearedByChild.current) {
-      return { location: { kind: "reviews" }, navigationId: `root-reviews-reset:${++clearSeq.current}` };
+      setRouteRequest({ location: { kind: "reviews" }, navigationId: `root-reviews-reset:${++clearSeq.current}` });
+      return;
     }
     clearedByChild.current = false;
-    return null;
+    setRouteRequest(null);
   }, [maintenanceCaseId]);
   return <section className="root-reviews" aria-label="Reviews">
     <p className="root-lead">Submissions and maintenance cases from every department wait here, your own included: you

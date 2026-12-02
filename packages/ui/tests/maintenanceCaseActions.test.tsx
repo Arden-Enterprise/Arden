@@ -238,8 +238,9 @@ describe("maintenance case actions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Claim" }));
     await waitFor(() => expect(claim).toHaveBeenCalledTimes(1));
 
-    // After claiming, No change needed stays disabled because pinnedVersionExpired is true.
+    // After claiming, fill both required notes so only pinnedVersionExpired can disable No change needed.
     expect(getCase).toHaveBeenCalled();
+    await writeNotes();
     expect((await screen.findByRole("button", { name: "No change needed" })).hasAttribute("disabled")).toBe(true);
   });
 

@@ -26,7 +26,7 @@ export function projectCase(row: CaseRecord, actor: ActorRecord, access: CaseAcc
     return {
       kind: "reporter", caseId: row.caseId, documentId: row.documentId, publishedVersionId: row.publishedVersionId,
       title: row.title, description: row.description,
-      anchorPage: row.anchorPage, anchorPassage: row.anchorPassage,
+      anchorPage: row.anchorPage, anchorPassage: access.canReadDocument ? row.anchorPassage : null,
       ...(access.pinnedVersionExpired ? { pinnedVersionExpired: true } : {}),
       reporterStatus: row.reporterStatus,
       reporterExplanation: row.reporterExplanation, revision: row.revision, unread: false,
@@ -50,7 +50,7 @@ export function projectCase(row: CaseRecord, actor: ActorRecord, access: CaseAcc
   return {
     kind: "assigned", caseId: row.caseId, documentId: row.documentId, publishedVersionId: row.publishedVersionId,
     title: row.title, description: row.description,
-    anchorPage: row.anchorPage, anchorPassage: row.anchorPassage,
+    anchorPage: row.anchorPage, anchorPassage: access.canReadDocument ? row.anchorPassage : null,
     ...(access.pinnedVersionExpired ? { pinnedVersionExpired: true } : {}),
     reporterStatus: row.reporterStatus,
     reporterExplanation: row.reporterExplanation, reviewerRationale: row.reviewerRationale, revision: row.revision,

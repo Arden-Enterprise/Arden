@@ -29,8 +29,22 @@ export type SimilarityMatchResponse = {
 export type SimilarityAdapter = (request: SimilarityMatchRequest) => Promise<SimilarityMatchResponse>;
 
 function tokenize(text: string): Set<string> {
-  const words = text.toLowerCase().split(/[^a-z0-9]+/u).filter((word) => word.length >= 3);
-  return new Set(words);
+  const tokens = new Set<string>();
+  const words = text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  for (const word of words) {
+    const chars = [...word];
+    if (chars.length >= 3) {
+      tokens.add(word);
+    }
+    // Support scripts without spaces (e.g., CJK) via 2-codepoint shingles when non-ASCII letters are present.
+    if (/[^\x00-\x7f]/u.test(word) && chars.length >= 2) {
+      if (chars.length === 2) tokens.add(word);
+      for (let i = 0; i < chars.length - 1; i += 1) {
+        tokens.add(`${chars[i]}${chars[i + 1]}`);
+      }
+    }
+  }
+  return tokens;
 }
 
 /** Deterministic Core-local similarity score (0..1) used without AI and as fallback when AI is unavailable. */

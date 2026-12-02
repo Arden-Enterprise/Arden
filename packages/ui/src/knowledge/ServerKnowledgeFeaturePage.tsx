@@ -214,6 +214,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const [reportsLoadingMore, setReportsLoadingMore] = useState(false);
   const [reportsLoading, setReportsLoading] = useState(false);
   const [reportsError, setReportsError] = useState("");
+  const [reportsLoadMoreError, setReportsLoadMoreError] = useState("");
+  const reportsRequestGen = useRef(0);
   const [reviewSection, setReviewSection] = useState<"publication" | "maintenance">("publication");
   const [maintenanceQueue, setMaintenanceQueue] = useState<MaintenanceCase[]>([]);
   const [maintenanceQueueNextCursor, setMaintenanceQueueNextCursor] = useState<string | null>(null);
@@ -221,6 +223,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const [maintenanceFocus, setMaintenanceFocus] = useState<{ documentId: string; navigationId: string } | null>(null);
   const [maintenanceQueueLoading, setMaintenanceQueueLoading] = useState(false);
   const [maintenanceQueueError, setMaintenanceQueueError] = useState("");
+  const [maintenanceQueueLoadMoreError, setMaintenanceQueueLoadMoreError] = useState("");
+  const maintenanceQueueRequestGen = useRef(0);
   const [maintenanceCase, setMaintenanceCase] = useState<MaintenanceCase | null>(null);
   const [reviewerChoices, setReviewerChoices] = useState<EligibleReviewer[]>([]);
   const [maintenanceHistory, setMaintenanceHistory] = useState<MaintenanceHistory | null>(null);
@@ -246,6 +250,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const historyEpoch = useRef(0);
   const comparisonRequest = useRef(0);
   const originalRequest = useRef(0);
+  const suggestionsRequest = useRef(0);
   const [maintenanceLoading, setMaintenanceLoading] = useState(false);
   const [maintenanceError, setMaintenanceError] = useState("");
   // A failed load replaces the case; a failed action stays inline so the case and typed notes remain.
@@ -391,52 +396,80 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   }, [managingCatalog, catalogRequest.loading, catalog?.canManage]);
 
   const loadReports = useCallback(async () => {
+    const gen = ++reportsRequestGen.current;
     setReportsLoading(true);
+    setReportsLoadingMore(false);
     setReportsError("");
+    setReportsLoadMoreError("");
     try {
       const page = await listMaintenanceCasesPage(platform, organizationId, "mine", { limit: 50 });
+      if (reportsRequestGen.current !== gen) return;
       setReports(page.items);
       setReportsNextCursor(page.nextCursor);
-    } catch (caught) { setReportsError(errorMessage(caught)); }
-    finally { setReportsLoading(false); }
+    } catch (caught) {
+      if (reportsRequestGen.current !== gen) return;
+      setReportsError(errorMessage(caught));
+    } finally {
+      if (reportsRequestGen.current === gen) setReportsLoading(false);
+    }
   }, [platform, organizationId]);
   const loadMoreReports = useCallback(async () => {
     if (!reportsNextCursor || reportsLoadingMore) return;
+    const gen = reportsRequestGen.current;
     setReportsLoadingMore(true);
-    setReportsError("");
+    setReportsLoadMoreError("");
     try {
       const page = await listMaintenanceCasesPage(platform, organizationId, "mine", { cursor: reportsNextCursor, limit: 50 });
+      if (reportsRequestGen.current !== gen) return;
       setReports((current) => {
         const seen = new Set(current.map((item) => item.caseId));
         return [...current, ...page.items.filter((item) => !seen.has(item.caseId))];
       });
       setReportsNextCursor(page.nextCursor);
-    } catch (caught) { setReportsError(errorMessage(caught)); }
-    finally { setReportsLoadingMore(false); }
+    } catch (caught) {
+      if (reportsRequestGen.current !== gen) return;
+      setReportsLoadMoreError(errorMessage(caught));
+    } finally {
+      if (reportsRequestGen.current === gen) setReportsLoadingMore(false);
+    }
   }, [platform, organizationId, reportsNextCursor, reportsLoadingMore]);
   const loadMaintenanceQueue = useCallback(async () => {
+    const gen = ++maintenanceQueueRequestGen.current;
     setMaintenanceQueueLoading(true);
+    setMaintenanceQueueLoadingMore(false);
     setMaintenanceQueueError("");
+    setMaintenanceQueueLoadMoreError("");
     try {
       const page = await listMaintenanceCasesPage(platform, organizationId, "queue", { limit: 50 });
+      if (maintenanceQueueRequestGen.current !== gen) return;
       setMaintenanceQueue(page.items);
       setMaintenanceQueueNextCursor(page.nextCursor);
-    } catch (caught) { setMaintenanceQueueError(errorMessage(caught)); }
-    finally { setMaintenanceQueueLoading(false); }
+    } catch (caught) {
+      if (maintenanceQueueRequestGen.current !== gen) return;
+      setMaintenanceQueueError(errorMessage(caught));
+    } finally {
+      if (maintenanceQueueRequestGen.current === gen) setMaintenanceQueueLoading(false);
+    }
   }, [platform, organizationId]);
   const loadMoreMaintenanceQueue = useCallback(async () => {
     if (!maintenanceQueueNextCursor || maintenanceQueueLoadingMore) return;
+    const gen = maintenanceQueueRequestGen.current;
     setMaintenanceQueueLoadingMore(true);
-    setMaintenanceQueueError("");
+    setMaintenanceQueueLoadMoreError("");
     try {
       const page = await listMaintenanceCasesPage(platform, organizationId, "queue", { cursor: maintenanceQueueNextCursor, limit: 50 });
+      if (maintenanceQueueRequestGen.current !== gen) return;
       setMaintenanceQueue((current) => {
         const seen = new Set(current.map((item) => item.caseId));
         return [...current, ...page.items.filter((item) => !seen.has(item.caseId))];
       });
       setMaintenanceQueueNextCursor(page.nextCursor);
-    } catch (caught) { setMaintenanceQueueError(errorMessage(caught)); }
-    finally { setMaintenanceQueueLoadingMore(false); }
+    } catch (caught) {
+      if (maintenanceQueueRequestGen.current !== gen) return;
+      setMaintenanceQueueLoadMoreError(errorMessage(caught));
+    } finally {
+      if (maintenanceQueueRequestGen.current === gen) setMaintenanceQueueLoadingMore(false);
+    }
   }, [platform, organizationId, maintenanceQueueNextCursor, maintenanceQueueLoadingMore]);
   const applyVersionPair = useCallback(async (caseId: string, items: MaintenanceVersion[], index: number, request: number,
     reportedVersionId?: string, toIndex = index + 1) => {
@@ -609,9 +642,10 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
           if (caseLoad.current.request !== request) return;
           setRelatedCases([]);
         }
+        const sugSeq = ++suggestionsRequest.current;
         void listMaintenanceLinkSuggestions(platform, organizationId, loaded.item.caseId)
           .then((result) => {
-            if (caseLoad.current.request !== request) return;
+            if (caseLoad.current.request !== request || suggestionsRequest.current !== sugSeq) return;
             setSuggestedCases(result.suggestions);
             setLinkableCases(result.linkableCases);
           })
@@ -1527,15 +1561,16 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             if (!maintenanceCase) return;
             const caseId = maintenanceCase.caseId;
             const key = commandKey(linkKey, caseId, relatedCaseId);
+            const sugSeq = ++suggestionsRequest.current;
             runCaseWrite(async () => {
               const next = await linkMaintenanceCase(platform, organizationId, caseId, relatedCaseId, key);
               linkKey.current = null;
               return next;
             }, async (next, request) => {
               const links = await listMaintenanceLinks(platform, organizationId, next.caseId);
-              if (caseLoad.current.request === request) setRelatedCases(links.items);
+              if (caseLoad.current.request === request && suggestionsRequest.current === sugSeq) setRelatedCases(links.items);
               void listMaintenanceLinkSuggestions(platform, organizationId, next.caseId)
-                .then((res) => { if (caseLoad.current.request === request) { setSuggestedCases(res.suggestions); setLinkableCases(res.linkableCases); } })
+                .then((res) => { if (caseLoad.current.request === request && suggestionsRequest.current === sugSeq) { setSuggestedCases(res.suggestions); setLinkableCases(res.linkableCases); } })
                 .catch(() => undefined);
             });
           }}
@@ -1543,15 +1578,16 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             if (!maintenanceCase) return;
             const caseId = maintenanceCase.caseId;
             const key = commandKey(confirmLinkKey, caseId, relatedCaseId);
+            const sugSeq = ++suggestionsRequest.current;
             runCaseWrite(async () => {
               const next = await confirmMaintenanceLink(platform, organizationId, caseId, relatedCaseId, key);
               confirmLinkKey.current = null;
               return next;
             }, async (next, request) => {
               const links = await listMaintenanceLinks(platform, organizationId, next.caseId);
-              if (caseLoad.current.request === request) setRelatedCases(links.items);
+              if (caseLoad.current.request === request && suggestionsRequest.current === sugSeq) setRelatedCases(links.items);
               void listMaintenanceLinkSuggestions(platform, organizationId, next.caseId)
-                .then((res) => { if (caseLoad.current.request === request) { setSuggestedCases(res.suggestions); setLinkableCases(res.linkableCases); } })
+                .then((res) => { if (caseLoad.current.request === request && suggestionsRequest.current === sugSeq) { setSuggestedCases(res.suggestions); setLinkableCases(res.linkableCases); } })
                 .catch(() => undefined);
             });
           }}
@@ -1559,15 +1595,16 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             if (!maintenanceCase) return;
             const caseId = maintenanceCase.caseId;
             const key = commandKey(dismissLinkKey, caseId, relatedCaseId);
+            const sugSeq = ++suggestionsRequest.current;
             runCaseWrite(async () => {
               const next = await dismissMaintenanceLink(platform, organizationId, caseId, relatedCaseId, key);
               dismissLinkKey.current = null;
               return next;
             }, async (next, request) => {
               const links = await listMaintenanceLinks(platform, organizationId, next.caseId);
-              if (caseLoad.current.request === request) setRelatedCases(links.items);
+              if (caseLoad.current.request === request && suggestionsRequest.current === sugSeq) setRelatedCases(links.items);
               void listMaintenanceLinkSuggestions(platform, organizationId, next.caseId)
-                .then((res) => { if (caseLoad.current.request === request) { setSuggestedCases(res.suggestions); setLinkableCases(res.linkableCases); } })
+                .then((res) => { if (caseLoad.current.request === request && suggestionsRequest.current === sugSeq) { setSuggestedCases(res.suggestions); setLinkableCases(res.linkableCases); } })
                 .catch(() => undefined);
             });
           }}
@@ -1649,6 +1686,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             });
           }} /> : <MaintenanceQueue key={maintenanceFocus?.navigationId} focusDocumentId={maintenanceFocus?.documentId}
           items={maintenanceQueue} loading={maintenanceQueueLoading} error={maintenanceQueueError}
+            loadMoreError={maintenanceQueueLoadMoreError}
             hasMore={Boolean(maintenanceQueueNextCursor)} loadingMore={maintenanceQueueLoadingMore}
             onLoadMore={() => void loadMoreMaintenanceQueue()}
             onOpen={(caseId) => void openMaintenanceCase(caseId, "reviews")} onRetry={() => void loadMaintenanceQueue()} />}
@@ -2096,6 +2134,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             onAsk={(message) => sendMaintenanceMessage(message)}
             onMoreHistory={loadMoreHistory} onClaim={() => undefined} onResolve={() => undefined} onReassign={() => undefined} />
           : <MyReports items={reports} loading={reportsLoading} error={reportsError}
+            loadMoreError={reportsLoadMoreError}
             hasMore={Boolean(reportsNextCursor)} loadingMore={reportsLoadingMore}
             onLoadMore={() => void loadMoreReports()}
             onOpen={(caseId) => void openMaintenanceCase(caseId, "reports")} onRetry={() => void loadReports()} />}</section>}

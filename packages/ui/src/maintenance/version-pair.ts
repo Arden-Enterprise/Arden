@@ -21,24 +21,36 @@ const shortUtcDate = new Intl.DateTimeFormat("en-US", {
   timeZone: "UTC",
 });
 
-function formatShortDate(iso: string | undefined): string {
+const shortUtcDateTime = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+  timeZone: "UTC",
+});
+
+function formatShortDate(iso: string | undefined, includeTime = false): string {
   if (!iso) return "";
   const parsed = Date.parse(iso);
-  return Number.isFinite(parsed) ? shortUtcDate.format(new Date(parsed)) : "";
+  if (!Number.isFinite(parsed)) return "";
+  return includeTime ? `${shortUtcDateTime.format(new Date(parsed))} UTC` : shortUtcDate.format(new Date(parsed));
 }
 
 /** VH-08: public author version label + short publication date; never internal `Version N`. */
-export function formatMaintenanceVersionLabel(version: MaintenanceVersion | undefined): string {
+export function formatMaintenanceVersionLabel(version: MaintenanceVersion | undefined, includeTime = false): string {
   if (!version) return "Published version";
   const authorLabel = version.versionLabel?.trim() || "";
-  const dateLabel = formatShortDate(version.publishedAt);
+  const dateLabel = formatShortDate(version.publishedAt, includeTime);
   if (authorLabel && dateLabel) return `${authorLabel} · ${dateLabel}`;
   if (authorLabel) return authorLabel;
   if (dateLabel) return dateLabel;
   return "Published version";
 }
 
-const label = (version: MaintenanceVersion | undefined) => (version ? formatMaintenanceVersionLabel(version) : null);
+const label = (version: MaintenanceVersion | undefined, includeTime = false) =>
+  (version ? formatMaintenanceVersionLabel(version, includeTime) : null);
 
 export function describeVersionPair(items: MaintenanceVersion[], index: number, reportedVersionId?: string,
   toIndex = index + 1): VersionPair | null {
@@ -47,11 +59,14 @@ export function describeVersionPair(items: MaintenanceVersion[], index: number, 
   if (index < 0 || toIndex <= index || !from || !to) return null;
   const currentIndex = items.findIndex((version) => version.current);
   const reportedIndex = items.findIndex((version) => version.publishedVersionId === reportedVersionId);
+  const baseEarlier = formatMaintenanceVersionLabel(from);
+  const baseLater = formatMaintenanceVersionLabel(to);
+  const disambiguate = baseEarlier === baseLater;
   return {
-    earlierLabel: formatMaintenanceVersionLabel(from),
-    laterLabel: formatMaintenanceVersionLabel(to),
-    reportedLabel: label(items[reportedIndex]),
-    currentLabel: label(items[currentIndex]),
+    earlierLabel: disambiguate ? formatMaintenanceVersionLabel(from, true) : baseEarlier,
+    laterLabel: disambiguate ? formatMaintenanceVersionLabel(to, true) : baseLater,
+    reportedLabel: label(items[reportedIndex], disambiguate && (reportedIndex === index || reportedIndex === toIndex)),
+    currentLabel: label(items[currentIndex], disambiguate && (currentIndex === index || currentIndex === toIndex)),
     earlierIsReported: reportedIndex === index,
     laterIsReported: reportedIndex === toIndex,
     earlierIsCurrent: currentIndex === index,

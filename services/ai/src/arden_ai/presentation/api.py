@@ -62,7 +62,7 @@ from arden_ai.contracts.submission_review import (
     SubmissionReviewResponse,
     SubmissionReviewResponseV2,
 )
-from arden_ai.contracts.usage import UsageEvent
+from arden_ai.contracts.usage import ProviderOutputRejectedError, UsageEvent
 from arden_ai.contracts.writing import WritingRequest, WritingResponse
 from arden_ai.presentation.summary_failures import summary_failure
 
@@ -304,13 +304,18 @@ def create_api(
     async def analyze_maintenance_v3(
         request: MaintenanceAnalysisV3Request,
         analyze: Annotated[MaintenanceAnalyzeV3, Depends(runtime_maintenance_v3)],
-    ) -> MaintenanceAnalysisV3Response:
+    ) -> MaintenanceAnalysisV3Response | JSONResponse:
         started = time.monotonic()
+        validated_usage: UsageEvent | None = None
         try:
             async with asyncio.timeout(24):
-                raw_findings, usage = await analyze(request)
+                try:
+                    raw_findings, usage = await analyze(request)
+                except ProviderOutputRejectedError as rejected_error:
+                    validated_usage = UsageEvent.model_validate(rejected_error.usage_event)
+                    raise
+                validated_usage = UsageEvent.model_validate(usage)
                 result = MaintenanceProviderFindings.model_validate(raw_findings)
-                usage_event = UsageEvent.model_validate(usage)
             sources = {source.version_id: source for source in request.sources}
             if any(
                 finding.version_id not in sources
@@ -331,7 +336,7 @@ def create_api(
                     for finding in result.findings
                 ],
                 "usageContractVersion": 1,
-                "usageEvents": [usage_event.model_dump(by_alias=True)],
+                "usageEvents": [validated_usage.model_dump(by_alias=True)],
             })
         except Exception as error:
             code = summary_failure(error)
@@ -346,6 +351,15 @@ def create_api(
                     }
                 )
             )
+            if validated_usage is not None:
+                return JSONResponse(
+                    status_code=502,
+                    content={
+                        "detail": "Maintenance analysis failed",
+                        "usageContractVersion": 1,
+                        "usageEvents": [validated_usage.model_dump(mode="json", by_alias=True)],
+                    },
+                )
             raise HTTPException(status_code=502, detail="Maintenance analysis failed") from None
 
     @application.post(
@@ -364,9 +378,46 @@ def create_api(
         started = time.monotonic()
         try:
             async with asyncio.timeout(22):
-                raw_result, usage = await matcher(request)
-                result = MaintenanceSimilaritySuggestions.model_validate(raw_result)
+                try:
+                    raw_result, usage = await matcher(request)
+                except ProviderOutputRejectedError as rejected_error:
+                    usage_event = UsageEvent.model_validate(rejected_error.usage_event)
+                    logger.warning(
+                        json.dumps(
+                            {
+                                "event": "maintenance_similarity_rejected_output",
+                                "operationId": str(request.request_id),
+                                "caseId": str(request.source_case.case_id),
+                                "durationMs": round((time.monotonic() - started) * 1_000),
+                            }
+                        )
+                    )
+                    return MaintenanceSimilarityResponse.model_validate({
+                        "contractVersion": 1,
+                        "suggestions": [],
+                        "usageContractVersion": 1,
+                        "usageEvents": [usage_event.model_dump(by_alias=True)],
+                    })
                 usage_event = UsageEvent.model_validate(usage)
+                try:
+                    result = MaintenanceSimilaritySuggestions.model_validate(raw_result)
+                except Exception:
+                    logger.warning(
+                        json.dumps(
+                            {
+                                "event": "maintenance_similarity_rejected_output",
+                                "operationId": str(request.request_id),
+                                "caseId": str(request.source_case.case_id),
+                                "durationMs": round((time.monotonic() - started) * 1_000),
+                            }
+                        )
+                    )
+                    return MaintenanceSimilarityResponse.model_validate({
+                        "contractVersion": 1,
+                        "suggestions": [],
+                        "usageContractVersion": 1,
+                        "usageEvents": [usage_event.model_dump(by_alias=True)],
+                    })
             allowed = {candidate.case_id for candidate in request.candidates}
             seen: set[object] = set()
             valid = []
