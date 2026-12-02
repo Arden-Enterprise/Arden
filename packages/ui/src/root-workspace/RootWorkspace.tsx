@@ -27,6 +27,7 @@ const titles: Record<RootRoute["view"], string> = {
   reviews: "Reviews", contribute: "Contribute", ask: "Ask Arden", notices: "Notices", iam: "IAM admins",
   administration: "Administration",
 };
+const ownHeader = new Set<RootRoute["view"]>(["administration", "reports", "health"]);
 const navIcons: Record<RootRoute["view"], IconName> = {
   library: "book-open", reviews: "review", contribute: "paper-plane", ask: "chat", notices: "flag", iam: "shield",
   administration: "organization", organizations: "building", reports: "rectangle-list", health: "layers",
@@ -296,9 +297,29 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, rootName = 
         </div>
       </aside>
     </div>
+    {/* The member page column (WorkspaceTopbar + scrolling page): top bar with the status island, then the page. */}
     <div className="system-console-main">
-      {/* Administration brings the member page header (its tab title), as in the member app; the h1 stays for screen readers. */}
-      <header className={route.view === "administration" ? "sr-only" : "system-console-header"}><h1>{titles[route.view]}</h1></header>
+      <header className="workspace-topbar root-topbar">
+        <div className="topbar-leading" />
+        <div className="status-island is-idle" role="region" aria-label="Status island">
+          <div className="status-island-content">
+            <span className="status-island-mark" aria-hidden="true">{organization ? initialsOf(organization.name) : "R"}</span>
+            <nav aria-label="Breadcrumb"><ol className="topbar-breadcrumb">
+              <li>{organization?.name ?? "Root"}</li><li aria-current="page">{titles[route.view]}</li>
+            </ol></nav>
+          </div>
+        </div>
+        <div className="topbar-actions">
+          <p className="root-audit-note" role="status"><Icon name="lock" size={14} />
+            <span title={organization ? `Root in ${organization.name} · Every action is audited` : undefined}>
+              {organization ? `Root in ${organization.name} · Every action is audited` : "Root · installation scope"}</span></p>
+        </div>
+      </header>
+      <div className="root-page-scroll">
+      {/* Pages that bring their own member page header (Administration, Reports, Service health) show only that one, as
+          the member app does; the Root h1 stays for screen readers. */}
+      <header className={ownHeader.has(route.view) ? "sr-only" : "root-page-header"}>
+        <h1>{titles[route.view]}</h1></header>
       {sessionEnding && <p className="root-session-warning" role="alert">Your session ends in 5 minutes. Save your work.</p>}
       {notice && <p className="root-notice">{notice}</p>}
       {listFailed && <p role="alert" className="system-console-error">Couldn’t load organizations.
@@ -354,10 +375,7 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, rootName = 
         <OrganizationAdminPage key={organization.id} platform={platform} embedded
         organizationId={organization.id} organizationName={organization.name} contextOpen={contextOpen}
         onToggleContext={() => setContextOpen((open) => !open)} onSendingInvitationsChange={setSendingInvitations} /></div>}
-    </div>
-    <div className="root-status-island" role="status">
-      {organization ? <><strong>Root in {organization.name}</strong><span>Every action is audited</span></>
-        : <><strong>Root</strong><span>installation scope · choose an organization to work in it</span></>}
+      </div>
     </div>
     {paletteOpen && <OrganizationPalette organizations={organizations ?? []} onClose={closePalette}
       onChoose={(item) => { setPaletteOpen(false); switcherFallback()?.focus(); openOrganization(item); }} />}
