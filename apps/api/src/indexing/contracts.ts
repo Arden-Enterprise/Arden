@@ -74,6 +74,12 @@ export class IndexGenerationSupersededError extends Error {
   readonly code = "INDEX_GENERATION_SUPERSEDED";
 }
 
+/** ADR 0042: the organization is pending deletion; activation waits in the queue until it reopens. */
+export class IndexOrganizationUnavailableError extends Error {
+  readonly code = "ORGANIZATION_UNAVAILABLE";
+  constructor() { super("Organization is unavailable for index activation"); }
+}
+
 export function buildIndexGenerationRequest(
   job: IndexGenerationSource,
   snapshot: string | Buffer,
