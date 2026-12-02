@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import { MAX_DOCUMENT_SUMMARY_LENGTH, plainTextToSemanticDocument, serializeSemanticDocument } from "@arden/domain";
+import { ArdenAiAnswerError } from "../answers/ai-client.js";
 import { registerDraftSummaryRoutes } from "./draft-summary-routes.js";
 import type { SharedKnowledgeDraft } from "../db/repository.js";
 
@@ -158,7 +159,7 @@ describe("POST /knowledge/drafts/:draftId/summary-draft (T-24)", () => {
     await oversizedPdf.app.close();
   });
 
-  it("rejects provider responses exceeding 600 chars or carrying wrong requestId with 502", async () => {
+  it("rejects provider responses exceeding 600 chars or carrying wrong requestId with 502 while preserving telemetry", async () => {
     const tooLong = buildTestServer({
       summarizeDraft: async (req) => ({
         ...fixture.response,
@@ -169,7 +170,7 @@ describe("POST /knowledge/drafts/:draftId/summary-draft (T-24)", () => {
     const tooLongRes = await tooLong.app.inject({ method: "POST", url });
     expect(tooLongRes.statusCode).toBe(502);
     expect(tooLongRes.json().error.code).toBe("DRAFT_SUMMARY_INVALID_RESULT");
-    expect(tooLong.recordAiUsageEvents).not.toHaveBeenCalled();
+    expect(tooLong.recordAiUsageEvents).toHaveBeenCalledTimes(1);
     await tooLong.app.close();
 
     const wrongId = buildTestServer({
@@ -179,7 +180,35 @@ describe("POST /knowledge/drafts/:draftId/summary-draft (T-24)", () => {
       }),
     });
     expect((await wrongId.app.inject({ method: "POST", url })).statusCode).toBe(502);
+    expect(wrongId.recordAiUsageEvents).toHaveBeenCalledTimes(1);
     await wrongId.app.close();
+
+    const rejected502 = buildTestServer({
+      summarizeDraft: async () => {
+        throw new ArdenAiAnswerError("AI_SERVICE_HTTP_502", {
+          usageContractVersion: 1,
+          usageEvents: fixture.response.usageEvents,
+        });
+      },
+    });
+    const rejectedRes = await rejected502.app.inject({ method: "POST", url });
+    expect(rejectedRes.statusCode).toBe(503);
+    expect(rejected502.recordAiUsageEvents).toHaveBeenCalledTimes(1);
+    expect(rejected502.recordAiUsageEvents.mock.calls[0]?.[3]).toEqual(fixture.response.usageEvents);
+    await rejected502.app.close();
+
+    const crashedAfterDispatch = buildTestServer({
+      summarizeDraft: async () => {
+        throw new ArdenAiAnswerError("AI_SERVICE_UNAVAILABLE");
+      },
+    });
+    expect((await crashedAfterDispatch.app.inject({ method: "POST", url })).statusCode).toBe(503);
+    expect(crashedAfterDispatch.recordAiUsageEvents).toHaveBeenCalledTimes(1);
+    expect(crashedAfterDispatch.recordAiUsageEvents.mock.calls[0]?.[3]?.[0]).toMatchObject({
+      operation: "DRAFT_SUMMARY",
+      usageComplete: false,
+    });
+    await crashedAfterDispatch.app.close();
   });
 
   it("rejects unexpected request body fields", async () => {

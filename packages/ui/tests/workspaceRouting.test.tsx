@@ -278,7 +278,7 @@ describe("ArdenShell browser history", () => {
       citations: [{ documentId: publication.draftId, versionId: publication.id, blockId: "b1", page: 2,
         excerpt: "Leave policy excerpt.", title: publication.title, version: "1.0", scope: "Company", classification: "INTERNAL" }],
     });
-    window.history.replaceState(null, "", "/ask-arden");
+    window.history.replaceState(null, "", "/ask");
     await enterWorkspace();
     const ask = within(await screen.findByRole("main", { name: "Ask Arden" }));
     fireEvent.change(ask.getByRole("textbox", { name: "Ask Arden" }), { target: { value: "How many leave days?" } });
@@ -317,7 +317,7 @@ describe("ArdenShell browser history", () => {
         openTarget: "READER", canReportIssue: false, canOpenMaintenance: false, canRenew: false,
       } },
     });
-    window.history.replaceState(null, "", "/ask-arden");
+    window.history.replaceState(null, "", "/ask");
     await enterWorkspace();
     const ask = within(await screen.findByRole("main", { name: "Ask Arden" }));
     fireEvent.change(ask.getByRole("textbox", { name: "Ask Arden" }), { target: { value: "How many leave days?" } });

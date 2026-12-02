@@ -13,7 +13,11 @@ from arden_ai.contracts.draft_summary import (
     DraftSummaryOutput,
     DraftSummaryRequest,
 )
-from arden_ai.contracts.usage import UsageEvent, build_openai_usage_event
+from arden_ai.contracts.usage import (
+    ProviderOutputRejectedError,
+    UsageEvent,
+    build_openai_usage_event,
+)
 from arden_ai.infrastructure.settings import Settings
 
 
@@ -77,12 +81,19 @@ class OpenAIDraftSummarizer:
         latency_ms = round((time.monotonic() - started) * 1_000)
         parsed = response.get("parsed") if isinstance(response, dict) else response
         raw = response.get("raw") if isinstance(response, dict) else None
-        output = DraftSummaryOutput.model_validate(parsed)
-        normalized = normalize_draft_summary(output.summary)
         usage = build_openai_usage_event(
             operation="DRAFT_SUMMARY",
             model=self._model_name,
             raw_message=raw,
             latency_ms=latency_ms,
         )
-        return DraftSummaryOutput(summary=normalized), usage
+        try:
+            output = DraftSummaryOutput.model_validate(parsed)
+            normalized = normalize_draft_summary(output.summary)
+            if not normalized:
+                raise ValueError("Empty draft summary output")
+            return DraftSummaryOutput(summary=normalized), usage
+        except Exception as error:
+            raise ProviderOutputRejectedError(
+                "Invalid draft summary output", usage
+            ) from error

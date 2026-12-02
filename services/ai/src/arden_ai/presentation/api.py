@@ -271,26 +271,32 @@ def create_api(
     async def summarize_draft(
         request: DraftSummaryRequest,
         summarizer: Annotated[DraftSummarize, Depends(runtime_draft_summary)],
-    ) -> DraftSummaryResponse:
+    ) -> DraftSummaryResponse | JSONResponse:
         started = time.monotonic()
+        validated_usage: UsageEvent | None = None
         try:
             async with asyncio.timeout(40):
-                raw_result, usage = await summarizer(request)
-                output = DraftSummaryOutput.model_validate(raw_result)
+                try:
+                    raw_result, usage = await summarizer(request)
+                except ProviderOutputRejectedError as rejected_error:
+                    candidate_usage = UsageEvent.model_validate(rejected_error.usage_event)
+                    if candidate_usage.operation == "DRAFT_SUMMARY":
+                        validated_usage = candidate_usage
+                    raise
                 usage_event = UsageEvent.model_validate(usage)
+                if usage_event.operation != "DRAFT_SUMMARY":
+                    raise ValueError("Invalid draft summary usage operation")
+                validated_usage = usage_event
+                output = DraftSummaryOutput.model_validate(raw_result)
             cleaned = " ".join(output.summary.split()).strip()
-            if (
-                not cleaned
-                or len(cleaned) > MAX_DRAFT_SUMMARY_CHARS
-                or usage_event.operation != "DRAFT_SUMMARY"
-            ):
+            if not cleaned or len(cleaned) > MAX_DRAFT_SUMMARY_CHARS:
                 raise ValueError("Invalid draft summary output")
             return DraftSummaryResponse.model_validate({
                 "contractVersion": 1,
                 "requestId": str(request.request_id),
                 "summary": cleaned,
                 "usageContractVersion": 1,
-                "usageEvents": [usage_event.model_dump(by_alias=True)],
+                "usageEvents": [validated_usage.model_dump(by_alias=True)],
             })
         except Exception as error:
             code = summary_failure(error)
@@ -304,6 +310,15 @@ def create_api(
                     }
                 )
             )
+            if validated_usage is not None:
+                return JSONResponse(
+                    status_code=502,
+                    content={
+                        "detail": {"code": code},
+                        "usageContractVersion": 1,
+                        "usageEvents": [validated_usage.model_dump(mode="json", by_alias=True)],
+                    },
+                )
             raise HTTPException(status_code=502, detail={"code": code}) from None
 
     @application.post(

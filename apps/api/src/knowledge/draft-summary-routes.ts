@@ -3,6 +3,7 @@ import { MAX_DOCUMENT_SUMMARY_LENGTH } from "@arden/domain";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { ArdenAiAnswerError, type AskArdenClient } from "../answers/ai-client.js";
 import {
+  incompleteUsageMarker,
   keysWithoutUsageEnvelope,
   readUsageEnvelope,
   recordUsageBestEffort,
@@ -123,6 +124,23 @@ export function registerDraftSummaryRoutes(
 
         const { draft } = initial;
         const lease = admission.reserve(context.userId, organizationId, "draft-summary");
+        const recordDraftUsage = async (operationId: string, envelope: Record<string, unknown> | null) => {
+          const usageEvents = envelope
+            ? readUsageEnvelope(envelope, {
+              scopeId: operationId,
+              allowed: ["DRAFT_SUMMARY"],
+              fallback: "DRAFT_SUMMARY",
+              providerCallRequired: true,
+            })
+            : [incompleteUsageMarker(operationId, "DRAFT_SUMMARY")];
+          await recordUsageBestEffort(
+            () => repository.recordAiUsageEvents(context.userId, organizationId, operationId, usageEvents),
+            (usageError) => request.log.warn(
+              { operationId, errorType: usageError instanceof Error ? usageError.name : "Unknown" },
+              "Draft summary AI telemetry write failed",
+            ),
+          );
+        };
         try {
           let boundedText: string;
           if (draft.mimeType === "application/pdf") {
@@ -178,14 +196,29 @@ export function registerDraftSummaryRoutes(
           const title = capCodePoints(draft.title.trim(), maxDraftTitleChars) || "Untitled document";
           lease.dispatch();
           const dispatched = performance.now();
-          const rawResult = await ai.summarizeDraft({
-            contractVersion: 1,
-            requestId,
-            title,
-            documentType: draft.management?.type ?? null,
-            text: boundedText,
-          });
+          let rawResult: unknown;
+          try {
+            rawResult = await ai.summarizeDraft({
+              contractVersion: 1,
+              requestId,
+              title,
+              documentType: draft.management?.type ?? null,
+              text: boundedText,
+            });
+          } catch (dispatchError) {
+            if (!(dispatchError instanceof ArdenAiAnswerError && dispatchError.code === "AI_SERVICE_HTTP_422")) {
+              const envelope = dispatchError instanceof ArdenAiAnswerError && dispatchError.usageEnvelope
+                ? dispatchError.usageEnvelope
+                : null;
+              await recordDraftUsage(requestId, envelope);
+            }
+            throw dispatchError;
+          }
           const completed = performance.now();
+
+          // Always record provider usage after dispatch, even if the draft changed concurrently
+          // or the provider response fails downstream contract validation.
+          await recordDraftUsage(requestId, isRecord(rawResult) ? rawResult : null);
 
           const afterDispatch = await loadEditableDraft();
           if (afterDispatch.kind !== "editable") {
@@ -204,20 +237,6 @@ export function registerDraftSummaryRoutes(
               "Arden could not verify the AI summary. Try again or type one manually.",
             );
           }
-
-          const usageEvents = readUsageEnvelope(parsed.row, {
-            scopeId: requestId,
-            allowed: ["DRAFT_SUMMARY"],
-            fallback: "DRAFT_SUMMARY",
-            providerCallRequired: true,
-          });
-          await recordUsageBestEffort(
-            () => repository.recordAiUsageEvents(context.userId, organizationId, requestId, usageEvents),
-            (error) => request.log.warn(
-              { operationId: requestId, errorType: error instanceof Error ? error.name : "Unknown" },
-              "Draft summary AI telemetry write failed",
-            ),
-          );
 
           request.log.info(
             {
