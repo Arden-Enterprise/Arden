@@ -19,11 +19,23 @@ export function RootReviewsPage({ platform, organization, maintenanceCaseId, onM
   const unsaved = useRootUnsavedChanges();
   const [contextOpen, setContextOpen] = useState(false);
   const pendingCaseId = useRef<string | null>(null);
+  const prevCaseId = useRef<string | undefined>(maintenanceCaseId);
+  const clearSeq = useRef(0);
+  const clearedByChild = useRef(false);
   const routeRequest = useMemo<KnowledgeRouteRequest | null>(() => {
-    pendingCaseId.current = maintenanceCaseId ?? null;
-    return maintenanceCaseId
-      ? { location: { kind: "maintenance-case", caseId: maintenanceCaseId }, navigationId: `root-maintenance:${maintenanceCaseId}` }
-      : null;
+    const previous = prevCaseId.current;
+    prevCaseId.current = maintenanceCaseId;
+    if (maintenanceCaseId) {
+      clearedByChild.current = false;
+      pendingCaseId.current = maintenanceCaseId;
+      return { location: { kind: "maintenance-case", caseId: maintenanceCaseId }, navigationId: `root-maintenance:${maintenanceCaseId}` };
+    }
+    pendingCaseId.current = null;
+    if (previous && !clearedByChild.current) {
+      return { location: { kind: "reviews" }, navigationId: `root-reviews-reset:${++clearSeq.current}` };
+    }
+    clearedByChild.current = false;
+    return null;
   }, [maintenanceCaseId]);
   return <section className="root-reviews" aria-label="Reviews">
     <p className="root-lead">Submissions and maintenance cases from every department wait here, your own included: you
@@ -37,6 +49,7 @@ export function RootReviewsPage({ platform, organization, maintenanceCaseId, onM
           pendingCaseId.current = null;
           if (next.reviews.caseId !== maintenanceCaseId) onMaintenanceCaseChange?.(next.reviews.caseId);
         } else if (maintenanceCaseId && pendingCaseId.current !== maintenanceCaseId) {
+          clearedByChild.current = true;
           onMaintenanceCaseChange?.(null);
         }
       }}

@@ -588,6 +588,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     publicationLinkKey.current = null;
     publicationRequestKey.current = null;
     linkKey.current = null;
+    confirmLinkKey.current = null;
+    dismissLinkKey.current = null;
     try {
       const [item, history] = await Promise.all([
         getMaintenanceCase(platform, organizationId, caseId),

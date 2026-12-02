@@ -50,6 +50,7 @@ REVIEWED_MAINTENANCE_DEFINERS = {
     "maintenance_next_event_sequence(uuid)",
     "maintenance_publication_proof(uuid, uuid)",
     "maintenance_version_source(uuid)",
+    "maintenance_versions_expired(uuid[])",
 }
 
 

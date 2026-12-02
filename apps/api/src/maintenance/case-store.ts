@@ -20,7 +20,7 @@ type CaseRow = {
   author_id: string; assignee_id: string | null; reporter_status: CaseRecord["reporterStatus"];
   outcome: CaseRecord["outcome"]; reporter_explanation: string | null; reviewer_rationale: string | null;
   remedy_version_id: string | null; remedy_request_id: string | null; remedy_reason: string | null;
-  revision: number; first_claimed_at: Date | null; created_at: Date; resolved_at: Date | null;
+  revision: number; first_claimed_at: Date | null; created_at: Date; created_at_cursor?: string; resolved_at: Date | null;
 };
 
 type AnalysisRow = {
@@ -47,7 +47,8 @@ function mapCase(row: CaseRow): CaseRecord {
     publicationLinkVersionId: row.remedy_version_id, publicationLinkSubmissionId: row.remedy_request_id,
     publicationLinkReason: row.remedy_reason,
     revision: row.revision,
-    firstClaimedAt: row.first_claimed_at?.toISOString() ?? null, createdAt: row.created_at.toISOString(),
+    firstClaimedAt: row.first_claimed_at?.toISOString() ?? null,
+    createdAt: row.created_at_cursor ?? row.created_at.toISOString(),
     resolvedAt: row.resolved_at?.toISOString() ?? null,
   };
 }
@@ -55,6 +56,8 @@ function mapCase(row: CaseRow): CaseRecord {
 const caseColumns = `id, organization_id, origin, reporter_id, document_id, published_version_id,
   content_hash, title, description, anchor_page, anchor_passage, review_department_id, classification, author_id, assignee_id, reporter_status, outcome, reporter_explanation,
   reviewer_rationale, remedy_version_id, remedy_request_id, remedy_reason, revision, first_claimed_at, created_at, resolved_at`;
+
+const caseSelectColumns = `${caseColumns}, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_cursor`;
 
 export type VersionContentReader = {
   read(sourceUri: string, expectedHash: string): Promise<string>;
@@ -156,12 +159,9 @@ class PgMaintenanceTx implements MaintenanceTx {
   }
 
   async isVersionExpired(publishedVersionId: string): Promise<boolean> {
-    const result = await this.client.query<{ expired: boolean }>(`
-      SELECT (publication_expiration_date(pv.id, pv.metadata) IS NOT NULL
-              AND publication_expiration_date(pv.id, pv.metadata) < (now() AT TIME ZONE 'UTC')::date) AS expired
-        FROM published_version pv
-       WHERE pv.id = $1`, [publishedVersionId]);
-    return Boolean(result.rows[0]?.expired);
+    const result = await this.client.query<{ published_version_id: string }>(
+      `SELECT published_version_id FROM maintenance_versions_expired(ARRAY[$1]::uuid[])`, [publishedVersionId]);
+    return (result.rowCount ?? 0) > 0;
   }
 
   async recordRootDocumentView(publishedVersionId: string): Promise<void> {
@@ -237,22 +237,39 @@ class PgMaintenanceTx implements MaintenanceTx {
   }
 
   async readCase(caseId: string): Promise<CaseRecord | null> {
-    const result = await this.client.query<CaseRow>(`SELECT ${caseColumns} FROM maintenance_case
+    const result = await this.client.query<CaseRow>(`SELECT ${caseSelectColumns} FROM maintenance_case
       WHERE id = $1 AND organization_id = $2`, [caseId, this.organizationId]);
     const row = result.rows[0];
     return row ? mapCase(row) : null;
   }
 
   async lockCase(caseId: string): Promise<CaseRecord | null> {
-    const result = await this.client.query<CaseRow>(`SELECT ${caseColumns} FROM maintenance_case
+    const result = await this.client.query<CaseRow>(`SELECT ${caseSelectColumns} FROM maintenance_case
       WHERE id = $1 AND organization_id = $2 FOR UPDATE`, [caseId, this.organizationId]);
     const row = result.rows[0];
     return row ? mapCase(row) : null;
   }
 
   async listCases(): Promise<CaseRecord[]> {
-    const result = await this.client.query<CaseRow>(`SELECT ${caseColumns} FROM maintenance_case
+    const result = await this.client.query<CaseRow>(`SELECT ${caseSelectColumns} FROM maintenance_case
       WHERE organization_id = $1 ORDER BY created_at, id`, [this.organizationId]);
+    return result.rows.map(mapCase);
+  }
+
+  async listCasesByIds(caseIds: string[]): Promise<CaseRecord[]> {
+    if (caseIds.length === 0) return [];
+    const result = await this.client.query<CaseRow>(`SELECT ${caseSelectColumns} FROM maintenance_case
+      WHERE organization_id = $1 AND id = ANY($2::uuid[])`, [this.organizationId, caseIds]);
+    return result.rows.map(mapCase);
+  }
+
+  async listCandidateCases(documentId: string, limit = 200): Promise<CaseRecord[]> {
+    const result = await this.client.query<CaseRow>(`
+      SELECT ${caseSelectColumns}
+        FROM maintenance_case
+       WHERE organization_id = $1
+       ORDER BY (document_id = $2) DESC, (reporter_status <> 'Resolved') DESC, created_at DESC, id DESC
+       LIMIT $3`, [this.organizationId, documentId, limit]);
     return result.rows.map(mapCase);
   }
 
@@ -271,7 +288,7 @@ class PgMaintenanceTx implements MaintenanceTx {
       cursorClause = `AND (created_at, id) > ($3::timestamptz, $4::uuid)`;
     }
     const result = await this.client.query<CaseRow>(`
-      SELECT ${caseColumns}
+      SELECT ${caseSelectColumns}
         FROM maintenance_case
        WHERE organization_id = $1
          ${scopeClause}
@@ -293,34 +310,28 @@ class PgMaintenanceTx implements MaintenanceTx {
     const docIds = [...new Set(rows.map((r) => r.documentId))];
     const versionIds = [...new Set(rows.map((r) => r.publishedVersionId))];
     const caseIds = rows.map((r) => r.caseId);
-    const [readableRes, reviewableRes, unreadRes, expiredRes] = await Promise.all([
-      this.client.query<{ document_id: string }>(`
-        SELECT DISTINCT cp.document_id
-          FROM current_publication cp
-          JOIN published_version pv ON pv.id = cp.published_version_id
-         WHERE cp.organization_id = $1 AND cp.document_id = ANY($2::uuid[])`, [this.organizationId, docIds]),
-      this.client.query<{ id: string }>(`
-        SELECT v.id
-          FROM unnest($1::uuid[]) AS v(id)
-         WHERE maintenance_actor_can_review_version(v.id)`, [versionIds]),
-      this.client.query<{ resource_id: string }>(`
-        SELECT DISTINCT resource_id
-          FROM notification
-         WHERE organization_id = $1 AND recipient_id = $2
-           AND event_type = 'MAINTENANCE_CASE_UPDATED' AND read_at IS NULL
-           AND resource_id = ANY($3::uuid[])`, [this.organizationId, actorMembershipId, caseIds]),
-      this.client.query<{ id: string }>(`
-        SELECT pv.id
-          FROM published_version pv
-         WHERE pv.id = ANY($1::uuid[])
-           AND publication_expiration_date(pv.id, pv.metadata) IS NOT NULL
-           AND publication_expiration_date(pv.id, pv.metadata) < (now() AT TIME ZONE 'UTC')::date`, [versionIds]),
-    ]);
+    const readableRes = await this.client.query<{ document_id: string }>(`
+      SELECT DISTINCT cp.document_id
+        FROM current_publication cp
+        JOIN published_version pv ON pv.id = cp.published_version_id
+       WHERE cp.organization_id = $1 AND cp.document_id = ANY($2::uuid[])`, [this.organizationId, docIds]);
+    const reviewableRes = await this.client.query<{ id: string }>(`
+      SELECT v.id
+        FROM unnest($1::uuid[]) AS v(id)
+       WHERE maintenance_actor_can_review_version(v.id)`, [versionIds]);
+    const unreadRes = await this.client.query<{ resource_id: string }>(`
+      SELECT DISTINCT resource_id
+        FROM notification
+       WHERE organization_id = $1 AND recipient_id = $2
+         AND event_type = 'MAINTENANCE_CASE_UPDATED' AND read_at IS NULL
+         AND resource_id = ANY($3::uuid[])`, [this.organizationId, actorMembershipId, caseIds]);
+    const expiredRes = await this.client.query<{ published_version_id: string }>(
+      `SELECT published_version_id FROM maintenance_versions_expired($1::uuid[])`, [versionIds]);
     return {
       readableDocs: new Set(readableRes.rows.map((r) => r.document_id)),
       reviewableVersions: new Set(reviewableRes.rows.map((r) => r.id)),
       unreadCases: new Set(unreadRes.rows.map((r) => r.resource_id)),
-      expiredVersions: new Set(expiredRes.rows.map((r) => r.id)),
+      expiredVersions: new Set(expiredRes.rows.map((r) => r.published_version_id)),
     };
   }
 
@@ -554,7 +565,7 @@ class PgMaintenanceTx implements MaintenanceTx {
   }
 
   async saveLink(caseId: string, relatedCaseId: string, actorMembershipId?: string): Promise<void> {
-    const [left, right] = [caseId, relatedCaseId].sort();
+    const [left, right] = [caseId.toLowerCase(), relatedCaseId.toLowerCase()].sort();
     await this.client.query(`
       INSERT INTO case_link (
         organization_id, left_case_id, right_case_id,
@@ -574,7 +585,7 @@ class PgMaintenanceTx implements MaintenanceTx {
   }
 
   async dismissLink(caseId: string, relatedCaseId: string, actorMembershipId: string): Promise<void> {
-    const [left, right] = [caseId, relatedCaseId].sort();
+    const [left, right] = [caseId.toLowerCase(), relatedCaseId.toLowerCase()].sort();
     await this.client.query(`
       INSERT INTO case_link (
         organization_id, left_case_id, right_case_id,

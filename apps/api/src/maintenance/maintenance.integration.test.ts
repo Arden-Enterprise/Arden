@@ -161,7 +161,9 @@ describe.skipIf(!adminUrl)("maintenance manual path on disposable PostgreSQL", (
     pool = new Pool({ connectionString: runtimeUrl.href, max: 6, connectionTimeoutMillis: 5000 });
     const runtime = await assertDisposable(pool, "the restricted runtime login");
     if (runtime.superuser || runtime.bypass) throw new Error("The maintenance check connection must be the restricted API login");
-    service = new MaintenanceCaseService(new ArdenRepository(pool).maintenance);
+    service = new MaintenanceCaseService(new ArdenRepository(pool, {
+      read: async () => "Line 1\nLine 2",
+    }).maintenance);
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
@@ -329,7 +331,9 @@ describe.skipIf(!adminUrl)("maintenance manual path on disposable PostgreSQL", (
       const scopeRow = await setupClient.query<{ id: string }>(`SELECT id FROM access_scope WHERE organization_id = $1 AND scope = 'ORGANIZATION' LIMIT 1`, [org]);
       const scopeId = scopeRow.rows[0]!.id;
       await setupClient.query(`INSERT INTO role_assignment (membership_id, role_id, access_scope_id)
-        SELECT $1, id, $2 FROM role WHERE is_system AND organization_id IS NULL AND code = 'ROOT'`, [rootActor.membershipId, scopeId]);
+        SELECT $1, id, $2 FROM role WHERE is_system AND organization_id IS NULL
+           AND code IN ('ROOT', 'ORG_ADMIN', 'IAM_MEMBERS', 'IAM_DEPARTMENTS', 'IAM_REVIEWER_GRANTS', 'IAM_DOCUMENT_GOVERNANCE', 'IAM_SHARING')`,
+      [rootActor.membershipId, scopeId]);
       // Grant author ORG_ADMIN + IAM_SELF_APPROVAL (no reviewer_grant) to prove own-authored self-review without widening scope.
       await setupClient.query(`INSERT INTO role_assignment (membership_id, role_id, access_scope_id)
         SELECT $1, id, $2 FROM role WHERE is_system AND organization_id IS NULL AND code IN ('ORG_ADMIN', 'IAM_SELF_APPROVAL')`, [author.membershipId, scopeId]);
@@ -434,7 +438,15 @@ describe.skipIf(!adminUrl)("maintenance manual path on disposable PostgreSQL", (
     }
 
     // 5. UTC-inclusive expiry: expire doc2Version mid-case -> pinnedVersionExpired: true, decideNoChange -> EXPIRED, new intake -> EXPIRED.
-    await adminPool!.query(`UPDATE arden.published_version SET metadata = '{"expirationDate":"2020-01-01"}'::jsonb WHERE id = $1`, [doc2Version]);
+    const expireClient = await adminPool!.connect();
+    try {
+      await expireClient.query("BEGIN");
+      await expireClient.query("SET LOCAL session_replication_role = replica");
+      await expireClient.query(`UPDATE arden.published_version SET metadata = '{"expirationDate":"2020-01-01"}'::jsonb WHERE id = $1`, [doc2Version]);
+      await expireClient.query("COMMIT");
+    } finally {
+      expireClient.release();
+    }
     const expiredView = await service.getCase(reviewer.userId, org, otherDocCase.caseId);
     expect(expiredView.kind === "assigned" && expiredView.pinnedVersionExpired).toBe(true);
     await expect(service.decideNoChange(reviewer.userId, org, otherDocCase.caseId, revClaimed.revision,

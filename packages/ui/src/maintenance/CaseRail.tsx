@@ -173,8 +173,11 @@ export function CaseRail({ item, history, busy, reviewers, relatedCases, suggest
     {open && item.canDecide && <CaseDecision item={item} busy={busy} onResolve={onResolve} onConfirmPublication={onConfirmPublication}
       onLinkPublication={onLinkPublication} onLinkPublicationRequest={onLinkPublicationRequest} />}
     {open && item.canReassign && <Reassign reviewers={reviewers} busy={busy} onReassign={onReassign} />}
-    {reviewerView && <RelatedCases relatedCases={relatedCases} suggestedCases={suggestedCases} linkableCases={linkableCases} busy={busy}
-      onOpenRelated={onOpenRelated} onLinkRelated={onLinkRelated} onConfirmRelatedLink={onConfirmRelatedLink} onDismissRelatedLink={onDismissRelatedLink} />}
+    {reviewerView && <RelatedCases relatedCases={relatedCases} suggestedCases={item.needsReassignment ? [] : suggestedCases} linkableCases={item.needsReassignment ? [] : linkableCases} busy={busy}
+      onOpenRelated={onOpenRelated}
+      onLinkRelated={item.needsReassignment ? undefined : onLinkRelated}
+      onConfirmRelatedLink={item.needsReassignment ? undefined : onConfirmRelatedLink}
+      onDismissRelatedLink={item.needsReassignment ? undefined : onDismissRelatedLink} />}
     <CaseHistory history={history} loading={false} error="" onMore={onMoreHistory} onRetry={onRetry} />
   </aside>;
 }

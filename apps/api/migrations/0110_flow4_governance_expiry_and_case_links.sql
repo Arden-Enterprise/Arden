@@ -428,6 +428,47 @@ $function$;
 REVOKE ALL ON FUNCTION arden.maintenance_publication_proof(uuid, uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION arden.maintenance_publication_proof(uuid, uuid) TO arden_runtime;
 
+-- Allow runtime Maintenance transactions to inspect org_admin_marker_held (SECURITY INVOKER) alongside iam_membership_has_permission.
+GRANT EXECUTE ON FUNCTION arden.org_admin_marker_held(uuid, uuid) TO arden_runtime;
+
+-- Batched SECURITY DEFINER expiry check so non-reader reviewers and governance admins see accurate
+-- pinnedVersionExpired state on queue and case views under FORCE RLS on published_version (ADR 0032/0045).
+CREATE OR REPLACE FUNCTION arden.maintenance_versions_expired(p_version_ids uuid[])
+ RETURNS TABLE(published_version_id uuid)
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'arden', 'pg_temp'
+AS $function$
+DECLARE
+    org uuid := NULLIF(current_setting('arden.organization_id', true), '')::uuid;
+    actor uuid := governance_actor_membership(org);
+    today_utc date := (now() AT TIME ZONE 'UTC')::date;
+BEGIN
+    IF actor IS NULL OR p_version_ids IS NULL OR cardinality(p_version_ids) = 0 THEN RETURN; END IF;
+    RETURN QUERY
+    SELECT pv.id
+      FROM published_version pv
+      JOIN company_document d ON d.id = pv.document_id AND d.organization_id = org
+     WHERE pv.id = ANY(p_version_ids)
+       AND publication_expiration_date(pv.id, pv.metadata) IS NOT NULL
+       AND publication_expiration_date(pv.id, pv.metadata) < today_utc
+       AND (
+           maintenance_reviewer_eligible(actor, pv.id)
+           OR (governance_is_org_admin(actor, org)
+               AND (pv.author_id IS DISTINCT FROM actor OR iam_membership_has_permission(actor, org, 'ROOT')))
+           OR EXISTS (
+               SELECT 1 FROM current_publication cp
+                WHERE cp.document_id = pv.document_id
+                  AND cp.organization_id = org
+                  AND cp.reader_policy_id IS NOT NULL
+                  AND actor_in_reader_selection(cp.reader_policy_id)
+           )
+       );
+END;
+$function$;
+REVOKE ALL ON FUNCTION arden.maintenance_versions_expired(uuid[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION arden.maintenance_versions_expired(uuid[]) TO arden_runtime;
+
 -- Root B4: notify current published_version.author_id (fallback to opened version / document author).
 CREATE OR REPLACE FUNCTION arden.record_root_document_view(p_published_version_id uuid)
  RETURNS boolean
@@ -539,7 +580,7 @@ BEGIN
 
     src_mode := maintenance_version_reader_mode(src.published_version_id);
     SELECT COALESCE(array_agg(DISTINCT w), ARRAY[]::text[]) INTO src_tokens
-      FROM regexp_split_to_table(lower(COALESCE(src.description, '') || ' ' || COALESCE(src.anchor_passage, '')), '[^a-z0-9]+') w
+      FROM regexp_split_to_table(lower(COALESCE(src.description, '') || ' ' || COALESCE(src.anchor_passage, '')), '[^[:alnum:]]+') w
      WHERE length(w) >= 3;
 
     FOR cand IN
@@ -563,7 +604,7 @@ BEGIN
          LIMIT 50
     LOOP
         SELECT COALESCE(array_agg(DISTINCT w), ARRAY[]::text[]) INTO cand_tokens
-          FROM regexp_split_to_table(lower(COALESCE(cand.description, '') || ' ' || COALESCE(cand.anchor_passage, '')), '[^a-z0-9]+') w
+          FROM regexp_split_to_table(lower(COALESCE(cand.description, '') || ' ' || COALESCE(cand.anchor_passage, '')), '[^[:alnum:]]+') w
          WHERE length(w) >= 3;
 
         SELECT count(*)::integer INTO overlap_count
@@ -618,19 +659,20 @@ ALTER POLICY maintenance_case_update ON maintenance_case
     USING (
         organization_id = NULLIF(current_setting('arden.organization_id', true), '')::uuid
         AND maintenance_actor_membership(organization_id) IS NOT NULL
+        AND maintenance_actor_membership(organization_id) IS DISTINCT FROM reporter_id
         AND (
             (maintenance_actor_is_admin(organization_id)
              AND (maintenance_actor_membership(organization_id) IS DISTINCT FROM author_id
                   OR iam_membership_has_permission(maintenance_actor_membership(organization_id), organization_id, 'ROOT')))
             OR (
                 maintenance_actor_can_review_version(published_version_id)
-                AND maintenance_actor_membership(organization_id) IS DISTINCT FROM reporter_id
                 AND (assignee_id IS NULL OR assignee_id = maintenance_actor_membership(organization_id))
             )
         )
     )
     WITH CHECK (
         organization_id = NULLIF(current_setting('arden.organization_id', true), '')::uuid
+        AND maintenance_actor_membership(organization_id) IS DISTINCT FROM reporter_id
         AND (
             (maintenance_actor_is_admin(organization_id)
              AND (maintenance_actor_membership(organization_id) IS DISTINCT FROM author_id
@@ -638,7 +680,6 @@ ALTER POLICY maintenance_case_update ON maintenance_case
             OR (
                 maintenance_actor_can_review_version(published_version_id)
                 AND assignee_id = maintenance_actor_membership(organization_id)
-                AND maintenance_actor_membership(organization_id) IS DISTINCT FROM reporter_id
             )
         )
     );

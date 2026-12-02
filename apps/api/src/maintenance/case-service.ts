@@ -41,6 +41,8 @@ export interface MaintenanceTx {
   readCase?(caseId: string): Promise<CaseRecord | null>;
   lockCase(caseId: string): Promise<CaseRecord | null>;
   listCases(): Promise<CaseRecord[]>;
+  listCasesByIds?(caseIds: string[]): Promise<CaseRecord[]>;
+  listCandidateCases?(documentId: string, limit: number): Promise<CaseRecord[]>;
   listCasesBatch?(options: {
     scope: "mine" | "queue";
     cursor?: { createdAt: string; caseId: string } | null;
@@ -141,8 +143,8 @@ export class MaintenanceCaseService {
     return true;
   }
 
-  private scheduleAnalysis(userId: string, organizationId: string, caseId: string): void {
-    if (this.closed || this.pendingAnalyses.has(caseId) || !this.isAnalysisAvailable(organizationId)) return;
+  private scheduleAnalysis(userId: string, organizationId: string, caseId: string, runId: string): void {
+    if (this.closed || this.pendingAnalyses.has(runId) || !this.isAnalysisAvailable(organizationId)) return;
     const task = new Promise<void>((resolve) => {
       setImmediate(() => {
         if (this.closed) {
@@ -154,10 +156,20 @@ export class MaintenanceCaseService {
           .finally(resolve);
       });
     });
-    this.pendingAnalyses.set(caseId, task);
+    this.pendingAnalyses.set(runId, task);
     void task.finally(() => {
-      if (this.pendingAnalyses.get(caseId) === task) this.pendingAnalyses.delete(caseId);
+      if (this.pendingAnalyses.get(runId) === task) this.pendingAnalyses.delete(runId);
     });
+  }
+
+  private canTriageOrReview(
+    row: Pick<CaseRecord, "authorMembershipId" | "reporterMembershipId">,
+    actor: Pick<ActorRecord, "membershipId">,
+    access: Pick<CaseAccess, "hasGrant" | "isAdmin" | "isRoot" | "canSelfApprove">,
+  ): boolean {
+    if (row.reporterMembershipId === actor.membershipId) return false;
+    return actorCanReviewCase(row, actor, access)
+      || (access.isAdmin && (row.authorMembershipId !== actor.membershipId || Boolean(access.isRoot)));
   }
 
   private readComparable(tx: MaintenanceTx, publishedVersionId: string): Promise<
@@ -389,7 +401,9 @@ export class MaintenanceCaseService {
       const isRoot = await tx.isRoot?.() ?? false;
       if (!isAdmin) throw new MaintenanceError("DENIED");
       const row = await this.readCaseRow(tx, caseId);
-      if (!row || (row.authorMembershipId === actor.membershipId && !isRoot)) throw new MaintenanceError("DENIED");
+      if (!row || row.reporterMembershipId === actor.membershipId || (row.authorMembershipId === actor.membershipId && !isRoot)) {
+        throw new MaintenanceError("DENIED");
+      }
       return (await tx.eligibleReviewers(row)).filter((reviewer) => reviewer.membershipId !== row.reporterMembershipId);
     });
   }
@@ -403,7 +417,9 @@ export class MaintenanceCaseService {
       ["reassign", String(expectedRevision), membershipId, cleanReason], async (tx, actor, row) => {
         const isAdmin = await tx.isAdmin();
         const isRoot = await tx.isRoot?.() ?? false;
-        if (!isAdmin || (row.authorMembershipId === actor.membershipId && !isRoot)) throw new MaintenanceError("DENIED");
+        if (!isAdmin || row.reporterMembershipId === actor.membershipId || (row.authorMembershipId === actor.membershipId && !isRoot)) {
+          throw new MaintenanceError("DENIED");
+        }
         if (row.revision !== expectedRevision) throw new MaintenanceError("STALE");
         if (row.reporterStatus === "Resolved") throw new MaintenanceError("CONFLICT");
         if (membershipId === row.authorMembershipId || membershipId === row.reporterMembershipId
@@ -607,7 +623,7 @@ export class MaintenanceCaseService {
       return latest;
     })).then((latest) => {
       if (this.options.asyncAnalysisWorker && latest.state === "queued") {
-        this.scheduleAnalysis(userId, organizationId, caseId);
+        this.scheduleAnalysis(userId, organizationId, caseId, latest.runId);
       }
       return latest;
     });
@@ -638,7 +654,7 @@ export class MaintenanceCaseService {
     if (current.state !== "queued" || !this.isAnalysisAvailable(organizationId)) return current;
     if (this.options.asyncAnalysisWorker) {
       if (current.startedByMembershipId === actorMembershipId) {
-        this.scheduleAnalysis(userId, organizationId, caseId);
+        this.scheduleAnalysis(userId, organizationId, caseId, current.runId);
       }
       return current;
     }
@@ -669,7 +685,8 @@ export class MaintenanceCaseService {
         await tx.failActiveAnalysis(caseId);
         return { run: await tx.latestAnalysis(caseId) };
       }
-      const versions = await tx.listDocumentVersions(row.documentId, row.publishedVersionId).catch(() => []);
+      const isRoot = await tx.isRoot?.() ?? false;
+      const versions = await tx.listDocumentVersions(row.documentId, row.publishedVersionId);
       const labels = new Map(versions.map((v) => [v.publishedVersionId, v.versionLabel ?? null]));
       const sources: NonNullable<Parameters<AnalysisAdapter>[0]["sources"]> = [];
       for (const versionId of latest.versionIds) {
@@ -679,6 +696,7 @@ export class MaintenanceCaseService {
           await tx.failActiveAnalysis(caseId);
           return { run: await tx.latestAnalysis(caseId) };
         }
+        if (isRoot) await tx.recordRootDocumentView?.(versionId);
         sources.push({ versionId, versionLabel: labels.get(versionId) ?? null, text: source.text });
       }
       const run = await tx.claimAnalysis(caseId, randomUUID());
@@ -739,8 +757,12 @@ export class MaintenanceCaseService {
         this.onUsageFailure?.(new Error("Maintenance analysis usage was not recorded"));
       }
       if (latest.state !== "running" || latest.fence !== fence) return (await this.visibleRun(tx, actor, row, latest))!;
-      const checkedSources = await Promise.all(prepared.versionIds.map((versionId) => this.readComparable(tx, versionId)));
-      const sourcesReady = checkedSources.every((source) => source && row && source.documentId === row.documentId && source.text !== null);
+      let sourcesReady = Boolean(row);
+      for (const versionId of prepared.versionIds) {
+        if (!sourcesReady) break;
+        const source = await this.readComparable(tx, versionId);
+        if (!source || !row || source.documentId !== row.documentId || source.text === null) sourcesReady = false;
+      }
       const stillAssigned = Boolean(row && row.assigneeMembershipId === actor.membershipId && row.assigneeMembershipId === prepared.startedByMembershipId
         && await this.canActorReview(tx, actor, row));
       await tx.commitAnalysis(caseId, fence, result && sourcesReady && stillAssigned ? "succeeded" : "failed", result && sourcesReady && stillAssigned ? result.findings : []);
@@ -769,21 +791,33 @@ export class MaintenanceCaseService {
       const actor = await this.requireActor(tx, organizationId);
       const source = await this.readCaseRow(tx, caseId);
       if (!source) throw new MaintenanceError("DENIED");
-      const sourceView = await this.safeView(tx, actor, source);
-      if (!sourceView || sourceView.kind === "reporter" || sourceView.kind === "minimal") throw new MaintenanceError("DENIED");
+      const sourceAccess = await this.accessFor(tx, source);
+      if (!this.canTriageOrReview(source, actor, sourceAccess)) throw new MaintenanceError("DENIED");
       const records: CaseLinkRecord[] = tx.listLinkRecords
         ? (await tx.listLinkRecords(caseId)).filter((item) => item.state === "ACTIVE")
         : (await tx.listLinks(caseId)).map((relatedCaseId) => ({
           relatedCaseId, linkOrigin: "MANUAL" as const, state: "ACTIVE" as const, similarityScore: null,
         }));
       if (records.length === 0) return [];
-      const rows = await tx.listCases();
+      const linkedIds = records.map((item) => item.relatedCaseId);
+      const rows = tx.listCasesByIds ? await tx.listCasesByIds(linkedIds) : await tx.listCases();
       const byId = new Map(rows.map((item) => [item.caseId, item]));
+      const matched = records.map((link) => ({ link, row: byId.get(link.relatedCaseId) }))
+        .filter((entry): entry is { link: CaseLinkRecord; row: CaseRecord } => Boolean(entry.row));
+      const signals = tx.batchCaseSignals ? await tx.batchCaseSignals(matched.map((m) => m.row), actor.membershipId) : null;
       const visible: RelatedCaseItem[] = [];
-      for (const link of records) {
-        const related = byId.get(link.relatedCaseId);
-        if (!related) continue;
-        const view = await this.safeView(tx, actor, related);
+      for (const { link, row: related } of matched) {
+        const access: CaseAccess = signals
+          ? {
+            hasGrant: signals.reviewableVersions.has(related.publishedVersionId),
+            isAdmin: sourceAccess.isAdmin,
+            isRoot: sourceAccess.isRoot,
+            canSelfApprove: sourceAccess.canSelfApprove,
+            canReadDocument: signals.readableDocs.has(related.documentId),
+          }
+          : await this.accessFor(tx, related);
+        if (!this.canTriageOrReview(related, actor, access)) continue;
+        const view = projectCase(related, actor, access);
         if (!view || view.kind === "reporter" || view.kind === "minimal") continue;
         visible.push({
           caseId: view.caseId,
@@ -803,9 +837,9 @@ export class MaintenanceCaseService {
     return this.withCommand(userId, organizationId, caseId, commandKey, ["link", relatedCaseId], async (tx, actor, row) => {
       const related = await this.readCaseRow(tx, relatedCaseId);
       if (!related) throw new MaintenanceError("DENIED");
-      const left = await this.safeView(tx, actor, row);
-      const right = await this.safeView(tx, actor, related);
-      if (!left || left.kind === "reporter" || left.kind === "minimal" || !right || right.kind === "reporter" || right.kind === "minimal") {
+      const leftAccess = await this.accessFor(tx, row);
+      const rightAccess = await this.accessFor(tx, related);
+      if (!this.canTriageOrReview(row, actor, leftAccess) || !this.canTriageOrReview(related, actor, rightAccess)) {
         throw new MaintenanceError("DENIED");
       }
       const before = { left: row.reporterStatus, right: related.reporterStatus, outcome: row.outcome };
@@ -825,9 +859,9 @@ export class MaintenanceCaseService {
     return this.withCommand(userId, organizationId, caseId, commandKey, ["confirm-link", relatedCaseId], async (tx, actor, row) => {
       const related = await this.readCaseRow(tx, relatedCaseId);
       if (!related) throw new MaintenanceError("DENIED");
-      const left = await this.safeView(tx, actor, row);
-      const right = await this.safeView(tx, actor, related);
-      if (!left || left.kind === "reporter" || left.kind === "minimal" || !right || right.kind === "reporter" || right.kind === "minimal") {
+      const leftAccess = await this.accessFor(tx, row);
+      const rightAccess = await this.accessFor(tx, related);
+      if (!this.canTriageOrReview(row, actor, leftAccess) || !this.canTriageOrReview(related, actor, rightAccess)) {
         throw new MaintenanceError("DENIED");
       }
       if (tx.confirmLink) await tx.confirmLink(row.caseId, related.caseId, actor.membershipId);
@@ -844,9 +878,9 @@ export class MaintenanceCaseService {
     return this.withCommand(userId, organizationId, caseId, commandKey, ["dismiss-link", relatedCaseId], async (tx, actor, row) => {
       const related = await this.readCaseRow(tx, relatedCaseId);
       if (!related) throw new MaintenanceError("DENIED");
-      const left = await this.safeView(tx, actor, row);
-      const right = await this.safeView(tx, actor, related);
-      if (!left || left.kind === "reporter" || left.kind === "minimal" || !right || right.kind === "reporter" || right.kind === "minimal") {
+      const leftAccess = await this.accessFor(tx, row);
+      const rightAccess = await this.accessFor(tx, related);
+      if (!this.canTriageOrReview(row, actor, leftAccess) || !this.canTriageOrReview(related, actor, rightAccess)) {
         throw new MaintenanceError("DENIED");
       }
       if (tx.dismissLink) await tx.dismissLink(row.caseId, related.caseId, actor.membershipId);
@@ -867,10 +901,7 @@ export class MaintenanceCaseService {
       const source = await this.readCaseRow(tx, caseId);
       if (!source) throw new MaintenanceError("DENIED");
       const sourceAccess = await this.accessFor(tx, source);
-      const sourceView = projectCase(source, actor, sourceAccess);
-      if (!sourceView || sourceView.kind === "reporter" || sourceView.kind === "minimal") {
-        throw new MaintenanceError("DENIED");
-      }
+      if (!this.canTriageOrReview(source, actor, sourceAccess)) throw new MaintenanceError("DENIED");
       const sourceCanReview = actorCanReviewCase(source, actor, sourceAccess);
       const existingRecords: CaseLinkRecord[] = tx.listLinkRecords
         ? await tx.listLinkRecords(caseId)
@@ -880,7 +911,11 @@ export class MaintenanceCaseService {
       const activeIds = new Set(existingRecords.filter((item) => item.state === "ACTIVE").map((item) => item.relatedCaseId));
       const suppressedIds = new Set(existingRecords.map((item) => item.relatedCaseId));
 
-      const allCases = await tx.listCases();
+      const rawCandidates = tx.listCandidateCases
+        ? await tx.listCandidateCases(source.documentId, 200)
+        : await tx.listCases();
+      const candidates = rawCandidates.filter((item) => item.caseId !== source.caseId);
+      const signals = tx.batchCaseSignals ? await tx.batchCaseSignals(candidates, actor.membershipId) : null;
       const sourceInput: SimilarityCaseInput = {
         caseId: source.caseId,
         documentId: source.documentId,
@@ -893,9 +928,17 @@ export class MaintenanceCaseService {
       const aiCandidates: Array<{ input: SimilarityCaseInput; meta: { reporterStatus: CaseRecord["reporterStatus"]; title: string | null; documentId: string; sameDocument: boolean } }> = [];
       const linkableCases: LinkableCaseItem[] = [];
 
-      for (const candidate of allCases) {
-        if (candidate.caseId === source.caseId) continue;
-        const candAccess = await this.accessFor(tx, candidate);
+      for (const candidate of candidates) {
+        const candAccess: CaseAccess = signals
+          ? {
+            hasGrant: signals.reviewableVersions.has(candidate.publishedVersionId),
+            isAdmin: sourceAccess.isAdmin,
+            isRoot: sourceAccess.isRoot,
+            canSelfApprove: sourceAccess.canSelfApprove,
+            canReadDocument: signals.readableDocs.has(candidate.documentId),
+          }
+          : await this.accessFor(tx, candidate);
+        if (!this.canTriageOrReview(candidate, actor, candAccess)) continue;
         const view = projectCase(candidate, actor, candAccess);
         if (!view || view.kind === "reporter" || view.kind === "minimal") continue;
         const sameDocument = candidate.documentId === source.documentId;
@@ -1025,10 +1068,6 @@ export class MaintenanceCaseService {
       if (!from || !to || from.documentId !== row.documentId || to.documentId !== row.documentId) {
         return { unavailable: true as const, fromVersionId, toVersionId };
       }
-      if (access.isRoot) {
-        await tx.recordRootDocumentView?.(fromVersionId);
-        if (toVersionId !== fromVersionId) await tx.recordRootDocumentView?.(toVersionId);
-      }
       const fromLimit = from.isPdf ? 200_000 : 20_000;
       const toLimit = to.isPdf ? 200_000 : 20_000;
       if (from.text === null || to.text === null) {
@@ -1041,7 +1080,14 @@ export class MaintenanceCaseService {
         return { unavailable: true as const, fromVersionId, toVersionId, reason: "TOO_LARGE" as const };
       }
       const rows = compareLines(from.text, to.text);
-      return rows ? { unavailable: false as const, fromVersionId, toVersionId, rows } : { unavailable: true as const, fromVersionId, toVersionId, reason: "TOO_LARGE" as const };
+      if (!rows) {
+        return { unavailable: true as const, fromVersionId, toVersionId, reason: "TOO_LARGE" as const };
+      }
+      if (access.isRoot) {
+        await tx.recordRootDocumentView?.(fromVersionId);
+        if (toVersionId !== fromVersionId) await tx.recordRootDocumentView?.(toVersionId);
+      }
+      return { unavailable: false as const, fromVersionId, toVersionId, rows };
     });
   }
 
@@ -1069,15 +1115,14 @@ export class MaintenanceCaseService {
       if (!source || source.documentId !== row.documentId) {
         return { unavailable: true as const, publishedVersionId };
       }
-      if (access.isRoot) {
-        await tx.recordRootDocumentView?.(publishedVersionId);
-      }
       if (source.mimeType === "application/pdf" && typeof source.pdfBase64 === "string" && source.pdfBase64.length > 0) {
+        if (access.isRoot) await tx.recordRootDocumentView?.(publishedVersionId);
         return { unavailable: false as const, publishedVersionId, mimeType: "application/pdf" as const, pdfBase64: source.pdfBase64 };
       }
       if (source.text === null || source.text.length > 20_000) {
         return { unavailable: true as const, publishedVersionId };
       }
+      if (access.isRoot) await tx.recordRootDocumentView?.(publishedVersionId);
       return { unavailable: false as const, publishedVersionId, text: source.text };
     });
   }
