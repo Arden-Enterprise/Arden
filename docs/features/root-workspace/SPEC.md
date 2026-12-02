@@ -30,7 +30,7 @@ Deferred, with reasons:
 
 - Root Private notes: ADR 0041 allows them, but the handoff has no Root use case for them.
 - Maintenance cases inside Root Reviews: they belong to the separate Flow 4 surface.
-- Suspending, archiving and restoring organizations (G9, Linear ARD-89): needs its own rules for members, pending work and undo.
+- Suspending, archiving and restoring organizations (G9, Linear ARD-89): needs its own rules for members, pending work and undo. The separately accepted [organization-deletion workflow](../organization-deletion/SPEC.md) (ADR 0044, 2026-12-01) now specifies deletion only. Slice 1 (migration `0111`) adds Root preview/schedule/cancel from the organization list with scheduling disabled outside tests; it does not add those three commands to this release.
 
 ## Approach
 
@@ -111,7 +111,7 @@ A `RootOrganizationContext` adapter supplies what member screens read from the m
 | G6 | Switching organization with unsaved changes (draft fields, staged IAM toggles) asks first: "You have unsaved changes in <organization>" with **Stay** and **Discard and switch** |
 | G7 | Root's Ask Arden history is per organization; switching shows only that organization's conversations |
 | G8 | Supported sizes: Windows desktop at 1024px and wider, web at 768px and wider; below 768px the workspace shows "Use a larger screen for the Root workspace." |
-| G9 | Suspending, archiving and restoring organizations is out of this release; the workspace only shows status. Tracked as Linear ARD-89 |
+| G9 | Suspending, archiving and restoring organizations is out of this release; the workspace only shows status. Tracked as Linear ARD-89. F02-DEL/ADR 0044 specifies a separately accepted deletion workflow, of which slice 1 is implemented with scheduling disabled; [spec and plan](../organization-deletion/SPEC.md) |
 | G10 | The G6 unsaved-changes prompt (Stay / Discard) also guards Sign out and closing the desktop window or browser tab |
 | G11 | Five minutes before the session ends, Root sees "Your session ends in 5 minutes. Save your work." Unsaved text is never stored on the device as a backup |
 | G12 | Removing an organization's last IAM admin asks first: "Nobody else will be able to manage <organization>. It will appear under Needs Root." with Cancel / Remove |

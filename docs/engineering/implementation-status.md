@@ -1,5 +1,9 @@
 # Implementation status and rollout boundaries
 
+## Organization deletion (ADR 0044) — slice 1 implemented, scheduling disabled, 2 December 2026
+
+[F02-DEL](../features/organization-deletion/SPEC.md) records the accepted Root-only workflow and [implementation plan](../features/organization-deletion/PLAN.md) against staging `41b5a79e` / main `fdaba40c` (same tree, migrations through `0108`). It covers immediate access denial, a 30-day cancellation window, resumable database/file/AI purge and an installation receipt. The API/schema design is proposed. Slice 1 on `feat/organization-deletion` adds migration `0111` (lifecycle journal, restrictive membership/private-item/outbox gates, index fence), Root preview/status/schedule/cancel routes and the shared UI; scheduling is refused unless a test enables it. Purge, notices, the AI fence and the receipt are not built. Not merged or deployed. Retention is decided (receipt and backups 6 months; the org's audit history is erased with it). A restart-safe AI write fence and the external-notice design are implementation prerequisites. Suspend/archive/restore commands remain deferred.
+
 ## Root user and IAM admins (ADR 0041) — slices B–F, 30 November–1 December 2026
 
 [ADR 0041](../decisions/0041-root-and-iam-administration.md) replaces the read-only, no-membership System Admin with one

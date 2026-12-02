@@ -95,6 +95,10 @@ const rootOrganizationCollection = /^\/api\/v1\/root\/organizations$/;
 const rootIamAdminCollection = new RegExp(`^/api/v1/root/organizations/${uuid}/iam-admins$`);
 const rootIamAdminItem = new RegExp(`^/api/v1/root/organizations/${uuid}/iam-admins/${uuid}$`);
 const rootOrganizationForward = new RegExp(`^/api/v1/root/organizations/${uuid}/.+$`);
+// ADR 0044: Root's organization-deletion lifecycle routes; they are not forwards.
+const rootDeletionRead = new RegExp(`^/api/v1/root/organizations/${uuid}/(deletion-preview|deletion)$`);
+const rootDeletionSchedule = new RegExp(`^/api/v1/root/organizations/${uuid}/deletion$`);
+const rootDeletionCancel = new RegExp(`^/api/v1/root/organizations/${uuid}/deletion/cancel$`);
 const systemSetupPostPath = /^\/api\/v1\/system\/setup$/;
 const systemAuthMePath = /^\/api\/v1\/system\/auth\/me$/;
 const systemAuthSignInPath = /^\/api\/v1\/system\/auth\/sign-in$/;
@@ -310,6 +314,11 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
     }
     if (rootIamAdminCollection.test(url.pathname)) return plain && request.method === "GET" && !request.body;
     if (rootIamAdminItem.test(url.pathname)) return plain && request.method === "PUT" && Boolean(request.body);
+    if (rootDeletionSchedule.test(url.pathname) && request.method === "POST") {
+      return !url.search && !request.ifMatch && Boolean(request.idempotencyKey) && Boolean(request.body);
+    }
+    if (rootDeletionRead.test(url.pathname)) return plain && request.method === "GET" && !request.body;
+    if (rootDeletionCancel.test(url.pathname)) return plain && request.method === "POST" && Boolean(request.body);
     // A Root forward is allowed exactly when the same organization request would be.
     // The forwarded path is built from the parsed URL, so it can never re-enter this Root branch.
     return rootOrganizationForward.test(url.pathname) && isAllowedRequest({ ...request,

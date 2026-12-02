@@ -1,5 +1,8 @@
 %% Flow 1 — Identity, Access, Private Workspace, Direct Share & Isolated System Admin (21 tables).
-%% Derived visual reference from SQL migrations 0001-0108 (2026-12-01).
+%% Derived visual reference from SQL migrations 0001-0111 (2026-12-02).
+%% Migration 0111 (F02-DEL slice 1, ADR 0044) adds the organization deletion journal and two states.
+%% The requesting Root id is stored without a cross-schema foreign key.
+%% DELETED is a receipt state after org removal, not a required physical organization row.
 %% Specs and SQL migrations are the source of truth; this ERD is a derived view.
 %% Render monochrome PNG/SVG with ../mermaid-erd-style.json.
 %% Note: arden_system__* entities map to tables in the isolated arden_system schema.
@@ -17,11 +20,18 @@ erDiagram
         uuid id PK
         text name
         text slug UK
-        text status
+        text status "ACTIVE, SUSPENDED, ARCHIVED, PENDING_DELETION, PURGING (0111)"
         uuid created_by_account_id
         boolean direct_share_enabled
         integer direct_share_recipient_limit
         uuid direct_share_updated_by_id FK "nullable"
+        uuid deletion_operation_id UK "nullable; set while pending or purging"
+        timestamptz deletion_requested_at "nullable"
+        timestamptz delete_after "nullable; requested_at + 720 hours"
+        text deletion_previous_status "nullable; restored on cancellation"
+        uuid deletion_requested_by_id "nullable; installation Root id, no FK"
+        text deletion_reason "nullable; 1-500 chars; removed with org"
+        jsonb deletion_progress "nullable; bounded versioned journal"
     }
     membership {
         uuid id PK
@@ -159,6 +169,7 @@ erDiagram
         uuid actor_id FK "nullable"
         uuid target_id FK "nullable"
         text event_type
+        jsonb details "since 0092; allowlisted deletion events (0111) and the future receipt"
     }
     arden_system__auth_throttle {
         text bucket_key PK
