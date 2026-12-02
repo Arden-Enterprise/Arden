@@ -54,7 +54,7 @@ const unusedRootStore: RootAccessStore = {
   async recordInstallationAction() { return; },
 };
 
-describe("Root organization deletion routes (ADR 0042 slice 1)", () => {
+describe("Root organization deletion routes (ADR 0044 slice 1)", () => {
   let app: FastifyInstance;
   let store: FakeDeletionStore;
   let signedIn: boolean;

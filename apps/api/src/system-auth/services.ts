@@ -11,7 +11,7 @@ export type SystemAdministrationServices = {
   console: SystemConsoleStore;
   /** Decision 0041: Root access to organizations through reviewed `arden_system` routines. */
   root?: RootAccessStore;
-  /** ADR 0042: Root organization-deletion lifecycle through reviewed `arden_system` routines. */
+  /** ADR 0044: Root organization-deletion lifecycle through reviewed `arden_system` routines. */
   organizationDeletion?: OrganizationDeletionStore;
 };
 

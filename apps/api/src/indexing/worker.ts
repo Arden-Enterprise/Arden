@@ -57,7 +57,7 @@ function classifyFailure(error: unknown): WorkerFailure {
   if (error instanceof ArdenAiRequestError) return new WorkerFailure(error.code, error.retryable);
   if (error instanceof IndexContractError) return new WorkerFailure(error.code, false);
   if (error instanceof IndexGenerationSupersededError) return new WorkerFailure(error.code, false);
-  // Migration 0109 returns this job to the queue without consuming an attempt.
+  // Migration 0110 returns this job to the queue without consuming an attempt.
   if (error instanceof IndexOrganizationUnavailableError) return new WorkerFailure(error.code, true);
   if (error instanceof Error && error.message === "Private content integrity check failed") {
     return new WorkerFailure("SNAPSHOT_INTEGRITY_FAILURE", false);

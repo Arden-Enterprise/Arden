@@ -98,9 +98,8 @@ describe("contribution version history", () => {
     vi.mocked(api.loadKnowledgeDraftVersion).mockResolvedValue({ id: "v1", version: 1,
       mimeType: "text/plain", createdAt: "2026-11-01T00:00:00.000Z", body: "Previous content" });
     render(createElement(ServerKnowledgeFeaturePage, { platform: "web", organizationId: "org",
-      organizationName: "Example", view: "knowledge", active: true, createdDraftId: null,
-      contextOpen: false, onToggleContext: vi.fn(),
-      routeRequest: { location: { kind: "my-contributions" }, navigationId: "contributions" } }));
+      organizationName: "Example", view: "knowledge", active: true, contextOpen: false, onToggleContext: vi.fn(),
+      routeRequest: { location: { kind: "submissions" }, navigationId: "contributions" } }));
     const publishedRow = (await screen.findAllByRole("row")).find(row => row.textContent?.includes("Published"));
     expect(publishedRow).toBeTruthy();
     fireEvent.click(publishedRow!.querySelector("button")!);

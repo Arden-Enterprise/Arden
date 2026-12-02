@@ -46,8 +46,7 @@ function Workspace({ seedNotes = notes, seedCollections = collections, connect }
       trashCount: controller.trash.length, onOpenTrash: () => controller.openTrash(), onOpenArchive: () => controller.openArchive(),
     }),
     createElement(PersonalWorkspacePage, {
-      controller, platform: "web", organizationId: connect ? "org" : "", contributionAttempt: null,
-      onContributionAttemptChange: vi.fn(), onKnowledgeDraftCreated: vi.fn(), contextOpen: false, onToggleContext: vi.fn(),
+      controller, platform: "web", organizationId: connect ? "org" : "", canUseNotes: true, authorEmail: "", onCreateReviewDraft: vi.fn(), contextOpen: false, onToggleContext: vi.fn(),
     }));
 }
 
@@ -110,7 +109,7 @@ describe("note order model", () => {
     ];
     const byArchive = arrangeArchived(items, "", "archived");
     expect(byArchive.map((group) => [group.title, group.items.map((item) => item.title)]))
-      .toEqual([["Capstone", ["Backlog", "Agenda"]], ["Private", ["Budget"]]]);
+      .toEqual([["Capstone", ["Backlog", "Agenda"]], ["My Workspace", ["Budget"]]]);
     expect(arrangeArchived(items, "", "title")[0]!.items.map((item) => item.title)).toEqual(["Agenda", "Backlog"]);
     expect(arrangeArchived(items, "", "updated")[0]!.items.map((item) => item.title)).toEqual(["Agenda", "Backlog"]);
     expect(arrangeArchived(items, "  BUD ", "archived").flatMap((group) => group.items.map((item) => item.id))).toEqual(["1"]);
@@ -191,7 +190,7 @@ describe("collection title on its page", () => {
     expect(screen.getByRole("heading", { name: "Thesis" })).toBeTruthy();
     expect(within(tree()).getByRole("button", { name: "Thesis" })).toBeTruthy();
     const crumbs = [...within(screen.getByRole("navigation", { name: "Breadcrumb" })).getAllByRole("listitem")].map(textOf);
-    expect(crumbs).toEqual(["Private", "Thesis"]);
+    expect(crumbs).toEqual(["My Workspace", "Thesis"]);
 
     fireEvent.click(within(screen.getByRole("heading", { name: "Thesis" })).getByRole("button", { name: "Thesis" }));
     input = screen.getByRole("textbox", { name: "Rename Thesis" }) as HTMLInputElement;
@@ -221,7 +220,7 @@ describe("archived notes", () => {
       .toEqual(["Settings", "Archived", "Trash", "Log out"]);
     await act(async () => fireEvent.click(menuItem("Archived")));
     const page = screen.getByRole("region", { name: "Archived notes" });
-    expect(within(page).getByRole("region", { name: "From Private" })).toBeTruthy();
+    expect(within(page).getByRole("region", { name: "From My Workspace" })).toBeTruthy();
     await act(async () => fireEvent.click(within(page).getByRole("button", { name: "Unarchive Loose" })));
     expect(within(page).getByText(/No archived notes\./)).toBeTruthy();
     expect(rowTitles()).toEqual(["Favorites", "Loose", "Collections & notes", "Capstone", "Reading", "Loose"]);
@@ -268,6 +267,40 @@ describe("server routes for order and archive", () => {
     currentVersion: { id: `${id}-v1`, version: 1 }, collectionId, favoritedAt: null, position,
   });
   const collection = { id: "c1", title: "Capstone", parentId: null, favoritedAt: null, createdAt: "", updatedAt: "" };
+
+  it("pages Archive and Trash in groups of ten and searches across all loaded entries", async () => {
+    const date = "2026-11-24T00:00:00Z";
+    const titles = Array.from({ length: 12 }, (_, index) => `Entry ${String(index + 1).padStart(2, "0")}`);
+    vi.spyOn(api, "apiRequest").mockImplementation(async (_platform, path) => {
+      if (path.endsWith("/archive")) return { hasMore: false, items: titles.map((title, i) => ({
+        id: `archived-${i}`, title, collectionId: null, collectionTitle: null, createdAt: date, updatedAt: date, archivedAt: date,
+      })) };
+      if (path.endsWith("/trash")) return { items: titles.map((title, i) => ({
+        id: `trash-${i}`, batchId: `batch-${i}`, title, kind: "note", fromCollectionTitle: null,
+        itemCount: 1, trashedAt: date, purgeAfter: "2026-12-24T00:00:00Z",
+      })) };
+      return { items: [], nextCursor: null };
+    });
+    render(createElement(Workspace, { seedNotes: [], seedCollections: [], connect: true }));
+    await act(() => controllerRef.connectServer("web", "org"));
+    await act(async () => controllerRef.openArchive());
+    const archive = within(screen.getByRole("region", { name: "Archived notes" }));
+    expect(archive.getAllByRole("listitem")).toHaveLength(10);
+    fireEvent.click(archive.getByRole("button", { name: "Next page" }));
+    expect(archive.getAllByRole("listitem")).toHaveLength(2);
+    fireEvent.change(archive.getByRole("searchbox"), { target: { value: "Entry 01" } });
+    expect(archive.getAllByRole("listitem")).toHaveLength(1);
+    expect(archive.getByText("Entry 01")).toBeTruthy();
+
+    await act(async () => controllerRef.openTrash());
+    const trash = within(screen.getByRole("region", { name: "Trash" }));
+    expect(trash.getAllByRole("listitem")).toHaveLength(10);
+    fireEvent.click(trash.getByRole("button", { name: "Next page" }));
+    expect(trash.getAllByRole("listitem")).toHaveLength(2);
+    fireEvent.change(trash.getByRole("searchbox"), { target: { value: "Entry 01" } });
+    expect(trash.getAllByRole("listitem")).toHaveLength(1);
+    expect(trash.getByText("Entry 01")).toBeTruthy();
+  });
 
   it("sends the placement index and the archive flag, and lists the archive", async () => {
     const request = vi.spyOn(api, "apiRequest").mockImplementation(async (_platform, path, init) => {

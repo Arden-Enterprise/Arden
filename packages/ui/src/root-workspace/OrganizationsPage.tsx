@@ -9,7 +9,7 @@ type Props = {
   organizations: RootOrganization[] | null;
   onOpen: (organization: RootOrganization) => void;
   onCreated: (organization: { id: string; name: string }) => Promise<void> | void;
-  /** Reloads the list after a deletion is scheduled or cancelled (ADR 0042). */
+  /** Reloads the list after a deletion is scheduled or cancelled (ADR 0044). */
   onLifecycleChanged?: () => Promise<void> | void;
 };
 
@@ -24,7 +24,7 @@ const filters: Array<{ id: Filter; label: string; test: (item: RootOrganization)
   { id: "suspended", label: "Suspended", test: (item) => item.status === "SUSPENDED" },
   // G3: archived organizations are hidden until this filter is chosen.
   { id: "archived", label: "Archived", test: (item) => item.status === "ARCHIVED" },
-  // ADR 0042: organizations whose deletion is scheduled or running.
+  // ADR 0044: organizations whose deletion is scheduled or running.
   { id: "deletion", label: "Deletion", test: (item) => deletionStatuses.has(item.status) },
 ];
 const statusLabels: Record<string, { label: string; tone: string }> = {

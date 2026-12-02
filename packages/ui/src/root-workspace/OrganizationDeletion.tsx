@@ -11,7 +11,7 @@ import {
 } from "../shared/api-client";
 import type { Platform } from "../shared/types";
 
-/** ADR 0042 / F02-DEL: Root's organization-deletion lifecycle in the Organizations screen. */
+/** ADR 0044 / F02-DEL: Root's organization-deletion lifecycle in the Organizations screen. */
 
 export const deletionStatuses = new Set(["PENDING_DELETION", "PURGING"]);
 const reasonMaxLength = 500;

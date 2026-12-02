@@ -1,5 +1,5 @@
 import type { Pool, PoolClient, QueryResult } from "pg";
-import { metadataSubmissionErrors, submittableVersion, validKnowledgeMetadata, type KnowledgeMetadata } from "@arden/domain";
+import { emptyKnowledgeMetadata, metadataSubmissionErrors, submittableVersion, validKnowledgeMetadata, type KnowledgeMetadata, type KnowledgeType } from "@arden/domain";
 import { PgKnowledgeCatalogStore, type KnowledgeCatalogStore } from "../knowledge/catalog-store.js";
 import { PgConversationStore, type AnswerFeedback, type ConversationStore } from "../answers/conversation-store.js";
 import { PgSurfaceHydrator, type UiSurfaceHydrator } from "../answers/ui-surface-hydrator.js";
@@ -25,7 +25,7 @@ import { planReviewDecision, type ReviewAction, type ReviewDecisionPlan } from "
 import { canRead, maxSelectedReaders, validateSelection, type ReaderActor, type ReaderMode, type ReaderSelection,
   type SelectionFacts, type TargetReadersField, type TargetReadersInput } from "../target-readers/policy.js";
 import { sameReaders, type ApprovedReadersField } from "../target-readers/narrowing.js";
-import { iamPermissionHeldSql, iamPermissionRoleCodes, type IamPermission } from "../iam/permissions.js";
+import { defaultIamPermissionRoleCodes, iamPermissionHeldSql, iamPermissionRoleCodes, type IamPermission } from "../iam/permissions.js";
 
 export type MembershipStatus = "INVITED" | "ACTIVE" | "SUSPENDED" | "LEFT";
 export type MembershipSummary = {
@@ -94,6 +94,7 @@ export type PrivateContributionSource = {
   contentSizeBytes?: number | null;
 };
 export type SharedKnowledgeDraft = {
+  listCursorAt?: string;
   canDelete?: boolean;
   management?: (KnowledgeMetadata & { schemaVersion?: number }) | null;
   hasPublishedVersion?: boolean;
@@ -147,6 +148,7 @@ export type DeleteKnowledgeDraftResult =
   | { kind: "conflict" }
   | { kind: "not-deletable" };
 export type SharedKnowledgeSubmission = {
+  listCursorAt?: string;
   management?: KnowledgeMetadata | null;
   id: string;
   draftId: string;
@@ -419,6 +421,7 @@ type SharedDraftRow = ReaderSelectionColumns & {
   created_at: Date;
   updated_at: Date;
   draft_selection_revision: number | null;
+  list_cursor_at: string;
 };
 const sharedDraftSelect = `
   SELECT d.id AS shared_draft_id, d.title, d.classification, d.source_private_version_id,
@@ -430,6 +433,7 @@ const sharedDraftSelect = `
          d.author_id AS author_membership_id, d.status,
          d.owner_department_id AS responsible_department_id, d.target_scope AS target_scope_type,
          d.create_request_hash, d.current_version_no, d.created_at, d.updated_at,
+         to_char(d.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS list_cursor_at,
          EXISTS (SELECT 1 FROM review_submission pending
                  WHERE pending.document_id = d.id
                    AND pending.status = 'PENDING_REVIEW') AS has_pending_submission,
@@ -483,6 +487,7 @@ type SharedSubmissionRow = ReaderSelectionColumns & ApprovedReaderColumns & {
   status: SharedKnowledgeSubmission["status"];
   publication_state: SharedKnowledgeSubmission["publicationState"];
   submitted_at: Date;
+  list_cursor_at: string;
   submitted_by_membership_id: string;
   policy_version: number;
   review_rule: "LEGACY" | "GRANT_SCOPE";
@@ -507,6 +512,7 @@ const submissionSelect = `
          s.title, s.classification, s.owner_department_id AS responsible_department_id, s.target_scope AS target_scope_type,
          s.target_department_id, s.content_hash, s.file_uri AS content_uri,
          s.mime_type, s.status, s.publication_state, s.submitted_at, s.submitted_by_id AS submitted_by_membership_id,
+         to_char(s.submitted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS list_cursor_at,
          s.policy_version, s.review_rule,
          ${readerSelectionColumns("s.proposed_reader_policy_id")},
          ${readerSelectionColumns("s.approved_reader_policy_id", "approved")},
@@ -767,6 +773,7 @@ export interface ArdenDataRepository {
     idempotencyKey: string;
     expectedSource: PrivateContributionSource;
     copiedContent: StoredContentFields;
+    suggestedType?: KnowledgeType | null;
     requestId: string;
   }): Promise<CreateSharedDraftResult>;
   createNewKnowledgeDraft(userId: string, organizationId: string, input: {
@@ -777,7 +784,7 @@ export interface ArdenDataRepository {
     content: StoredContentFields;
     requestId: string;
   }): Promise<CreateSharedDraftResult>;
-  listKnowledgeDrafts(userId: string, organizationId: string): Promise<SharedKnowledgeDraft[] | null>;
+  listKnowledgeDrafts(userId: string, organizationId: string, page?: KnowledgeListPage): Promise<SharedKnowledgeDraft[] | null>;
   getKnowledgeDraft(userId: string, organizationId: string, draftId: string): Promise<SharedKnowledgeDraft | null>;
   deleteKnowledgeDraft(userId: string, organizationId: string, draftId: string,
     expectedVersion: number, requestId: string): Promise<DeleteKnowledgeDraftResult>;
@@ -787,7 +794,7 @@ export interface ArdenDataRepository {
     patch: SharedDraftPatch, content: StoredContentFields | null, requestId: string): Promise<UpdateSharedDraftResult>;
   submitKnowledgeDraft(userId: string, organizationId: string, draftId: string, expectedVersion: number,
     idempotencyKey: string, requestId: string): Promise<SubmitKnowledgeDraftResult>;
-  listKnowledgeSubmissions(userId: string, organizationId: string): Promise<SharedKnowledgeSubmission[] | null>;
+  listKnowledgeSubmissions(userId: string, organizationId: string, page?: KnowledgeListPage): Promise<SharedKnowledgeSubmission[] | null>;
   listOwnedKnowledgeSubmissionIds(userId: string, organizationId: string,
     submissionIds: readonly string[]): Promise<string[] | null>;
   /** Current publication IDs allowed by the caller's Target Readers policy. */
@@ -1122,11 +1129,12 @@ export class ArdenRepository implements ArdenDataRepository {
             (SELECT id AS role_id FROM role WHERE organization_id IS NULL AND code = 'ORG_ADMIN' AND is_system), $2)`,
         [membershipId, organizationScope.rows[0]?.access_scope_id]);
       }
-      // Decision 0041: until Root exists (slice D), the creator is an IAM admin holding every permission.
+      // Decision 0041: until Root exists (slice D), the creator is an IAM admin holding every default permission
+      // (decision 0043: Self-approval is not one of them).
       await client.query(`
         INSERT INTO role_assignment (membership_id, role_id, access_scope_id)
         SELECT $1, id, $2 FROM role WHERE organization_id IS NULL AND is_system AND code = ANY($3::text[])`,
-      [membershipId, organizationScope.rows[0]?.access_scope_id, Object.values(iamPermissionRoleCodes)]);
+      [membershipId, organizationScope.rows[0]?.access_scope_id, defaultIamPermissionRoleCodes]);
 
       await client.query(`
         INSERT INTO audit_event (organization_id, actor_id, event_type, outcome, details)
@@ -1718,6 +1726,7 @@ export class ArdenRepository implements ArdenDataRepository {
     idempotencyKey: string;
     expectedSource: PrivateContributionSource;
     copiedContent: StoredContentFields;
+    suggestedType?: KnowledgeType | null;
     requestId: string;
   }): Promise<CreateSharedDraftResult> {
     return this.withActorContext(userId, organizationId, async (client) => {
@@ -1744,13 +1753,14 @@ export class ArdenRepository implements ArdenDataRepository {
 
       // Decision 0014: the author's primary department owns the draft from creation, so no extra save is needed.
       const responsibleDepartmentId = await this.actorPrimaryDepartment(client, userId, organizationId);
+      const metadata = input.suggestedType ? { schemaVersion: 1, ...emptyKnowledgeMetadata(), type: input.suggestedType } : null;
       const inserted = await client.query<{ shared_draft_id: string }>(`
         INSERT INTO company_document (organization_id, author_id, source_private_version_id,
-                                  title, classification, owner_department_id, create_request_id, create_request_hash)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                                  title, classification, owner_department_id, create_request_id, create_request_hash, metadata)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         ON CONFLICT (author_id, create_request_id) WHERE create_request_id IS NOT NULL DO NOTHING
         RETURNING id AS shared_draft_id`, [organizationId, source.ownerMembershipId, input.sourceVersionId,
-        source.title, input.classification, responsibleDepartmentId, input.idempotencyKey, createRequestHash]);
+        source.title, input.classification, responsibleDepartmentId, input.idempotencyKey, createRequestHash, metadata]);
       const draftId = inserted.rows[0]?.shared_draft_id;
       if (!draftId) {
         const raced = await this.findSharedDraftByCreateRequest(client, source.ownerMembershipId, organizationId, input.idempotencyKey);
@@ -1826,7 +1836,7 @@ export class ArdenRepository implements ArdenDataRepository {
     });
   }
 
-  async listKnowledgeDrafts(userId: string, organizationId: string): Promise<SharedKnowledgeDraft[] | null> {
+  async listKnowledgeDrafts(userId: string, organizationId: string, page?: KnowledgeListPage): Promise<SharedKnowledgeDraft[] | null> {
     return this.withActorContext(userId, organizationId, async (client) => {
       const membership = await client.query(`
         SELECT 1 FROM membership om
@@ -1835,8 +1845,13 @@ export class ArdenRepository implements ArdenDataRepository {
         WHERE om.account_id = $1 AND om.organization_id = $2 AND om.status = 'ACTIVE'`, [userId, organizationId]);
       if (membership.rowCount === 0) return null;
       const result = await client.query<SharedDraftRow>(`${sharedDraftSelect}
-        WHERE d.organization_id = $1 AND d.status = 'ACTIVE' ORDER BY d.updated_at DESC, d.id DESC LIMIT 100`, [organizationId]);
-      return result.rows.map((row) => mapSharedDraft(row, organizationId));
+        WHERE d.organization_id = $1 AND d.status = 'ACTIVE'
+          AND ($2::timestamptz IS NULL OR (d.updated_at, d.id) < ($2, $3::uuid))
+        ORDER BY d.updated_at DESC, d.id DESC LIMIT $4`,
+      [organizationId, page?.cursor?.updatedAt ?? null, page?.cursor?.draftId ?? null, page ? page.limit + 1 : 100]);
+      return result.rows.map(row => ({
+        ...mapSharedDraft(row, organizationId), ...(page ? { listCursorAt: row.list_cursor_at } : {}),
+      }));
     });
   }
 
@@ -2097,14 +2112,18 @@ export class ArdenRepository implements ArdenDataRepository {
     });
   }
 
-  async listKnowledgeSubmissions(userId: string, organizationId: string): Promise<SharedKnowledgeSubmission[] | null> {
+  async listKnowledgeSubmissions(userId: string, organizationId: string, page?: KnowledgeListPage): Promise<SharedKnowledgeSubmission[] | null> {
     return this.withActorContext(userId, organizationId, async (client) => {
       const membership = await this.activeActorMembership(client, userId, organizationId);
       if (!membership) return null;
       const result = await client.query<SharedSubmissionRow>(`${submissionSelect}
         WHERE s.organization_id = $1 AND s.submitted_by_id = $2
-        ORDER BY s.submitted_at DESC, s.id DESC LIMIT 100`, [organizationId, membership]);
-      return result.rows.map(mapSharedSubmission);
+          AND ($3::timestamptz IS NULL OR (s.submitted_at, s.id) < ($3, $4::uuid))
+        ORDER BY s.submitted_at DESC, s.id DESC LIMIT $5`,
+      [organizationId, membership, page?.cursor?.updatedAt ?? null, page?.cursor?.draftId ?? null, page ? page.limit + 1 : 100]);
+      return result.rows.map(row => ({
+        ...mapSharedSubmission(row), ...(page ? { listCursorAt: row.list_cursor_at } : {}),
+      }));
     });
   }
 
@@ -2480,9 +2499,9 @@ export class ArdenRepository implements ArdenDataRepository {
       if (!actor) return null;
       const { membershipId } = actor;
       const grants = await this.loadActorReviewerGrants(client, membershipId, organizationId);
-      if (!actor.isRoot && grants.length === 0) return [];
+      if (!actor.isRoot && !actor.canSelfApprove && grants.length === 0) return [];
       if (submissionIds !== null && submissionIds.length === 0) return [];
-      // Decision 0033: a reviewer's own submissions are listed like any other; the policy checks the grant.
+      // Decision 0043: own submissions are listed only for Root and IAM admins with Self-approval; the policy decides.
       const resourceFilter = submissionIds === null ? "" : "AND s.id = ANY($2::uuid[])";
       const listLimit = submissionIds === null ? "LIMIT 100" : "";
       const values = submissionIds === null ? [organizationId] : [organizationId, submissionIds];
@@ -2551,14 +2570,15 @@ export class ArdenRepository implements ArdenDataRepository {
         WHERE s.organization_id = $1 AND s.id = $2 AND s.status = 'PENDING_REVIEW'`,
       [organizationId, submissionId]);
       const row = result.rows[0];
-      if (!row || (!actor.isOrganizationAdmin && row.submitted_by_membership_id === membershipId)) return null;
+      if (!row) return null;
       const grants = await this.loadActorReviewerGrants(client, membershipId, organizationId);
       const authorize = (grant: (typeof grants)[number] | null) => canRespondToSubmission({
         actor,
         submission: reviewAuthorizationFromRow(row, organizationId),
         grant, now: new Date(), effectivePolicyVersion: 1,
       });
-      const authorized = actor.isRoot ? authorize(null) : grants.some(authorize);
+      // Root, and Self-approval on one's own submission, need no grant (0041, 0043); otherwise a matching grant.
+      const authorized = authorize(null) || grants.some(authorize);
       if (!authorized) return null;
       return {
         basePublishedVersionId: row.base_published_version_id, basePublishedVersionRecorded: row.base_published_version_recorded,
@@ -2683,7 +2703,7 @@ export class ArdenRepository implements ArdenDataRepository {
         VALUES ($1, $2, $3, 'KNOWLEDGE_REVIEW_DECIDED', 'SUCCESS', $4::jsonb)`, [organizationId,
         membershipId, decisionId, JSON.stringify({ submissionId, snapshotVersionId: row.shared_draft_version_id,
           decision: plan.decision,
-          // Decision 0033: any self-decision (reviewer or Admin) is recorded, never shown in the UI.
+          // Decisions 0033/0043: a self-decision (Root or an IAM admin with Self-approval) is recorded, never shown in the UI.
           selfApproved: membershipId === row.submitted_by_membership_id,
           ...(row.request_type !== "CONTENT" ? { requestType: row.request_type,
             publishedVersionId: row.target_published_version_id } : {}),
@@ -3334,9 +3354,14 @@ export class ArdenRepository implements ArdenDataRepository {
         AND (ra.valid_until IS NULL OR ra.valid_until > now())`, [membershipId, organizationId]);
     const isOrganizationAdmin = admin.rowCount !== 0;
     await client.query("SELECT set_config('arden.org_admin', $1, true)", [isOrganizationAdmin ? "true" : "false"]);
-    const root = await client.query(`SELECT ${iamPermissionHeldSql("$1::uuid", "$2::uuid", "'ROOT'")} AS held`,
-      [membershipId, organizationId]);
-    return { membershipId, organizationId, status: "ACTIVE" as const, isOrganizationAdmin, isRoot: root.rows[0]?.held === true };
+    const held = await client.query<{ root: boolean; self_approval: boolean }>(`SELECT
+        ${iamPermissionHeldSql("$1::uuid", "$2::uuid", "'ROOT'")} AS root,
+        ${iamPermissionHeldSql("$1::uuid", "$2::uuid", "$3::text")} AS self_approval`,
+      [membershipId, organizationId, iamPermissionRoleCodes.SELF_APPROVAL]);
+    return { membershipId, organizationId, status: "ACTIVE" as const, isOrganizationAdmin,
+      isRoot: held.rows[0]?.root === true,
+      // Decision 0043: Self-approval counts only for an IAM admin, the holder of the ORG_ADMIN marker.
+      canSelfApprove: isOrganizationAdmin && held.rows[0]?.self_approval === true };
   }
 
   private async loadActorReviewerGrants(client: PoolClient, membershipId: string, organizationId: string) {
@@ -3437,6 +3462,7 @@ export class ArdenRepository implements ArdenDataRepository {
 }
 
 export type DraftCursor = { updatedAt: string; draftId: string };
+export type KnowledgeListPage = { limit: number; cursor: DraftCursor | null };
 export type StoredTextFields = { sourceUri: string; contentHash: string };
 function storedText(sourceUri: string | null, contentHash: string | null): StoredTextFields | null {
   return sourceUri && contentHash ? { sourceUri, contentHash } : null;

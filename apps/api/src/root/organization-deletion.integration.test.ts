@@ -9,7 +9,7 @@ import { PgOrganizationDeletionStore } from "./organization-deletion.js";
 import { PgRootAccessStore, rootAccountEmail } from "./store.js";
 
 /**
- * ADR 0042 / F02-DEL slice 1 with real PostgreSQL roles (migration 0109): Root-only lifecycle routines, exact
+ * ADR 0044 / F02-DEL slice 1 with real PostgreSQL roles (migration 0110): Root-only lifecycle routines, exact
  * confirmation and revision binding, idempotent scheduling, access closed through the restrictive membership gate,
  * paused index activation, private-trash retention and notice delivery, and cancellation bounded by the deadline.
  */
@@ -120,7 +120,7 @@ function manifestFor(job: NonNullable<Awaited<ReturnType<PgIndexGenerationStore[
       contentHash: "1".repeat(64), startOffset: 0, endOffset: 10, sourceBlockIds: ["body"], parentSectionBlockId: null }] };
 }
 
-describe.skipIf(!databaseUrl)("Organization deletion slice 1 with real PostgreSQL roles (ADR 0042)", () => {
+describe.skipIf(!databaseUrl)("Organization deletion slice 1 with real PostgreSQL roles (ADR 0044)", () => {
   beforeAll(async () => {
     const identity = await admin!.query<{ database_name: string; is_superuser: boolean }>(
       "SELECT current_database() AS database_name, rolsuper AS is_superuser FROM pg_roles WHERE rolname = current_user");

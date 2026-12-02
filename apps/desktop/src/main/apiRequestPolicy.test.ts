@@ -8,6 +8,15 @@ const idempotencyKey = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const sharedDraftPath = `/api/v1/organizations/${organizationId}/knowledge/drafts`;
 
 describe("desktop API request allowlist", () => {
+  it("allows Publishing cursors only on read requests for drafts and submissions", () => {
+    for (const path of [sharedDraftPath, sharedDraftPath.replace("/drafts", "/submissions")]) {
+      assert.equal(validateDesktopApiRequest({ path: `${path}?cursor=opaque&limit=100`, method: "GET" }), true);
+      assert.equal(validateDesktopApiRequest({ path: `${path}?scope=ORGANIZATION`, method: "GET" }), false);
+    }
+    assert.equal(validateDesktopApiRequest({ path: `${sharedDraftPath}?cursor=opaque`, method: "POST",
+      body: JSON.stringify({ sourcePrivateVersionId }), idempotencyKey }), false);
+  });
+
   it("allows Root routes and Root forwards exactly like the organization routes they forward to (decision 0041)", () => {
     const root = "/api/v1/root/organizations";
     assert.equal(validateDesktopApiRequest({ path: root, method: "GET" }), true);
@@ -17,7 +26,7 @@ describe("desktop API request allowlist", () => {
     assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/iam-admins/${organizationId}`, method: "PUT",
       body: JSON.stringify({ permissions: [] }) }), true);
     assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/iam-admins/${organizationId}`, method: "GET" }), false);
-    // ADR 0042 deletion lifecycle: reads are plain GETs, scheduling needs an idempotency key, cancel is a plain POST.
+    // ADR 0044 deletion lifecycle: reads are plain GETs, scheduling needs an idempotency key, cancel is a plain POST.
     assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/deletion-preview`, method: "GET" }), true);
     assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/deletion`, method: "GET" }), true);
     assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/deletion`, method: "POST", body: "{}",

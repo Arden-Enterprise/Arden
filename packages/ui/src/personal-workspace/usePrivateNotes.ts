@@ -1,4 +1,5 @@
 import { useEffect, useReducer, useRef, useState } from "react";
+import { createKnowledgeNoteBody, knowledgeNoteTemplates, type KnowledgeNoteTemplateId } from "@arden/domain";
 import type { Platform, PrivateCollection, PrivateNote } from "../shared/types";
 import { ApiError } from "../shared/api-client";
 import type { PrivateArchivedNote, PrivateTrashEntry } from "../shared/private-workspace-api";
@@ -9,7 +10,7 @@ import { ancestorsOf, itemSubtree, notesIn, placeNote, placementOf, ROOT_LABEL, 
   type TreeItemRef } from "./privateNotesModel";
 
 /** What the Private Notes page shows: the selected note, a collection's contents, the root list, Trash or Archived. */
-export type NotesFocus = { kind: "note" } | { kind: "collection"; id: string } | { kind: "root" } | { kind: "trash" } | { kind: "archive" };
+export type NotesFocus = { kind: "note" } | { kind: "collection"; id: string } | { kind: "root" } | { kind: "pdfs"; id?: string } | { kind: "trash" } | { kind: "archive" };
 export type NotesNotice = { id: number; message: string };
 /** Where an inline rename input shows: the sidebar row or the page heading. */
 export type RenameTarget = TreeItemRef & { where: "tree" | "page" };
@@ -143,7 +144,7 @@ export function usePrivateNotes(initialNotes: PrivateNote[], initialCollections:
     setArchiveLoading(false);
     setRenaming(null);
     setTrashConfirm(null);
-    setFocus({ kind: "note" });
+    setFocus({ kind: "root" });
     setExpanded(new Set());
     versions.current.clear();
   };
@@ -167,7 +168,7 @@ export function usePrivateNotes(initialNotes: PrivateNote[], initialCollections:
     } catch (cause) {
       if (generation === loadGeneration.current) {
         dispatch({ type: "reset", notes: [] });
-        setError(cause instanceof Error ? cause.message : "Couldn’t load Private.");
+        setError(cause instanceof Error ? cause.message : "Couldn’t load My Workspace.");
       }
     } finally {
       if (generation === loadGeneration.current) setLoading(false);
@@ -322,8 +323,12 @@ export function usePrivateNotes(initialNotes: PrivateNote[], initialCollections:
   };
 
   /** Creates a saved note straight away (titled "Untitled private note") and opens its inline rename. */
-  const addNote = (collectionId: string | null = null, where: RenameTarget["where"] = "tree") => run("create-note",
-    (service) => service.createNote({ title: UNTITLED_NOTE, body: "", collectionId }), (note) => {
+  const addNote = (collectionId: string | null = null, where: RenameTarget["where"] = "tree", template?: KnowledgeNoteTemplateId) => run("create-note",
+    (service) => service.createNote({
+      title: template ? knowledgeNoteTemplates[template].title : UNTITLED_NOTE,
+      body: template ? createKnowledgeNoteBody(template) : "",
+      collectionId,
+    }), (note) => {
       rememberVersions([note]);
       dispatch({ type: "upsert", notes: [withoutVersion(note)] });
       dispatch({ type: "select", id: note.id });
@@ -367,14 +372,10 @@ export function usePrivateNotes(initialNotes: PrivateNote[], initialCollections:
   const [pdfRevision, setPdfRevision] = useState(0);
 
   /**
-   * Decision 0034 (spec F03-FILE): keeps an original PDF in Private, inside `collectionId` or the root, and opens it.
-   * Opens the file picker, so it must run inside the click.
+   * Saves a confirmed PDF to the workspace or the chosen folder, then opens that item.
    */
-  const uploadPdf = async (collectionId: string | null = null) => {
-    const generation = loadGeneration.current;
-    const file = await choosePdfFile();
-    if (!file || generation !== loadGeneration.current) return false;
-    return run("upload-pdf", async (service) => service.createPdf({ ...(await readPdfUpload(file)), collectionId }), (note) => {
+  const uploadPdf = (file: File, title: string, collectionId: string | null) =>
+    run("upload-pdf", async (service) => service.createPdf({ ...(await readPdfUpload(file)), title, collectionId }), (note) => {
       rememberVersions([note]);
       dispatch({ type: "upsert", notes: [withoutVersion(note)] });
       dispatch({ type: "select", id: note.id });
@@ -383,7 +384,6 @@ export function usePrivateNotes(initialNotes: PrivateNote[], initialCollections:
       if (collectionId) expandPath(collectionId, collectionId);
       announce(note.textAvailable ? `Added “${note.title}”` : `Added “${note.title}”. AI needs selectable text`);
     }, "The PDF couldn’t be added.");
-  };
 
   /** Replaces a PDF item's file with another PDF; the title, place and favorites stay. */
   const replacePdf = async (noteId: string) => {
@@ -653,6 +653,7 @@ export function usePrivateNotes(initialNotes: PrivateNote[], initialCollections:
     openNote,
     openCollection,
     openRoot: () => setFocus({ kind: "root" }),
+    openPdfs: (id?: string) => setFocus(id ? { kind: "pdfs", id } : { kind: "pdfs" }),
     openTrash: () => { setFocus({ kind: "trash" }); void loadTrash(); },
     loadTrash,
     openArchive: () => { setFocus({ kind: "archive" }); void loadArchive(); },

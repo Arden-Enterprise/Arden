@@ -1,7 +1,7 @@
 # Organization deletion — implementation plan
 
 - Plan revision/date: 3 / 2026-12-02; product approval recorded 2026-12-01; retention, audit and AI-topology follow-up decided 2026-12-02.
-- Product contract: [SPEC.md](SPEC.md), F02-DEL-AC1–AC16; [ADR 0042](../../decisions/0042-organization-deletion-and-retention.md).
+- Product contract: [SPEC.md](SPEC.md), F02-DEL-AC1–AC16; [ADR 0044](../../decisions/0044-organization-deletion-and-retention.md).
 - Baseline: staging `41b5a79e0fadabbe3bb8f1e1b8f9196250999377`; main `fdaba40c25eb889c8c1da29f7bb4786810d0135a`, identical trees. No existing suspend/archive/restore implementation is assumed.
 - This deliverable: documentation only. Every implementation checkbox below is intentionally unchecked. Product acceptance does not establish an implementation, a passing test or deployment authorization.
 - Tracking: the maintainer decided no Linear tracking is needed for this work. Keep one coherent outcome and checklist unless independently owned slices need separate tracking. Do not create an issue per endpoint/test/PR.
@@ -37,7 +37,7 @@ flowchart TD
 
 **Owner:** requesting maintainer with Core/AI/operator contributors. **Covers:** AC10, AC12, AC15, AC16.
 
-- [ ] Read refreshed main/staging, this spec, ADRs 0001/0011/0012/0035/0037/0041/0042, private-files, security/data, operations, engineering and verification rules. Check for newer lifecycle decisions or overlapping work before allocating migrations.
+- [ ] Read refreshed main/staging, this spec, ADRs 0001/0011/0012/0035/0037/0041/0044, private-files, security/data, operations, engineering and verification rules. Check for newer lifecycle decisions or overlapping work before allocating migrations.
 - [x] Retention decided 2026-12-02: the org's audit history is erased with the org; the receipt is kept 6 months; backups and replicas expire within 6 months.
 - [ ] Design how a newer deletion ledger survives backup restore, and how the deployment advertises that 6-month backup expiry and receipt cleanup are configured. Keep actual private storage locations out of public docs.
 - [ ] Inventory all current SQL tables, foreign keys, deferred/cyclic constraints, RLS routines, org-sensitive views, object-reference columns and global/shared objects after the real migration baseline. Classify each as tenant-owned, global or surviving reference; cover candidate/failed/retired AI generations and private PDF/text objects.
@@ -174,4 +174,4 @@ This section records the **documentation task**, independently of future applica
 - Revision 2 (2026-12-02): recorded the maintainer's retention/audit decisions and the single-replica AI default across the spec, ADR and owning guides; removed Linear reconciliation steps. Checked with `git diff --check` and a relative-link check of the changed files. The one checked box above records a decision, not implementation.
 - Application tests, real PostgreSQL, Python tests, UI walkthroughs, migrations and restore rehearsal: **not run**, because this task changes documentation only.
 - Implemented: specification/ADR/plan and owning-guide links locally. Feature implementation: slice 1 on `feat/organization-deletion` (see the spec's slice 1 evidence). Published/merged/deployed: no.
-- Slice 1 checks (2026-12-02, disposable PostgreSQL 17): `db:migrate` through `0109`; `migration-owner.py` and `--full-schema`; `schema-recovery.py`; `test_schema_recovery.py`; `migrations.mjs check`; full API suite after ownership handoff (864 passed, 1 skipped); desktop tests (52); UI tests listed in the hand-off. No browser, native Windows or live-environment check.
+- Slice 1 checks (2026-12-02, disposable PostgreSQL 17): `db:migrate` through `0110`; `migration-owner.py` and `--full-schema`; `schema-recovery.py`; `test_schema_recovery.py`; `migrations.mjs check`; full API suite after ownership handoff (864 passed, 1 skipped); desktop tests (52); UI tests listed in the hand-off. No browser, native Windows or live-environment check.

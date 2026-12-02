@@ -4,6 +4,10 @@ import type { PrivateNotesController } from "./usePrivateNotes";
 import { ItemActionsMenu, type ItemActions } from "./ItemActionsMenu";
 import { childrenOf, favoriteItems, moveDestinations, notesIn, ROOT_LABEL, type TreeItem } from "./privateNotesModel";
 import { getNoteDraft } from "./noteDraftModel";
+import type { UploadedPdfList } from "../knowledge/useKnowledgeScreenData";
+import { WorkspaceOverflow } from "./WorkspaceOverflow";
+
+const rootItemLimit = 10;
 
 /** Where a dragged note lands: into a collection (or the root) last, or before/after a note in the same place. */
 type DropTarget =
@@ -71,7 +75,7 @@ function RenameInput({ title, onCommit, onCancel }: { title: string; onCommit: (
  * Private Notes inside the main navigation (ADR 0029): Favorites first, then collections (nestable) and notes.
  * Hover or focus reveals `···`, and `+` on collections; the header row offers New collection and New note.
  */
-export function PrivateNotesNavSection({ controller, navItem, pageVisible, collapsed, onOpen }: {
+export function PrivateNotesNavSection({ controller, navItem, pageVisible, collapsed, onOpen, uploads, onOpenPdf }: {
   controller: PrivateNotesController;
   /** The regular "Private Notes" navigation button. */
   navItem: ReactNode;
@@ -79,6 +83,8 @@ export function PrivateNotesNavSection({ controller, navItem, pageVisible, colla
   pageVisible: boolean;
   collapsed: boolean;
   onOpen: () => void;
+  uploads?: UploadedPdfList;
+  onOpenPdf?: (id: string) => void;
 }) {
   const { state, collections, treeOpen, expanded, renaming, loading, error, actionError } = controller;
   const [menuFor, setMenuFor] = useState<string | null>(null);
@@ -178,7 +184,8 @@ export function PrivateNotesNavSection({ controller, navItem, pageVisible, colla
             }} />
         </> : <>
           <button type="button" className="pn-row-main" data-pn-row={section === "tree" ? `${item.kind}:${item.id}` : undefined}
-            aria-current={selectedKey === `${item.kind}:${item.id}` ? "page" : undefined} onClick={() => open(item)}>
+            aria-current={selectedKey === `${item.kind}:${item.id}` ? "page" : undefined}
+            data-tooltip={item.title} onClick={() => open(item)}>
             <Icon name={itemIcon(item)} size={15} />
             <span className="pn-ellipsis">{item.title}</span>
             {unsaved && <span className="pn-unsaved" data-tooltip="Unsaved changes"><span className="sr-only">, unsaved changes</span></span>}
@@ -207,6 +214,9 @@ export function PrivateNotesNavSection({ controller, navItem, pageVisible, colla
   };
 
   const rootItems = childrenOf(collections, state.notes, null, titleOf);
+  const uploadedFiles = uploads?.data ?? [];
+  const visibleUploads = uploadedFiles.slice(0, Math.max(0, rootItemLimit - rootItems.length));
+  const hasOverflow = rootItems.length + uploadedFiles.length >= rootItemLimit;
   const showTree = treeOpen && !collapsed;
 
   const rootKey = "root";
@@ -240,7 +250,34 @@ export function PrivateNotesNavSection({ controller, navItem, pageVisible, colla
         </div>
         <div className="pn-section-label">{collections.length ? "Collections & notes" : "Notes"}</div>
       </>}
-      {!loading && rootItems.flatMap((item) => row(item, "tree", 0))}
+      {!loading && rootItems.slice(0, rootItemLimit).flatMap((item) => row(item, "tree", 0))}
+      {!loading && visibleUploads.length > 0 ? <div role="group" aria-label="Uploaded PDFs">
+        <div className="pn-section-label" aria-hidden="true">Uploaded PDFs</div>
+        {visibleUploads.map(file => {
+          const active = pageVisible && focus.kind === "pdfs" && focus.id === file.id;
+          return <div key={file.id} className={`pn-row${active ? " is-selected" : ""}`}>
+            <span className="pn-chevron-space" aria-hidden="true" />
+            <button type="button" className="pn-row-main" aria-current={active ? "page" : undefined}
+              data-tooltip={file.name} onClick={() => onOpenPdf?.(file.id)}>
+              <Icon name="pdf" size={15} /><span className="pn-ellipsis">{file.name}</span>
+            </button>
+          </div>;
+        })}
+      </div> : null}
+      {!loading && hasOverflow && <WorkspaceOverflow
+        items={[
+          ...collections.map(folder => ({ key: `folder:${folder.id}`, title: folder.title, icon: "folder" as const,
+            onOpen: () => { controller.openCollection(folder.id); onOpen(); } })),
+          ...state.notes.map(note => ({ key: `note:${note.id}`, title: titleOf(note),
+            icon: note.kind === "pdf" ? "pdf" as const : "document" as const,
+            onOpen: () => { controller.openNote(note.id); onOpen(); } })),
+          ...uploadedFiles.map(file => ({ key: `upload:${file.id}`, title: file.name, icon: "pdf" as const,
+            onOpen: () => onOpenPdf?.(file.id) })),
+        ]} onOpenWorkspace={() => { controller.openRoot(); onOpen(); }} />}
+      {Boolean(uploads?.error) && <div className="pn-feedback" role="alert">
+        <span>Couldn’t load uploaded PDFs.</span>
+        <button type="button" className="pn-link-button" onClick={() => void uploads?.refresh()}>Retry</button>
+      </div>}
     </div>}
     <span className="sr-only" role="status" aria-live="polite">{pageVisible ? "" : controller.notice?.message ?? ""}</span>
   </div>;

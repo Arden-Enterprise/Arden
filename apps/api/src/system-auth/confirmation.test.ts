@@ -28,7 +28,7 @@ async function fakeStore(options: { sessionActive?: boolean; lockedFor?: number;
   return { store, events };
 }
 
-describe("Root password confirmation (ADR 0042)", () => {
+describe("Root password confirmation (ADR 0044)", () => {
   it("confirms the current password and clears the shared sign-in throttle", async () => {
     const { store, events } = await fakeStore();
     const confirm = createSystemPasswordConfirmer(store, new PasswordWorkLimiter());

@@ -4,6 +4,7 @@ import { Icon, type IconName } from "../shared/Icon";
 const actions = [
   { key: "rename", label: "Rename", icon: "edit" },
   { key: "share", label: "Share", icon: "people" },
+  { key: "create-draft", label: "Create review draft", icon: "document" },
   { key: "download", label: "Download", icon: "download" },
   { key: "delete", label: "Delete", icon: "trash" },
 ] as const satisfies ReadonlyArray<{ key: string; label: string; icon: IconName }>;

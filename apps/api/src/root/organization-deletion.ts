@@ -6,8 +6,8 @@ import type { SystemActor, SystemActorResolver } from "../system-auth/routes.js"
 import { recordSystemAdministrationEvent } from "../system-auth/store.js";
 
 /**
- * ADR 0042 / F02-DEL slice 1: Root previews, schedules and cancels organization deletion through reviewed
- * `arden_system` routines (migration 0109). These routes authenticate the isolated Root session directly; they never
+ * ADR 0044 / F02-DEL slice 1: Root previews, schedules and cancels organization deletion through reviewed
+ * `arden_system` routines (migration 0110). These routes authenticate the isolated Root session directly; they never
  * pass through the active-organization forward, which cannot serve an organization that is no longer active.
  */
 

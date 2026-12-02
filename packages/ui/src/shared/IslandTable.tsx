@@ -6,7 +6,7 @@ type ColumnStyle = CSSProperties & { "--island-columns": string; "--island-list-
  * A data table drawn as an island of grid rows. ARIA table roles keep row/cell
  * semantics that CSS grid display would otherwise remove from a native table.
  */
-export function IslandTable({ label, columns, minWidth, headers, children, footer, sort, className = "" }: {
+export function IslandTable({ label, columns, minWidth, headers, children, footer, sort, transitionKey, className = "" }: {
   label: string;
   /** CSS grid-template-columns shared by the header and every row. */
   columns: string;
@@ -16,6 +16,7 @@ export function IslandTable({ label, columns, minWidth, headers, children, foote
   footer?: ReactNode;
   /** The sorted column, exposed as aria-sort on its header. */
   sort?: { index: number; direction: "ascending" | "descending" };
+  transitionKey?: string;
   className?: string;
 }) {
   const style: ColumnStyle = { "--island-columns": columns, "--island-list-min": `${minWidth}px` };
@@ -25,7 +26,7 @@ export function IslandTable({ label, columns, minWidth, headers, children, foote
         {headers.map((header, index) => <span key={index} role="columnheader"
           aria-sort={sort ? sort.index === index ? sort.direction : "none" : undefined}>{header}</span>)}
       </div></div>
-      <div role="rowgroup">{children}</div>
+      <div role="rowgroup" key={transitionKey} className={transitionKey === undefined ? undefined : "list-results-enter"}>{children}</div>
     </div>
     {footer && <div className="island-list-footer">{footer}</div>}
   </section>;

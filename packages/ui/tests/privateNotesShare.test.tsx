@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "../src/shared/api-client";
@@ -9,15 +9,14 @@ import { installTestDialogs } from "./dialogTestSupport";
 
 vi.mock("../src/shared/useAutosizeTextarea", () => ({ useAutosizeTextarea: () => ({ current: null }) }));
 
-/** Spec F03-SHR (decision 0034): one Share button whose panel names each choice's consequence. */
+/** Sharing and creating a review copy are separate actions on an owned item. */
 let controllerRef: PrivateNotesController;
 const onCreated = vi.fn();
 function Workspace() {
   const controller = usePrivateNotes([], []);
   controllerRef = controller;
   return createElement("div", { className: "arden-app-shell" }, createElement(PersonalWorkspacePage, {
-    controller, platform: "web", organizationId: "org", contributionAttempt: null,
-    onContributionAttemptChange: vi.fn(), onKnowledgeDraftCreated: onCreated, contextOpen: false, onToggleContext: vi.fn(),
+    controller, platform: "web", organizationId: "org", canUseNotes: true, authorEmail: "", onCreateReviewDraft: onCreated, contextOpen: false, onToggleContext: vi.fn(),
   }));
 }
 
@@ -26,10 +25,8 @@ const note = { id: "n1", organizationId: "org", title: "Onboarding checklist", b
   favoritedAt: null, position: null };
 
 let restoreDialogs: () => void;
-let contributed: string[];
 beforeEach(() => {
   restoreDialogs = installTestDialogs();
-  contributed = [];
   onCreated.mockReset();
   vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => { callback(0); return 0; });
   vi.spyOn(api, "apiRequest").mockImplementation(async (_platform, path, init) => {
@@ -39,10 +36,6 @@ beforeEach(() => {
     if (method === "GET" && path.endsWith("/trash")) return { items: [] };
     if (method === "GET" && path.endsWith("/drafts/n1")) return note;
     throw new Error(`Unexpected ${method} ${path}`);
-  });
-  vi.spyOn(api, "createKnowledgeDraft").mockImplementation(async (_platform, _org, versionId) => {
-    contributed.push(versionId);
-    return { id: "shared-1" } as Awaited<ReturnType<typeof api.createKnowledgeDraft>>;
   });
 });
 afterEach(() => {
@@ -58,40 +51,27 @@ async function openNote() {
   await waitFor(() => expect(controllerRef.selectedNote?.sourceVersionId).toBe("v1"));
 }
 
-describe("Share button", () => {
-  it("replaces Create review draft and shows the contribution choice with its consequence", async () => {
+describe("My Workspace item actions", () => {
+  it("opens people sharing directly", async () => {
     await openNote();
-    expect(screen.queryByRole("button", { name: "Create review draft" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Share" }));
-    const panel = screen.getByRole("dialog", { name: "Share" });
+    fireEvent.click(screen.getByRole("button", { name: "Share with people" }));
+    const panel = screen.getByRole("dialog", { name: "Share with people" });
     expect(panel.textContent).toContain("Onboarding checklist");
-    const contribute = within(panel).getByRole("button", { name: /Contribute to a department or the organization/ });
-    expect(contribute.textContent).toContain("Creates a separate draft for review");
+    expect(onCreated).not.toHaveBeenCalled();
   });
 
-  it("opens the existing contribution form, goes back to the choices and creates the copy", async () => {
+  it("preselects the saved version in Publishing without creating a draft on navigation", async () => {
     await openNote();
-    fireEvent.click(screen.getByRole("button", { name: "Share" }));
-    fireEvent.click(screen.getByRole("button", { name: /Contribute to a department/ }));
-    const form = screen.getByRole("dialog", { name: "Create review draft" });
-    fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
-    expect(screen.getByRole("dialog", { name: "Share" })).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: /Contribute to a department/ }));
-    fireEvent.click(within(screen.getByRole("dialog", { name: "Create review draft" })).getByRole("button", { name: "Create draft" }));
-    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
-    expect(contributed).toEqual(["v1"]);
-    expect(screen.queryByRole("dialog", { name: "Share" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Create review draft" }));
+    expect(onCreated).toHaveBeenCalledExactlyOnceWith("workspace:v1");
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("asks to save first before contributing an edited note, and closes with Escape", async () => {
+  it("requires a saved note before creating a review draft", async () => {
     await openNote();
     act(() => controllerRef.editBody("Step one, edited"));
-    fireEvent.click(screen.getByRole("button", { name: "Share" }));
-    const contribute = screen.getByRole("button", { name: /Contribute to a department/ });
+    const contribute = screen.getByRole("button", { name: "Create review draft" });
     expect((contribute as HTMLButtonElement).disabled).toBe(true);
-    expect(contribute.textContent).toContain("Save your changes before contributing a copy.");
-    fireEvent.keyDown(screen.getByRole("dialog", { name: "Share" }), { key: "Escape" });
-    expect(screen.queryByRole("dialog", { name: "Share" })).toBeNull();
+    expect(onCreated).not.toHaveBeenCalled();
   });
 });

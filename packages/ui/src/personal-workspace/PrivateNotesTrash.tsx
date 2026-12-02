@@ -1,6 +1,9 @@
 import { useState } from "react";
 import { Icon } from "../shared/Icon";
 import { IslandConfirm } from "../shared/IslandConfirm";
+import { IslandPagination } from "../shared/IslandPagination";
+import { SearchField } from "../shared/SearchField";
+import { useListPage } from "../shared/useListPage";
 import type { PrivateTrashEntry } from "../shared/private-workspace-api";
 import type { PrivateNotesController } from "./usePrivateNotes";
 import { daysUntil, ROOT_LABEL } from "./privateNotesModel";
@@ -19,6 +22,10 @@ export function PrivateNotesTrash({ controller }: { controller: PrivateNotesCont
   // A batch that left the list (deleted, restored or purged elsewhere) closes its confirmation.
   const confirming = requested && trash.some((entry) => entry.batchId === requested.batchId) ? requested : null;
   const [confirmError, setConfirmError] = useState("");
+  const [query, setQuery] = useState("");
+  const needle = query.trim().toLocaleLowerCase();
+  const { visible, pager, transitionKey } = useListPage(
+    trash.filter(entry => entry.title.toLocaleLowerCase().includes(needle)), needle);
   const busy = busyAction === "restore" || busyAction === "purge";
 
   return <section className="pn-page pn-trash" aria-labelledby="private-trash-title">
@@ -30,8 +37,10 @@ export function PrivateNotesTrash({ controller }: { controller: PrivateNotesCont
     {trashLoading && !trash.length && <p className="pn-page-meta" role="status">Loading trash…</p>}
     {trashError && <p className="admin-feedback is-error" role="alert">{trashError} <button type="button" className="pn-link-button" onClick={() => void controller.loadTrash()}>Retry</button></p>}
     {!trashLoading && !trashError && !trash.length && <p className="pn-empty-page">Trash is empty.</p>}
-    {trash.length > 0 && <ul className="pn-trash-list" aria-label="Items in trash">
-      {trash.map((entry) => <li key={entry.batchId} className="pn-trash-row">
+    {trash.length > 0 && <SearchField value={query} onChange={setQuery} placeholder="Search trash…" shortcutHint="" />}
+    {trash.length > 0 && !visible.length && <p className="pn-empty-page" role="status">No matching items.</p>}
+    {visible.length > 0 && <ul key={transitionKey} className="pn-trash-list list-results-enter" aria-label="Items in trash">
+      {visible.map((entry) => <li key={entry.batchId} className="pn-trash-row">
         <span className="pn-row-icon" aria-hidden="true"><Icon name={entry.kind === "collection" ? "folder" : "document"} size={17} /></span>
         <span className="pn-trash-copy"><strong>{entry.title}</strong><span>{trashMeta(entry)}</span></span>
         <span className="pn-trash-actions">
@@ -43,6 +52,7 @@ export function PrivateNotesTrash({ controller }: { controller: PrivateNotesCont
         </span>
       </li>)}
     </ul>}
+    {pager.total > pager.pageSize && <IslandPagination label="Trash" noun="items" {...pager} />}
     {confirming && <IslandConfirm
       title={`Delete “${confirming.title}” permanently?`}
       description={confirming.kind === "collection" ? "Its notes and collections are erased now. This can’t be undone." : "Its content is erased now. This can’t be undone."}

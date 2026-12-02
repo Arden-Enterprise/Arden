@@ -1,7 +1,7 @@
 import type { PoolClient } from "pg";
 
 /**
- * ADR 0042 / migration 0109: holds FOR KEY SHARE on the organization row for the rest of the transaction. Scheduling
+ * ADR 0044 / migration 0110: holds FOR KEY SHARE on the organization row for the rest of the transaction. Scheduling
  * deletion takes FOR UPDATE, so it waits for requests already in progress, and requests that start later see the
  * locked state. Denial itself comes from the restrictive membership policy, so callers keep their ordinary
  * not-available responses and nothing about the deletion is disclosed.

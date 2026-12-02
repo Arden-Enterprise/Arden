@@ -129,7 +129,7 @@ The rule that if any evidence chunk or Surface Binding referenced by a saved con
 
 **Root**
 
-The single administrator of an Arden installation. Root creates organizations and acts inside any of them, one organization at a time, and every action it takes there is audited. Root has no department of its own and never decides its own submissions.
+The single administrator of an Arden installation. Root creates organizations and acts inside any of them, one organization at a time, and every action it takes there is audited. Root has no department of its own. Under [decision 0043](docs/decisions/0043-self-approval-permission.md) it may decide its own submissions.
 _Avoid_: System Admin, Org Admin, superuser
 
 **Root workspace**
@@ -139,7 +139,7 @@ _Avoid_: System Console
 
 **IAM admin**
 
-A member whom Root lets help run one organization through specific permissions (members, departments, reviewer grants, document governance, sharing). An IAM admin is still an ordinary member for everything else.
+A member whom Root lets help run one organization through specific permissions (members, departments, reviewer grants, document governance, sharing, self-approval). An IAM admin is still an ordinary member for everything else.
 _Avoid_: Org Admin, organization administrator
 
 **Needs Root**

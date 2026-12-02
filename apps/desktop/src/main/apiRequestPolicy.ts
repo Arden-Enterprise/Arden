@@ -28,6 +28,7 @@ const privateItemAction = new RegExp(`^/api/v1/organizations/${uuid}/private-wor
 const privateTrashCollection = new RegExp(`^/api/v1/organizations/${uuid}/private-workspace/(trash|archive)$`);
 const sharedDraftPath = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts$`);
 const knowledgeCollection = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/(options|drafts|submissions|reviews|published|reviewer-grants)$`);
+const publishingList = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/(drafts|submissions)$`);
 const reviewerGrantCollection = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/reviewer-grants$`);
 const newKnowledgeDraft = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/new$`);
 const pdfKnowledgeDraft = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/pdf$`);
@@ -91,7 +92,7 @@ const rootOrganizationCollection = /^\/api\/v1\/root\/organizations$/;
 const rootIamAdminCollection = new RegExp(`^/api/v1/root/organizations/${uuid}/iam-admins$`);
 const rootIamAdminItem = new RegExp(`^/api/v1/root/organizations/${uuid}/iam-admins/${uuid}$`);
 const rootOrganizationForward = new RegExp(`^/api/v1/root/organizations/${uuid}/.+$`);
-// ADR 0042: Root's organization-deletion lifecycle routes; they are not forwards.
+// ADR 0044: Root's organization-deletion lifecycle routes; they are not forwards.
 const rootDeletionRead = new RegExp(`^/api/v1/root/organizations/${uuid}/(deletion-preview|deletion)$`);
 const rootDeletionSchedule = new RegExp(`^/api/v1/root/organizations/${uuid}/deletion$`);
 const rootDeletionCancel = new RegExp(`^/api/v1/root/organizations/${uuid}/deletion/cancel$`);
@@ -448,7 +449,8 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
     (url.pathname === "/api/v1/me" && request.method === "GET") ||
     privateDraftRequest || privatePdfRequest || directShareRequest
   ) && !request.idempotencyKey;
-  const queryAllowed = collection && [...url.searchParams.keys()].every((key) => key === "limit" || key === "cursor");
+  const queryAllowed = (collection || (knowledgeGet && publishingList.test(url.pathname)))
+    && [...url.searchParams.keys()].every((key) => key === "limit" || key === "cursor");
   const catalogGet = knowledgeCatalogRead.test(url.pathname) && request.method === "GET"
     && !request.body && !request.ifMatch && !request.idempotencyKey;
   const placementGet = knowledgePlacement.test(url.pathname) && request.method === "GET"

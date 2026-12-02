@@ -1,4 +1,4 @@
--- Organization deletion, slice 1 (ADR 0042, docs/features/organization-deletion/SPEC.md).
+-- Organization deletion, slice 1 (ADR 0044, docs/features/organization-deletion/SPEC.md).
 -- Forward-only, no new table.
 --
 -- 1. arden.organization gains the PENDING_DELETION and PURGING states and one bounded deletion
@@ -268,7 +268,7 @@ DECLARE
     newest_published_version integer;
     result_id uuid;
 BEGIN
-    -- Organization deletion (0109): activation shares the organization row lock that scheduling
+    -- Organization deletion (0110): activation shares the organization row lock that scheduling
     -- takes FOR UPDATE, and a locked organization never gets a new current publication.
     SELECT g.organization_id INTO STRICT v_organization_id FROM index_generation g WHERE g.job_id = p_job_id;
     PERFORM 1 FROM organization o

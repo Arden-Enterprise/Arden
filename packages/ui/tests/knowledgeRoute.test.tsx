@@ -34,7 +34,7 @@ describe("Knowledge address reporting", () => {
     const onRouteChange = vi.fn();
     const onRouteSettled = vi.fn();
     const props = { platform: "web" as const, organizationId: "org", organizationName: "Test", active: true, view: "knowledge" as const,
-      createdDraftId: null, contextOpen: false, onToggleContext: vi.fn(), onRouteChange, onRouteSettled };
+      contextOpen: false, onToggleContext: vi.fn(), onRouteChange, onRouteSettled };
     const request = (location: KnowledgeLocation, navigationId: string) => ({ ...props, routeRequest: { location, navigationId } });
     const view = render(createElement(ServerKnowledgeFeaturePage, props));
     await waitFor(() => expect(onRouteChange).toHaveBeenLastCalledWith(
@@ -62,7 +62,7 @@ describe("Knowledge address reporting", () => {
     const onRouteChange = vi.fn();
     const onRouteSettled = vi.fn();
     const props = { platform: "web" as const, organizationId: "org", organizationName: "Test", active: true, view: "review-queue" as const,
-      createdDraftId: null, contextOpen: false, onToggleContext: vi.fn(), onRouteChange, onRouteSettled };
+      contextOpen: false, onToggleContext: vi.fn(), onRouteChange, onRouteSettled };
     const view = render(createElement(ServerKnowledgeFeaturePage, props));
     view.rerender(createElement(ServerKnowledgeFeaturePage, { ...props, routeRequest: { location: { kind: "maintenance" }, navigationId: "m-1" } }));
     await waitFor(() => expect(onRouteChange).toHaveBeenLastCalledWith(
@@ -78,7 +78,7 @@ describe("Reviews loading", () => {
     vi.mocked(api.listKnowledgeSubmissions).mockReturnValue(stalled.promise);
     vi.mocked(api.loadKnowledgeOptions).mockReturnValue(deferred<api.KnowledgeOptions>().promise);
     const props = { platform, organizationId: "org", organizationName: "Test", active: true,
-      view: "review-queue" as const, createdDraftId: null, contextOpen: false, onToggleContext: vi.fn() };
+      view: "review-queue" as const, contextOpen: false, onToggleContext: vi.fn() };
     const page = render(createElement(ServerKnowledgeFeaturePage, props));
 
     await screen.findByRole("heading", { name: /^Reviews$/ });
@@ -90,7 +90,7 @@ describe("Reviews loading", () => {
     expect(api.listPublicationRenewals).not.toHaveBeenCalled();
 
     page.rerender(createElement(ServerKnowledgeFeaturePage, { ...props, view: "knowledge",
-      routeRequest: { location: { kind: "my-contributions" }, navigationId: "contributions" } }));
+      routeRequest: { location: { kind: "submissions" }, navigationId: "contributions" } }));
     await screen.findByText("Loading submissions…");
     expect(api.listKnowledgeSubmissions).toHaveBeenCalledExactlyOnceWith(platform, "org");
     page.rerender(createElement(ServerKnowledgeFeaturePage, props));
@@ -108,7 +108,7 @@ describe("Reviews loading", () => {
       .mockRejectedValueOnce(new api.ApiError(403, "Reviews unavailable", "FORBIDDEN"));
     const onAssignedReviewCount = vi.fn();
     const props = { platform: "web" as const, organizationId: "old", organizationName: "Test",
-      active: true, view: "review-queue" as const, createdDraftId: null, contextOpen: false,
+      active: true, view: "review-queue" as const, contextOpen: false,
       onToggleContext: vi.fn(), onAssignedReviewCount };
     const page = render(createElement(ServerKnowledgeFeaturePage, props));
     page.rerender(createElement(ServerKnowledgeFeaturePage, { ...props, organizationId: "new" }));
@@ -131,7 +131,7 @@ it.each(["Home", "citation"])("discards an earlier-version response after naviga
  const pending = deferred<api.PublishedKnowledge>();
  vi.mocked(api.loadPublishedKnowledge).mockImplementation(async (_platform, _org, id) => id === "v0" ? pending.promise : id === "cited" ? {...published,id:"cited",title:"Cited document"} : published);
  const props = {platform:"web" as const,organizationId:"org",organizationName:"Test",active:true,view:"knowledge" as const,
-  createdDraftId:null,contextOpen:false,onToggleContext:vi.fn()};
+  contextOpen:false,onToggleContext:vi.fn()};
  const page = render(createElement(ServerKnowledgeFeaturePage, props));
  page.rerender(createElement(ServerKnowledgeFeaturePage,{...props,routeRequest:{location:{kind:"document",id:"v1"},navigationId:"open"}}));
  const selector = await screen.findByRole("combobox",{name:"Document version"});

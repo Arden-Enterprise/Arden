@@ -1,5 +1,5 @@
 import { useId, type ReactNode } from "react";
-import { expirationDateError, formatVersionTenths, knowledgeTypes, maximumVersionTenths, parseVersionTenths,
+import { expirationDateError, formatVersionTenths, knowledgeTypeDescriptions, knowledgeTypeLabels, knowledgeTypes, maximumVersionTenths, parseVersionTenths,
   type KnowledgeMetadata } from "@arden/domain";
 import { todayIso } from "./KnowledgeLibraryBrowse";
 import type { TargetReaders } from "../shared/api-client";
@@ -89,9 +89,10 @@ export function KnowledgeMetadataFields({ value, readers, departments, busy, isU
       <div className="km-form-grid">
         {documentFields}
         <label className="island-field">Type *<select disabled={busy} aria-label="Type *"
-          aria-invalid={Boolean(errors?.type) || undefined} aria-describedby={errors?.type ? errorId("type") : undefined} value={value.type ?? ""} onChange={event => onChange({ ...value, type: (event.target.value || null) as KnowledgeMetadata["type"] })}>
-          <option value="">Choose type</option>{knowledgeTypes.map(type => <option key={type}>{type}</option>)}</select>
-          {errors?.type && <small id={errorId("type")} className="field-error" role="alert">{errors.type}</small>}</label>
+          aria-invalid={Boolean(errors?.type) || undefined} aria-describedby={errors?.type || value.type ? errorId("type") : undefined} value={value.type ?? ""} onChange={event => onChange({ ...value, type: knowledgeTypes.find(type => type === event.target.value) ?? null })}>
+          <option value="">Choose type</option>{knowledgeTypes.map(type => <option key={type} value={type}>{knowledgeTypeLabels[type]}</option>)}</select>
+          {errors?.type ? <small id={errorId("type")} className="field-error" role="alert">{errors.type}</small>
+            : value.type && <small id={errorId("type")}>{knowledgeTypeDescriptions[value.type]}</small>}</label>
       </div>
     </section>
     <section className="km-form-section" aria-label="Version">

@@ -34,7 +34,25 @@
 .arden-app-shell .pn-tree {
   display: flex; flex-direction: column; gap: 1px; min-width: 0; margin: 2px 0 6px 14px; padding-left: 4px;
   border-left: 1px solid var(--arden-border);
+  max-height: min(42dvh, 400px); overflow-y: auto; scrollbar-width: thin;
 }
+.arden-app-shell .pn-tree > * { flex: none; }
+.arden-app-shell .workspace-overflow-trigger { margin: 2px 4px 0; padding-inline: 10px; }
+.arden-app-shell .workspace-overflow-trigger:hover,
+.arden-app-shell .workspace-overflow-trigger[aria-expanded="true"] { background: var(--arden-surface-hover); }
+.arden-app-shell .workspace-overflow-panel {
+  position: fixed; z-index: 45; inset: auto; margin: 0; display: grid; gap: 8px;
+  width: min(336px, calc(100vw - 16px)); padding: 10px;
+  color: var(--arden-text-primary); background: var(--arden-surface);
+  border: 1px solid var(--arden-border-strong); border-radius: 12px; box-shadow: var(--arden-shadow-float);
+}
+.arden-app-shell .workspace-overflow-panel .workspace-search input:focus-visible { outline: none; }
+.arden-app-shell .workspace-overflow-results {
+  list-style: none; margin: 0; padding: 0; max-height: min(270px, 42dvh); overflow-y: auto;
+}
+.arden-app-shell .workspace-overflow-results .pn-row-main { width: 100%; min-height: 34px; padding-inline: 8px; }
+.arden-app-shell .workspace-overflow-results .pn-row-main:hover { background: var(--arden-surface-hover); }
+.arden-app-shell .workspace-overflow-open { width: 100%; }
 .arden-app-shell .pn-favorites { display: flex; flex-direction: column; gap: 1px; }
 .arden-app-shell .pn-section-label {
   padding: 10px 0 4px 8px; color: var(--arden-text-secondary); font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase;
@@ -133,6 +151,10 @@
 .arden-app-shell .pn-header-button { width: 32px; height: 32px; border-radius: 8px; }
 .arden-app-shell .pn-star.is-on { color: var(--arden-warning); }
 .arden-app-shell .pn-page-body, .arden-app-shell .pn-trash, .arden-app-shell .pn-archive { width: 100%; max-width: 760px; margin: 0 auto; padding: 36px 32px 96px; }
+.arden-app-shell .workspace-overview { display: grid; gap: 12px; max-width: 1120px; }
+.workspace-overview-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.arden-app-shell .pn-page-body > .workspace-search,
+.arden-app-shell .workspace-pdfs > .workspace-search { width: min(100%, 420px); }
 .arden-app-shell .pn-trash, .arden-app-shell .pn-archive { padding-top: 112px; }
 .arden-app-shell .pn-page-heading { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; min-width: 0; }
 .arden-app-shell .pn-page-heading :is(h1, h2) { margin: 0; font-size: 30px; line-height: 1.2; overflow-wrap: anywhere; }

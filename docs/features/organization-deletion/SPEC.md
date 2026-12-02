@@ -9,7 +9,7 @@
 - Intended audience: public-safe product and engineering contract; no customer data or private operational settings.
 - Source baseline: Arden staging `41b5a79e0fadabbe3bb8f1e1b8f9196250999377`; fetched main `fdaba40c25eb889c8c1da29f7bb4786810d0135a` has the same source tree. Migrations `0001`–`0108`; the 54-table contraction baseline is historical and `0103` additionally creates `uploaded_pdf`. The current schema-recovery verifier expects 55 tables across `arden`/`arden_system`. Inventory the actual current schema before implementing purge rather than assuming the old count; no new table is proposed here.
 - Related work: ARD-89 is named by the [Root workspace spec](../root-workspace/SPEC.md) for the deferred suspend/archive/restore commands. The maintainer decided on 2026-12-02 that this deletion work needs no Linear tracking.
-- Governing decision: [ADR 0042](../../decisions/0042-organization-deletion-and-retention.md), extending [ADR 0041](../../decisions/0041-root-and-iam-administration.md).
+- Governing decision: [ADR 0044](../../decisions/0044-organization-deletion-and-retention.md), extending [ADR 0041](../../decisions/0041-root-and-iam-administration.md).
 - Owning group: [F02 organizations and membership](../../product/identity-and-access.md#f02-organizations-and-membership). This is its detailed deletion specification, not a second membership contract. Delivery tasks: [PLAN.md](PLAN.md).
 
 ## Problem and goal
@@ -162,7 +162,7 @@ No hidden transfer of private items to Root or another organization. Private ite
 
 ## Proposed engineering contract
 
-Slice 1 (migration `0109`) implements the lifecycle fields, preview, status, schedule and cancel routes below; retry and receipt routes remain proposed. Implementation may refine names while preserving requirements and updating this spec/ERD together.
+Slice 1 (migration `0110`) implements the lifecycle fields, preview, status, schedule and cancel routes below; retry and receipt routes remain proposed. Implementation may refine names while preserving requirements and updating this spec/ERD together.
 
 ### Root lifecycle API
 
@@ -196,7 +196,7 @@ Enforce the state/field combinations, immutable deadline, one-operation concurre
 
 Reuse existing notification/outbox storage for typed lifecycle delivery if it can preserve durable email, revocation and bounded fan-out without widening the current dispatcher's capabilities. This needs an implementation design and matching ERD update if those tables change; today's Realtime outbox is not already an email queue. Do not smuggle email work into invitation tokens or audit rows. A new table requires the repository's minimality justification and an explicit spec amendment.
 
-The [Flow 1 ERD](../../product/flows/erd/flow-1-identity-access.mmd) shows the fields added by `0109`. Later slices allocate migration numbers against refreshed staging.
+The [Flow 1 ERD](../../product/flows/erd/flow-1-identity-access.mmd) shows the fields added by `0110`. Later slices allocate migration numbers against refreshed staging.
 
 ### AI and storage interfaces
 
@@ -260,7 +260,8 @@ Scheduling is refused by the server (`503 DELETION_SCHEDULING_UNAVAILABLE`, prev
 
 - 2026-12-02, revision 1: records the product proposal accepted on 2026-12-01, source comparison, proposed engineering design, acceptance and [implementation plan](PLAN.md). No feature code, migration or deployment is delivered.
 - Rejected product alternatives: immediate cascade-delete (no recovery or cross-store completion); archive-only (retains data rather than deleting); IAM deletion (widens ADR 0041); support-only deletion (unnecessary mandatory dependency for self-hosted Root).
-- 2026-12-02, revision 3: slice 1 implemented on `feat/organization-deletion` (migration `0109`, Root lifecycle routes, shared UI). Field `deletion_progress_json` is named `deletion_progress` to match the post-`0092` naming, and the requester id has no cross-schema foreign key.
+- 2026-12-02, revision 4: merged with staging `a4a3619`, which had already taken migration `0109` (self-approval) and ADR number `0042` (workspace publishing). This work moved to migration `0110` and ADR `0044` without behavior changes.
+- 2026-12-02, revision 3: slice 1 implemented on `feat/organization-deletion` (migration `0110`, Root lifecycle routes, shared UI). Field `deletion_progress_json` is named `deletion_progress` to match the post-`0092` naming, and the requester id has no cross-schema foreign key.
 - 2026-12-02, revision 2: the maintainer decided that the org's audit history is erased with the org, the receipt and backups are kept 6 months, and no Linear tracking is needed. The maintainer also confirmed the coding agent's proposals the same day: v1 supports a single AI replica; pending invitees are not notified; missing mail transport disables scheduling; the 30-day window is never shortened, including on staging (tests use controlled clocks).
 - Open engineering prerequisites: restart-safe AI fence/drain on the single replica; typed durable external notices using existing storage; complete foreign-key/file-reference inventory; operator configuration of 6-month backup expiry. No implementation may hide these behind a completed checkbox.
 - Implementation, verification, publication, merge and deployment are separate. No PR, merge or deployment is authorized by the documentation request.

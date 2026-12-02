@@ -56,7 +56,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
-describe("Root organization deletion (ADR 0042 slice 1)", () => {
+describe("Root organization deletion (ADR 0044 slice 1)", () => {
   it("offers deletion from a labelled Actions menu and closes it with Escape", () => {
     renderPage();
     const trigger = screen.getByRole("button", { name: "Actions for Acme" });

@@ -1,7 +1,7 @@
 # 0033: Reviewers with a matching grant may decide their own submissions
 
 Status: accepted
-Superseded in part by: [0041](0041-root-and-iam-administration.md) — §5 (Admins may decide their own submissions) is removed; ordinary reviewer self-approval is unchanged.
+Superseded in part by: [0041](0041-root-and-iam-administration.md) — §5 (Admins may decide their own submissions) is removed; [0043](0043-self-approval-permission.md) (2026-12-02) — §1 is removed: an ordinary reviewer never decides their own submission, even with a matching grant, and a requester who is not Root or an IAM admin with Self-approval never decides their own on-behalf renewal. The renewal decision order for the author and §3–4 audit rules are unchanged.
 Date: 2026-11-24
 Decision owner/approval: project maintainer, explicitly approved in the project conversation on 2026-11-24 after the segregation-of-duties trade-off (ISO 9001 approver definition versus ISO/IEC 27001 Annex A control 5.3) was explained. Team consultation: not recorded.
 Brainstorm originator / record author: project maintainer; record written by Claude (coding agent).

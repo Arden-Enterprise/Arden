@@ -1,8 +1,7 @@
 import type { ContextControlProps } from "../shared/WorkspaceTopbar";
 import type { KnowledgeReaderTarget } from "./knowledgeCitation";
 import type { KnowledgeRoute, KnowledgeRouteRequest } from "./knowledgeRoute";
-import type { CreatedKnowledgeDraft } from "../shared/api-client";
-import type { Platform } from "../shared/types";
+import type { Platform, PrivateNote } from "../shared/types";
 import { ServerKnowledgeFeaturePage } from "./ServerKnowledgeFeaturePage";
 
 export type KnowledgeFeatureView = "knowledge" | "review-queue";
@@ -13,7 +12,9 @@ export type KnowledgeFeaturePageProps = ContextControlProps & {
   active?: boolean;
   organizationName?: string;
   departmentName?: string;
-  createdDraft?: CreatedKnowledgeDraft | null;
+  workspaceNotes?: readonly PrivateNote[];
+  workspaceNotesLoading?: boolean;
+  onOpenMyWorkspace?: () => void;
   onAssignedReviewCount?: (count: number) => void;
   onDirtyChange?: (dirty: boolean) => void;
   citationTarget?: KnowledgeReaderTarget | null;
@@ -35,7 +36,9 @@ export function KnowledgeFeaturePage(props: KnowledgeFeaturePageProps) {
   if (props.platform && props.organizationId && (props.view === "knowledge" || props.view === "review-queue")) {
     return <ServerKnowledgeFeaturePage platform={props.platform} organizationId={props.organizationId}
       organizationName={props.organizationName ?? "Organization"} view={props.view} active={props.active ?? true}
-      createdDraftId={props.createdDraft?.id ?? null} onAssignedReviewCount={props.onAssignedReviewCount}
+      onAssignedReviewCount={props.onAssignedReviewCount}
+      workspaceNotes={props.workspaceNotes} workspaceNotesLoading={props.workspaceNotesLoading}
+      onOpenMyWorkspace={props.onOpenMyWorkspace}
       onDirtyChange={props.onDirtyChange}
       citationTarget={props.citationTarget} requestedReviewId={props.requestedReviewId}
       onReviewTargetHandled={props.onReviewTargetHandled} routeRequest={props.routeRequest} onRouteChange={props.onRouteChange} onRouteSettled={props.onRouteSettled}
