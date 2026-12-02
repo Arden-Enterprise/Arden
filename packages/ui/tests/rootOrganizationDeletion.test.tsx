@@ -24,9 +24,9 @@ function org(id: string, name: string, status: string): RootOrganization {
 const acme = org(acmeId, "Acme", "ACTIVE");
 const pending = org("22222222-2222-4222-8222-222222222222", "Pending Co", "PENDING_DELETION");
 
-function preview(available = true): OrganizationDeletionPreview {
+function preview(available = true, reason = "CLEANUP_NOT_AVAILABLE"): OrganizationDeletionPreview {
   return { organization: { id: acmeId, name: "Acme", status: "ACTIVE" }, revision: "rev-1", recoveryWindowHours: 720,
-    scheduling: available ? { available: true } : { available: false, reason: "CLEANUP_NOT_AVAILABLE" },
+    scheduling: available ? { available: true } : { available: false, reason },
     impact: { memberCount: 3, departmentCount: 1, documentCount: 4, publishedVersionCount: 2, privateItemCount: 5,
       pendingReviewCount: 1, activeIndexJobCount: 0, conversationCount: 2, pendingInvitationCount: 1 } };
 }
@@ -162,7 +162,7 @@ describe("Root organization deletion (ADR 0044 slice 1)", () => {
     api.getOrganizationDeletionState.mockResolvedValue({ organization: { id: pending.id, name: "Pending Co",
       status: "PENDING_DELETION" }, revision: "rev-2", checkedAt: "2026-12-02T09:00:00.000Z", operation: { id: operationId,
       requestedAt: "2026-12-02T08:00:00.000Z", deleteAfter: "2027-01-01T08:00:00.000Z", previousStatus: "ARCHIVED",
-      stage: "WAITING", canCancel: true } });
+      stage: "WAITING", canCancel: true }, notices: { queued: 1, accepted: 2, failed: 1 } });
     api.cancelOrganizationDeletion.mockResolvedValue({ status: "ARCHIVED" });
     const { onLifecycleChanged } = renderPage();
     fireEvent.click(screen.getByRole("button", { name: "Actions for Pending Co" }));
@@ -170,6 +170,7 @@ describe("Root organization deletion (ADR 0044 slice 1)", () => {
     const dialog = await screen.findByRole("dialog", { name: "Deletion of Pending Co" });
     expect(await within(dialog).findByText(/Returns to archived/)).toBeTruthy();
     expect(within(dialog).getByText(/1 January 2027/)).toBeTruthy();
+    expect(within(dialog).getByText("2 of 4 sent · 1 waiting · 1 not sent")).toBeTruthy();
     const cancel = within(dialog).getByRole("button", { name: "Cancel deletion" }) as HTMLButtonElement;
     expect(cancel.disabled).toBe(true);
     fireEvent.change(within(dialog).getByLabelText("Your Root password"), { target: { value: "secret" } });
@@ -225,5 +226,12 @@ describe("Root organization deletion (ADR 0044 slice 1)", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel deletion" }));
     await waitFor(() => expect(onLifecycleChanged).toHaveBeenCalled());
     expect(api.getOrganizationDeletionState).toHaveBeenCalledTimes(2);
+  });
+  it("explains that scheduling needs email when the installation has none", async () => {
+    api.getOrganizationDeletionPreview.mockResolvedValue(preview(false, "MAIL_NOT_CONFIGURED"));
+    renderPage();
+    const dialog = await openDelete();
+    expect(await within(dialog).findByText(/members are told by email, and email isn’t configured/)).toBeTruthy();
+    expect((within(dialog).getByRole("button", { name: "Delete organization" }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

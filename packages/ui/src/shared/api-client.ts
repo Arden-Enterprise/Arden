@@ -1092,6 +1092,8 @@ export type OrganizationDeletionState = {
   revision: string;
   operation: null | { id: string; requestedAt: string; deleteAfter: string; previousStatus: OrganizationLifecycleStatus;
     stage: string | null; canCancel: boolean };
+  /** Scheduling emails for the current operation: waiting, accepted by the mail server, or not sent. */
+  notices?: null | { queued: number; accepted: number; failed: number };
   checkedAt: string;
 };
 export type ScheduledOrganizationDeletion = { id: string; status: string; requestedAt: string; deleteAfter: string;
