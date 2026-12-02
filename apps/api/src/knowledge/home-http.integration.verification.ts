@@ -348,5 +348,27 @@ export function registerHomeHttpVerification(context: () => Context) {
       await request(member, published(source.publication), 401);
       await login(member);
     }, 30_000);
+    it("paginates owned drafts and submissions without exposing another author's entries", async () => {
+      const { owner, member } = context();
+      const older = await create({ mode: "ORGANIZATION" });
+      const newer = await create({ mode: "ORGANIZATION" });
+      for (const [section, ownedIds] of [
+        ["drafts", [newer.id, older.id]],
+        ["submissions", [string(newer.submission, "id"), string(older.submission, "id")]],
+      ] as const) {
+        const first = await request(owner, `${knowledge()}/${section}?limit=1`);
+        expect(rows(first.body)).toHaveLength(1);
+        const cursor = string(first.body, "nextCursor");
+        const secondUrl = `${knowledge()}/${section}?limit=1&cursor=${encodeURIComponent(cursor)}`;
+        const second = await request(owner, secondUrl);
+        expect(rows(second.body)).toHaveLength(1);
+        expect(new Set([...rows(first.body), ...rows(second.body)].map(row => string(row, "id")))).toEqual(new Set(ownedIds));
+        const other = await request(member, secondUrl);
+        expect(rows(other.body).map(row => string(row, "id"))).not.toContain(ownedIds[0]);
+        expect(rows(other.body).map(row => string(row, "id"))).not.toContain(ownedIds[1]);
+        await request(owner, `${knowledge()}/${section}?limit=1&cursor=invalid`, 400);
+      }
+    });
+
   });
 }

@@ -93,6 +93,7 @@ export type PrivateContributionSource = {
   contentSizeBytes?: number | null;
 };
 export type SharedKnowledgeDraft = {
+  listCursorAt?: string;
   canDelete?: boolean;
   management?: (KnowledgeMetadata & { schemaVersion?: number }) | null;
   hasPublishedVersion?: boolean;
@@ -146,6 +147,7 @@ export type DeleteKnowledgeDraftResult =
   | { kind: "conflict" }
   | { kind: "not-deletable" };
 export type SharedKnowledgeSubmission = {
+  listCursorAt?: string;
   management?: KnowledgeMetadata | null;
   id: string;
   draftId: string;
@@ -418,6 +420,7 @@ type SharedDraftRow = ReaderSelectionColumns & {
   created_at: Date;
   updated_at: Date;
   draft_selection_revision: number | null;
+  list_cursor_at: string;
 };
 const sharedDraftSelect = `
   SELECT d.id AS shared_draft_id, d.title, d.classification, d.source_private_version_id,
@@ -429,6 +432,7 @@ const sharedDraftSelect = `
          d.author_id AS author_membership_id, d.status,
          d.owner_department_id AS responsible_department_id, d.target_scope AS target_scope_type,
          d.create_request_hash, d.current_version_no, d.created_at, d.updated_at,
+         to_char(d.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS list_cursor_at,
          EXISTS (SELECT 1 FROM review_submission pending
                  WHERE pending.document_id = d.id
                    AND pending.status = 'PENDING_REVIEW') AS has_pending_submission,
@@ -482,6 +486,7 @@ type SharedSubmissionRow = ReaderSelectionColumns & ApprovedReaderColumns & {
   status: SharedKnowledgeSubmission["status"];
   publication_state: SharedKnowledgeSubmission["publicationState"];
   submitted_at: Date;
+  list_cursor_at: string;
   submitted_by_membership_id: string;
   policy_version: number;
   review_rule: "LEGACY" | "GRANT_SCOPE";
@@ -506,6 +511,7 @@ const submissionSelect = `
          s.title, s.classification, s.owner_department_id AS responsible_department_id, s.target_scope AS target_scope_type,
          s.target_department_id, s.content_hash, s.file_uri AS content_uri,
          s.mime_type, s.status, s.publication_state, s.submitted_at, s.submitted_by_id AS submitted_by_membership_id,
+         to_char(s.submitted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS list_cursor_at,
          s.policy_version, s.review_rule,
          ${readerSelectionColumns("s.proposed_reader_policy_id")},
          ${readerSelectionColumns("s.approved_reader_policy_id", "approved")},
@@ -777,7 +783,7 @@ export interface ArdenDataRepository {
     content: StoredContentFields;
     requestId: string;
   }): Promise<CreateSharedDraftResult>;
-  listKnowledgeDrafts(userId: string, organizationId: string): Promise<SharedKnowledgeDraft[] | null>;
+  listKnowledgeDrafts(userId: string, organizationId: string, page?: KnowledgeListPage): Promise<SharedKnowledgeDraft[] | null>;
   getKnowledgeDraft(userId: string, organizationId: string, draftId: string): Promise<SharedKnowledgeDraft | null>;
   deleteKnowledgeDraft(userId: string, organizationId: string, draftId: string,
     expectedVersion: number, requestId: string): Promise<DeleteKnowledgeDraftResult>;
@@ -787,7 +793,7 @@ export interface ArdenDataRepository {
     patch: SharedDraftPatch, content: StoredContentFields | null, requestId: string): Promise<UpdateSharedDraftResult>;
   submitKnowledgeDraft(userId: string, organizationId: string, draftId: string, expectedVersion: number,
     idempotencyKey: string, requestId: string): Promise<SubmitKnowledgeDraftResult>;
-  listKnowledgeSubmissions(userId: string, organizationId: string): Promise<SharedKnowledgeSubmission[] | null>;
+  listKnowledgeSubmissions(userId: string, organizationId: string, page?: KnowledgeListPage): Promise<SharedKnowledgeSubmission[] | null>;
   listOwnedKnowledgeSubmissionIds(userId: string, organizationId: string,
     submissionIds: readonly string[]): Promise<string[] | null>;
   /** Current publication IDs allowed by the caller's Target Readers policy. */
@@ -1827,7 +1833,7 @@ export class ArdenRepository implements ArdenDataRepository {
     });
   }
 
-  async listKnowledgeDrafts(userId: string, organizationId: string): Promise<SharedKnowledgeDraft[] | null> {
+  async listKnowledgeDrafts(userId: string, organizationId: string, page?: KnowledgeListPage): Promise<SharedKnowledgeDraft[] | null> {
     return this.withActorContext(userId, organizationId, async (client) => {
       const membership = await client.query(`
         SELECT 1 FROM membership om
@@ -1836,8 +1842,13 @@ export class ArdenRepository implements ArdenDataRepository {
         WHERE om.account_id = $1 AND om.organization_id = $2 AND om.status = 'ACTIVE'`, [userId, organizationId]);
       if (membership.rowCount === 0) return null;
       const result = await client.query<SharedDraftRow>(`${sharedDraftSelect}
-        WHERE d.organization_id = $1 AND d.status = 'ACTIVE' ORDER BY d.updated_at DESC, d.id DESC LIMIT 100`, [organizationId]);
-      return result.rows.map((row) => mapSharedDraft(row, organizationId));
+        WHERE d.organization_id = $1 AND d.status = 'ACTIVE'
+          AND ($2::timestamptz IS NULL OR (d.updated_at, d.id) < ($2, $3::uuid))
+        ORDER BY d.updated_at DESC, d.id DESC LIMIT $4`,
+      [organizationId, page?.cursor?.updatedAt ?? null, page?.cursor?.draftId ?? null, page ? page.limit + 1 : 100]);
+      return result.rows.map(row => ({
+        ...mapSharedDraft(row, organizationId), ...(page ? { listCursorAt: row.list_cursor_at } : {}),
+      }));
     });
   }
 
@@ -2098,14 +2109,18 @@ export class ArdenRepository implements ArdenDataRepository {
     });
   }
 
-  async listKnowledgeSubmissions(userId: string, organizationId: string): Promise<SharedKnowledgeSubmission[] | null> {
+  async listKnowledgeSubmissions(userId: string, organizationId: string, page?: KnowledgeListPage): Promise<SharedKnowledgeSubmission[] | null> {
     return this.withActorContext(userId, organizationId, async (client) => {
       const membership = await this.activeActorMembership(client, userId, organizationId);
       if (!membership) return null;
       const result = await client.query<SharedSubmissionRow>(`${submissionSelect}
         WHERE s.organization_id = $1 AND s.submitted_by_id = $2
-        ORDER BY s.submitted_at DESC, s.id DESC LIMIT 100`, [organizationId, membership]);
-      return result.rows.map(mapSharedSubmission);
+          AND ($3::timestamptz IS NULL OR (s.submitted_at, s.id) < ($3, $4::uuid))
+        ORDER BY s.submitted_at DESC, s.id DESC LIMIT $5`,
+      [organizationId, membership, page?.cursor?.updatedAt ?? null, page?.cursor?.draftId ?? null, page ? page.limit + 1 : 100]);
+      return result.rows.map(row => ({
+        ...mapSharedSubmission(row), ...(page ? { listCursorAt: row.list_cursor_at } : {}),
+      }));
     });
   }
 
@@ -3437,6 +3452,7 @@ export class ArdenRepository implements ArdenDataRepository {
 }
 
 export type DraftCursor = { updatedAt: string; draftId: string };
+export type KnowledgeListPage = { limit: number; cursor: DraftCursor | null };
 export type StoredTextFields = { sourceUri: string; contentHash: string };
 function storedText(sourceUri: string | null, contentHash: string | null): StoredTextFields | null {
   return sourceUri && contentHash ? { sourceUri, contentHash } : null;

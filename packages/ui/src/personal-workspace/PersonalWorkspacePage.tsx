@@ -10,6 +10,9 @@ import { KnowledgeDialog } from "../knowledge/KnowledgeDialog";
 import { workspaceDraftSourceKey } from "../knowledge/PublishingDraftPicker";
 import { WorkspacePdfs } from "./WorkspacePdfs";
 import type { UploadedPdfList } from "../knowledge/useKnowledgeScreenData";
+import { IslandPagination } from "../shared/IslandPagination";
+import { SearchField } from "../shared/SearchField";
+import { useListPage } from "../shared/useListPage";
 import { NewWorkspaceNoteDialog } from "./NewWorkspaceNoteDialog";
 import { WorkspacePdfUpload } from "./WorkspacePdfUpload";
 import type { PrivateNotesController } from "./usePrivateNotes";
@@ -57,18 +60,28 @@ export function CollectionTitleInput({ title, onDone, emptyMessage = "A collecti
 }
 
 /** Lists a collection's (or the root's) children, collections first. */
-function ItemListing({ items, onOpen, noteLocation }: {
+function ItemListing({ items, onOpen, noteLocation, label, searchPlaceholder }: {
   items: TreeItem[]; onOpen: (item: TreeItem) => void; noteLocation?: (item: TreeItem) => string;
+  label: string; searchPlaceholder: string;
 }) {
-  return <ul className="pn-card-list">
-    {items.map((item) => <li key={`${item.kind}:${item.id}`}>
-      <button type="button" className="pn-card" onClick={() => onOpen(item)}>
-        <Icon name={itemIcon(item)} size={17} />
-        <span className="pn-card-copy"><strong>{item.title}</strong><span>{item.kind === "collection" ? "Folder"
-          : item.note.kind === "pdf" ? "PDF" : noteLocation?.(item) || "Note"}</span></span>
-      </button>
-    </li>)}
-  </ul>;
+  const [query, setQuery] = useState("");
+  const needle = query.trim().toLocaleLowerCase();
+  const matching = items.filter(item => [item.title, noteLocation?.(item) ?? ""]
+    .some(value => value.toLocaleLowerCase().includes(needle)));
+  const { visible, transitionKey, pager } = useListPage(matching, needle);
+  return <>
+    <SearchField value={query} onChange={setQuery} placeholder={searchPlaceholder} shortcutHint="" />
+    {visible.length ? <ul className="pn-card-list list-results-enter" key={transitionKey} aria-label={label}>
+      {visible.map((item) => <li key={`${item.kind}:${item.id}`}>
+        <button type="button" className="pn-card" onClick={() => onOpen(item)}>
+          <Icon name={itemIcon(item)} size={17} />
+          <span className="pn-card-copy"><strong>{item.title}</strong><span>{item.kind === "collection" ? "Folder"
+            : item.note.kind === "pdf" ? "PDF" : noteLocation?.(item) || "Note"}</span></span>
+        </button>
+      </li>)}
+    </ul> : <p className="pn-empty-page" role="status">No matching items.</p>}
+    {pager.total > pager.pageSize && <IslandPagination label={label} noun="items" {...pager} />}
+  </>;
 }
 
 export function PersonalWorkspacePage({ controller, platform, organizationId, canUseNotes, authorEmail, onCreateReviewDraft,
@@ -230,7 +243,8 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, ca
                 const children = childrenOf(collections, state.notes, collection.id, titleOf);
                 return <>
                   <p className="pn-page-meta">{children.length === 1 ? "1 item" : `${children.length} items`}</p>
-                  {children.length ? <ItemListing items={children} onOpen={open} /> : <p className="pn-empty-page">This folder is empty.</p>}
+                  {children.length ? <ItemListing key={collection.id} items={children} onOpen={open}
+                    label="Folder items" searchPlaceholder="Search this folder…" /> : <p className="pn-empty-page">This folder is empty.</p>}
                 </>;
               })()}
               <div className="pn-page-actions">
@@ -267,6 +281,7 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, ca
                     if (!rootIds.has(note.id)) items.push(noteItem(note, collections, titleOf(note)));
                   }
                   return items.length ? <ItemListing items={items} onOpen={open}
+                    label="Notes and folders" searchPlaceholder="Search notes and folders…"
                     noteLocation={item => ancestorsOf(collections, item.parentId).map(folder => folder.title).join(" / ")} />
                     : !loading && <p className="pn-empty-page">No notes yet.</p>;
                 })()}

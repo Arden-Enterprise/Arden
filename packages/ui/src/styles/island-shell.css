@@ -697,6 +697,13 @@
 .island-pagination-pages > button:disabled { color: var(--arden-text-muted); cursor: default; opacity: .5; }
 .island-pagination-pages > button:focus-visible, .island-pagination-size select:focus-visible { outline: 2px solid var(--arden-focus-ring); outline-offset: 2px; }
 .island-pagination-gap { min-width: 20px; color: var(--arden-text-muted); text-align: center; }
+@keyframes arden-list-results-in {
+  from { opacity: .6; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .list-results-enter { animation: arden-list-results-in 150ms var(--arden-morph); }
+}
 @container workspace (max-width: 640px) {
   /* Page 1 and the last page stay in the numbers, so the first/last jumps are dropped to keep one row. */
   .island-pagination-pages > .is-edge { display: none; }

@@ -44,6 +44,10 @@ working draft (versions 1, 2, 3 …; stays editable)
 
 ## 3. Authoring
 
+### Listing the author's work
+
+`GET /drafts` and `GET /submissions` return recent items first under the current membership's access rules. Each request accepts `limit` from 1 through 100 and an opaque `cursor` from the previous response. Without a limit the API returns up to 100 items. If there are further authorized items, the response includes `nextCursor`. Web and Electron follow the cursor before filtering and showing 10 results per page.
+
 ### Creating a shared draft
 
 There are three ways to create a draft. Each requires a UUID `Idempotency-Key` header. Replaying the same key with the same request returns the existing draft (200); the same key with a different request returns 409 `IDEMPOTENCY_CONFLICT`.
