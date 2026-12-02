@@ -3,6 +3,8 @@ import { emptyKnowledgeMetadata, expirationDateError, knowledgeTypeLabel, matche
   type KnowledgeMetadata, type SubmissionReviewPoint } from "@arden/domain";
 import { WorkspaceTopbar, type ContextControlProps } from "../shared/WorkspaceTopbar";
 import { SearchField } from "../shared/SearchField";
+import { IslandPagination } from "../shared/IslandPagination";
+import { useListPage } from "../shared/useListPage";
 import { KnowledgeHeading, KnowledgeNotice } from "./KnowledgePrimitives";
 import { Icon } from "../shared/Icon";
 import { IslandCell, IslandRow, IslandTable } from "../shared/IslandTable";
@@ -1359,7 +1361,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   return <Wrapper id={active && !embedded ? "arden-main" : undefined}
     className={draftList || submissionHistory ? "workspace-page release-document-register-page" : "workspace-page"} tabIndex={-1}>
     {!embedded && <WorkspaceTopbar breadcrumb={breadcrumb} contextOpen={contextOpen} onToggleContext={onToggleContext}
-      search={librarySearch} searchActive={Boolean(librarySearch && query)} chrome={screen === "document" && document ? "reader" : "full"}
+      search={librarySearch} searchActive={Boolean(librarySearch && query && !draftList && !submissionHistory)}
+      chrome={screen === "document" && document ? "reader" : "full"}
       beforeNotifications={showNewlyPublished && <button type="button" className="secondary-button topbar-newly-published"
         aria-label="Newly published" data-tooltip="Newly published" aria-haspopup="dialog" disabled={busy}
         onClick={() => { setNewlyPublishedOpen(true); void home.refresh("organization"); }}>
@@ -1380,6 +1383,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             <button type="button" aria-current={draftList ? "page" : undefined} disabled={busy} onClick={showDrafts}>Drafts</button>
             <button type="button" aria-current={submissionHistory ? "page" : undefined} disabled={busy} onClick={() => showSubmissions()}>Submissions</button>
           </nav>
+          <SearchField value={query} onChange={setQuery} placeholder={draftList ? "Search drafts…" : "Search submissions…"} shortcutHint="" />
           <div className="draft-actions">
             <button type="button" className="island-icon-button" aria-label="Refresh publishing" data-tooltip="Refresh"
               disabled={busy || draftRequest.refreshing || submissionRequest.refreshing}
@@ -1894,7 +1898,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         {contributions.loading ? <KnowledgeLoading label="Loading drafts…" className="island knowledge-loading-surface" />
           : contributions.error ? <div className="island island-empty"><p role="alert">Couldn’t load your drafts.</p>
             <button type="button" className="secondary-button" onClick={() => void refreshContributions()}>Retry</button></div>
-          : <DraftRegister items={editableDrafts} busy={busy} filtered={Boolean(normalizedQuery)}
+          : <DraftRegister items={editableDrafts} busy={busy} query={normalizedQuery}
             onOpen={id => void openDraft(id)} onDelete={setDraftToDelete} />}
       </section>
       : screen === "submissions" ? <section aria-label="Submissions">
@@ -1935,7 +1939,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         </p>}
         {embedded && submissionRequest.data && unsubmittedDrafts.length > 0 && <section className="contribution-drafts">
           <h2>Drafts</h2>
-          <DraftRegister items={unsubmittedDrafts} busy={busy} filtered={Boolean(normalizedQuery)}
+          <DraftRegister items={unsubmittedDrafts} busy={busy} query={normalizedQuery}
             onOpen={id => void openDraft(id)} onDelete={setDraftToDelete} />
         </section>}
       </section>
@@ -2055,17 +2059,19 @@ const publicationLabels: Record<KnowledgeSubmission["publicationState"], string>
  * A document's versions are its approved submissions, named by the author's label, plus the one awaiting review.
  * Saves are not versions; rejected and withdrawn requests are not versions either.
  */
-function DraftRegister({ items, busy, filtered, onOpen, onDelete }: {
+function DraftRegister({ items, busy, query, onOpen, onDelete }: {
   items: readonly KnowledgeDraftSummary[];
   busy: boolean;
-  filtered: boolean;
+  query: string;
   onOpen: (id: string) => void;
   onDelete: (item: KnowledgeDraftSummary) => void;
 }) {
-  if (!items.length) return <div className="island island-empty"><h2>{filtered ? "No matching drafts" : "No drafts yet"}</h2></div>;
-  return <IslandTable label="Drafts" className="release-document-register knowledge-flow-enter" minWidth={370}
-    columns="minmax(160px, 1fr) minmax(104px, .28fr) 40px" headers={["Document", "Updated", <span className="sr-only">Actions</span>]}>
-    {items.map(item => <IslandRow key={item.id} className="library-row">
+  const { visible, pager, transitionKey } = useListPage(items, query);
+  if (!items.length) return <div className="island island-empty"><h2>{query ? "No matching drafts" : "No drafts yet"}</h2></div>;
+  return <IslandTable label="Drafts" className="release-document-register knowledge-flow-enter" minWidth={370} transitionKey={transitionKey}
+    columns="minmax(160px, 1fr) minmax(104px, .28fr) 40px" headers={["Document", "Updated", <span className="sr-only">Actions</span>]}
+    footer={pager.total > pager.pageSize && <IslandPagination label="Drafts" noun="drafts" {...pager} />}>
+    {visible.map(item => <IslandRow key={item.id} className="library-row">
       <IslandCell className="island-row-cell is-name">
         <button type="button" className="island-row-name library-row-name" disabled={busy} onClick={() => onOpen(item.id)}>
           <span className="library-row-icon"><Icon name={item.mimeType === "application/pdf" ? "pdf" : "document"} size={16} /></span>

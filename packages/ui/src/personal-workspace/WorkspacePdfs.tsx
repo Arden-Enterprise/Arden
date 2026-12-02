@@ -2,7 +2,10 @@ import { useRef, useState, type ReactNode } from "react";
 import { ApiError, deleteUploadedPdf, loadUploadedPdf, renameUploadedPdf, type UploadedPdf } from "../shared/api-client";
 import { Icon } from "../shared/Icon";
 import { IslandCell, IslandRow, IslandTable } from "../shared/IslandTable";
-import type { Platform } from "../shared/types";
+import type { Platform, PrivateNote } from "../shared/types";
+import { IslandPagination } from "../shared/IslandPagination";
+import { SearchField } from "../shared/SearchField";
+import { useListPage } from "../shared/useListPage";
 import { SharePeoplePanel } from "./SharePeoplePanel";
 import { KnowledgeDialog } from "../knowledge/KnowledgeDialog";
 import { KnowledgeLoading } from "../knowledge/KnowledgeLoading";
@@ -18,6 +21,8 @@ import { itemActions } from "./PrivateNotesTree";
 import { noteItem } from "./privateNotesModel";
 
 type Action = { kind: "rename" | "share" | "delete"; file: UploadedPdf };
+type PdfRow = { kind: "workspace"; note: PrivateNote; title: string }
+  | { kind: "upload"; file: UploadedPdf; title: string };
 
 export function WorkspacePdfs({ platform, organizationId, authorEmail, sections, controller, uploads, previewId, onSelectPdf,
   onUpload, onCreateReviewDraft, onMessage }: {
@@ -41,8 +46,15 @@ export function WorkspacePdfs({ platform, organizationId, authorEmail, sections,
   const [busy, setBusy] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState("");
+  const [query, setQuery] = useState("");
   const originals = state.data ?? [];
   const workspaceFiles = controller?.state.notes.filter(note => note.kind === "pdf") ?? [];
+  const rows: PdfRow[] = [
+    ...workspaceFiles.map(note => ({ kind: "workspace" as const, note, title: note.title })),
+    ...originals.map(file => ({ kind: "upload" as const, file, title: file.name })),
+  ];
+  const needle = query.trim().toLocaleLowerCase();
+  const { visible, pager, transitionKey } = useListPage(rows.filter(row => row.title.toLocaleLowerCase().includes(needle)), needle);
   const close = () => { setAction(null); setError(""); };
 
   async function run(work: () => Promise<void>, fallback: string) {
@@ -103,9 +115,11 @@ export function WorkspacePdfs({ platform, organizationId, authorEmail, sections,
     {state.loading && <KnowledgeLoading label="Loading PDFs…" className="island knowledge-loading-surface" />}
     {Boolean(state.error) && <div className="island island-empty"><p role="alert">Couldn’t load your original PDFs.</p>
       <button type="button" className="secondary-button" onClick={() => void state.refresh()}>Retry</button></div>}
-    {originals.length + workspaceFiles.length > 0 && <IslandTable label="PDFs" className="release-document-register knowledge-flow-enter"
-        minWidth={355} columns="minmax(150px, 1fr) minmax(104px, .35fr) 40px" headers={["Name", "Uploaded at", <span className="sr-only">Actions</span>]}>
-        {controller && workspaceFiles.map(note => {
+    {rows.length > 0 && <SearchField value={query} onChange={setQuery} placeholder="Search PDFs…" shortcutHint="" />}
+    {visible.length > 0 && <IslandTable label="PDFs" className="release-document-register knowledge-flow-enter" transitionKey={transitionKey}
+        minWidth={355} columns="minmax(150px, 1fr) minmax(104px, .35fr) 40px" headers={["Name", "Uploaded at", <span className="sr-only">Actions</span>]}
+        footer={pager.total > pager.pageSize && <IslandPagination label="PDFs" noun="PDFs" {...pager} />}>
+        {controller && visible.flatMap(row => row.kind === "workspace" ? [row.note] : []).map(note => {
           const item = noteItem(note, controller.collections);
           const folder = controller.collections.find(entry => entry.id === note.collectionId);
           return <IslandRow key={`workspace:${note.id}`} className="library-row">
@@ -125,7 +139,7 @@ export function WorkspacePdfs({ platform, organizationId, authorEmail, sections,
             </IslandCell>
           </IslandRow>;
         })}
-        {originals.map(file => <IslandRow key={`original:${file.id}`} className="library-row">
+        {visible.flatMap(row => row.kind === "upload" ? [row.file] : []).map(file => <IslandRow key={`original:${file.id}`} className="library-row">
           <IslandCell className="island-row-cell is-name">
             <button type="button" className="island-row-name library-row-name" disabled={busy} onClick={() => onSelectPdf(file.id)}
               aria-label={`Open ${file.name}`} data-tooltip={file.name}>
@@ -145,6 +159,7 @@ export function WorkspacePdfs({ platform, organizationId, authorEmail, sections,
           </IslandCell>
         </IslandRow>)}
       </IslandTable>}
+    {rows.length > 0 && !visible.length && <div className="island island-empty"><p role="status">No matching PDFs.</p></div>}
     {!state.loading && !state.error && !controller?.loading && !originals.length && !workspaceFiles.length &&
       <div className="island island-empty"><h3>No PDFs yet</h3></div>}
     {action?.kind === "rename" && <KnowledgeDialog compact dismissible={!busy} onClose={close} title="Rename PDF">

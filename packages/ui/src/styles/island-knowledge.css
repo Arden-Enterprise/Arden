@@ -203,6 +203,13 @@
 .publishing-history-header h1, .publishing-header h1, .publishing-source h1 { margin: 0; }
 .publishing-header, .publishing-source { display: grid; gap: 18px; }
 .publishing-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.arden-app-shell .publishing-toolbar .workspace-search { flex: 1 1 220px; max-width: 420px; }
+.publishing-status-filter { display: block; width: fit-content; margin: 0 0 12px; }
+.publishing-status-filter select {
+  height: var(--arden-control-md); padding: 0 10px; color: var(--arden-text-primary);
+  background: var(--arden-surface); border: 1px solid var(--arden-border); border-radius: 8px;
+}
+.publishing-status-filter select:focus-visible { outline: 2px solid var(--arden-focus-ring); outline-offset: 2px; }
 .publishing-source { width: min(100%, 620px); margin-inline: auto; }
 .publishing-source > .knowledge-back-button { justify-self: start; }
 .publishing-source-form { display: grid; gap: 16px; justify-items: start; padding: 20px; }

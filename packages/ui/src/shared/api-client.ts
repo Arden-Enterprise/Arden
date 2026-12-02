@@ -377,8 +377,25 @@ export function loadKnowledgeOptions(platform: Platform, organizationId: string)
   return request(platform, `${knowledgePath(organizationId)}/options`);
 }
 
-export async function listKnowledgeDrafts(platform: Platform, organizationId: string): Promise<KnowledgeDraftSummary[]> {
-  return (await request<{ items: KnowledgeDraftSummary[] }>(platform, `${knowledgePath(organizationId)}/drafts`)).items;
+async function loadPublishingList<T extends { id: string }>(platform: Platform, path: string): Promise<T[]> {
+  const items = new Map<string, T>();
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const page: { items: T[]; nextCursor?: string } = await request(platform,
+      cursor ? `${path}?${new URLSearchParams({ cursor })}` : path);
+    for (const item of page.items) if (!items.has(item.id)) items.set(item.id, item);
+    cursor = page.nextCursor;
+    if (cursor) {
+      if (seen.has(cursor)) throw new Error("The list couldn’t be loaded. Try again.");
+      seen.add(cursor);
+    }
+  } while (cursor);
+  return [...items.values()];
+}
+
+export function listKnowledgeDrafts(platform: Platform, organizationId: string): Promise<KnowledgeDraftSummary[]> {
+  return loadPublishingList(platform, `${knowledgePath(organizationId)}/drafts`);
 }
 
 export function deleteKnowledgeDraft(platform: Platform, organizationId: string,
@@ -534,9 +551,8 @@ export function withdrawKnowledgeSubmission(platform: Platform, organizationId: 
   return request(platform, `${knowledgePath(organizationId)}/submissions/${submissionId}/withdraw`, { method: "POST" });
 }
 
-export async function listKnowledgeSubmissions(platform: Platform, organizationId: string): Promise<KnowledgeSubmission[]> {
-  const result = await request<{ items: KnowledgeSubmission[] }>(platform, `${knowledgePath(organizationId)}/submissions`);
-  return result.items;
+export function listKnowledgeSubmissions(platform: Platform, organizationId: string): Promise<KnowledgeSubmission[]> {
+  return loadPublishingList(platform, `${knowledgePath(organizationId)}/submissions`);
 }
 
 /** Pending queue plus the reviewer's decided submissions; servers before REV-02 return no history. */

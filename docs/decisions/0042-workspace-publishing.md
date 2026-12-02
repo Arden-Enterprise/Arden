@@ -8,6 +8,7 @@ Accepted by the requesting maintainer on 2 December 2026. The maintainer approve
 - Share with people opens the named-member controls. A workspace Note or PDF share follows the saved current version. A grant on a PDF from the uploaded-PDF library continues to use the file pinned when shared.
 - Publishing opens from the main navigation. New draft chooses an owned saved source and copies it into the working editor. A source action on an open item takes the author to the same picker with that source selected. Drafts lists editable work and Submissions lists review requests. Reviewers apply the existing Read access and publication workflow.
 - Templates provide an editable Type suggestion. Runbook suggests Procedure. Troubleshooting and Checklist suggest Guide. Lesson learned and Incident review suggest Case Study. Decision record and FAQ suggest Reference. Core derives this from the saved starter headings during the copy, and the author can change the Type.
+- My Workspace and Publishing lists show 10 results per page. Search and available filters apply while typing or changing a control. Changing the search or filter returns to the first page. The My Workspace sidebar previews 10 root items, including folders and uploaded originals. Opening a folder in the tree keeps its contents visible. View all searches the owned workspace inventory and links to the full workspace.
 
 ## Compatibility
 
