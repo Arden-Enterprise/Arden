@@ -21,6 +21,9 @@ LABEL org.opencontainers.image.revision=$REVISION \
 WORKDIR /app
 # Runtime needs Node only. Do not ship package-manager toolchains or their
 # unrelated transitive dependencies in the service image.
+# The pinned Node base ships vulnerable OpenSSL (CVE-2026-107494, CVE-2026-124709) and BusyBox (CVE-2026-140044)
+# packages; upgrade them to the fixed Alpine releases, as the web image does.
+RUN apk upgrade --no-cache busybox busybox-binsh libcrypto3 libssl3 ssl_client
 RUN rm -rf /usr/local/lib/node_modules /opt/yarn-* \
     /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/yarn /usr/local/bin/yarnpkg /usr/local/bin/corepack
 COPY --from=build --chown=1000:1000 /release/api/package.json ./package.json
@@ -37,7 +40,8 @@ CMD ["node", "dist/index.js"]
 FROM nginx:1.30.7-alpine@sha256:caf4e1e032a20f9c3c5e28fc7f25ffd768ad8677b4975c54193075997b3a97e3 AS web
 # Alpine repositories prune superseded patch revisions. Take current security
 # patches from this digest-pinned base's repository; scanning still gates release.
-RUN apk upgrade --no-cache brotli-libs curl libcrypto3 libcurl libexpat libssl3 libxml2 libxslt
+RUN apk upgrade --no-cache brotli-libs busybox busybox-binsh curl libcrypto3 libcurl libexpat libssl3 libxml2 libxslt \
+    ssl_client
 ARG REVISION
 ARG SOURCE_TREE
 ARG MIGRATIONS
