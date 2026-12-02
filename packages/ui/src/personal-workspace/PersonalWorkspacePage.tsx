@@ -5,11 +5,15 @@ import { DiscardChangesDialog } from "../shared/DiscardChangesDialog";
 import { PrivateNoteEditor } from "./PrivateNoteEditor";
 import { WorkspaceTopbar, type ContextControlProps, type TopbarCrumb } from "../shared/WorkspaceTopbar";
 import { WorkspacePageContent, WorkspacePageHeader } from "../shared/WorkspacePageContent";
-import { ContributePrivateNoteDialog, type ContributionAttempt } from "./ContributePrivateNoteDialog";
-import { SharePrivateItemPanel } from "./SharePrivateItemPanel";
 import { SharePeoplePanel } from "./SharePeoplePanel";
-import { loadDirectSharing, type DirectShareSettings } from "../shared/direct-share-api";
-import type { CreatedKnowledgeDraft } from "../shared/api-client";
+import { KnowledgeDialog } from "../knowledge/KnowledgeDialog";
+import { workspaceDraftSourceKey } from "../knowledge/PublishingDraftPicker";
+import { WorkspacePdfs } from "./WorkspacePdfs";
+import { IslandPagination } from "../shared/IslandPagination";
+import { SearchField } from "../shared/SearchField";
+import { useListPage } from "../shared/useListPage";
+import { NewWorkspaceNoteDialog } from "./NewWorkspaceNoteDialog";
+import { WorkspacePdfUpload } from "./WorkspacePdfUpload";
 import type { PrivateNotesController } from "./usePrivateNotes";
 import type { Platform } from "../shared/types";
 import { ItemActionsMenu } from "./ItemActionsMenu";
@@ -55,39 +59,43 @@ export function CollectionTitleInput({ title, onDone, emptyMessage = "A collecti
 }
 
 /** Lists a collection's (or the root's) children, collections first. */
-function ItemListing({ items, onOpen }: { items: TreeItem[]; onOpen: (item: TreeItem) => void }) {
-  return <ul className="pn-card-list">
-    {items.map((item) => <li key={`${item.kind}:${item.id}`}>
-      <button type="button" className="pn-card" onClick={() => onOpen(item)}>
-        <Icon name={itemIcon(item)} size={17} />
-        <span className="pn-card-copy"><strong>{item.title}</strong><span>{item.kind === "collection" ? "Collection"
-          : item.note.kind === "pdf" ? "PDF" : "Note"}</span></span>
-      </button>
-    </li>)}
-  </ul>;
+function ItemListing({ items, onOpen, noteLocation, label, searchPlaceholder }: {
+  items: TreeItem[]; onOpen: (item: TreeItem) => void; noteLocation?: (item: TreeItem) => string;
+  label: string; searchPlaceholder: string;
+}) {
+  const [query, setQuery] = useState("");
+  const needle = query.trim().toLocaleLowerCase();
+  const matching = items.filter(item => [item.title, noteLocation?.(item) ?? ""]
+    .some(value => value.toLocaleLowerCase().includes(needle)));
+  const { visible, transitionKey, pager } = useListPage(matching, needle);
+  return <>
+    <SearchField value={query} onChange={setQuery} placeholder={searchPlaceholder} shortcutHint="" />
+    {visible.length ? <ul className="pn-card-list list-results-enter" key={transitionKey} aria-label={label}>
+      {visible.map((item) => <li key={`${item.kind}:${item.id}`}>
+        <button type="button" className="pn-card" onClick={() => onOpen(item)}>
+          <Icon name={itemIcon(item)} size={17} />
+          <span className="pn-card-copy"><strong>{item.title}</strong><span>{item.kind === "collection" ? "Folder"
+            : item.note.kind === "pdf" ? "PDF" : noteLocation?.(item) || "Note"}</span></span>
+        </button>
+      </li>)}
+    </ul> : <p className="pn-empty-page" role="status">No matching items.</p>}
+    {pager.total > pager.pageSize && <IslandPagination label={label} noun="items" {...pager} />}
+  </>;
 }
 
-export function PersonalWorkspacePage({ controller, platform, organizationId, contributionAttempt, onContributionAttemptChange, onKnowledgeDraftCreated, contextOpen, onToggleContext }: {
+export function PersonalWorkspacePage({ controller, platform, organizationId, authorEmail, onCreateReviewDraft,
+  contextOpen, onToggleContext }: {
   controller: PrivateNotesController;
   platform: Platform;
   organizationId: string;
-  contributionAttempt: ContributionAttempt | null;
-  onContributionAttemptChange: (attempt: ContributionAttempt | null) => void;
-  onKnowledgeDraftCreated: (draft: CreatedKnowledgeDraft) => void;
+  authorEmail: string;
+  onCreateReviewDraft: (sourceKey: string) => void;
 } & ContextControlProps) {
   const [shareOpen, setShareOpen] = useState(false);
+  const [newItem, setNewItem] = useState<{ kind: "note" | "pdf"; folderId: string | null } | null>(null);
   const selectedId = controller.selectedNote?.id;
   // The Share panel belongs to one item; opening another item closes it.
   useEffect(() => { setShareOpen(false); }, [selectedId]);
-  // Decision 0034: Share with people is offered only while the organization allows direct sharing.
-  const [directSharing, setDirectSharing] = useState<DirectShareSettings | null>(null);
-  useEffect(() => {
-    if (!shareOpen || !controller.serverBacked || !organizationId) return;
-    let present = true;
-    void loadDirectSharing(platform, organizationId).then((settings) => { if (present) setDirectSharing(settings); })
-      .catch(() => { if (present) setDirectSharing({ enabled: false, recipientLimit: 0 }); });
-    return () => { present = false; };
-  }, [shareOpen, controller.serverBacked, platform, organizationId]);
   const [discardingId, setDiscardingId] = useState<string | null>(null);
   const [dismissedNotice, setDismissedNotice] = useState(0);
   const { state, selectedNote, draft, isDirty, serverBacked, loading, saving, error, saveMessage, focus, collections, actionError, busyAction } = controller;
@@ -99,19 +107,23 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, co
     }
   }, [discardingId, selectedId, canDiscard]);
   const sourceVersionId = selectedNote?.sourceVersionId;
-  const matchingAttempt = contributionAttempt?.sourceVersionId === sourceVersionId ? contributionAttempt : null;
   const collection = focus.kind === "collection" ? collections.find((entry) => entry.id === focus.id) ?? null : null;
-  const view = focus.kind === "trash" ? "trash" : focus.kind === "archive" ? "archive"
+  const view = focus.kind === "pdfs" ? "pdfs" : focus.kind === "trash" ? "trash" : focus.kind === "archive" ? "archive"
     : collection ? "collection" : focus.kind === "note" && selectedNote ? "note" : "root";
+  const overview = view === "root" || view === "pdfs";
+  const sections = <nav className="island-seg workspace-section-tabs" aria-label="My Workspace">
+    <button type="button" aria-current={view === "root" ? "page" : undefined} onClick={controller.openRoot}>Notes</button>
+    <button type="button" aria-current={view === "pdfs" ? "page" : undefined} onClick={() => controller.openPdfs()}>PDFs</button>
+  </nav>;
   const titleOf = (note: (typeof state.notes)[number]) => state.drafts[note.id]?.title ?? note.title;
   const current: TreeItem | null = view === "note" && selectedNote ? noteItem(selectedNote, collections, draft.title)
     : view === "collection" && collection ? collectionItem(collection) : null;
   const ancestors = current ? ancestorsOf(collections, current.parentId) : [];
   const pageLabel = view === "trash" ? "Trash" : view === "archive" ? "Archived" : null;
   const breadcrumb = ["Arden", pageLabel ?? ROOT_LABEL, ...ancestors.map((entry) => entry.title), ...(current ? [current.title] : [])].join(" / ");
-  // Like Notion: the trail starts at the outermost collection; only items at the top level show the Private root.
   const crumbs: TopbarCrumb[] = pageLabel ? [{ label: pageLabel }] : [
-    ...(ancestors.length ? [] : [{ label: ROOT_LABEL, onSelect: controller.openRoot }]),
+    { label: ROOT_LABEL, onSelect: controller.openRoot },
+    ...(view === "pdfs" ? [{ label: "PDFs" }] : []),
     ...ancestors.map((entry) => ({ label: entry.title, onSelect: () => controller.openCollection(entry.id) })),
     ...(current ? [{ label: current.title || "Untitled" }] : []),
   ];
@@ -120,53 +132,39 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, co
 
   const open = (item: TreeItem) => { if (item.kind === "note") controller.openNote(item.id); else controller.openCollection(item.id); };
 
-  // Decision 0034: one Share button. Its panel opens inside this page's status island rather than a modal dialog;
-  // contributing a copy is one of its choices.
-  const sharePanel = shareOpen && serverBacked && selectedNote ? <SharePrivateItemPanel
-    key={selectedNote.id}
-    title={selectedNote.title}
-    onClose={() => setShareOpen(false)}
-    people={directSharing?.enabled && sourceVersionId ? {
-      render: (back, show) => <SharePeoplePanel platform={platform} organizationId={organizationId}
-        item={{ id: selectedNote.id, title: selectedNote.title }} onBack={back} onContribute={() => show("contribute")} />,
-    } : undefined}
-    contribute={{
-      unavailableReason: !sourceVersionId || isDirty ? "Save your changes before contributing a copy." : undefined,
-      render: (back) => <ContributePrivateNoteDialog
-        key={sourceVersionId}
-        platform={platform}
-        organizationId={organizationId}
-        source={{ title: selectedNote.title, body: selectedNote.body, versionId: sourceVersionId ?? "", isPdf: selectedNote.kind === "pdf",
-          hasText: selectedNote.kind === "pdf" ? Boolean(selectedNote.textAvailable) : undefined }}
-        attempt={matchingAttempt}
-        onAttemptChange={onContributionAttemptChange}
-        onClose={back}
-        onCreated={(created) => { onContributionAttemptChange(null); setShareOpen(false); onKnowledgeDraftCreated(created); }}
-      />,
-    }}
-  /> : undefined;
-
   const headerMenu = (item: TreeItem) => <ItemActionsMenu placement="below" triggerClassName="pn-icon-button pn-header-button"
     label={`More actions for ${item.title}`}
     actions={itemActions(controller, item, item.kind === "note" && item.note.kind !== "pdf"
       ? () => focusNoteTitle()
       : () => controller.startRename(item, "page"))} />;
-  const shareButton = serverBacked && <button type="button" className="secondary-button" disabled={pending || saving} aria-haspopup="dialog"
-    aria-expanded={shareOpen} onClick={() => setShareOpen(true)}><Icon name="people" size={14} />Share</button>;
+  const createReviewDraft = sourceVersionId && !isDirty && !saving ? () => {
+    setShareOpen(false);
+    onCreateReviewDraft(workspaceDraftSourceKey(sourceVersionId));
+  } : undefined;
+  const sharingActions = serverBacked && <>
+    <button type="button" className="secondary-button" disabled={pending || saving || !sourceVersionId} aria-haspopup="dialog"
+      onClick={() => setShareOpen(true)}><Icon name="people" size={14} />Share with people</button>
+    <button type="button" className="secondary-button" disabled={!createReviewDraft} onClick={createReviewDraft}
+      data-tooltip={!createReviewDraft ? "Save your changes before creating a draft" : undefined}>Create review draft</button>
+  </>;
   const renamingPage = (id: string) => controller.renaming?.where === "page" && controller.renaming.id === id;
+  const openNewItem = (kind: "note" | "pdf", folderId: string | null) => {
+    controller.dismissActionError();
+    setNewItem({ kind, folderId });
+  };
   const uploadPdfButton = (collectionId: string | null) => <button type="button" className="secondary-button"
-    disabled={loading || busyAction === "upload-pdf"} onClick={() => void controller.uploadPdf(collectionId)}>
+    disabled={loading || busyAction === "upload-pdf"} onClick={() => openNewItem("pdf", collectionId)}>
     <Icon name="pdf" size={14} />{busyAction === "upload-pdf" ? "Adding PDF…" : "Upload PDF"}
   </button>;
 
   return (
     <main id="arden-main" className="workspace-page" aria-labelledby="personal-workspace-title" tabIndex={-1}>
-      <WorkspaceTopbar breadcrumb={breadcrumb} crumbs={crumbs} contextOpen={contextOpen} onToggleContext={onToggleContext} panel={sharePanel} />
-      <WorkspacePageContent className="personal-content is-single is-editing-note" header={view !== "root" && <WorkspacePageHeader className="personal-title-row"
+      <WorkspaceTopbar breadcrumb={breadcrumb} crumbs={crumbs} contextOpen={contextOpen} onToggleContext={onToggleContext} />
+      <WorkspacePageContent className="personal-content is-single is-editing-note" header={!overview && <WorkspacePageHeader className="personal-title-row"
         title={ROOT_LABEL}
         titleId="personal-workspace-title"
       />}>
-        {loading && <p className="island-meta pn-page-status" role="status">Loading private items…</p>}
+        {loading && <p className="island-meta pn-page-status" role="status">Loading My Workspace…</p>}
         {busyAction === "import-pdf" && <p className="island-meta pn-page-status" role="status">Reading the PDF…</p>}
         {error && <p className="admin-feedback is-error personal-feedback pn-page-status" role="alert">{error}</p>}
         {actionError && <p className="admin-feedback is-error personal-feedback pn-page-status" role="alert">{actionError}
@@ -174,7 +172,7 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, co
         {notice && <ActionToast key={notice.id} message={notice.message} onDismiss={() => setDismissedNotice(notice.id)} />}
         <div className="personal-grid">
           {view === "note" && current && selectedNote?.kind === "pdf" && <PrivatePdfView key={current.id} itemId={current.id}
-            title={current.title} revision={controller.pdfRevision} loadPdf={controller.loadPdf}
+            title={current.title} revision={controller.pdfRevision} loadPdf={controller.loadPdf} platform={platform}
             heading={<>
               <span className="pn-page-icon" aria-hidden="true"><Icon name="pdf" size={22} /></span>
               {renamingPage(current.id)
@@ -189,10 +187,9 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, co
               : <p className="pn-page-meta">AI needs selectable text in this PDF.</p>}
             toolbar={<>
               <FavoriteToggle item={current} controller={controller} disabled={busyAction === "favorite"} />
-              <span className="note-toolbar-spacer" />
               <button type="button" className="secondary-button" disabled={busyAction === "replace-pdf"}
                 onClick={() => void controller.replacePdf(current.id)}>{busyAction === "replace-pdf" ? "Replacing…" : "Replace file"}</button>
-              {shareButton}
+              {sharingActions}
               {headerMenu(current)}
             </>} />}
 
@@ -203,7 +200,7 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, co
               <span className="private-state" aria-live="polite">{controller.autosaving ? "Saving…" : isDirty ? "Unsaved changes" : "Saved"}</span>
               <span className="note-toolbar-spacer" />
               {canDiscard && <button type="button" className="secondary-button" onClick={() => setDiscardingId(current.id)}>Discard changes</button>}
-              {shareButton}
+              {sharingActions}
               {headerMenu(current)}
               {/* Notes save themselves (decision 0030); a manual save is offered only to retry one that failed. */}
               {error && isDirty && <button type="button" className="secondary-button" disabled={saving}
@@ -240,39 +237,50 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, co
                 const children = childrenOf(collections, state.notes, collection.id, titleOf);
                 return <>
                   <p className="pn-page-meta">{children.length === 1 ? "1 item" : `${children.length} items`}</p>
-                  {children.length ? <ItemListing items={children} onOpen={open} /> : <p className="pn-empty-page">This collection is empty.</p>}
+                  {children.length ? <ItemListing key={collection.id} items={children} onOpen={open}
+                    label="Folder items" searchPlaceholder="Search this folder…" /> : <p className="pn-empty-page">This folder is empty.</p>}
                 </>;
               })()}
               <div className="pn-page-actions">
-                <button type="button" className="secondary-button" disabled={busyAction === "create-note"} onClick={() => void controller.addNote(collection.id, "page").then(focusNoteTitle)}>
-                  <Icon name="plus" size={14} />New note in this collection
+                <button type="button" className="secondary-button" disabled={busyAction === "create-note"} onClick={() => openNewItem("note", collection.id)}>
+                  <Icon name="plus" size={14} />New note
                 </button>
                 {serverBacked && uploadPdfButton(collection.id)}
               </div>
             </div>
           </section>}
 
-          {view === "root" && <div className="pn-page">
-            <div className="pn-page-body">
+          {overview && <div className="pn-page">
+            <div className="pn-page-body workspace-overview">
               <div className="pn-page-heading">
-                <span className="pn-page-icon" aria-hidden="true"><Icon name="lock" size={22} /></span>
                 <h1 id="personal-workspace-title">{ROOT_LABEL}</h1>
               </div>
-              {(() => {
-                const children = childrenOf(collections, state.notes, null, titleOf);
-                return children.length ? <ItemListing items={children} onOpen={open} />
-                  : !loading && <p className="pn-empty-page">No private items yet.</p>;
-              })()}
-              <div className="pn-page-actions">
-                <button type="button" className="primary-button pn-root-new-note" disabled={loading || busyAction === "create-note"} onClick={() => void controller.addNote(null, "page").then(focusNoteTitle)}>
-                  <Icon name="plus" size={14} />New note
-                </button>
-                <button type="button" className="secondary-button" disabled={loading || busyAction === "create-collection"}
-                  onClick={() => void controller.createCollection(null, "page")}>
-                  <Icon name="folder-add" size={14} />New collection
-                </button>
-                {serverBacked && uploadPdfButton(null)}
-              </div>
+              {view === "root" ? <>
+                <div className="workspace-overview-toolbar">
+                  {sections}
+                  <div className="draft-actions">
+                    <button type="button" className="secondary-button" disabled={loading || busyAction === "create-collection"}
+                      onClick={() => void controller.createCollection(null, "page")}>
+                      <Icon name="folder-add" size={14} />New folder
+                    </button>
+                    <button type="button" className="primary-button pn-root-new-note" disabled={loading || busyAction === "create-note"}
+                      onClick={() => openNewItem("note", null)}><Icon name="plus" size={14} />New note</button>
+                  </div>
+                </div>
+                {(() => {
+                  const allNotes = state.notes.filter(note => note.kind !== "pdf");
+                  const items = childrenOf(collections, allNotes, null, titleOf);
+                  const rootIds = new Set(items.filter(item => item.kind === "note").map(item => item.id));
+                  for (const note of allNotes) {
+                    if (!rootIds.has(note.id)) items.push(noteItem(note, collections, titleOf(note)));
+                  }
+                  return items.length ? <ItemListing items={items} onOpen={open}
+                    label="Notes and folders" searchPlaceholder="Search notes and folders…"
+                    noteLocation={item => ancestorsOf(collections, item.parentId).map(folder => folder.title).join(" / ")} />
+                    : !loading && <p className="pn-empty-page">No notes yet.</p>;
+                })()}
+              </> : <WorkspacePdfs sections={sections} controller={controller}
+                onUpload={serverBacked ? () => openNewItem("pdf", null) : undefined} />}
             </div>
           </div>}
 
@@ -280,6 +288,19 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, co
           {view === "archive" && <PrivateNotesArchive controller={controller} />}
         </div>
       </WorkspacePageContent>
+      {newItem?.kind === "note" && <NewWorkspaceNoteDialog creationError={actionError}
+        onClose={() => setNewItem(null)} onCreate={async template => {
+          const created = await controller.addNote(newItem.folderId, "page", template);
+          if (created) requestAnimationFrame(focusNoteTitle);
+          return created;
+        }} />}
+      {newItem?.kind === "pdf" && <WorkspacePdfUpload uploadError={actionError} onClose={() => setNewItem(null)}
+        onUpload={(file, name) => controller.uploadPdf(file, name, newItem.folderId)} />}
+      {shareOpen && view === "note" && selectedNote && <KnowledgeDialog key={selectedNote.id} compact title="Share with people"
+        subtitle={selectedNote.title} onClose={() => setShareOpen(false)}>
+        <SharePeoplePanel platform={platform} organizationId={organizationId} item={{ id: selectedNote.id, title: selectedNote.title }}
+          authorEmail={authorEmail} onBack={() => setShareOpen(false)} onContribute={createReviewDraft} />
+      </KnowledgeDialog>}
       {discardingId === selectedId && canDiscard && <DiscardChangesDialog exiting={false} onCancel={() => setDiscardingId(null)} onDiscard={() => {
         const wasNew = selectedNote ? controller.isPending(selectedNote) : false;
         controller.discardSelected(); setDiscardingId(null);

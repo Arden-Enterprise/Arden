@@ -11,7 +11,9 @@ export type ReaderBreadth = "ORGANIZATION_WIDE" | "LIMITED";
 export type MembershipActor = { membershipId: string; organizationId: string;
   status: "ACTIVE" | "INVITED" | "SUSPENDED" | "LEFT"; isOrganizationAdmin?: boolean;
   /** Decision 0041: the installation Root, acting through its hidden membership. */
-  isRoot?: boolean };
+  isRoot?: boolean;
+  /** Decision 0043: an IAM admin for whom Root enabled the Self-approval permission. */
+  canSelfApprove?: boolean };
 
 function activeInOrganization(actor: MembershipActor | null, organizationId: string): actor is MembershipActor {
   return actor !== null && actor.status === "ACTIVE" && actor.organizationId === organizationId;
@@ -108,11 +110,13 @@ export function canRespondToSubmission(input: Omit<Parameters<typeof canReviewSn
   if (!activeInOrganization(actor, submission.organizationId) || submission.status !== "PENDING_REVIEW"
     || !Number.isInteger(submission.policyVersion) || submission.policyVersion <= 0
     || submission.policyVersion !== input.effectivePolicyVersion) return false;
-  // Decision 0041 B1: no admin (IAM admin or Root) decides their own submission, not even through a matching grant.
-  if (actor.isOrganizationAdmin === true && submission.submittedByMembershipId === actor.membershipId) return false;
-  // Decision 0041: only Root decides without a grant; IAM admins need a matching grant like any reviewer.
+  // Decision 0043: only Root and an IAM admin with Self-approval decide their own submission, without a grant.
+  // Everyone else, including a reviewer whose grant matches, never decides their own submission.
+  if (submission.submittedByMembershipId === actor.membershipId) {
+    return actor.isRoot === true || (actor.isOrganizationAdmin === true && actor.canSelfApprove === true);
+  }
+  // Decision 0041: only Root decides other people's submissions without a grant; IAM admins need a matching grant.
   if (actor.isRoot === true) return true;
-  // Decision 0033: a reviewer whose current grant matches may decide their own submission like any other.
   return grant !== null && grant.status === "ACTIVE"
     && grant.membershipId === actor.membershipId && grant.organizationId === submission.organizationId
     && grantMatchesFrozenSubmission(input, grant)

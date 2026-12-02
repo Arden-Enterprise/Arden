@@ -35,8 +35,7 @@ function Workspace() {
       privateNotes: { controller, pageVisible: true, onOpen: vi.fn() },
     }),
     createElement(PersonalWorkspacePage, {
-      controller, platform: "web", organizationId: "org", contributionAttempt: null,
-      onContributionAttemptChange: vi.fn(), onKnowledgeDraftCreated: vi.fn(), contextOpen: false, onToggleContext: vi.fn(),
+      controller, platform: "web", organizationId: "org", authorEmail: "", onCreateReviewDraft: vi.fn(), contextOpen: false, onToggleContext: vi.fn(),
     }));
 }
 
@@ -55,6 +54,7 @@ beforeEach(() => {
   runtimeMock.pages = [{ items: [{ str: "Decision: hire two engineers." }] }];
   vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => { callback(0); return 0; });
   Object.assign(URL, { createObjectURL: vi.fn(() => "blob:pdf"), revokeObjectURL: vi.fn() });
+  vi.spyOn(api, "listUploadedPdfs").mockResolvedValue([]);
   vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(function(this: HTMLInputElement) {
     Object.defineProperty(this, "files", { value: [pickedFile] });
     this.dispatchEvent(new Event("change"));
@@ -95,7 +95,16 @@ afterEach(() => {
 async function connected() {
   render(createElement(Workspace));
   await act(() => controllerRef.connectServer("web", "org"));
-  act(() => controllerRef.openRoot());
+  act(() => controllerRef.openPdfs());
+}
+
+function confirmUpload(name?: string) {
+  fireEvent.click(screen.getByRole("button", { name: "Upload PDF" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Upload PDF" }));
+  fireEvent.change(dialog.getByLabelText("Choose PDF to upload"), { target: { files: [pickedFile] } });
+  expect(requests.some(request => request.method === "POST" && request.path.endsWith("/drafts/pdf"))).toBe(false);
+  if (name) fireEvent.change(dialog.getByRole("textbox", { name: "Name" }), { target: { value: name } });
+  fireEvent.click(dialog.getByRole("button", { name: "Upload" }));
 }
 
 describe("Keeping a PDF in Private", () => {
@@ -110,15 +119,16 @@ describe("Keeping a PDF in Private", () => {
     await expect(readPdfUpload(new File(["x"], "a.txt", { type: "text/plain" }))).rejects.toBeInstanceOf(PdfImportError);
   });
 
-  it("uploads from the Private page, opens the PDF viewer and offers no text import for it", async () => {
+  it("uploads with the confirmed workspace name, opens the PDF viewer and offers no text import for it", async () => {
     await connected();
-    fireEvent.click(screen.getByRole("button", { name: "Upload PDF" }));
+    confirmUpload("Board minutes");
     await waitFor(() => expect(controllerRef.selectedNote?.kind).toBe("pdf"), { timeout: 5000 });
     expect(requests.find((request) => request.path.endsWith("/drafts/pdf"))?.body)
       .toEqual({ title: "Board minutes", pdfBase64: btoa("%PDF-1.7 synthetic"), text: "Decision: hire two engineers." });
     await waitFor(() => expect(screen.getByRole("link", { name: "Download PDF" })).toBeTruthy(), { timeout: 5000 });
     expect(screen.getByRole("button", { name: "Replace file" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Share" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Share with people" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Create review draft" })).toBeTruthy();
 
     const tree = screen.getByRole("group", { name: "Private items" });
     fireEvent.click(within(tree).getByRole("button", { name: "More actions for Board minutes" }));
@@ -127,7 +137,7 @@ describe("Keeping a PDF in Private", () => {
 
   it("replaces the file with the version it was based on and reloads the viewer", async () => {
     await connected();
-    fireEvent.click(screen.getByRole("button", { name: "Upload PDF" }));
+    confirmUpload();
     await waitFor(() => expect(screen.getByRole("link", { name: "Download PDF" })).toBeTruthy(), { timeout: 5000 });
     const reads = () => requests.filter((request) => request.method === "GET" && request.path.endsWith("/drafts/p1/pdf")).length;
     expect(reads()).toBe(1);
@@ -141,15 +151,10 @@ describe("Keeping a PDF in Private", () => {
     runtimeMock.pages = [{ items: [] }];
     pickedFile = pdfFile("scan.pdf");
     await connected();
-    fireEvent.click(screen.getByRole("button", { name: "Upload PDF" }));
+    confirmUpload();
     await waitFor(() => expect(controllerRef.selectedNote?.kind).toBe("pdf"), { timeout: 5000 });
     expect(controllerRef.notice?.message).toBe("Added “scan”. AI needs selectable text");
     expect(screen.getByText("AI needs selectable text in this PDF.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Share" }));
-    fireEvent.click(screen.getByRole("button", { name: /Contribute to a department/ }));
-    expect(screen.getByRole("note").textContent).toContain("This PDF needs selectable text before it can be published.");
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
 
     fireEvent.click(within(screen.getByRole("heading", { name: "scan" })).getByRole("button"));
     const field = screen.getByRole("textbox", { name: "Rename scan" });

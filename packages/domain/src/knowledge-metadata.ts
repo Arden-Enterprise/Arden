@@ -1,6 +1,25 @@
 /** Business metadata, independent of save revisions and publication/index timestamps. */
 export const knowledgeTypes = ["Policy & Standard", "Procedure", "Guide", "Reference", "Lessons Learned"] as const;
 export type KnowledgeType = typeof knowledgeTypes[number];
+/** Display labels change independently of the values stored in reviews, publications and API payloads. */
+export const knowledgeTypeLabels: Record<KnowledgeType, string> = {
+  "Policy & Standard": "Policy",
+  Procedure: "Procedure",
+  Guide: "Guide",
+  Reference: "Reference",
+  "Lessons Learned": "Case Study",
+};
+export const knowledgeTypeDescriptions: Record<KnowledgeType, string> = {
+  "Policy & Standard": "Rules and requirements people must follow.",
+  Procedure: "Required steps, owners and handoffs.",
+  Guide: "Practical instructions for doing a task.",
+  Reference: "Facts, definitions or limits to look up.",
+  "Lessons Learned": "A real case, its outcome and what we learned.",
+};
+export function knowledgeTypeLabel(value: string): string {
+  const type = knowledgeTypes.find(candidate => candidate === value);
+  return type ? knowledgeTypeLabels[type] : value;
+}
 export type KnowledgeMetadata = {
   type: KnowledgeType | null;
   version: string;

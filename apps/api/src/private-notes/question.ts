@@ -1,3 +1,4 @@
+import { extractPdfComparisonText } from "../knowledge/pdf-text.js";
 import { createHash } from "node:crypto";
 import { semanticBodyText } from "@arden/domain";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -91,7 +92,7 @@ function noteEvidence(note: PrivateDraft, body: string, points: string[], query:
 }
 
 export function registerPrivateNoteQuestion(app: FastifyInstance, repository: Pick<ArdenDataRepository, "getDraft">,
-  storage: Pick<PrivateContentStorage, "read">, ai: Pick<AskArdenClient, "generate"> | null,
+  storage: Pick<PrivateContentStorage, "read" | "readPdf">, ai: Pick<AskArdenClient, "generate"> | null,
   actor: (request: FastifyRequest, reply: FastifyReply) => Promise<{ userId: string } | null>, uuidPattern: string,
   enabledOrganizations: ReadonlySet<string>, issueFeedbackTicket?: (userId: string, organizationId: string) => string) {
   const admission = new ReaderAdmission(Date.now, 10_000);
@@ -128,19 +129,24 @@ export function registerPrivateNoteQuestion(app: FastifyInstance, repository: Pi
           return fail(503, "PRIVATE_NOTE_AI_DISABLED", "AI for Private notes is not enabled for this organization.");
         }
         if (!ai) return fail(503, "DOCUMENT_QUESTION_UNAVAILABLE", "Private note Q&A is unavailable.");
-        // Decision 0034: a PDF item is answered from the text extracted when it was uploaded.
-        const textSource = note.mimeType === "text/plain" ? { sourceUri: note.sourceUri, contentHash: note.contentHash }
-          : note.mimeType === "application/pdf" ? note.text ?? null : null;
-        if (!textSource) {
-          return fail(422, "DOCUMENT_QUESTION_UNSUPPORTED", note.mimeType === "application/pdf"
-            ? "AI is unavailable for this file because it has no text." : "This note format is unsupported.");
-        }
         const lease = admission.reserve(context.userId, organizationId, draftId);
         try {
-          const stored = await storage.read(textSource.sourceUri, textSource.contentHash);
-          // A rich note is stored as an Arden Semantic Document; AI reads its text, never the encoding.
-          const body = note.mimeType === "text/plain" ? semanticBodyText(stored) : stored;
-          if (body === null) return fail(422, "DOCUMENT_QUESTION_UNSUPPORTED", "This note format is unsupported.");
+          let body: string | null = null;
+          if (note.mimeType === "text/plain") {
+            body = semanticBodyText(await storage.read(note.sourceUri, note.contentHash));
+          } else if (note.mimeType === "application/pdf") {
+            if (note.text) {
+              body = await storage.read(note.text.sourceUri, note.text.contentHash);
+            } else {
+              const extracted = await extractPdfComparisonText(await storage.readPdf(note.sourceUri, note.contentHash));
+              if ("text" in extracted) body = extracted.text;
+              else if (extracted.reason === "TOO_LARGE") {
+                return fail(422, "DOCUMENT_QUESTION_UNSUPPORTED", "This PDF is too large to read for this question.");
+              }
+            }
+          }
+          if (body === null) return fail(422, "DOCUMENT_QUESTION_UNSUPPORTED", note.mimeType === "application/pdf"
+            ? "AI is unavailable for this file because it has no text." : "This note format is unsupported.");
           const points = Array.from(body);
           const evidence = noteEvidence(note, body, points, query);
           let coveredUntil = 0;

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { OrganizationAdminPage } from "../organization/OrganizationAdminPage";
 import {
-  ApiError, createRootOrganization, iamPermissionOptions, loadOrganizationAdministration, listIamAdmins,
+  ApiError, createRootOrganization, defaultIamPermissions, iamPermissionOptions, loadOrganizationAdministration, listIamAdmins,
   listNotifications, listRootOrganizations, markAllNotificationsRead, setIamAdminPermissions, setOrganizationApiScope,
   type IamAdmin, type IamPermission, type NotificationItem, type OrganizationAdministration, type RootOrganization,
 } from "../shared/api-client";
@@ -140,7 +140,7 @@ export function IamAdminsPanel({ platform, organizationId }: { platform: Platfor
 
   return <div className="root-iam-admins">
     <p className="system-console-footnote">IAM admins are members with the permissions you enable. They decide
-      submissions only with a reviewer grant and never their own.</p>
+      other people's submissions only with a reviewer grant, and their own only with Self-approval.</p>
     {error && <div role="alert" className="system-console-error">{error}</div>}
     {message && <div role="status" className="root-iam-message">{message}</div>}
     {admins === null ? <p role="status" className="system-console-loading">Loading IAM admins…</p> : <>
@@ -163,14 +163,14 @@ export function IamAdminsPanel({ platform, organizationId }: { platform: Platfor
       <form className="root-iam-add" onSubmit={(event) => {
         event.preventDefault();
         const member = candidates.find((item) => item.id === candidate);
-        if (member) void save(member.id, iamPermissionOptions.map((option) => option.id), `${member.name} is now an IAM admin.`);
+        if (member) void save(member.id, [...defaultIamPermissions], `${member.name} is now an IAM admin.`);
       }}>
         <label>Make a member an IAM admin<select value={candidate} disabled={busy}
           onChange={(event) => setCandidate(event.target.value)}>
           <option value="">Choose an active member</option>
           {candidates.map((member) => <option key={member.id} value={member.id}>{member.name} · {member.email}</option>)}
         </select></label>
-        <button type="submit" disabled={busy || !candidate}>Add with all permissions</button>
+        <button type="submit" disabled={busy || !candidate}>Add with default permissions</button>
       </form>
     </>}
   </div>;
@@ -269,7 +269,7 @@ export function RootNoticesPanel({ platform, organizationId, onOpenTarget }: { p
             <span className={`root-status-tag tone-${noticeTag(item.type).tone}`}>{noticeTag(item.type).label}</span>
             <span>{item.message}</span>
             <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time>
-            {item.target && onOpenTarget && ["review-queue", "knowledge", "contribution"].includes(item.target.view) && <button type="button" className="system-console-link"
+            {item.target && onOpenTarget && ["review-queue", "maintenance-case", "reported-case", "knowledge", "contribution"].includes(item.target.view) && <button type="button" className="system-console-link"
               onClick={() => { if (item.target) onOpenTarget(item.target); }}>Open</button>}
           </li>)}</ul>
           {nextCursor && <div className="root-notices-more">

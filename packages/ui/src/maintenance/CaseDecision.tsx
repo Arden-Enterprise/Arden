@@ -56,12 +56,15 @@ export function CaseDecision({ item, busy, onResolve, onConfirmPublication, onLi
   const [rationale, setRationale] = useState("");
   const notesReady = Boolean(explanation.trim() && rationale.trim());
   const proof = item.publicationProof;
+  const expiredPin = Boolean(item.pinnedVersionExpired || proof?.pinnedExpired);
   const applicable = proof?.state === "applicable" && Boolean(proof.publishedVersionId);
   const linked = applicable && Boolean(item.publicationReady);
   const help = !notesReady ? `Add both notes before recording ${applicable ? "the outcome" : "no change"}.`
     : applicable && !linked ? "Link the applicable publication, or an approved request that produced it, before recording the outcome."
+    : !applicable && expiredPin ? "The original version has expired. Renew it, link an unexpired replacement, or confirm withdrawal."
       : "This closes the case.";
-  const noChange = <button type="button" className={applicable ? "secondary-button" : "primary-button"} disabled={busy || !notesReady}
+  const noChange = <button type="button" className={applicable ? "secondary-button" : "primary-button"}
+    disabled={busy || !notesReady || expiredPin}
     aria-describedby={helpId} onClick={() => onResolve(explanation.trim(), rationale.trim())}>No change needed</button>;
   return <section className="maintenance-rail-section" aria-labelledby={headingId}>
     <h3 id={headingId}>Decision</h3>

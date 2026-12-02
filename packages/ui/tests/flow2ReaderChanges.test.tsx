@@ -26,8 +26,8 @@ function commonApi() {
 
 function render_(view: "knowledge" | "review-queue", openMyContributions = false) {
   render(createElement(ServerKnowledgeFeaturePage, { platform: "web", organizationId: "org", organizationName: "Test",
-    active: true, view, createdDraftId: null, contextOpen: false, onToggleContext: vi.fn(),
-    routeRequest: openMyContributions ? { location: { kind: "my-contributions" }, navigationId: "contributions" } : null }));
+    active: true, view, contextOpen: false, onToggleContext: vi.fn(),
+    routeRequest: openMyContributions ? { location: { kind: "submissions" }, navigationId: "contributions" } : null }));
 }
 
 describe("T2.2 reviewer approves fewer readers", () => {
@@ -154,6 +154,12 @@ describe("T2.2 reviewer approves fewer readers", () => {
     fireEvent.click(screen.getByRole("button", { name: "Approve", exact: true }));
     const confirmation = within(screen.getByRole("alertdialog"));
     expect(confirmation.getByText("Originally requested for")).toBeTruthy();
+    expect(confirmation.getByText("The author will be notified that the reader scope was narrowed.")).toBeTruthy();
+    const access = within(screen.getByRole("region", { name: "Read access" }));
+    expect(access.getByText("Proposed by author")).toBeTruthy();
+    expect(access.getByText("An, Binh, Chi")).toBeTruthy();
+    expect(access.getByText("After approval")).toBeTruthy();
+    expect(access.getByText("An, Binh")).toBeTruthy();
     expect(directory).not.toHaveBeenCalled();
     const approvedMembers = confirmation.getByRole("button", { name: "An, Binh" });
     fireEvent.click(approvedMembers);

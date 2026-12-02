@@ -116,9 +116,11 @@ The server-backed `Document text` field keeps one compact formatting toolbar (No
 
 ## Knowledge-context naming refinement (23 November 2026)
 
-The private workspace/root/navigation label is **Private**. Its right Ask Arden sidebar
-shows the saved note currently open as the only source. Switching notes or editing the
-note resets the sidebar. PDF imports contribute the text saved in the note. The
+**My Workspace** opens owned Notes and PDFs. Its right Ask Arden sidebar uses the
+saved item currently open. Switching items or editing the note resets the sidebar.
+**Publishing** is the entry for Drafts, Submissions and New draft. Creating a review
+draft copies an owned saved source. Share with people opens a separate named-member dialog.
+[ADR 0042](docs/decisions/0042-workspace-publishing.md) records source and bookmark behavior. The
 [context contract](docs/engineering/knowledge-source-contexts.md) records the
 organization opt-in and source restrictions.
 The disabled attachment plus and publication-version dropdown are removed from
@@ -202,6 +204,8 @@ Root works in its own workspace after signing in, not in the member shell ([spec
 - IAM admins are a matrix of `role="switch"` buttons. Unsaved changes get an amber ring, and one Save / Discard bar saves them.
 - Before Root does anything that notifies someone, the screen says so: opening a document tells its author once per document per UTC day; Ask Arden citations notify nobody.
 - Member feature screens inside the workspace keep their styles through the `.arden-app-shell.arden-island-embedded` wrapper.
+
+Organization-deletion extension (ADR 0044, accepted workflow 1 December 2026; slice 1 UI on `feat/organization-deletion`: per-card Actions menu, Delete organization dialog with aggregate impact and confirmation, deletion status dialog with Cancel deletion, a Deletion filter and danger-toned `Deletion scheduled`/`Deleting` tags; no browser or Windows walkthrough yet): [F02-DEL](docs/features/organization-deletion/SPEC.md) owns the per-org Actions entry, impact/preparation view, name/reason/password/private-data confirmation and pending/due/purging/failure/completion states. Lifecycle controls remain available without opening suspended/archived/pending content. Show the exact deadline/timezone, notice delivery truth and cancellation limits; keep password state transient and support keyboard/focus/reduced-motion/web/Windows behavior. Existing Island tokens apply. Do not enable scheduling before the server advertises complete retention and cleanup readiness.
 
 ## Future graph surface (planned)
 

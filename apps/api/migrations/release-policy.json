@@ -648,6 +648,36 @@
       "filename": "0108_root_workspace_summary_and_renewal_guard.sql",
       "sha256": "d8887c9ce4579f7c809ce94d20235561014e36d7e358431e23c3bf85dcaaa398",
       "rollout": "operator"
+    },
+    {
+      "id": "0109",
+      "filename": "0109_admin_self_approval_permission.sql",
+      "sha256": "830e088820140adca39b6411b555f54f5e737352b32b3ca7a58ccf50715161f4",
+      "rollout": "operator"
+    },
+    {
+      "id": "0110",
+      "filename": "0110_unify_workspace_pdfs.sql",
+      "sha256": "0c873d538d4e5ed60ea0ea6a903d3b21227dad993a6096f176c77a5659e9629e",
+      "rollout": "operator"
+    },
+    {
+      "id": "0111",
+      "filename": "0111_organization_deletion_lifecycle.sql",
+      "sha256": "e17691c3aa40bef98b0c7843c8efa3a46dd70653064823812eb89fd4eec70de3",
+      "rollout": "operator"
+    },
+    {
+      "id": "0112",
+      "filename": "0112_flow4_governance_expiry_and_case_links.sql",
+      "sha256": "6648299fd50c64c71f03828ba0f6829c4158d4bc7688442ef99901f559d90914",
+      "rollout": "operator"
+    },
+    {
+      "id": "0113",
+      "filename": "0113_organization_deletion_notices.sql",
+      "sha256": "463574c7e235c4d0c51e899ea1efb3006eda0291a320ed2493a440d1b2ba3643",
+      "rollout": "operator"
     }
   ]
 }

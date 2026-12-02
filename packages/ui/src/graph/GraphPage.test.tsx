@@ -933,7 +933,7 @@ describe("GraphPage", () => {
     // Security is auto-collapsed; clicking Expand Security must actually expand it!
     fireEvent.click(screen.getByRole("button", { name: "Expand Security" }));
     expect(await screen.findByRole("button", { name: "Collapse Security" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Expand Policy & Standard" }));
+    fireEvent.click(screen.getByRole("button", { name: "Expand Policy" }));
     expect(await screen.findByText("Security Policy")).toBeTruthy();
 
     // Changing the filter resets manual expand overrides cleanly.

@@ -25,6 +25,8 @@ export type NotificationRecord = {
   /** PUBLICATION_RENEWAL_ON_BEHALF, PUBLICATION_WITHDRAWN and DOCUMENT_INSPECTED (IAM inspection): the stated reason. */
   requestReason?: string;
   maintenance?: { message: string; reporter: boolean };
+  /** Immutable review outcome; Core rechecks author access before disclosing it. */
+  approval?: { title: string; documentId: string; readersNarrowed: boolean };
   createdAt: string;
   readAt: string | null;
 };

@@ -1,7 +1,11 @@
 import { useState, type ReactNode } from "react";
 import { Icon } from "../shared/Icon";
 import { IslandCell, IslandRow, IslandTable } from "../shared/IslandTable";
+import { IslandPagination } from "../shared/IslandPagination";
+import { useListPage } from "../shared/useListPage";
 import type { KnowledgeSubmission } from "../shared/api-client";
+import type { Platform } from "../shared/types";
+import { ReviewReadAccessValue } from "./ReviewReadAccessValue";
 import { targetReadersLabel } from "./KnowledgeMetadataFields";
 import { chipTone, submissionStatus } from "./knowledgeStatus";
 import { libraryDateLabel } from "./libraryDisplay";
@@ -10,7 +14,9 @@ import { reviewRequestPresentation } from "./reviewRequest";
 const contributionColumns = "minmax(196px, 3fr) minmax(104px, 1fr) minmax(104px, .85fr) minmax(168px, 1.2fr)";
 export const releaseDocumentTableMin = 650;
 
-export function MyContributions({ items, query, selected, busy, departmentName, onSelect, onOpenVersion, onWithdraw, onRetryPublication, documentActions }: {
+export function SubmissionRegister({ items, query, selected, busy, departmentName, onSelect, onOpenVersion, onWithdraw, onRetryPublication, documentActions, platform, organizationId }: {
+  platform: Platform;
+  organizationId: string;
   items: KnowledgeSubmission[];
   documentActions?: ReactNode;
   query: string;
@@ -22,44 +28,62 @@ export function MyContributions({ items, query, selected, busy, departmentName, 
   onWithdraw: (id: string) => void;
   onRetryPublication: (id: string) => void;
 }) {
-  const rows = items.filter(item => item.title.toLocaleLowerCase().includes(query));
-  if (!rows.length) return <div className="island island-empty">
-    <h3>{items.length ? "No matching submissions" : "No submissions yet"}</h3>
-  </div>;
+  const [statusFilter, setStatusFilter] = useState("");
+  const statuses = [...new Set(items.map(item => submissionStatus(item).label))].sort();
+  const status = statuses.includes(statusFilter) ? statusFilter : "";
+  const rows = items.filter(item => item.title.toLocaleLowerCase().includes(query)
+    && (!status || submissionStatus(item).label === status));
+  const { visible, pager, transitionKey } = useListPage(rows, JSON.stringify([query, status]));
+  const filter = statuses.length > 1 && <label className="publishing-status-filter">
+    <span className="sr-only">Submission status</span>
+    <select value={status} onChange={event => setStatusFilter(event.target.value)}>
+      <option value="">All statuses</option>
+      {statuses.map(label => <option key={label} value={label}>{label}</option>)}
+    </select>
+  </label>;
 
-  return <div className="island-split release-document-split knowledge-flow-enter">
-    <div className="island-main"><IslandTable label="My Contributions" className="release-document-register"
-      minWidth={releaseDocumentTableMin} columns={contributionColumns}
-      headers={["DOCUMENT", "DEPARTMENT", "SUBMITTED", "STATUS"]}>
-      {rows.map(item => {
-        const status = submissionStatus(item);
-        const version = item.management?.version;
-        return <IslandRow key={item.id} className="library-row" selected={selected?.id === item.id}>
-          <IslandCell className="island-row-cell is-name">
-            <button type="button" className="island-row-name library-row-name" onClick={() => onSelect(item.id)}
-              aria-label={`Open details for ${item.title}`}>
-              <span className="library-row-icon" aria-hidden="true"><Icon name="document" size={16} /></span>
-              <span className="library-row-copy">
-                <span className="library-row-heading"><strong className="library-row-title">{item.title}</strong>
-                  {version && <span className="library-row-version">{version}</span>}
+  return <>
+    {filter}
+    {!rows.length ? <div className="island island-empty list-results-enter" key={transitionKey}>
+      <h3>{items.length ? "No matching submissions" : "No submissions yet"}</h3>
+    </div> : <div className="island-split release-document-split knowledge-flow-enter">
+      <div className="island-main"><IslandTable label="Submissions" className="release-document-register"
+        minWidth={releaseDocumentTableMin} columns={contributionColumns} transitionKey={transitionKey}
+        headers={["DOCUMENT", "DEPARTMENT", "SUBMITTED", "STATUS"]}
+        footer={pager.total > pager.pageSize && <IslandPagination label="Submissions" noun="submissions" {...pager} />}>
+        {visible.map(item => {
+          const status = submissionStatus(item);
+          const version = item.management?.version;
+          return <IslandRow key={item.id} className="library-row" selected={selected?.id === item.id}>
+            <IslandCell className="island-row-cell is-name">
+              <button type="button" className="island-row-name library-row-name" onClick={() => onSelect(item.id)}
+                aria-label={`Open details for ${item.title}`}>
+                <span className="library-row-icon" aria-hidden="true"><Icon name="document" size={16} /></span>
+                <span className="library-row-copy">
+                  <span className="library-row-heading"><strong className="library-row-title">{item.title}</strong>
+                    {version && <span className="library-row-version">{version}</span>}
+                  </span>
+                  <span className="library-row-meta">{reviewRequestPresentation(item.requestType).label}</span>
                 </span>
-                <span className="library-row-meta">{reviewRequestPresentation(item.requestType).label}</span>
-              </span>
-            </button>
-          </IslandCell>
-          <IslandCell className="island-row-cell library-row-secondary">{departmentName(item.responsibleDepartmentId)}</IslandCell>
-          <IslandCell className="island-row-cell library-row-date"><time dateTime={item.submittedAt}>{libraryDateLabel(item.submittedAt)}</time></IslandCell>
-          <IslandCell><span className={`island-chip contribution-status has-dot ${chipTone(status.tone)}`}>{status.label}</span></IslandCell>
-        </IslandRow>;
-      })}
-    </IslandTable></div>
-    {selected && <ContributionDetails key={selected.id} item={selected} busy={busy} departmentName={departmentName}
-      onClose={() => onSelect(null)} onOpenVersion={onOpenVersion} onWithdraw={onWithdraw} onRetryPublication={onRetryPublication}
-      documentActions={documentActions} />}
-  </div>;
+              </button>
+            </IslandCell>
+            <IslandCell className="island-row-cell library-row-secondary">{departmentName(item.responsibleDepartmentId)}</IslandCell>
+            <IslandCell className="island-row-cell library-row-date"><time dateTime={item.submittedAt}>{libraryDateLabel(item.submittedAt)}</time></IslandCell>
+            <IslandCell><span className={`island-chip contribution-status has-dot ${chipTone(status.tone)}`}>{status.label}</span></IslandCell>
+          </IslandRow>;
+        })}
+      </IslandTable></div>
+      {selected && <ContributionDetails key={selected.id} item={selected} busy={busy} departmentName={departmentName}
+        platform={platform} organizationId={organizationId}
+        onClose={() => onSelect(null)} onOpenVersion={onOpenVersion} onWithdraw={onWithdraw} onRetryPublication={onRetryPublication}
+        documentActions={documentActions} />}
+    </div>}
+  </>;
 }
 
-function ContributionDetails({ item, busy, departmentName, onClose, onOpenVersion, onWithdraw, onRetryPublication, documentActions }: {
+function ContributionDetails({ item, busy, departmentName, onClose, onOpenVersion, onWithdraw, onRetryPublication, documentActions, platform, organizationId }: {
+  platform: Platform;
+  organizationId: string;
   item: KnowledgeSubmission;
   documentActions?: ReactNode;
   busy: boolean;
@@ -88,7 +112,14 @@ function ContributionDetails({ item, busy, departmentName, onClose, onOpenVersio
       <dt>Submitted</dt><dd><time dateTime={item.submittedAt}>{libraryDateLabel(item.submittedAt)}</time></dd>
       {version && <><dt>Version</dt><dd>{version}</dd></>}
       <dt>Department</dt><dd>{departmentName(item.responsibleDepartmentId)}</dd>
-      {item.proposedTargetReaders && <><dt>Submitted readers</dt><dd>{targetReadersLabel(item.proposedTargetReaders, departmentName)}</dd></>}
+      {item.proposedTargetReaders && <><dt>Submitted readers</dt><dd><ReviewReadAccessValue
+        label={targetReadersLabel(item.proposedTargetReaders, departmentName)} readers={item.proposedTargetReaders}
+        platform={platform} organizationId={organizationId} listLabel="Submitted readers" /></dd></>}
+      {item.status === "APPROVED" && item.approvedTargetReaders && <>
+        <dt>Approved readers</dt><dd><ReviewReadAccessValue
+          label={targetReadersLabel(item.approvedTargetReaders, departmentName)} readers={item.approvedTargetReaders}
+          platform={platform} organizationId={organizationId} listLabel="Approved readers" /></dd>
+      </>}
     </dl>
     {item.requestReason && <blockquote className="island-box contribution-reason"><strong>Request note</strong><p>{item.requestReason}</p></blockquote>}
     {item.decisionComment && <blockquote className="island-box contribution-reason"><strong>Reviewer note</strong><p>{item.decisionComment}</p></blockquote>}

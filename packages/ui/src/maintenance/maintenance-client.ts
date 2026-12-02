@@ -10,21 +10,35 @@ export type MaintenanceCase = {
   publishedVersionId?: string;
   title?: string | null;
   description?: string;
+  anchorPage?: number | null;
+  anchorPassage?: string | null;
+  pinnedVersionExpired?: boolean;
   reporterExplanation?: string | null;
   reviewerRationale?: string | null;
   revision?: number;
   assigneeMembershipId?: string | null;
   canDecide?: boolean;
+  canClaim?: boolean;
   needsReassignment?: boolean;
   canReassign?: boolean;
   unread?: boolean;
-  publicationProof?: { state: "pending" | "applicable" | "rejected" | "upcoming"; outcome: "UPDATED" | "WITHDRAWN" | null; publishedVersionId: string | null };
+  publicationProof?: {
+    state: "pending" | "applicable" | "rejected" | "upcoming";
+    outcome: "UPDATED" | "WITHDRAWN" | null;
+    publishedVersionId: string | null;
+    currentAuthorId?: string | null;
+    pinnedExpired?: boolean;
+  };
   publicationLinkVersionId?: string | null;
   publicationLinkSubmissionId?: string | null;
   /** False when the server has no analysis adapter configured. */
   analysisAvailable?: boolean;
   /** The linked evidence names the applicable outcome; the confirmation write uses the same rule. */
   publicationReady?: boolean;
+};
+export type MaintenanceCasePage = {
+  items: MaintenanceCase[];
+  nextCursor: string | null;
 };
 export type MaintenanceHistory = {
   items: Array<{ sequence: number; eventType: string; message: string; occurredAt: string }>;
@@ -35,6 +49,16 @@ const base = (organizationId: string) => `/api/v1/organizations/${organizationId
 
 export function listMaintenanceCases(platform: Platform, organizationId: string, scope: "mine" | "queue"): Promise<MaintenanceCase[]> {
   return apiRequest(platform, `${base(organizationId)}/cases?scope=${scope}`);
+}
+
+export async function listMaintenanceCasesPage(platform: Platform, organizationId: string, scope: "mine" | "queue",
+  options: { cursor?: string | null; limit?: number } = {}): Promise<MaintenanceCasePage> {
+  const params = new URLSearchParams({ scope, limit: String(options.limit ?? 50) });
+  if (options.cursor) params.set("cursor", options.cursor);
+  const response = await apiRequest<MaintenanceCasePage | MaintenanceCase[]>(
+    platform, `${base(organizationId)}/cases?${params.toString()}`,
+  );
+  return Array.isArray(response) ? { items: response, nextCursor: null } : response;
 }
 
 export function createMaintenanceCase(platform: Platform, organizationId: string, input: {
@@ -102,10 +126,39 @@ export function resolveMaintenanceCase(platform: Platform, organizationId: strin
   });
 }
 
-export type RelatedCase = { caseId: string; reporterStatus: ReporterStatus; title: string | null };
+export type RelatedCase = {
+  caseId: string;
+  reporterStatus: ReporterStatus;
+  title: string | null;
+  linkOrigin?: "MANUAL" | "SYSTEM_SUGGESTED";
+  similarityScore?: number | null;
+};
+export type SuggestedCase = {
+  caseId: string;
+  reporterStatus: ReporterStatus;
+  title: string | null;
+  documentId: string | null;
+  sameDocument: boolean;
+  score: number;
+  reason: string;
+  source: "DETERMINISTIC" | "AI";
+};
+export type LinkableCase = {
+  caseId: string;
+  reporterStatus: ReporterStatus;
+  title: string | null;
+  sameDocument: boolean;
+};
 
 export function listMaintenanceLinks(platform: Platform, organizationId: string, caseId: string): Promise<{ items: RelatedCase[] }> {
   return apiRequest(platform, `${base(organizationId)}/cases/${caseId}/links`);
+}
+
+export function listMaintenanceLinkSuggestions(platform: Platform, organizationId: string, caseId: string): Promise<{
+  suggestions: SuggestedCase[];
+  linkableCases: LinkableCase[];
+}> {
+  return apiRequest(platform, `${base(organizationId)}/cases/${caseId}/link-suggestions`);
 }
 
 export function linkMaintenanceCase(platform: Platform, organizationId: string, caseId: string,
@@ -115,16 +168,39 @@ export function linkMaintenanceCase(platform: Platform, organizationId: string, 
   });
 }
 
+export function confirmMaintenanceLink(platform: Platform, organizationId: string, caseId: string,
+  relatedCaseId: string, idempotencyKey: string): Promise<MaintenanceCase> {
+  return apiRequest(platform, `${base(organizationId)}/cases/${caseId}/links/${relatedCaseId}/confirm`, {
+    method: "POST", headers: { "Idempotency-Key": idempotencyKey }, body: JSON.stringify({}),
+  });
+}
+
+export function dismissMaintenanceLink(platform: Platform, organizationId: string, caseId: string,
+  relatedCaseId: string, idempotencyKey: string): Promise<MaintenanceCase> {
+  return apiRequest(platform, `${base(organizationId)}/cases/${caseId}/links/${relatedCaseId}/dismiss`, {
+    method: "POST", headers: { "Idempotency-Key": idempotencyKey }, body: JSON.stringify({}),
+  });
+}
+
 export function listMaintenanceHistory(platform: Platform, organizationId: string, caseId: string, cursor?: string): Promise<MaintenanceHistory> {
   const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
   return apiRequest(platform, `${base(organizationId)}/cases/${caseId}/history${query}`);
 }
 
-export type MaintenanceVersion = { publishedVersionId: string; versionNo: number; publishedAt: string; current: boolean };
-export type MaintenanceComparison = { unavailable: true } | {
-  unavailable: false; fromVersionId: string; toVersionId: string;
-  rows: Array<{ kind: "added" | "removed" | "context" | "collapsed"; text: string }>;
+export type MaintenanceVersion = {
+  publishedVersionId: string;
+  versionNo: number;
+  versionLabel?: string | null;
+  publishedAt: string;
+  current: boolean;
+  expirationDate?: string | null;
 };
+export type MaintenanceComparison =
+  | { unavailable: true; reason?: "NO_TEXT" | "TOO_LARGE" }
+  | {
+    unavailable: false; fromVersionId: string; toVersionId: string;
+    rows: Array<{ kind: "added" | "removed" | "context" | "collapsed"; text: string }>;
+  };
 
 export function listMaintenanceVersions(platform: Platform, organizationId: string, caseId: string): Promise<{
   items: MaintenanceVersion[]; currentPublishedVersionId: string | null;
@@ -144,7 +220,7 @@ export function readMaintenanceOriginal(platform: Platform, organizationId: stri
 export type AnalysisRun = {
   runId: string;
   state: "queued" | "running" | "succeeded" | "failed" | "cancelled";
-  findings: Array<{ versionId: string; summary: string }>;
+  findings: Array<{ versionId: string; summary: string; quote?: string }>;
   attempt: number;
 };
 

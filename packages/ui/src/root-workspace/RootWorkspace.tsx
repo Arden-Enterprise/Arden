@@ -83,6 +83,8 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
   const organizationKey = organization?.id ?? null;
   useEffect(() => { setAskDocumentId(null); }, [organizationKey]);
   const switcher = useRef<HTMLButtonElement>(null);
+  // The control that opened the chooser gets focus back on cancel; the switcher is the fallback.
+  const paletteOpener = useRef<HTMLElement | null>(null);
 
   // Each Root history entry carries its position, so Back/Forward can be undone without rewriting an entry.
   const historyIndex = useRef(0);
@@ -109,13 +111,20 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
   const [listFailed, setListFailed] = useState(false);
   const [listAttempt, setListAttempt] = useState(0);
   const onLanding = route.view === "organizations";
+  // Every list request takes a sequence number; only the newest request's response may replace the list, so a slow
+  // landing refresh cannot overwrite the result of a later create or cancellation.
+  const listRequest = useRef(0);
+  const loadOrganizations = useCallback(async (isCurrent: () => boolean = () => true) => {
+    const request = ++listRequest.current;
+    const items = await listRootOrganizations(platform);
+    if (request === listRequest.current && isCurrent()) setOrganizations(items);
+  }, [platform, setOrganizations]);
   useEffect(() => {
     let current = true;
     setListFailed(false);
-    void listRootOrganizations(platform).then((items) => { if (current) setOrganizations(items); })
-      .catch(() => { if (current) setListFailed(true); });
+    void loadOrganizations(() => current).catch(() => { if (current) setListFailed(true); });
     return () => { current = false; };
-  }, [platform, setOrganizations, listAttempt, onLanding]);
+  }, [loadOrganizations, listAttempt, onLanding]);
 
   // Back and Forward pass the unsaved-changes guard too: the address is restored until Root chooses Discard.
   const routeRef = useRef(route);
@@ -195,6 +204,7 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" && !sendingInvitations) {
         event.preventDefault();
+        paletteOpener.current = null;
         setPaletteOpen(true);
       }
     };
@@ -211,11 +221,17 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
   const openOrganization = (item: RootOrganization) => {
     if (item.status === "ACTIVE") leaveTo({ view: "administration", organizationId: item.id });
   };
-  const closePalette = () => { setPaletteOpen(false); switcher.current?.focus(); };
+  const openPalette = (opener: HTMLElement | null) => { paletteOpener.current = opener; setPaletteOpen(true); };
+  const closePalette = () => {
+    setPaletteOpen(false);
+    const opener = paletteOpener.current;
+    (opener?.isConnected ? opener : switcher.current)?.focus();
+  };
 
   const navButton = (view: OrganizationRoute["view"]) => <button type="button" key={view}
     className={route.view === view ? "is-active" : ""} aria-current={route.view === view ? "page" : undefined}
     aria-disabled={organization ? undefined : true}
+    aria-describedby={organization ? undefined : "root-nav-hint"}
     onClick={() => { if (organization) leaveTo({ view, organizationId: organization.id } as OrganizationRoute); }}>
     {titles[view]}
   </button>;
@@ -226,11 +242,15 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
         <div><strong>Arden</strong><small><span className="root-chip">ROOT</span> Root workspace</small></div></div>
       <button type="button" ref={switcher} className="root-switcher" aria-haspopup="dialog"
         aria-label={`Switch organization (current: ${organization?.name ?? "none"})`} disabled={sendingInvitations}
-        onClick={() => setPaletteOpen(true)}>
+        onClick={() => openPalette(null)}>
         <span>{organization?.name ?? "All organizations"}</span><kbd>Ctrl K</kbd>
       </button>
       <nav aria-label="Root workspace">
         <div className="root-nav-group">Organization</div>
+        {!organization && <p className="root-nav-hint" id="root-nav-hint">
+          <button type="button" disabled={sendingInvitations}
+            onClick={(event) => openPalette(event.currentTarget)}>Choose an organization</button>
+          {" "}to use Library, Reviews, IAM admins and the other organization pages.</p>}
         {organizationNav.map(navButton)}
         <div className="root-nav-group">Govern</div>
         {governNav.map(navButton)}
@@ -252,13 +272,16 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
         onOpen={openOrganization} onCreated={async (created) => {
           // The new organization must be in the list before its address passes the G13 check.
           try {
-            setOrganizations(await listRootOrganizations(platform));
+            await loadOrganizations();
             setNotice(null);
             navigate({ view: "administration", organizationId: created.id });
           } catch {
             setNotice(`${created.name} was created, but the organization list couldn't refresh.`);
             setListFailed(true);
           }
+        }} onLifecycleChanged={async () => {
+          try { await loadOrganizations(); setNotice(null); }
+          catch { setListFailed(true); }
         }} />}
       {route.view === "reports" && <SystemConsolePage platform={platform} embedded="reports" />}
       {route.view === "health" && <SystemConsolePage platform={platform} embedded="health" />}
@@ -266,7 +289,11 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
       {organization && route.view === "library" && <div className="arden-app-shell arden-island-embedded">
         <RootLibraryPage key={organization.id} platform={platform} organization={organization} /></div>}
       {organization && route.view === "reviews" && <div className="arden-app-shell arden-island-embedded">
-        <RootReviewsPage key={organization.id} platform={platform} organization={organization} /></div>}
+        <RootReviewsPage key={organization.id} platform={platform} organization={organization}
+          maintenanceCaseId={route.maintenanceCaseId}
+          onMaintenanceCaseChange={(caseId) => navigate(caseId
+            ? { view: "reviews", organizationId: organization.id, maintenanceCaseId: caseId }
+            : { view: "reviews", organizationId: organization.id }, true)} /></div>}
       {organization && route.view === "contribute" && <div className="arden-app-shell arden-island-embedded">
         <RootContributePage key={organization.id} platform={platform} organization={organization} tab={route.tab ?? "new"}
           onTab={(tab) => leaveTo({ view: "contribute", organizationId: organization.id, tab })}
@@ -278,8 +305,10 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
       </div>}
       {organization && route.view === "notices" && <RootNoticesPanel key={organization.id} platform={platform} organizationId={organization.id}
         onOpenTarget={(target) => {
-          // RW-AC9: open what the workspace can show; other targets stay as text.
+          // RW-AC9 & RW-AC12: open what the workspace can show, including direct Maintenance case targets.
           const next: RootRoute | null = target.view === "review-queue" ? { view: "reviews", organizationId: organization.id }
+            : target.view === "maintenance-case" || target.view === "reported-case"
+              ? { view: "reviews", organizationId: organization.id, maintenanceCaseId: target.caseId }
             : target.view === "knowledge" ? { view: "library", organizationId: organization.id }
             : target.view === "contribution" ? { view: "contribute", organizationId: organization.id, tab: "mine" } : null;
           if (next) leaveTo(next);

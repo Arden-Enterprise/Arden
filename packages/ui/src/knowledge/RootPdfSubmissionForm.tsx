@@ -21,7 +21,7 @@ type CreateAttempt = { title: string; uploadKey: string; draftKey: string; uploa
 type SavedDraft = { record: KnowledgeDraftRecord; details: string };
 type SubmitAttempt = { key: string; version: number };
 
-export function NewSubmissionForm({ platform, organizationId, authorName, authorEmail, options, optionsError, onRetryOptions,
+export function RootPdfSubmissionForm({ platform, organizationId, authorName, authorEmail, options, optionsError, onRetryOptions,
   busy, onBusy, onDirty, onCancel, onSaved, onOpenSaved, uploads, chooseDepartment = false, departmentMemberCounts,
   onOpenAdministration }: {
   /** Root workspace (RW-AC6): Root names the responsible department instead of deriving it. */

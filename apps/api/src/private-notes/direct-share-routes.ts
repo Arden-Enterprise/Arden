@@ -13,6 +13,7 @@ function representShares(shares: OwnerShares) {
     recipients: shares.recipients.map((recipient) => ({
       shareId: recipient.shareId, membershipId: recipient.membershipId, name: recipient.name,
       email: recipient.email, active: recipient.active, sharedAt: recipient.sharedAt.toISOString(),
+      ...(recipient.pinned ? { pinned: true } : {}),
     })),
   };
 }

@@ -1,9 +1,10 @@
 import type { KnowledgeHomeLocation, KnowledgeReviewLocation, KnowledgeRoute } from "../knowledge/knowledgeRoute";
 import type { WorkspaceView } from "../shared/types";
 
-/** Where Private is: the root list, a note, a collection, Trash or Archive. */
+/** Where My Workspace is: Notes, PDFs, an item, a folder, Trash or Archive. */
 export type PrivateLocation =
   | { kind: "root" }
+  | { kind: "pdfs"; id?: string }
   | { kind: "note"; id: string }
   | { kind: "collection"; id: string }
   | { kind: "trash" }
@@ -70,9 +71,15 @@ export function parseWorkspacePath(pathname: string, search?: string): Workspace
       if (first === undefined) return { view: "knowledge", at: { kind: "master-list" } };
       return second === undefined && id(first) ? { view: "knowledge", at: { kind: "master-document", id: first } } : null;
     case "new": return only({ view: "knowledge", at: { kind: "create" } });
+    case "publishing":
+      if (first === "drafts" && id(second)) return { view: "knowledge", at: { kind: "draft", id: second! } };
+      if (second !== undefined) return null;
+      if (first === "new") return { view: "knowledge", at: { kind: "create" } };
+      if (first === "submissions") return { view: "knowledge", at: { kind: "submissions" } };
+      return only({ view: "knowledge", at: { kind: "drafts" } });
     case "release-document":
-      if (first === "contributions" && second === undefined) return { view: "knowledge", at: { kind: "my-contributions" } };
-      return only({ view: "knowledge", at: { kind: "my-documents" } });
+      if (first === "contributions" && second === undefined) return { view: "knowledge", at: { kind: "submissions" } };
+      return only({ view: "personal-workspace", at: { kind: "pdfs" } });
     case "documents": return second === undefined && id(first) ? { view: "knowledge", at: { kind: "document", id: first! } } : null;
     case "drafts": return second === undefined && id(first) ? { view: "knowledge", at: { kind: "draft", id: first! } } : null;
     case "reports": return second === undefined && id(first) ? { view: "knowledge", at: { kind: "report", caseId: first! } } : null;
@@ -89,10 +96,15 @@ export function parseWorkspacePath(pathname: string, search?: string): Workspace
       return second === undefined && id(first) ? { view: "ask-arden", conversationId: first } : null;
     case "graph": return only({ view: "graph", search: normalizedSearch });
     case "private":
+    case "workspace":
       if (first === undefined) return { view: "personal-workspace", at: { kind: "root" } };
+      if (section === "workspace" && first === "pdfs") {
+        if (second === undefined) return { view: "personal-workspace", at: { kind: "pdfs" } };
+        return id(second) ? { view: "personal-workspace", at: { kind: "pdfs", id: second } } : null;
+      }
       if (second === undefined && (first === "trash" || first === "archive")) return { view: "personal-workspace", at: { kind: first } };
       if (first === "notes" && id(second)) return { view: "personal-workspace", at: { kind: "note", id: second! } };
-      if (first === "collections" && id(second)) return { view: "personal-workspace", at: { kind: "collection", id: second! } };
+      if ((first === "folders" || first === "collections") && id(second)) return { view: "personal-workspace", at: { kind: "collection", id: second! } };
       return null;
     case "admin": return only({ view: "organization-access" });
     default: return null;
@@ -121,11 +133,11 @@ function homePath(at: KnowledgeHomeLocation): string {
     case "home": return "/";
     case "master-list": return "/master-list";
     case "master-document": return `/master-list/${encodeURIComponent(at.id)}`;
-    case "create": return "/new";
-    case "my-documents": return "/release-document";
-    case "my-contributions": return "/release-document/contributions";
+    case "create": return "/publishing/new";
+    case "drafts": return "/publishing";
+    case "submissions": return "/publishing/submissions";
     case "document": return `/documents/${encodeURIComponent(at.id)}`;
-    case "draft": return `/drafts/${encodeURIComponent(at.id)}`;
+    case "draft": return `/publishing/drafts/${encodeURIComponent(at.id)}`;
     case "report": return `/reports/${encodeURIComponent(at.caseId)}`;
     case "shared": return `/shared/${encodeURIComponent(at.id)}`;
   }
@@ -142,11 +154,12 @@ function reviewsPath(at: KnowledgeReviewLocation): string {
 
 function privatePath(at: PrivateLocation): string {
   switch (at.kind) {
-    case "root": return "/private";
-    case "trash": return "/private/trash";
-    case "archive": return "/private/archive";
-    case "note": return `/private/notes/${encodeURIComponent(at.id)}`;
-    case "collection": return `/private/collections/${encodeURIComponent(at.id)}`;
+    case "root": return "/workspace";
+    case "pdfs": return at.id ? `/workspace/pdfs/${encodeURIComponent(at.id)}` : "/workspace/pdfs";
+    case "trash": return "/workspace/trash";
+    case "archive": return "/workspace/archive";
+    case "note": return `/workspace/notes/${encodeURIComponent(at.id)}`;
+    case "collection": return `/workspace/folders/${encodeURIComponent(at.id)}`;
   }
 }
 

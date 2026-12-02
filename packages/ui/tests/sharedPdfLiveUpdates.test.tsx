@@ -56,8 +56,10 @@ describe("shared PDF live file lifecycle", () => {
 
   it("keeps the previous PDF during a failed replacement and retries the file", async () => {
     await open();
+    const displayed = screen.getByTestId("pdf");
     vi.mocked(api.loadSharedPdf).mockRejectedValue(new ApiError(500, "Unavailable"));
     await update();
+    expect(screen.getByTestId("pdf")).toBe(displayed);
     expect(screen.getByTestId("pdf").textContent).toBe("Original PDF bytes");
     expect(screen.getByRole("alert").textContent).toContain("The PDF shown may be out of date");
     expect(onLost).not.toHaveBeenCalled();
@@ -65,5 +67,17 @@ describe("shared PDF live file lifecycle", () => {
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Try again" })); });
     expect(screen.getByTestId("pdf").textContent).toBe("Replacement PDF bytes");
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps the mounted PDF while its requested replacement is loading", async () => {
+    await open();
+    const displayed = screen.getByTestId("pdf");
+    let complete!: (value: string) => void;
+    vi.mocked(api.loadSharedPdf).mockReturnValue(new Promise(resolve => { complete = resolve; }));
+    await update();
+    expect(screen.getByTestId("pdf")).toBe(displayed);
+    expect(displayed.textContent).toBe("Original PDF bytes");
+    await act(async () => { complete("Replacement PDF bytes"); });
+    expect(screen.getByTestId("pdf").textContent).toBe("Replacement PDF bytes");
   });
 });

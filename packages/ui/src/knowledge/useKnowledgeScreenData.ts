@@ -5,11 +5,12 @@ import {
 } from "../shared/api-client";
 import type { Platform } from "../shared/types";
 
-type RequestState<T> = { status: "loading" } | { status: "ready"; data: T } | { status: "error"; error: unknown };
+type RequestState<T> = { status: "ready"; data: T } | { status: "error"; error: unknown };
 
 /** A screen owns its refresh. Late responses from an older refresh or an exited screen are ignored. */
-function useScreenRequest<T>(enabled: boolean, load: () => Promise<T>) {
-  const [state, setState] = useState<RequestState<T>>({ status: "loading" });
+function useScreenRequest<T>(enabled: boolean, load: () => Promise<T>, scope?: string) {
+  const [result, setResult] = useState<{ scope?: string; value: RequestState<T> }>();
+  const state = result?.scope === scope ? result?.value : undefined;
   const [refreshing, setRefreshing] = useState(false);
   const latest = useRef(0);
   const active = useRef(false);
@@ -17,28 +18,33 @@ function useScreenRequest<T>(enabled: boolean, load: () => Promise<T>) {
     if (!enabled || !active.current) return;
     const request = ++latest.current;
     setRefreshing(true);
-    setState(current => current.status === "error" ? { status: "loading" } : current);
+    setResult(current => current?.scope === scope && current?.value.status === "error" ? undefined : current);
     try {
       const data = await load();
-      if (request === latest.current) setState({ status: "ready", data });
+      if (request === latest.current) setResult({ scope, value: { status: "ready", data } });
     } catch (error) {
-      if (request === latest.current) setState({ status: "error", error });
+      if (request === latest.current) setResult({ scope, value: { status: "error", error } });
     } finally {
       if (request === latest.current) setRefreshing(false);
     }
-  }, [enabled, load]);
+  }, [enabled, load, scope]);
   useEffect(() => {
     active.current = enabled;
     void refresh();
     return () => { active.current = false; latest.current++; };
   }, [enabled, refresh]);
   return {
-    data: state.status === "ready" ? state.data : undefined,
-    error: state.status === "error" ? state.error : null,
-    loading: state.status === "loading",
+    data: state?.status === "ready" ? state.data : undefined,
+    error: state?.status === "error" ? state.error : null,
+    loading: !state,
     refreshing: enabled && refreshing,
     refresh,
   };
+}
+
+export function useUploadedPdfs(platform: Platform, organizationId: string, enabled: boolean) {
+  return useScreenRequest(enabled, useCallback(
+    () => listUploadedPdfs(platform, organizationId), [platform, organizationId]), organizationId);
 }
 
 export function useKnowledgeScreenData(platform: Platform, organizationId: string, scopes: {
@@ -54,8 +60,7 @@ export function useKnowledgeScreenData(platform: Platform, organizationId: strin
   const reviewBoard = useScreenRequest(scopes.reviews, useCallback(
     () => listKnowledgeReviewBoard(platform, organizationId), [platform, organizationId],
   ));
-  const uploads = useScreenRequest(scopes.uploadedPdfs, useCallback(
-    () => listUploadedPdfs(platform, organizationId), [platform, organizationId]));
+  const uploads = useUploadedPdfs(platform, organizationId, scopes.uploadedPdfs);
   const drafts = useScreenRequest(scopes.contributions || scopes.documentOwnership,
     useCallback(() => listKnowledgeDrafts(platform, organizationId), [platform, organizationId]));
   const submissions = useScreenRequest(scopes.contributions || scopes.submissionHistory, useCallback(

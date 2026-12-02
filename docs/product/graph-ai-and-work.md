@@ -11,8 +11,9 @@ Home `SHARED` excludes the caller's own authored publications at the API using
 draft author membership, independently of display names and owner departments.
 Own Organization-wide publications remain in Organization; My Contributions,
 read permissions, Graph, Search and Ask Arden retain their existing scope.
-Notification/citation entry uses a detail-only `isAuthor` boolean to return own
-documents to My Contributions. See [KM2-P1-AUTH acceptance and provenance](../engineering/knowledge-organization-phases.md#authored-publications-refinement--29-november-2026).
+Notifications for a contribution can open its submission in Publishing. Published
+sources open in the reader according to the cited version and reader scope. See
+[the KM2-P1-AUTH-3 revision](../engineering/knowledge-organization-phases.md#citation-routing-refinement--2-december-2026).
 
 ### Knowledge organization restructuring (KM2, 19 November 2026)
 
@@ -184,6 +185,16 @@ refinement. RA-05 stateless exact-document Q&A is implemented locally through th
 purpose-restricted hybrid path and reader UI; source identity and current access
 are rechecked. Selection explanation is not delivered. No general-chat history is
 imported into reader Q&A; no live-provider/release acceptance is implied.
+
+In the published reader, citations from Ask Arden and Reader AI open the source
+and highlight the passage in place. The reader toolbar shows a brief status only
+when the highlight is incomplete or unavailable. For PDFs, it still opens the
+cited page when the page is valid and the passage cannot be resolved.
+
+Opening an Ask Arden source for a current Organization publication uses the
+Master List reader and returns to Master List for any author. This includes
+Open primary source when it has no passage anchor. Restricted publications and
+earlier versions open the exact readable version and return to Home.
 
 ### F13-RESIZE Resizable Ask Arden side panel
 

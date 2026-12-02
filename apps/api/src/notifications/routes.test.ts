@@ -142,6 +142,38 @@ describe("notification routes", () => {
     }));
   });
 
+  it.each([true, false])("notifies only the current author about a narrowed approval (access: %s)", async visible => {
+    const documentId = "c4c4c4c4-c4c4-4c4c-8c4c-c4c4c4c4c4c4";
+    const { app } = makeApp({ ownedSubmissionIds: visible ? [ownedSubmissionId] : [],
+      list: async () => ({ unreadCount: 1, nextCursor: null, items: [{
+        id: notificationId, type: "REVIEW_APPROVED", resourceType: "SUBMISSION", resourceId: ownedSubmissionId,
+        approval: { title: "Onboarding guide", documentId, readersNarrowed: true },
+        createdAt: "2026-12-02T10:00:00.000Z", readAt: null,
+      }] }) });
+    const response = await app.inject(`/api/v1/organizations/${organizationId}/notifications`);
+    expect(response.statusCode).toBe(200);
+    const [item] = response.json().items;
+    if (visible) {
+      expect(item.message).toBe("“Onboarding guide” was approved with a narrower reader scope. Compare Submitted readers and Approved readers in My Contributions.");
+      expect(item.target).toEqual({ view: "contribution", documentId });
+    } else {
+      expect(item.message).toBe("This item is no longer available.");
+      expect(item).not.toHaveProperty("target");
+      expect(JSON.stringify(response.json())).not.toMatch(/Onboarding guide|c4c4c4c4/);
+    }
+    expect(item).not.toHaveProperty("approval");
+  });
+
+  it("keeps the ordinary approval message when the immutable readers were retained", async () => {
+    const { app } = makeApp({ list: async () => ({ unreadCount: 1, nextCursor: null, items: [{
+      id: notificationId, type: "REVIEW_APPROVED", resourceType: "SUBMISSION", resourceId: ownedSubmissionId,
+      approval: { title: "Onboarding guide", documentId: reviewId, readersNarrowed: false },
+      createdAt: "2026-12-02T10:00:00.000Z", readAt: null,
+    }] }) });
+    const response = await app.inject(`/api/v1/organizations/${organizationId}/notifications`);
+    expect(response.json().items[0]).toMatchObject({ message: "Your request was approved.", target: { view: "knowledge" } });
+  });
+
   it("checks review permission for notification resources beyond the newest 100 unrelated requests", async () => {
     const olderAuthorizedSubmissionId = reviewId;
     const newerUnrelatedSubmissionIds = Array.from({ length: 100 }, (_, index) =>

@@ -103,6 +103,8 @@
 .root-switcher span { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
 .root-switcher kbd, .root-palette kbd { padding: 2px 5px; border: 1px solid var(--arden-border); border-radius: 5px; color: var(--arden-text-secondary); font: 600 10.5px/1.2 ui-monospace, monospace; }
 .root-nav-group { margin: 14px 0 4px; padding: 0 12px; color: var(--arden-text-muted); font-size: 10.5px; font-weight: 650; letter-spacing: .09em; text-transform: uppercase; }
+.root-nav-hint { margin: 0 0 6px; padding: 0 12px; color: var(--arden-text-muted); font-size: 12px; line-height: 1.45; }
+.root-nav-hint button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .system-console-sidebar nav button[aria-disabled="true"] { color: var(--arden-text-muted); cursor: not-allowed; }
 .system-console-sidebar nav button[aria-disabled="true"]:hover { background: transparent; }
 .root-status-island { position: fixed; left: calc(50% + 130px); bottom: 18px; z-index: 20; display: flex; gap: 10px; align-items: center; max-width: calc(100vw - 320px); padding: 9px 14px; border: 1px solid var(--arden-border-strong); border-radius: var(--arden-radius-md); color: var(--arden-text-secondary); background: var(--arden-surface-base); font-size: 12.5px; transform: translateX(-50%); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -158,6 +160,37 @@
 .root-org-open:not(:disabled):hover { border-color: var(--arden-violet); }
 .root-org-open:disabled { color: var(--arden-text-muted); cursor: not-allowed; }
 .root-create label { display: grid; gap: 6px; margin: 0 0 12px; color: var(--arden-text-secondary); font-size: 12.5px; }
+/* ADR 0044 organization deletion. */
+.root-status-tag.tone-danger { color: var(--arden-danger); border-color: var(--arden-danger-border); background: var(--arden-danger-subtle); }
+.root-org-actions { position: relative; flex: none; }
+.root-org-more { padding: 6px 10px; border: 1px solid var(--arden-border); border-radius: var(--arden-radius-sm); color: var(--arden-text-secondary); background: transparent; font-weight: 600; cursor: pointer; }
+.root-org-more:hover, .root-org-more[aria-expanded="true"] { color: var(--arden-text-primary); border-color: var(--arden-border-strong); }
+.root-org-menu { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 5; display: grid; min-width: 190px; padding: 4px; border: 1px solid var(--arden-border-strong); border-radius: var(--arden-radius-md); background: var(--arden-surface-raised); box-shadow: 0 12px 28px rgb(0 0 0 / 35%); }
+.root-org-menu button { padding: 8px 10px; border: 0; border-radius: var(--arden-radius-sm); color: var(--arden-text-primary); background: transparent; font-size: 13px; text-align: left; cursor: pointer; }
+.root-org-menu button:hover, .root-org-menu button:focus-visible { background: var(--arden-accent-subtle); }
+.root-org-menu button.is-danger { color: var(--arden-danger); }
+.root-deletion { width: min(560px, calc(100vw - 32px)); max-height: 80vh; overflow: auto; }
+.root-deletion-identity { display: grid; gap: 2px; }
+.root-deletion-identity strong { color: var(--arden-text-primary); font-size: 15px; overflow-wrap: anywhere; }
+.root-deletion-identity small { color: var(--arden-text-muted); font-size: 12px; overflow-wrap: anywhere; }
+.root-deletion-impact { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 16px; margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--arden-border); border-radius: var(--arden-radius-md); background: var(--arden-bg-sidebar); color: var(--arden-text-secondary); font-size: 13px; list-style: none; }
+.root-deletion .root-deletion-warning { padding: 10px 12px; border: 1px solid var(--arden-danger-border); border-radius: var(--arden-radius-md); color: var(--arden-text-primary); background: var(--arden-danger-subtle); }
+.root-deletion .root-deletion-unavailable { padding: 10px 12px; border: 1px solid rgb(227 178 107 / 30%); border-radius: var(--arden-radius-md); color: #f0d5a8; background: var(--arden-warning-subtle); }
+.root-deletion-fields { display: grid; gap: 12px; margin: 0 0 14px; padding: 0; border: 0; }
+.root-deletion-fields:disabled { opacity: 1; }
+.root-deletion-fields label { display: grid; gap: 6px; color: var(--arden-text-secondary); font-size: 12.5px; }
+.root-deletion-fields input:not([type="checkbox"]), .root-deletion-fields textarea { width: 100%; padding: 9px 11px; border: 1px solid var(--arden-border-strong); border-radius: var(--arden-radius-sm); color: var(--arden-text-primary); background: var(--arden-bg-sidebar); font: inherit; font-size: 14px; resize: vertical; }
+.root-deletion-fields :disabled { color: var(--arden-text-muted); cursor: not-allowed; }
+.root-deletion-fields small { color: var(--arden-text-muted); font-size: 11.5px; }
+.root-deletion-fields .root-deletion-check { display: flex; gap: 8px; align-items: flex-start; color: var(--arden-text-primary); font-size: 13px; }
+.root-deletion-facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0 0 14px; font-size: 13px; }
+.root-deletion-facts dt { color: var(--arden-text-muted); }
+.root-deletion-facts dd { margin: 0; color: var(--arden-text-primary); }
+.root-deletion-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.root-confirm button.is-danger { border-color: var(--arden-danger-border); color: var(--arden-text-primary); background: var(--arden-danger-subtle); }
+.root-confirm button:disabled { color: var(--arden-text-muted); border-color: var(--arden-border); background: transparent; cursor: not-allowed; }
+.root-confirm button:focus-visible, .root-org-more:focus-visible { outline: 2px solid var(--arden-violet); outline-offset: 2px; }
+@media (max-width: 900px) { .root-deletion-impact { grid-template-columns: minmax(0, 1fr); } }
 .root-create input { padding: 9px 11px; border: 1px solid var(--arden-border-strong); border-radius: var(--arden-radius-sm); color: var(--arden-text-primary); background: var(--arden-bg-sidebar); font-size: 13.5px; }
 /* Member feature screens inside the Root workspace: Island tokens and component rules from `.arden-app-shell`,
    without the member shell's grid. The layout properties set on `.arden-app-shell` itself are reset here. */
@@ -193,7 +226,7 @@
 .root-status-tag.tone-danger { color: var(--arden-danger); border-color: var(--arden-danger-border); background: var(--arden-danger-subtle); }
 .root-notices-list .root-status-tag { margin-right: 8px; }
 .root-iam-matrix { overflow-x: auto; border: 1px solid var(--arden-border); border-radius: var(--arden-radius-md); background: var(--arden-surface-base); }
-.root-iam-row { display: grid; grid-template-columns: minmax(180px, 1.6fr) repeat(5, minmax(92px, 1fr)) 80px; gap: 6px; align-items: center; min-width: 760px; min-height: 54px; padding: 0 14px; border-top: 1px solid var(--arden-border); }
+.root-iam-row { display: grid; grid-template-columns: minmax(180px, 1.6fr) repeat(6, minmax(92px, 1fr)) 80px; gap: 6px; align-items: center; min-width: 860px; min-height: 54px; padding: 0 14px; border-top: 1px solid var(--arden-border); }
 .root-iam-row.is-head { min-height: 56px; border-top: 0; background: var(--arden-surface-raised); color: var(--arden-text-muted); font-size: 10.5px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
 .root-iam-row > span:not(.root-iam-who) { justify-self: center; text-align: center; }
 .root-iam-who { display: grid; min-width: 0; }

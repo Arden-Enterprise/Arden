@@ -199,8 +199,25 @@
 .new-submission { display: grid; gap: 12px; }
 .new-submission-header { padding: 0; }
 .new-submission-header h1 { margin: 0; }
-.my-documents-header { padding: 0; margin-bottom: 12px; justify-content: space-between; }
-.my-documents-header h1 { margin: 0; }
+.publishing-history-header { padding: 0; margin-bottom: 12px; justify-content: space-between; }
+.publishing-history-header h1, .publishing-header h1, .publishing-source h1 { margin: 0; }
+.publishing-header, .publishing-source { display: grid; gap: 18px; }
+.publishing-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.arden-app-shell .publishing-toolbar .workspace-search { flex: 1 1 220px; max-width: 420px; }
+.publishing-status-filter { display: block; width: fit-content; margin: 0 0 12px; }
+.publishing-status-filter select {
+  height: var(--arden-control-md); padding: 0 10px; color: var(--arden-text-primary);
+  background: var(--arden-surface); border: 1px solid var(--arden-border); border-radius: 8px;
+}
+.publishing-status-filter select:focus-visible { outline: 2px solid var(--arden-focus-ring); outline-offset: 2px; }
+.publishing-source { width: min(100%, 620px); margin-inline: auto; }
+.publishing-source > .knowledge-back-button { justify-self: start; }
+.publishing-source-form { display: grid; gap: 16px; justify-items: start; padding: 20px; }
+.publishing-source-form .island-field { width: 100%; }
+.publishing-source-form p { margin: 0; }
+.workspace-section-tabs { justify-self: start; }
+.workspace-pdfs { display: grid; gap: 12px; min-width: 0; }
+.workspace-pdf-actions { margin-inline-start: auto; }
 .contribution-drafts { margin-block-start: 24px; }
 .contribution-drafts h2 { margin: 0 0 8px; font-size: 1rem; }
 .new-submission-state { margin: 0; }
@@ -239,46 +256,6 @@
 .uploaded-pdf-picker > div { display: grid; gap: 4px; min-width: 0; }
 .uploaded-pdf-picker strong { font-size: 13px; overflow-wrap: anywhere; }
 .uploaded-pdf-picker small { color: var(--arden-text-secondary); font-size: 12px; }
-html:has(.uploaded-pdf-preview[open]),
-.arden-app-shell .knowledge-live-page:has(.uploaded-pdf-preview[open]) { overflow: hidden; }
-.arden-app-shell .knowledge-dialog.uploaded-pdf-preview[open] {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  box-sizing: border-box;
-  width: min(1152px, calc(100% - 40px));
-  height: min(900px, calc(100dvh - 40px));
-  max-height: none;
-  padding: 0;
-  overflow: hidden;
-}
-.uploaded-pdf-preview > .knowledge-dialog-heading {
-  align-items: center;
-  padding: 12px 16px 12px 20px;
-  border-bottom: 1px solid var(--arden-border);
-}
-.uploaded-pdf-preview .knowledge-dialog-titles h2 { font-size: 18px; overflow-wrap: anywhere; }
-.uploaded-pdf-preview > .uploaded-pdf-preview-body {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(184px, 25%, 272px);
-  min-height: 0;
-  margin-top: 0;
-}
-.uploaded-pdf-preview-body > .pdf-reader { height: 100%; min-width: 0; min-height: 0; }
-.uploaded-pdf-preview .pdf-reader-pages { justify-content: safe center; }
-.uploaded-pdf-details {
-  display: grid;
-  align-content: start;
-  justify-items: start;
-  gap: 16px;
-  min-width: 0;
-  padding: 16px 18px;
-  border-left: 1px solid var(--arden-border);
-  background: var(--arden-surface-base);
-}
-.uploaded-pdf-details h3 { font-size: 14px; }
-.uploaded-pdf-details dl { display: grid; gap: 14px; min-width: 0; margin: 0; }
-.uploaded-pdf-details dt { color: var(--arden-text-secondary); font-size: 12px; }
-.uploaded-pdf-details dd { margin: 4px 0 0; font-size: 13px; overflow-wrap: anywhere; }
 @container knowledge-page (min-width: 740px) {
   .draft-workspace[data-details-open="true"] { grid-template-columns: minmax(0, 1fr) clamp(350px, 37cqi, 500px); }
 }
@@ -399,15 +376,6 @@ html:has(.uploaded-pdf-preview[open]),
 .knowledge-reader-version { font-variant-numeric: tabular-nums; }
 .knowledge-reader-status.is-expired { color: var(--arden-danger); border-color: color-mix(in srgb, var(--arden-danger) 34%, transparent); background: color-mix(in srgb, var(--arden-danger) 12%, transparent); }
 .knowledge-reader-expired { margin: 0; }
-.knowledge-citation-focus {
-  display: flex; align-items: flex-start; gap: 10px; min-width: 0; padding: 12px 14px; border: 1px solid var(--arden-accent-border);
-  border-radius: 12px; background: var(--arden-accent-subtle);
-}
-.knowledge-citation-focus-icon { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 8px; color: var(--arden-violet-hover); background: var(--arden-surface-raised); }
-.knowledge-citation-focus > div { display: grid; flex: 1; gap: 4px; min-width: 0; }
-.knowledge-citation-focus strong { font-size: 12px; }
-.knowledge-citation-focus mark { color: var(--arden-text-primary); background: transparent; font-size: 13px; line-height: 1.55; }
-.knowledge-citation-focus small { flex: none; color: var(--arden-text-muted); font-size: 11px; }
 .knowledge-reader-layout { position: relative; display: grid; grid-template-columns: clamp(200px, 24cqi, 248px) minmax(0, 1fr); gap: 12px; min-width: 0; align-items: start; }
 .knowledge-reader-layout.is-information-out-of-flow { grid-template-columns: minmax(0, 1fr); }
 .knowledge-reader-information { position: sticky; top: 0; display: grid; gap: 0; min-width: 0; padding: 0; overflow: hidden; }
@@ -547,12 +515,15 @@ html:has(.uploaded-pdf-preview[open]),
 .pdf-reader { display: grid; grid-template-rows: auto minmax(0, 1fr); height: calc(var(--arden-shell-height) - 110px); min-height: 480px; }
 .knowledge-reader-content > .pdf-reader { height: calc(var(--arden-shell-height) - 200px); min-height: 360px; }
 .pdf-reader-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px; padding: 0 10px 0 14px; border-bottom: 1px solid var(--arden-border); background: var(--arden-surface-base); }
+.pdf-reader-citation-status { margin-inline-end: auto; }
 .pdf-reader-zoom { display: flex; align-items: center; gap: 2px; }
 .pdf-reader-zoom-value { min-width: 52px; height: 28px; padding: 0 6px; border: 0; border-radius: 8px; color: var(--arden-text-secondary); background: transparent; font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; }
 .pdf-reader-zoom-value:hover:not(:disabled) { background: var(--arden-surface-raised); }
 .pdf-reader-zoom-value:disabled { cursor: default; }
 .pdf-reader-pages { display: grid; justify-content: center; align-content: start; gap: 16px; padding: 16px; overflow: auto; background: #2b2b31; overscroll-behavior: contain; }
 .pdf-reader-pages:focus-visible { outline: 2px solid var(--arden-focus-ring); outline-offset: -2px; }
+/* PDF.js adds its text measurement canvas to the document body. */
+body > canvas.hiddenCanvasElement { display: none; }
 .pdf-reader-page { --scale-round-x: 1px; --scale-round-y: 1px; position: relative; background: #fff; box-shadow: 0 10px 28px rgb(0 0 0 / 35%); }
 .pdf-reader-page canvas { display: block; }
 .pdf-reader-page > .pdf-reader-rendering { position: absolute; inset: 0; justify-content: center; color: #444; pointer-events: none; }

@@ -1,7 +1,7 @@
 import type { Pool, PoolClient } from "pg";
 import type { IndexGenerationJob, IndexGenerationManifest } from "./contracts.js";
 import type { ProviderUsageEvent } from "../answers/usage-contracts.js";
-import { assertIndexGenerationJob, IndexGenerationSupersededError } from "./contracts.js";
+import { assertIndexGenerationJob, IndexGenerationSupersededError, IndexOrganizationUnavailableError } from "./contracts.js";
 
 /** Matches the per-call cap enforced by `record_index_ai_usage`. */
 export const indexUsageBatchSize = 32;
@@ -105,6 +105,9 @@ export class PgIndexGenerationStore implements IndexGenerationStore {
       await client.query("ROLLBACK").catch(() => undefined);
       if (typeof error === "object" && error !== null && "code" in error && error.code === "AR001") {
         throw new IndexGenerationSupersededError("A newer snapshot has already been published");
+      }
+      if (typeof error === "object" && error !== null && "code" in error && error.code === "AR002") {
+        throw new IndexOrganizationUnavailableError();
       }
       throw error;
     } finally {

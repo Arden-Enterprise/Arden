@@ -7,6 +7,10 @@ staging cleanup or a physical legacy-schema drop.
 
 Read [AGENTS.md](../../AGENTS.md), [the technology guide](technology-guide.md), and [security/data rules](security-and-data.md). This is the operational policy for the intended product. The repository includes reviewed SQL migration/local database tooling and the [branch-based app release implementation](release-pipeline.md). Its [approved design and delivery status](release-pipeline-design.md) distinguish implementation from live activation. Worker, installer and backup automation remain separate work.
 
+### Planned organization deletion (ADR 0044)
+
+[F02-DEL](../features/organization-deletion/SPEC.md) and its [plan](../features/organization-deletion/PLAN.md) record an accepted Root-only workflow, not an available operator command or authorization to delete data. Migration `0111` is an operator migration applied as the trusted superuser; its three new `arden` definers join the owner-repair inventory and its five `arden_system` routines stay superuser-owned. Migration `0113` (lifecycle notices) is also operator-only: it adds four `arden` definers to the owner-repair inventory (67 routines) and one superuser-owned `arden_system` summary routine. The lifecycle email worker runs only when SMTP, `ARDEN_NOTIFICATION_DATABASE_URL` (the `arden_notification_worker` login, which no longer requires Realtime settings) and `ARDEN_PUBLIC_WEB_ORIGIN` are configured; without it, scheduling stays unavailable. It delivers at least once and records `SENT` when the mail server accepts a message. Before scheduling is enabled, configure backups and replicas to expire within 6 months and deletion receipts to be removed after 6 months, prove restart-safe AI fencing and cross-store purge, and rehearse real runtime/worker execution after the full ownership handoff. Restore old backups only in isolation and reconcile a newer deletion ledger before enabling traffic or reindexing. Rollback must preserve pending/purging access gates and progress; it cannot undo erased content. Staging rehearsal, deployment and production deletion each require their own authorization. Do not substitute ad-hoc SQL, volume removal or a shortened production recovery window.
+
 ### Reader AI diagnostic retention
 
 The Summary reliability follow-up emits operation/HTTP request IDs, stage, safe
@@ -162,6 +166,21 @@ re-grants it to `arden_system_auth` only. It adds the `trg_guard_root_renewal_on
 and replaces `renewal_member_name`, `review_submission_authors` and `list_publication_author_names` so Root is named
 "Root". No table is added and no SECURITY DEFINER owner changes. Apply it as the trusted superuser, like `0104` and
 `0105`.
+
+#### Self-approval migration 0109
+
+Migration `0109_admin_self_approval_permission.sql` ([ADR 0043](../decisions/0043-self-approval-permission.md)) is
+operator-class. It seeds the `IAM_SELF_APPROVAL` system role and its permission, and replaces three routines with
+`CREATE OR REPLACE`, which keeps their owners and grants:
+
+- `validate_review_decision` refuses an own-submission decision unless the actor is Root or holds Self-approval.
+- `arden_system.set_iam_admin_permissions` accepts the new role.
+- `arden_system.list_root_organizations` counts Root's own pending submissions.
+
+No table, no new SECURITY DEFINER routine and no owner change. Nobody receives the new role, so no IAM admin gains
+self-approval on upgrade. After the upgrade, ordinary reviewers can no longer decide their own pending submissions or
+their own on-behalf renewals. Another matching reviewer or Root decides those. Apply it as the trusted superuser, like
+`0108`.
 
 #### Recovering a lost Root
 
