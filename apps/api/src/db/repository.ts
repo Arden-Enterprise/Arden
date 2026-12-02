@@ -2120,7 +2120,15 @@ export class ArdenRepository implements ArdenDataRepository {
       if (patch.management !== undefined) {
         if (!validKnowledgeMetadata(patch.management)) return { kind: "invalid-metadata" };
         const value = patch.management;
-        management = { schemaVersion: 1, type: value.type, version: value.version.trim(), expirationDate: value.expirationDate, changeNote: value.changeNote.trim() };
+        const summary = value.summary?.trim() ?? "";
+        management = {
+          schemaVersion: 1,
+          type: value.type,
+          version: value.version.trim(),
+          expirationDate: value.expirationDate,
+          changeNote: value.changeNote.trim(),
+          ...(summary ? { summary } : {}),
+        };
       }
       const isRoot = await this.actorIsRoot(client, userId, organizationId);
       let responsibleDepartmentId: string | null;

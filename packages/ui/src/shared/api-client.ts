@@ -495,6 +495,10 @@ export function loadUploadedPdf(platform: Platform, organizationId: string, id: 
   return request(platform, `${uploadedPdfsPath(organizationId)}/${id}`);
 }
 
+export function deleteUploadedPdf(platform: Platform, organizationId: string, id: string): Promise<{ deleted: true }> {
+  return request(platform, `${uploadedPdfsPath(organizationId)}/${id}/delete`, { method: "POST" });
+}
+
 async function encodeKnowledgePdf(file: File): Promise<string> {
   if (!/\.pdf$/i.test(file.name) || file.size === 0 || file.size > 5 * 1024 * 1024) {
     throw new ApiError(0, "Choose a PDF file up to 5 MB.");
@@ -517,10 +521,24 @@ export async function replaceKnowledgePdf(platform: Platform, organizationId: st
 
 export function saveKnowledgeDraft(platform: Platform, organizationId: string, draftId: string, version: number,
   patch: Partial<Pick<KnowledgeDraftRecord, "title" | "body" | "classification" | "responsibleDepartmentId" | "targetScopeType">> & {
-    management?: KnowledgeMetadata; targetReaders?: TargetReaders }): Promise<KnowledgeDraftRecord> {
+    management?: KnowledgeMetadata; targetReaders?: TargetReaders; pdfBase64?: string }): Promise<KnowledgeDraftRecord> {
   return request(platform, `${knowledgePath(organizationId)}/drafts/${draftId}`, {
     method: "PATCH", headers: { "If-Match": `"${version}"` }, body: JSON.stringify(patch),
   });
+}
+
+export function generateDraftSummary(
+  platform: Platform,
+  organizationId: string,
+  draftId: string,
+  signal?: AbortSignal,
+): Promise<{ summary: string }> {
+  return request(
+    platform,
+    `${knowledgePath(organizationId)}/drafts/${draftId}/summary-draft`,
+    { method: "POST", ...(signal ? { signal } : {}) },
+    platform === "web" ? 45_000 : undefined,
+  );
 }
 
 export function loadKnowledgeCatalog(platform: Platform, organizationId: string): Promise<KnowledgeCatalog> {

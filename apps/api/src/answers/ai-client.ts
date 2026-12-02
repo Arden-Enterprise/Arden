@@ -13,6 +13,7 @@ export interface AskArdenClient {
   generateV3?(request: GenerationV3Request): Promise<GenerationV3Response>;
   writing?(request: unknown): Promise<unknown>;
   reviewSubmission?(request: unknown): Promise<unknown>;
+  summarizeDraft?(request: unknown): Promise<unknown>;
 }
 
 export class ArdenAiAnswerError extends Error {
@@ -63,6 +64,10 @@ export class HttpAskArdenClient implements AskArdenClient {
 
   async reviewSubmission(request: unknown): Promise<unknown> {
     return this.post("/v1/submission-reviews", request, 64 * 1024, 65_000);
+  }
+
+  async summarizeDraft(request: unknown): Promise<unknown> {
+    return this.post("/v1/draft-summaries", request, 64 * 1024, 45_000);
   }
 
   private async post(path: string, payload: unknown, responseLimit = maxResponseBytes, timeoutMs = this.timeoutMs): Promise<unknown> {

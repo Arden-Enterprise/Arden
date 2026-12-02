@@ -99,6 +99,9 @@ function optedInOrganizations(variable: string): ReadonlySet<string> {
 }
 const privateNoteAiOrganizations = optedInOrganizations("ARDEN_PRIVATE_NOTE_AI_ORGANIZATIONS");
 const reviewerAiOrganizations = optedInOrganizations("ARDEN_REVIEWER_AI_ORGANIZATIONS");
+const draftSummaryAiOrganizations: ReadonlySet<string> = process.env.ARDEN_DRAFT_SUMMARY_AI_ORGANIZATIONS !== undefined
+  ? optedInOrganizations("ARDEN_DRAFT_SUMMARY_AI_ORGANIZATIONS")
+  : new Set([...privateNoteAiOrganizations, ...reviewerAiOrganizations]);
 const indexPool = askArden && indexDatabaseUrl
   ? new Pool({ connectionString: indexDatabaseUrl, max: 2, connectionTimeoutMillis: 10_000 }) : null;
 const contentStorage = new LocalPrivateContentStorage(privateStorageRoot ?? defaultStorageRoot);
@@ -237,6 +240,7 @@ const app = buildApp({
   useUiSurfaceV3,
   privateNoteAiOrganizations,
   reviewerAiOrganizations,
+  draftSummaryAiOrganizations,
   readerAi: askArden,
   notificationRealtime,
   invitationDeliveryMode: smtpConfiguration ? "email" : "local-test-no-email",

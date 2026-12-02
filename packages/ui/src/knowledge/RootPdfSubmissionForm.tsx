@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { emptyKnowledgeMetadata, expirationDateError } from "@arden/domain";
-import { ApiError, createPdfKnowledgeDraft, loadUploadedPdf, saveKnowledgeDraft, uploadPdf,
+import { ApiError, createPdfKnowledgeDraft, deleteKnowledgeDraft, deleteUploadedPdf, generateDraftSummary, loadUploadedPdf, replaceKnowledgePdf, saveKnowledgeDraft, uploadPdf,
   submitKnowledgeDraft, type KnowledgeDraftRecord, type KnowledgeOptions, type KnowledgeSubmission, type TargetReaders, type UploadedPdf, type UploadedPdfContent } from "../shared/api-client";
 import { Icon } from "../shared/Icon";
 import { SearchField } from "../shared/SearchField";
@@ -42,19 +42,23 @@ export function RootPdfSubmissionForm({ platform, organizationId, authorName, au
   const [showLibrary, setShowLibrary] = useState(false);
   const [libraryQuery, setLibraryQuery] = useState("");
   const [sourceLoading, setSourceLoading] = useState(false);
-  const [writeStage, setWriteStage] = useState<"upload" | "create" | "save" | "submit" | null>(null);
+  const [writeStage, setWriteStage] = useState<"upload" | "create" | "save" | "submit" | "summarize" | "discard" | null>(null);
   const [fileError, setFileError] = useState("");
   const [dragging, setDragging] = useState(false);
   const [metadata, setMetadata] = useState(initialMetadata);
   const [readers, setReaders] = useState<TargetReaders | null>(null);
   const [attempted, setAttempted] = useState<"draft" | "review" | null>(null);
   const [error, setError] = useState("");
+  const [summaryError, setSummaryError] = useState("");
+  const [summarizing, setSummarizing] = useState(false);
+  const [cancelConfirm, setCancelConfirm] = useState(false);
   const [conflict, setConflict] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const previewHeading = useRef<HTMLHeadingElement>(null);
   const creating = useRef<CreateAttempt | null>(null);
   const saved = useRef<SavedDraft | null>(null);
+  const sourceDirty = useRef(false);
   const submitting = useRef<SubmitAttempt | null>(null);
   const working = useRef(false);
   const mounted = useRef(true);
@@ -88,8 +92,9 @@ export function RootPdfSubmissionForm({ platform, organizationId, authorName, au
   function useSource(next: Source) {
     setTitle(previous => !source || !previous.trim() || previous === pdfTitle(source.file.name)
       ? pdfTitle(next.file.name) : previous);
+    if (saved.current) sourceDirty.current = true;
     setSource(next); setChoosing(false); setDetailsOpen(true); setAttempted(null);
-    setFileError(""); setError("");
+    setFileError(""); setError(""); setSummaryError(""); setCancelConfirm(false);
   }
 
   function selectFile(next: File | null) {
@@ -112,8 +117,144 @@ export function RootPdfSubmissionForm({ platform, organizationId, authorName, au
     } finally { if (mounted.current) setSourceLoading(false); }
   }
 
+  async function persistCurrentPdfDraft(documentTitle: string, currentSource: Source, setStage: (next: "upload" | "create" | "save") => void): Promise<KnowledgeDraftRecord | null> {
+    if (!saved.current) {
+      const attempt = creating.current ??= {
+        title: documentTitle, uploadKey: crypto.randomUUID(), draftKey: crypto.randomUUID(),
+      };
+      if (currentSource.kind === "upload" && !attempt.uploadedPdfId) {
+        setStage("upload");
+        const name = pdfTitle(currentSource.file.name).trim() || "Untitled PDF";
+        attempt.uploadedPdfId = (await uploadPdf(platform, organizationId, currentSource.file, name, attempt.uploadKey)).id;
+      }
+      if (!mounted.current) return null;
+      setStage("create");
+      const uploadedPdfId = currentSource.kind === "library" ? currentSource.file.id : attempt.uploadedPdfId!;
+      const record = await createPdfKnowledgeDraft(platform, organizationId, { title: attempt.title, uploadedPdfId }, attempt.draftKey);
+      saved.current = { record, details: "" };
+      sourceDirty.current = false;
+      if (!mounted.current) return null;
+    }
+    if (!submitting.current) {
+      setStage("save");
+      const previous = saved.current;
+      const details = JSON.stringify([metadata, selection, departmentId]);
+      if (sourceDirty.current || details !== previous.details || documentTitle !== previous.record.title) {
+        const patch = {
+          title: documentTitle,
+          management: metadata,
+          ...(selection ? { targetReaders: selection } : {}),
+          ...(chooseDepartment && departmentId ? { responsibleDepartmentId: departmentId } : {}),
+        };
+        const { id: draftId, currentVersion: { version } } = previous.record;
+        const record = sourceDirty.current
+          ? currentSource.kind === "upload"
+            ? await replaceKnowledgePdf(platform, organizationId, draftId, version, currentSource.file, patch)
+            : await saveKnowledgeDraft(platform, organizationId, draftId, version, { ...patch, pdfBase64: currentSource.file.pdfBase64 })
+          : await saveKnowledgeDraft(platform, organizationId, draftId, version, patch);
+        saved.current = { record, details };
+        sourceDirty.current = false;
+        if (!mounted.current) return null;
+      }
+    }
+    return saved.current.record;
+  }
+
+  async function handleSummarize() {
+    if (working.current || busy || summarizing || conflict || !source || submitting.current) return;
+    const documentTitle = title.trim() || pdfTitle(source.file.name).trim() || "Untitled PDF";
+    if (!title.trim()) setTitle(documentTitle);
+    setSummaryError("");
+    setError("");
+    setCancelConfirm(false);
+    working.current = true;
+    setSummarizing(true);
+    onBusy(true);
+    const stageRef = { current: "create" as "upload" | "create" | "save" | "summarize" };
+    setWriteStage("create");
+    try {
+      const record = await persistCurrentPdfDraft(documentTitle, source, (next) => {
+        stageRef.current = next;
+        setWriteStage(next);
+      });
+      if (!record || !mounted.current) return;
+      stageRef.current = "summarize";
+      setWriteStage("summarize");
+      const result = await generateDraftSummary(platform, organizationId, record.id);
+      if (!mounted.current) return;
+      setMetadata((previous) => ({ ...previous, summary: result.summary }));
+    } catch (cause) {
+      if (!mounted.current) return;
+      if (cause instanceof ApiError && cause.code === "NO_TEXT") {
+        setSummaryError("This PDF has no extractable text for AI summary. You can enter a summary manually.");
+      } else if (cause instanceof ApiError && cause.code === "TOO_LARGE") {
+        setSummaryError("This PDF is too large for AI summary. You can enter a summary manually.");
+      } else if (cause instanceof ApiError && cause.code === "DRAFT_SUMMARY_AI_DISABLED") {
+        setSummaryError("AI summary is not enabled for this organization. You can still type a summary manually.");
+      } else if (cause instanceof ApiError && cause.code === "DRAFT_SUMMARY_BUSY") {
+        setSummaryError("Please wait a moment before generating another summary.");
+      } else if (stageRef.current !== "summarize" && cause instanceof ApiError && [401, 403, 404, 409, 412].includes(cause.status)) {
+        setConflict(true);
+        setError(cause.status === 401 ? "Sign in again to continue."
+          : cause.status === 403 || cause.status === 404 ? "This draft is unavailable."
+            : "This draft changed. Open the saved draft to continue.");
+      } else {
+        setSummaryError("AI summary is temporarily unavailable. You can still type a summary manually.");
+      }
+    } finally {
+      working.current = false;
+      if (mounted.current) {
+        setSummarizing(false);
+        setWriteStage(null);
+        onBusy(false);
+      }
+    }
+  }
+
+  function handleCancelClick() {
+    if (busy || working.current) return;
+    if (saved.current && !submitting.current) {
+      setCancelConfirm(true);
+      return;
+    }
+    onCancel();
+  }
+
+  async function discardSavedDraft() {
+    if (working.current || busy || !saved.current || submitting.current) {
+      onCancel();
+      return;
+    }
+    working.current = true;
+    onBusy(true);
+    setWriteStage("discard");
+    setError("");
+    try {
+      const { id: draftId, currentVersion: { version } } = saved.current.record;
+      await deleteKnowledgeDraft(platform, organizationId, draftId, version);
+      const uploadedPdfId = creating.current?.uploadedPdfId;
+      if (uploadedPdfId) {
+        await deleteUploadedPdf(platform, organizationId, uploadedPdfId).catch(() => undefined);
+      }
+      saved.current = null;
+      creating.current = null;
+      sourceDirty.current = false;
+      if (mounted.current) {
+        setCancelConfirm(false);
+        void uploads.refresh();
+        onCancel();
+      }
+    } catch {
+      if (mounted.current) setError("Couldn’t discard the saved draft. Open it from Publishing → Drafts or try again.");
+    } finally {
+      working.current = false;
+      if (mounted.current) { setWriteStage(null); onBusy(false); }
+    }
+  }
+
   async function write(intent: "draft" | "review") {
     if (working.current || busy || conflict || (intent === "draft" && submitting.current)) return;
+    setCancelConfirm(false);
     setAttempted(intent);
     setError("");
     if (choosing || !source || (!submitting.current && (!title.trim() || expirationDateError(metadata, todayIso())
@@ -126,50 +267,23 @@ export function RootPdfSubmissionForm({ platform, organizationId, authorName, au
     working.current = true;
     onBusy(true);
     setWriteStage("create");
-    let stage: "upload" | "create" | "save" | "submit" = "create";
+    const stageRef = { current: "create" as "upload" | "create" | "save" | "submit" };
     try {
       const documentTitle = title.trim();
-      if (!saved.current) {
-        const attempt = creating.current ??= {
-          title: documentTitle, uploadKey: crypto.randomUUID(), draftKey: crypto.randomUUID(),
-        };
-        if (source.kind === "upload" && !attempt.uploadedPdfId) {
-          stage = "upload";
-          setWriteStage(stage);
-          const name = pdfTitle(source.file.name).trim() || "Untitled PDF";
-          attempt.uploadedPdfId = (await uploadPdf(platform, organizationId, source.file, name, attempt.uploadKey)).id;
-        }
-        if (!mounted.current) return;
-        stage = "create";
-        setWriteStage(stage);
-        const uploadedPdfId = source.kind === "library" ? source.file.id : attempt.uploadedPdfId!;
-        const record = await createPdfKnowledgeDraft(platform, organizationId, { title: attempt.title, uploadedPdfId }, attempt.draftKey);
-        saved.current = { record, details: "" };
-        if (!mounted.current) return;
-      }
-      if (!submitting.current) {
-        stage = "save";
-        setWriteStage(stage);
-        const previous = saved.current;
-        const details = JSON.stringify([metadata, selection, departmentId]);
-        if (details !== previous.details || documentTitle !== previous.record.title) {
-          const patch = { title: documentTitle, management: metadata, ...(selection ? { targetReaders: selection } : {}),
-            ...(chooseDepartment && departmentId ? { responsibleDepartmentId: departmentId } : {}) };
-          const { id: draftId, currentVersion: { version } } = previous.record;
-          const record = await saveKnowledgeDraft(platform, organizationId, draftId, version, patch);
-          saved.current = { record, details };
-          if (!mounted.current) return;
-        }
-      }
-      const { record } = saved.current;
+      const record = await persistCurrentPdfDraft(documentTitle, source, (next) => {
+        stageRef.current = next;
+        setWriteStage(next);
+      });
+      if (!record || !mounted.current) return;
       if (intent === "draft") { onSaved(record); return; }
-      stage = "submit";
-      setWriteStage(stage);
+      stageRef.current = "submit";
+      setWriteStage("submit");
       const attempt = submitting.current ??= { key: crypto.randomUUID(), version: record.currentVersion.version };
       const submission = await submitKnowledgeDraft(platform, organizationId, record.id, attempt.version, attempt.key);
       if (mounted.current) onSaved({ ...record, hasPendingSubmission: submission.status === "PENDING_REVIEW" }, submission);
     } catch (cause) {
       if (!mounted.current) return;
+      const stage = stageRef.current;
       const status = cause instanceof ApiError ? cause.status : 0;
       const invalidDraft = cause instanceof ApiError && cause.code === "DRAFT_NOT_READY";
       if (stage === "upload" && [400, 413, 415, 422].includes(status)) {
@@ -209,7 +323,8 @@ export function RootPdfSubmissionForm({ platform, organizationId, authorName, au
   }
 
   const progressLabel = writeStage === "upload" ? "Uploading PDF…" : writeStage === "create" ? "Creating draft…"
-    : writeStage === "save" ? "Saving draft…" : "Submitting for review…";
+    : writeStage === "save" ? "Saving draft…" : writeStage === "summarize" ? "Generating AI summary…"
+      : writeStage === "discard" ? "Discarding draft…" : "Submitting for review…";
   return <form ref={form} className="new-submission" noValidate onSubmit={event => { event.preventDefault(); void write("review"); }}>
     <header className="draft-details-header new-submission-header">
       <div className="draft-details-heading"><h1>New submission</h1></div>
@@ -218,13 +333,21 @@ export function RootPdfSubmissionForm({ platform, organizationId, authorName, au
           onClick={() => setDetailsOpen(open => !open)}><Icon name="sidebar" size={15} />{detailsOpen ? "Hide details" : "Show details"}</button>}
         {choosing && source && <button type="button" className="secondary-button" disabled={sourceLoading}
           onClick={() => setChoosing(false)}>Back to details</button>}
-        <button type="button" className="secondary-button" onClick={onCancel} disabled={busy}>Cancel</button>
-        {!choosing && <button type="button" className="secondary-button" disabled={locked} onClick={() => void write("draft")}>Save draft</button>}
-        {!choosing && <button type="submit" className="primary-button" disabled={busy || conflict || !options || !departmentId}>
+        <button type="button" className="secondary-button" onClick={handleCancelClick} disabled={busy || summarizing}>Cancel</button>
+        {!choosing && <button type="button" className="secondary-button" disabled={locked || summarizing} onClick={() => void write("draft")}>Save draft</button>}
+        {!choosing && <button type="submit" className="primary-button" disabled={busy || summarizing || conflict || !options || !departmentId}>
           {retrySubmission ? "Retry submission" : "Submit for review"}
         </button>}
       </div>
     </header>
+    {cancelConfirm && <div className="island-note is-warning new-submission-state" role="alertdialog" aria-label="Cancel new PDF submission">
+      <span>A draft was already created for this PDF. Keep it as a draft or discard it?</span>
+      <div className="draft-actions">
+        <button type="button" className="secondary-button" disabled={busy} onClick={() => void write("draft")}>Save draft</button>
+        <button type="button" className="danger-button" disabled={busy} onClick={() => void discardSavedDraft()}>Discard</button>
+        <button type="button" className="secondary-button" disabled={busy} onClick={() => setCancelConfirm(false)}>Keep editing</button>
+      </div>
+    </div>}
     {writeStage && <KnowledgeLoading label={progressLabel} className="new-submission-state knowledge-loading-notice" />}
     {error && <p className="new-submission-state field-error" role="alert">{error} {conflict && saved.current &&
       <button type="button" className="island-link-button" onClick={() => onOpenSaved(saved.current!.record.id)}>Open saved draft</button>}</p>}
@@ -269,7 +392,7 @@ export function RootPdfSubmissionForm({ platform, organizationId, authorName, au
         <header className="draft-document-toolbar">
           <h2 ref={previewHeading} tabIndex={-1} data-tooltip={fileName}>{fileName}</h2>
           {fileSize != null && <span className="island-meta">{pdfBytesLabel(fileSize)}</span>}
-          <button type="button" className="secondary-button" disabled={locked || Boolean(creating.current)}
+          <button type="button" className="secondary-button" disabled={locked || summarizing}
             onClick={() => setChoosing(true)}>Change PDF</button>
         </header>
         <div className="draft-document-body draft-pdf-preview">
@@ -289,6 +412,7 @@ export function RootPdfSubmissionForm({ platform, organizationId, authorName, au
           onOpenAdministration={() => onOpenAdministration?.()} />}
         <KnowledgeMetadataFields value={metadata} readers={selection} departments={options?.departments ?? []} busy={locked} isUpdate={false}
           platform={platform} organizationId={organizationId} readerDepartment={department} onChange={setMetadata} onReaders={setReaders}
+          onSummarize={() => void handleSummarize()} summarizing={summarizing} summaryError={summaryError}
           errors={{ type: typeError, readers: readerError }}
           documentFields={<label className="island-field">Title *<input aria-label="Title" maxLength={160} disabled={locked}
             value={title} onChange={event => setTitle(event.target.value)} aria-invalid={Boolean(titleError) || undefined}

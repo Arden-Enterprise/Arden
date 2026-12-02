@@ -11,14 +11,18 @@ const versionChip = (label: string) => /^\d/.test(label) ? `v${label}` : label;
  * Baseline and UI engineering: existing dialog, one primary action, helper text beside the field.
  * Save.design had no saved references for this surface.
  */
-export function ReportIssueDialog({ title, versionLabel, busy, purpose = "report", onClose, onSubmit, onViewReports }: {
+export function ReportIssueDialog({ title, versionLabel, busy, purpose = "report", canStartReview = false, onClose, onSubmit, onSubmitReview, onViewReports, onOpenMaintenance }: {
   title: string;
   versionLabel: string;
   busy: boolean;
   purpose?: "report" | "review";
+  /** ADR 0045/0046: scoped reviewers see an in-dialog mode toggle instead of a separate Start review button. */
+  canStartReview?: boolean;
   onClose: () => void;
   onSubmit: (description: string, requestKey: string, anchor?: { page?: number; passage?: string }) => Promise<string>;
+  onSubmitReview?: (description: string, requestKey: string, anchor?: { page?: number; passage?: string }) => Promise<string>;
   onViewReports: (caseId: string) => void;
+  onOpenMaintenance?: (caseId: string) => void;
 }) {
   const descriptionId = useId();
   const pageId = useId();
@@ -29,13 +33,15 @@ export function ReportIssueDialog({ title, versionLabel, busy, purpose = "report
   const descriptionInput = useRef<HTMLTextAreaElement>(null);
   const pageInput = useRef<HTMLInputElement>(null);
   const requestKey = useRef<{ payload: string; key: string } | null>(null);
+  const [mode, setMode] = useState<"report" | "review">(purpose);
   const [description, setDescription] = useState("");
   const [page, setPage] = useState("");
   const [passage, setPassage] = useState("");
   const [invalidField, setInvalidField] = useState<"description" | "page" | null>(null);
   const [failure, setFailure] = useState<{ message: string; recovery: "retry" | "edit" | "blocked" } | null>(null);
   const [caseId, setCaseId] = useState<string | null>(null);
-  const reviewing = purpose === "review";
+  const reviewing = mode === "review";
+  const showModeToggle = canStartReview && Boolean(onSubmitReview);
   const descriptionInvalid = invalidField === "description";
   const pageInvalid = invalidField === "page";
   const editField = (field?: "description" | "page") => {
@@ -55,13 +61,14 @@ export function ReportIssueDialog({ title, versionLabel, busy, purpose = "report
       pageInput.current?.focus();
       return;
     }
-    // An unchanged retry reuses its key; edited text is a different report and gets a new key.
-    const payload = JSON.stringify([text, parsedPage ?? null, passage.trim()]);
+    // An unchanged retry reuses its key; edited text or switched mode gets a new key.
+    const payload = JSON.stringify([mode, text, parsedPage ?? null, passage.trim()]);
     if (requestKey.current?.payload !== payload) requestKey.current = { payload, key: crypto.randomUUID() };
     setInvalidField(null);
     setFailure(null);
     try {
-      setCaseId(await onSubmit(text, requestKey.current.key, {
+      const submitHandler = reviewing && onSubmitReview ? onSubmitReview : onSubmit;
+      setCaseId(await submitHandler(text, requestKey.current.key, {
         page: parsedPage,
         passage: passage.trim() || undefined,
       }));
@@ -75,7 +82,7 @@ export function ReportIssueDialog({ title, versionLabel, busy, purpose = "report
       setFailure({ message, recovery: blocked ? "blocked" : retryable ? "retry" : "edit" });
     }
   };
-  return <KnowledgeDialog title={reviewing ? "Start review" : "Report an issue"} onClose={onClose} dismissible={!busy}>
+  return <KnowledgeDialog title={reviewing && !showModeToggle ? "Start review" : "Report an issue"} onClose={onClose} dismissible={!busy}>
     {caseId ? <div className="maintenance-report-sent maintenance-enter">
       <span className="maintenance-sent-mark" aria-hidden="true"><Icon name="check" size={18} /></span>
       <div className="maintenance-sent-copy" role="status">
@@ -85,13 +92,19 @@ export function ReportIssueDialog({ title, versionLabel, busy, purpose = "report
       </div>
       <div className="dialog-actions">
         <button type="button" className="secondary-button" onClick={onClose}>Done</button>
-        <button type="button" className="primary-button" onClick={() => onViewReports(caseId)}>
+        <button type="button" className="primary-button" onClick={() => (reviewing && onOpenMaintenance ? onOpenMaintenance(caseId) : onViewReports(caseId))}>
           {reviewing ? "Open in Maintenance" : "View in My reports"}</button>
       </div>
     </div> : <div className="maintenance-dialog-form">
       <p className="maintenance-dialog-context">
         <Icon name="document" size={14} /><span>{title}</span><span className="maintenance-version-chip">{versionChip(versionLabel)}</span>
       </p>
+      {showModeToggle && <div className="island-seg" role="group" aria-label="Issue intake mode">
+        <button type="button" aria-pressed={mode === "report"} disabled={busy}
+          onClick={() => { setMode("report"); setFailure(null); }}>Reader report</button>
+        <button type="button" aria-pressed={mode === "review"} disabled={busy}
+          onClick={() => { setMode("review"); setFailure(null); }}>Reviewer intake</button>
+      </div>}
       <div className="maintenance-field">
         <label className="island-field" htmlFor={descriptionId}>
           <span>{reviewing ? "Review objective" : "What needs attention?"}</span>

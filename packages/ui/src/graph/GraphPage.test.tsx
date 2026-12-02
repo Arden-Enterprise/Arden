@@ -599,7 +599,7 @@ describe("GraphPage", () => {
     await waitFor(() => expect(removeRel).toHaveBeenCalledWith("web", "org-1", "doc-1", "rel-existing", expect.any(String)));
   });
 
-  it("dispatches focus_nodes from Home row and Reader Info Panel View in Graph buttons", () => {
+  it("removes per-row View in Graph buttons from Home register while keeping Reader Info Panel View in Graph", () => {
     const { bridge, dispatchGraphIntent } = createBridge();
     const published: apiClient.PublishedKnowledge = {
       id: "ver-9",
@@ -633,8 +633,7 @@ describe("GraphPage", () => {
       }),
     ));
 
-    fireEvent.click(screen.getByRole("button", { name: /View Incident Playbook in Graph/i }));
-    expect(dispatchGraphIntent).toHaveBeenCalledWith({ type: "focus_nodes", documentIds: ["doc-9"] });
+    expect(screen.queryByRole("button", { name: /View Incident Playbook in Graph/i })).toBeNull();
     cleanup();
 
     render(createElement(
@@ -658,7 +657,8 @@ describe("GraphPage", () => {
     ));
 
     fireEvent.click(screen.getByRole("button", { name: "View in Graph" }));
-    expect(dispatchGraphIntent).toHaveBeenCalledTimes(2);
+    expect(dispatchGraphIntent).toHaveBeenCalledTimes(1);
+    expect(dispatchGraphIntent).toHaveBeenCalledWith({ type: "focus_nodes", documentIds: ["doc-9"] });
   });
 
   it("loads the exact version in the responsible reviewer dialog and reports the route", async () => {

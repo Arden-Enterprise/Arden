@@ -74,7 +74,7 @@ export function RootDocumentReader({ platform, organization, publicationId, onBa
       metadata={{
         title: document.title,
         ownerDepartment: document.responsibleDepartmentName?.trim() || "Unknown department",
-        summary: document.summary ?? "",
+        summary: document.management?.summary ?? document.summary ?? "",
         type: document.management?.type ?? undefined,
         publishedDate: document.publishedAt,
         expirationDate: document.management?.expirationDate ?? undefined,

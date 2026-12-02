@@ -20,11 +20,13 @@ export function knowledgeTypeLabel(value: string): string {
   const type = knowledgeTypes.find(candidate => candidate === value);
   return type ? knowledgeTypeLabels[type] : value;
 }
+export const MAX_DOCUMENT_SUMMARY_LENGTH = 600;
 export type KnowledgeMetadata = {
   type: KnowledgeType | null;
   version: string;
   expirationDate: string | null;
   changeNote: string;
+  summary?: string | null;
 };
 export const emptyKnowledgeMetadata = (): KnowledgeMetadata => ({
   type: null, version: "", expirationDate: null, changeNote: "",
@@ -36,10 +38,13 @@ export function isCalendarDate(value: string): boolean {
 }
 /** Drafts may be incomplete, but never store malformed values. */
 export function validKnowledgeMetadata(value: KnowledgeMetadata): boolean {
+  const validSummary = value.summary === undefined || value.summary === null
+    || (typeof value.summary === "string" && [...value.summary.trim()].length <= MAX_DOCUMENT_SUMMARY_LENGTH);
   return (value.type === null || knowledgeTypes.includes(value.type))
     && value.version.length <= 30 && (!value.version || /^[\w][\w.\- ]{0,29}$/.test(value.version))
     && value.changeNote.length <= 1000
-    && (value.expirationDate === null || isCalendarDate(value.expirationDate));
+    && (value.expirationDate === null || isCalendarDate(value.expirationDate))
+    && validSummary;
 }
 /** Versions move in steps of 0.1 and are kept as tenths, so 1.9 + 0.1 is exactly 2.0. */
 const firstVersionTenths = 10;

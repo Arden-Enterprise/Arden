@@ -47,11 +47,11 @@ function OrganizationOverview({ items, catalog, catalogError, catalogLoading, on
 }
 
 export function KnowledgeHomeBrowse({ source, state, catalog, catalogError, catalogLoading, query, filters, onFilters,
-  onBrowseMasterList, onOpen, onManage, onViewInGraph, onRetry }: {
+  onBrowseMasterList, onOpen, onManage, onRetry }: {
   source: HomeSource; state: HomeSourceState; catalog: KnowledgeCatalog | null; catalogError: string; catalogLoading: boolean;
   query: string; filters: LibraryFilters; onFilters: (filters: LibraryFilters) => void;
   onBrowseMasterList: (filters: LibraryFilters) => void;
-  onOpen: (id: string) => void; onManage: () => void; onViewInGraph?: (documentId: string) => void; onRetry: () => void;
+  onOpen: (id: string) => void; onManage: () => void; onRetry: () => void;
 }) {
   return <section className="km-home-source" role="tabpanel" aria-labelledby={`home-tab-${source}`}>
     {state.status === "error" ? <div className="island island-empty" role="alert"><h3>Documents unavailable</h3><p>Couldn’t load this view.</p>
@@ -60,6 +60,6 @@ export function KnowledgeHomeBrowse({ source, state, catalog, catalogError, cata
         : source === "organization" ? <OrganizationOverview items={state.items} catalog={catalog}
           catalogError={catalogError} catalogLoading={catalogLoading} onBrowse={onBrowseMasterList} onManage={onManage} />
           : <KnowledgeLibraryBrowse items={state.items} showReaders={source === "shared"}
-            query={query} filters={filters} onFilters={onFilters} onOpen={onOpen} onViewInGraph={onViewInGraph} />}
+            query={query} filters={filters} onFilters={onFilters} onOpen={onOpen} />}
   </section>;
 }

@@ -2,18 +2,19 @@ import { describe, expect, it } from "vitest";
 import { adminNavigation, AppSidebar, knowledgeNavigation, navigationDisabled, workNavigation } from "../src/app/AppSidebar";
 import { MobileTabIsland } from "../src/app/MobileTabIsland";
 
-describe("workspace navigation with Ask Arden", () => {
-  it.each([false, true])("shows Ask Arden and governance destinations (admin: %s)", (showAdmin) => {
+describe("workspace navigation with consolidated sidebar", () => {
+  it.each([false, true])("shows consolidated work and governance destinations without duplicate Master List or Ask Arden (admin: %s)", (showAdmin) => {
     const sidebar = AppSidebar({
       activeView: "knowledge", platform: "web", authenticated: true, showAdmin,
       onNavigate: () => undefined, onSignOut: () => undefined,
     });
     const markup = JSON.stringify(sidebar);
-    expect(markup).toContain("Ask Arden");
-    expect(workNavigation).toContainEqual(expect.objectContaining({ label: "Ask Arden", view: "ask-arden" }));
-    for (const label of ["Home", "Master List", "My Workspace", "Publishing", "Ask Arden", "Reviews"]) {
+    expect(workNavigation.map((item) => item.label)).toEqual(["Home", "My Workspace", "Publishing", "Graph"]);
+    for (const label of ["Home", "My Workspace", "Publishing", "Graph", "Reviews"]) {
       expect(markup).toContain(label);
     }
+    expect(markup).not.toContain('"Master List"');
+    expect(markup).not.toContain('"Ask Arden"');
     // Home replaced the sample My Work dashboard and the Library label (15 Nov 2026).
     expect(markup).not.toContain('"My Work"');
     expect(markup).not.toContain("Library");
@@ -44,7 +45,7 @@ describe("server-backed navigation availability", () => {
   it("keeps only connected destinations enabled for signed-in sessions", () => {
     const enabled = [...workNavigation, ...knowledgeNavigation, adminNavigation]
       .filter((item) => !navigationDisabled(item, true)).map((item) => item.label);
-    expect(enabled).toEqual(["Home", "Master List", "My Workspace", "Publishing", "Graph", "Ask Arden", "Reviews", "Administration"]);
+    expect(enabled).toEqual(["Home", "My Workspace", "Publishing", "Graph", "Reviews", "Administration"]);
   });
 
   it("shows no unavailable Integrations destination", () => {
