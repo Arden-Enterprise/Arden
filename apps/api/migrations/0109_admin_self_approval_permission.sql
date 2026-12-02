@@ -5,6 +5,7 @@ SET search_path TO arden, public;
 --   * An IAM admin decides their own submissions, without a reviewer grant, only while Root has enabled the
 --     new Self-approval permission (IAM_SELF_APPROVAL). It is off for every existing and new IAM admin.
 --   * Nobody else decides their own submission, including a reviewer whose grant matches.
+-- publication_change_target_state also answers such a self-decider on their own change request.
 -- No table is added: the permission is one more system role with exactly one permission (0096 pattern).
 -- Operator-class: apply as the trusted superuser like 0108. Replaced routines keep their owners and grants;
 -- no SECURITY DEFINER owner changes and no new definer routine.
@@ -74,6 +75,77 @@ BEGIN
         END IF;
     END IF;
     RETURN NEW;
+END;
+$function$;
+
+-- The 0092 body of publication_change_target_state, which also answers the submitter of a change request who may
+-- decide it themselves (0043), so their own withdrawal, reader change or renewal is not reported as PUBLICATION_CHANGED.
+CREATE OR REPLACE FUNCTION arden.publication_change_target_state(p_submission_id uuid)
+ RETURNS TABLE(target_is_current boolean, newer_version_preparing boolean)
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'arden', 'pg_temp'
+AS $function$
+DECLARE
+    org uuid := NULLIF(current_setting('arden.organization_id', true), '')::uuid;
+    actor uuid := governance_actor_membership(NULLIF(current_setting('arden.organization_id', true), '')::uuid);
+    request review_submission%ROWTYPE;
+BEGIN
+    IF actor IS NULL THEN RETURN; END IF;
+    SELECT s.id AS submission_id,
+           s.private_version_id AS draft_version_id,
+           s.submitted_by_id AS submitted_by_membership_id,
+           s.target_scope AS target_scope_type,
+           s.target_department_id,
+           s.status,
+           s.submitted_at,
+           s.organization_id,
+           s.working_version_id AS shared_draft_version_id,
+           s.document_id AS shared_draft_id,
+           s.snapshot_version_no,
+           s.owner_department_id AS responsible_department_id,
+           s.title,
+           s.classification,
+           s.policy_version,
+           s.file_uri AS content_uri,
+           s.mime_type,
+           s.content_hash,
+           s.submit_request_id,
+           s.publication_state,
+           s.review_rule,
+           s.proposed_reader_policy_id AS proposed_selection_id,
+           s.approved_reader_policy_id AS approved_selection_id,
+           s.keywords,
+           s.change_description,
+           s.document_code,
+           s.metadata AS management,
+           s.request_type,
+           s.request_reason,
+           s.target_published_version_id,
+           s.publication_failure_code,
+           s.withdrawn_by_role AS withdrawn_by,
+           s.withdrawal_reason AS withdrawn_reason,
+           s.withdrawn_at,
+           s.renewal_valid_until AS renewal_expiration_date,
+           s.on_behalf_of_author,
+           s.author_response_deadline AS author_decides_until INTO request FROM review_submission s
+     WHERE s.id = p_submission_id AND s.organization_id = org AND s.request_type <> 'CONTENT';
+    IF NOT FOUND THEN RETURN; END IF;
+    IF NOT (governance_is_org_admin(actor, org)
+        -- 0043: the submitter may decide their own request as Root or as an IAM admin with Self-approval.
+        OR (request.submitted_by_id = actor AND (iam_membership_has_permission(actor, org, 'ROOT')
+            OR (org_admin_marker_held(actor, org) AND iam_membership_has_permission(actor, org, 'IAM_SELF_APPROVAL'))))
+        OR actor_has_review_scope(request.organization_id, request.owner_department_id,
+               request.classification, request.target_scope, request.review_rule)
+        OR EXISTS (SELECT 1 FROM company_document d WHERE d.id = request.document_id
+                     AND d.author_id = actor)) THEN
+        RETURN;
+    END IF;
+    RETURN QUERY SELECT
+        EXISTS (SELECT 1 FROM current_publication cp WHERE cp.document_id = request.document_id
+                  AND cp.organization_id = org AND cp.published_version_id = request.target_published_version_id),
+        EXISTS (SELECT 1 FROM review_submission c WHERE c.document_id = request.document_id
+                  AND c.status = 'APPROVED' AND c.publication_state = 'PREPARING');
 END;
 $function$;
 

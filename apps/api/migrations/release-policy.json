@@ -652,7 +652,7 @@
     {
       "id": "0109",
       "filename": "0109_admin_self_approval_permission.sql",
-      "sha256": "0b38a2a20e83c25ad47913a07f6038d00103e0ae800aba11d3a5a5ee3d88cabc",
+      "sha256": "830e088820140adca39b6411b555f54f5e737352b32b3ca7a58ccf50715161f4",
       "rollout": "operator"
     }
   ]

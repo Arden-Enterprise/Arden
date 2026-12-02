@@ -1472,7 +1472,7 @@ describe.skipIf(!databaseUrl)("Target Readers with real PostgreSQL (migration 00
       }
     });
 
-    it("needs Document governance for an admin's renewal on the author's behalf (decision 0041 C1)", async () => {
+    it("needs Document governance for an admin's renewal on the author's behalf and lets Self-approval decide it (0041 C1, 0043)", async () => {
       if (!repository) throw new Error("Test database is unavailable");
       const { draftId } = await publish("Expired for a partial admin", utcDay(-1));
       const assign = (codes: string[]) => asSuperuser((client) => client.query(`INSERT INTO role_assignment
@@ -1480,7 +1480,8 @@ describe.skipIf(!databaseUrl)("Target Readers with real PostgreSQL (migration 00
         WHERE is_system AND organization_id IS NULL AND code = ANY($3::text[])`, [ids.engineerM, ids.scopeA, codes]));
       const revoke = () => asSuperuser((client) => client.query(`UPDATE role_assignment SET status = 'REVOKED'
         WHERE membership_id = $1 AND status = 'ACTIVE' AND role_id IN (SELECT id FROM role WHERE is_system
-          AND organization_id IS NULL AND code IN ('ORG_ADMIN', 'IAM_DOCUMENT_GOVERNANCE'))`, [ids.engineerM]));
+          AND organization_id IS NULL AND code IN ('ORG_ADMIN', 'IAM_DOCUMENT_GOVERNANCE', 'IAM_SELF_APPROVAL'))`,
+          [ids.engineerM]));
       try {
         // An admin marker without Document governance and without a reviewer grant cannot renew for the author.
         await assign(["ORG_ADMIN"]);
@@ -1488,8 +1489,26 @@ describe.skipIf(!databaseUrl)("Target Readers with real PostgreSQL (migration 00
         await expect(count("SELECT count(*) FROM review_submission WHERE document_id = $1 AND request_type = 'RENEWAL'",
           [draftId])).resolves.toBe(0);
         await assign(["IAM_DOCUMENT_GOVERNANCE"]);
-        await expect(renew(ids.engineer, draftId, utcDay(90))).resolves.toMatchObject({ kind: "requested",
-          submission: { renewal: { onBehalfOfAuthor: true } } });
+        const asked = await renew(ids.engineer, draftId, utcDay(90));
+        expect(asked).toMatchObject({ kind: "requested", submission: { renewal: { onBehalfOfAuthor: true } } });
+        if (asked.kind !== "requested") throw new Error(`Renewal fixture failed: ${asked.kind}`);
+        // Decision 0043: after the author's window, the requester decides their own request with Self-approval alone,
+        // even after losing Document governance; the publication check must not report it as changed.
+        await asSuperuser(async (client) => {
+          await client.query("SET LOCAL session_replication_role = replica");
+          await client.query(`UPDATE review_submission SET submitted_at = now() - interval '8 days',
+              author_response_deadline = now() - interval '1 day' WHERE id = $1`, [asked.submission.id]);
+        });
+        await asSuperuser((client) => client.query(`UPDATE role_assignment SET status = 'REVOKED' WHERE membership_id = $1
+          AND status = 'ACTIVE' AND role_id = (SELECT id FROM role WHERE organization_id IS NULL
+            AND code = 'IAM_DOCUMENT_GOVERNANCE')`, [ids.engineerM]));
+        // Approval, unlike rejection, checks that the publication is still current.
+        await expect(decideAs(ids.engineer, asked.submission, "APPROVE"))
+          .resolves.toEqual({ kind: "denied", reason: "NOT_AUTHORIZED" });
+        await assign(["IAM_SELF_APPROVAL"]);
+        await expect(decideAs(ids.engineer, asked.submission, "APPROVE"))
+          .resolves.toMatchObject({ kind: "decided", submission: { status: "APPROVED", requestType: "RENEWAL" } });
+        expect(await decisionAudit(asked.submission.id)).toEqual([expect.objectContaining({ selfApproved: true })]);
       } finally {
         await revoke();
       }
