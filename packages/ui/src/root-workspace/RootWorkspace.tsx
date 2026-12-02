@@ -238,7 +238,8 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, rootName = 
 
   const navItem = (view: RootRoute["view"], label: string, enabled: boolean, go: () => void) => {
     const active = route.view === view;
-    return <button type="button" key={view} className={`sidebar-nav-item${active ? " is-active" : ""}`}
+    // The icon rail (below 900px) hides the visible label, so the name comes from aria-label, as in AppSidebar.
+    return <button type="button" key={view} className={`sidebar-nav-item${active ? " is-active" : ""}`} aria-label={label}
       aria-current={active ? "page" : undefined} aria-disabled={enabled ? undefined : true}
       aria-describedby={enabled ? undefined : "root-nav-hint"} data-tooltip={label}
       onClick={() => { if (enabled) go(); }}>

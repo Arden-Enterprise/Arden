@@ -118,12 +118,6 @@
 .root-nav-hint { margin: 0 0 6px; padding: 0 10px; color: var(--arden-text-muted); font-size: 12px; line-height: 1.45; white-space: normal; }
 .root-nav-hint button { padding: 0; border: 0; background: none; color: var(--arden-text-secondary); font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .root-nav-hint button:hover { color: var(--arden-text-primary); }
-/* Same widths as the member shell (island-shell.css): 224px below 1200px, then the 72px icon rail below 900px. */
-@media (min-width: 900px) and (max-width: 1199px) { .system-console.root-workspace { grid-template-columns: 236px minmax(0, 1fr); }
-  .root-status-island { left: calc(50% + 118px); max-width: calc(100vw - 284px); } }
-@media (max-width: 899px) { .system-console.root-workspace { grid-template-columns: 84px minmax(0, 1fr); }
-  .root-sidebar-shell .root-nav-hint { display: none; }
-  .root-status-island { left: calc(50% + 42px); max-width: calc(100vw - 120px); } }
 /* Page titles use the member page-header scale (island-shell.css `.workspace-page-header h1`). */
 .root-workspace .system-console-main { padding: 28px clamp(20px, 3vw, 40px) 88px; }
 .root-workspace .system-console-header { margin-bottom: 20px; }
@@ -135,6 +129,12 @@
   box-shadow: var(--arden-shadow-float), inset 0 1px 0 rgb(255 255 255 / 8%); font-size: 13px; transform: translateX(-50%); white-space: nowrap; overflow: hidden; }
 .root-status-island strong { color: var(--arden-text-primary); font-weight: 600; }
 .root-status-island > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+/* Same widths as the member shell (island-shell.css): 224px below 1200px, then the 72px icon rail below 900px. These follow the base rules so they override them. */
+@media (min-width: 900px) and (max-width: 1199px) { .system-console.root-workspace { grid-template-columns: 236px minmax(0, 1fr); }
+  .root-status-island { left: calc(50% + 118px); max-width: calc(100vw - 284px); } }
+@media (max-width: 899px) { .system-console.root-workspace { grid-template-columns: 84px minmax(0, 1fr); }
+  .root-sidebar-shell .root-nav-hint { display: none; }
+  .root-status-island { left: calc(50% + 42px); max-width: calc(100vw - 120px); } }
 .root-overlay { position: fixed; inset: 0; z-index: 40; display: grid; place-items: start center; padding-top: 12vh; background: rgb(0 0 0 / 55%); }
 .root-palette, .root-confirm { width: min(520px, calc(100vw - 32px)); padding: 12px; border: 1px solid var(--arden-border-strong); border-radius: var(--arden-radius-island); background: var(--arden-surface-raised); color: var(--arden-text-primary); }
 .root-palette input { width: 100%; padding: 10px 12px; border: 1px solid var(--arden-border-strong); border-radius: var(--arden-radius-sm); color: var(--arden-text-primary); background: var(--arden-bg-sidebar); font-size: 14px; }

@@ -64,6 +64,11 @@ describe("Root workspace shell", () => {
     expect(screen.getByRole("button", { name: "Notices" }).getAttribute("aria-disabled")).toBe("true");
     expect(screen.getByRole("navigation", { name: "Root workspace" })).toBeTruthy();
     expect(screen.getByText("ROOT")).toBeTruthy();
+    // The icon rail hides visible labels, so every destination keeps an explicit accessible name.
+    const destinations = within(screen.getByRole("navigation", { name: "Root workspace" })).getAllByRole("button")
+      .filter((button) => button.classList.contains("sidebar-nav-item"));
+    expect(destinations.map((button) => button.getAttribute("aria-label"))).toEqual(["Library", "Reviews", "Contribute",
+      "Ask Arden", "Notices", "IAM admins", "Administration", "All organizations", "Overview & reports", "Service health"]);
     expect(screen.queryByText(/System Console/)).toBeNull();
     expect(screen.getByRole("status").textContent).toContain("installation");
   });
