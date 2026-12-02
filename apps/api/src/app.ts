@@ -42,6 +42,8 @@ import { GraphProjectionService } from "./graph/graph-service.js";
 import { DocumentRelationshipService } from "./graph/relationship-service.js";
 import { registerGraphRoutes } from "./graph/graph-routes.js";
 import { createRootGateway, registerRootRoutes } from "./root/routes.js";
+import { registerOrganizationDeletionRoutes, type OrganizationDeletionCapability } from "./root/organization-deletion.js";
+import { createSystemPasswordConfirmer } from "./system-auth/confirmation.js";
 import { rootAccountEmail } from "./root/store.js";
 
 const maxBodyBytes = 100_000;
@@ -91,6 +93,8 @@ type AppDependencies = {
   readerAi?: ReaderAiClient | null;
   notificationRealtime?: NotificationRealtimeConfiguration | null;
   testActor?: SessionContext;
+  /** ADR 0044 slice 1: scheduling stays unavailable until purge, notices and the AI fence exist. */
+  organizationDeletion?: OrganizationDeletionCapability;
 };
 
 type SessionContext = { userId: string; email: string; fullName: string | null; emailVerified: boolean;
@@ -168,6 +172,9 @@ export function buildApp(dependencies: AppDependencies) {
     passwordWork,
   });
   const systemActor = createSystemActorResolver(systemServices?.auth, sessionKey, dependencies.secureCookies);
+  registerOrganizationDeletionRoutes(app, { store: systemServices?.organizationDeletion, systemActor,
+    confirmPassword: createSystemPasswordConfirmer(systemServices?.auth, passwordWork),
+    capability: dependencies.organizationDeletion ?? { schedulingEnabled: false } });
   registerRootRoutes(app, { store: systemServices?.root, systemActor, gateway: rootGateway,
     createOrganization: (userId, email, fullName, setup, requestId, options) =>
       dependencies.repository.createOrganization(userId, email, fullName, setup, requestId, options),

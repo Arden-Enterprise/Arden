@@ -13,6 +13,8 @@
 
 ## Goal, scope and decisions
 
+Planned external lifecycle notices (1 December 2026): [F02-DEL](../features/organization-deletion/SPEC.md) / [ADR 0044](../decisions/0044-organization-deletion-and-retention.md) require schedule/cancel notices usable after org lockout, with durable enqueue, bounded recipient fan-out, transition/recipient deduplication and honest delivery state. This is not implemented by the current inbox/Realtime dispatcher. Reusing notification/outbox storage needs a typed email-delivery design and matching schema/ERD changes without widening content access. An in-app bell alone cannot satisfy these lifecycle notices. Existing notification behavior remains unchanged by this documentation task.
+
 Navigation refinement explicitly requested by the maintainer on 29 November 2026:
 opening an authorized publication from a notification (or exact citation) selects
 My Contributions when its detail reports `isAuthor: true`. Otherwise the existing

@@ -111,13 +111,20 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
   const [listFailed, setListFailed] = useState(false);
   const [listAttempt, setListAttempt] = useState(0);
   const onLanding = route.view === "organizations";
+  // Every list request takes a sequence number; only the newest request's response may replace the list, so a slow
+  // landing refresh cannot overwrite the result of a later create or cancellation.
+  const listRequest = useRef(0);
+  const loadOrganizations = useCallback(async (isCurrent: () => boolean = () => true) => {
+    const request = ++listRequest.current;
+    const items = await listRootOrganizations(platform);
+    if (request === listRequest.current && isCurrent()) setOrganizations(items);
+  }, [platform, setOrganizations]);
   useEffect(() => {
     let current = true;
     setListFailed(false);
-    void listRootOrganizations(platform).then((items) => { if (current) setOrganizations(items); })
-      .catch(() => { if (current) setListFailed(true); });
+    void loadOrganizations(() => current).catch(() => { if (current) setListFailed(true); });
     return () => { current = false; };
-  }, [platform, setOrganizations, listAttempt, onLanding]);
+  }, [loadOrganizations, listAttempt, onLanding]);
 
   // Back and Forward pass the unsaved-changes guard too: the address is restored until Root chooses Discard.
   const routeRef = useRef(route);
@@ -265,13 +272,16 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
         onOpen={openOrganization} onCreated={async (created) => {
           // The new organization must be in the list before its address passes the G13 check.
           try {
-            setOrganizations(await listRootOrganizations(platform));
+            await loadOrganizations();
             setNotice(null);
             navigate({ view: "administration", organizationId: created.id });
           } catch {
             setNotice(`${created.name} was created, but the organization list couldn't refresh.`);
             setListFailed(true);
           }
+        }} onLifecycleChanged={async () => {
+          try { await loadOrganizations(); setNotice(null); }
+          catch { setListFailed(true); }
         }} />}
       {route.view === "reports" && <SystemConsolePage platform={platform} embedded="reports" />}
       {route.view === "health" && <SystemConsolePage platform={platform} embedded="health" />}

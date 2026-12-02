@@ -1076,6 +1076,76 @@ export async function setIamAdminPermissions(platform: Platform, organizationId:
     method: "PUT", body: JSON.stringify({ permissions }) });
 }
 
+/** ADR 0044 organization deletion (Root only). Counts are aggregate; no titles or per-owner inventory. */
+export type OrganizationLifecycleStatus = "ACTIVE" | "SUSPENDED" | "ARCHIVED" | "PENDING_DELETION" | "PURGING";
+export type OrganizationDeletionPreview = {
+  organization: { id: string; name: string; status: OrganizationLifecycleStatus };
+  revision: string;
+  recoveryWindowHours: number;
+  scheduling: { available: true } | { available: false; reason: string };
+  impact: { memberCount: number; departmentCount: number; documentCount: number; publishedVersionCount: number;
+    privateItemCount: number; pendingReviewCount: number; activeIndexJobCount: number;
+    conversationCount: number; pendingInvitationCount: number };
+};
+export type OrganizationDeletionState = {
+  organization: { id: string; name: string; status: OrganizationLifecycleStatus };
+  revision: string;
+  operation: null | { id: string; requestedAt: string; deleteAfter: string; previousStatus: OrganizationLifecycleStatus;
+    stage: string | null; canCancel: boolean };
+  checkedAt: string;
+};
+export type ScheduledOrganizationDeletion = { id: string; status: string; requestedAt: string; deleteAfter: string;
+  replayed: boolean };
+
+function organizationDeletionPath(organizationId: string, suffix: string): string {
+  return `/api/v1/root/organizations/${encodeURIComponent(organizationId)}/${suffix}`;
+}
+
+function validInstant(value: unknown): value is string {
+  return typeof value === "string" && !Number.isNaN(Date.parse(value));
+}
+
+export async function getOrganizationDeletionPreview(platform: Platform, organizationId: string):
+  Promise<OrganizationDeletionPreview> {
+  const preview = await request<OrganizationDeletionPreview>(platform, organizationDeletionPath(organizationId, "deletion-preview"));
+  if (preview?.organization?.id !== organizationId || typeof preview.revision !== "string"
+    || typeof preview.impact !== "object" || preview.impact === null
+    || Object.values(preview.impact).some((count) => !Number.isSafeInteger(count) || count < 0)) {
+    throw new ApiError(0, "Couldn’t load this information.");
+  }
+  return preview;
+}
+
+export async function getOrganizationDeletionState(platform: Platform, organizationId: string):
+  Promise<OrganizationDeletionState> {
+  const state = await request<OrganizationDeletionState>(platform, organizationDeletionPath(organizationId, "deletion"));
+  if (state?.organization?.id !== organizationId || !validInstant(state.checkedAt)
+    || (state.operation !== null && (!validInstant(state.operation?.requestedAt) || !validInstant(state.operation.deleteAfter)))) {
+    throw new ApiError(0, "Couldn’t load this information.");
+  }
+  return state;
+}
+
+/** Reuse the same idempotency key when retrying an uncertain result, so the server returns the original operation. */
+export async function scheduleOrganizationDeletion(platform: Platform, organizationId: string, input: {
+  confirmationName: string; reason: string; password: string; acknowledgePrivateItems: true; expectedRevision: string;
+}, idempotencyKey: string): Promise<ScheduledOrganizationDeletion> {
+  const result = await request<{ operation: ScheduledOrganizationDeletion }>(platform,
+    organizationDeletionPath(organizationId, "deletion"), {
+      method: "POST", headers: { "Idempotency-Key": idempotencyKey }, body: JSON.stringify(input) });
+  if (!result?.operation || !validInstant(result.operation.deleteAfter)) throw new ApiError(0, "Couldn’t confirm this action.");
+  return result.operation;
+}
+
+export async function cancelOrganizationDeletion(platform: Platform, organizationId: string, operationId: string,
+  password: string): Promise<{ status: OrganizationLifecycleStatus }> {
+  const result = await request<{ organization: { id: string; status: OrganizationLifecycleStatus } }>(platform,
+    organizationDeletionPath(organizationId, "deletion/cancel"), {
+      method: "POST", body: JSON.stringify({ operationId, password }) });
+  if (result?.organization?.id !== organizationId) throw new ApiError(0, "Couldn’t confirm this action.");
+  return { status: result.organization.status };
+}
+
 export async function listNotifications(platform: Platform, organizationId: string, input: {
   cursor?: string | null; unreadOnly?: boolean; limit?: number;
 } = {}): Promise<NotificationPage> {

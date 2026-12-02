@@ -9,7 +9,7 @@ SELECT pg_advisory_xact_lock(hashtext('arden:migrations'));
 DO $repair_internal_execution$
 DECLARE
     item record;
-    -- Exact `arden` inventory after migrations 0001-0108 (60 routines).
+    -- Exact `arden` inventory after migrations 0001-0111 (63 routines).
     -- `arden_system` routines are never transferred to the migration role (see the owner template).
     expected_names text[] := ARRAY[
         -- Reviewed baseline (0001-0022).
@@ -57,7 +57,9 @@ DECLARE
         -- 0102 recipient-only resolution of a shared Release Document PDF.
         'list_shared_company_files',
         -- 0104 administrator access notices (decision 0041 B3/B4).
-        'notify_admin_access', 'record_root_document_view'];
+        'notify_admin_access', 'record_root_document_view',
+        -- 0111 organization deletion access gate and lifecycle lock (ADR 0044).
+        'organization_is_locked', 'private_workspace_is_locked', 'share_organization_lifecycle_lock'];
     -- Flow 4 includes overloaded routines: match their exact signatures.
     expected_maintenance_signatures text[] := ARRAY[
         'enqueue_maintenance_submission_notices()',

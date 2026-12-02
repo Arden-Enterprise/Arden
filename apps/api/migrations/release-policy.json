@@ -660,6 +660,12 @@
       "filename": "0110_unify_workspace_pdfs.sql",
       "sha256": "0c873d538d4e5ed60ea0ea6a903d3b21227dad993a6096f176c77a5659e9629e",
       "rollout": "operator"
+    },
+    {
+      "id": "0111",
+      "filename": "0111_organization_deletion_lifecycle.sql",
+      "sha256": "e17691c3aa40bef98b0c7843c8efa3a46dd70653064823812eb89fd4eec70de3",
+      "rollout": "operator"
     }
   ]
 }

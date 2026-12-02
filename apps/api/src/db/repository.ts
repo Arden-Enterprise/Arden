@@ -5,6 +5,7 @@ import { PgConversationStore, type AnswerFeedback, type ConversationStore } from
 import { PgSurfaceHydrator, type UiSurfaceHydrator } from "../answers/ui-surface-hydrator.js";
 import { PgReaderSourceStore, type ReaderSourceStore } from "../reader-ai/source-store.js";
 import type { ProviderUsageEvent } from "../answers/usage-contracts.js";
+import { holdOrganizationLifecycleLock } from "./organization-lifecycle.js";
 import { insertAiUsageEvents } from "./ai-usage.js";
 import { PgNotificationStore, type NotificationStore } from "../notifications/store.js";
 import { PgMaintenanceStore } from "../maintenance/case-store.js";
@@ -1555,6 +1556,7 @@ export class ArdenRepository implements ArdenDataRepository {
       await client.query("SET LOCAL ROLE arden_runtime");
       await client.query("SET LOCAL search_path TO arden, public");
       await client.query("SELECT set_config('arden.actor_id', $1, true), set_config('arden.organization_id', $2, true)", [userId, organizationId]);
+      await holdOrganizationLifecycleLock(client, organizationId);
       const admin = await client.query<{ membership_id: string }>(`
         SELECT om.id AS membership_id FROM membership om
         JOIN role_assignment ra ON ra.membership_id = om.id AND ra.status = 'ACTIVE'
@@ -3446,6 +3448,7 @@ export class ArdenRepository implements ArdenDataRepository {
       await client.query("SET LOCAL ROLE arden_runtime");
       await client.query("SET LOCAL search_path TO arden, public");
       await client.query("SELECT set_config('arden.actor_id', $1, true), set_config('arden.organization_id', $2, true)", [userId, organizationId ?? ""]);
+      if (organizationId) await holdOrganizationLifecycleLock(client, organizationId);
       const result = await work(client);
       await client.query("COMMIT");
       return result;
