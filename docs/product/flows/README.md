@@ -1,6 +1,6 @@
 # Arden product flows
 
-Baseline checked 2026-12-02 against `origin/staging` `a5fce7d` (migrations `0001`–`0108`, 55-table schema: 51 `arden` — including `0103` `uploaded_pdf` — + 4 `arden_system` tables; ADR `0039`–`0042` merged on staging; ADR `0044`–`0046` accepted, implementation not started). All product specs, flow maps, and derived Mermaid ERDs live in this repository and update in the same PR as every feature or contract change.
+Baseline checked 2026-12-02 against `origin/staging` `a4a3619` (migrations `0001`–`0109`, 55-table schema: 51 `arden` — including `0103` `uploaded_pdf` — + 4 `arden_system` tables; ADR `0039`–`0043` merged on staging; ADR `0044`–`0046` accepted, implementation not started). All product specs, flow maps, and derived Mermaid ERDs live in this repository and update in the same PR as every feature or contract change.
 
 | Flow | Role in the lifecycle | Owning specification | Derived Mermaid ERD |
 | --- | --- | --- | --- |
@@ -22,7 +22,7 @@ flowchart LR
 
 ## Current 55-table Mermaid ERDs
 
-**Source-of-truth rule:** Product specifications, accepted ADRs, and SQL migrations (`apps/api/migrations/0001`–`0108`) are the source of truth. Mermaid ERDs are derived visual references — never treat an ERD as authority over a spec or migration.
+**Source-of-truth rule:** Product specifications, accepted ADRs, and SQL migrations (`apps/api/migrations/0001`–`0109`) are the source of truth. Mermaid ERDs are derived visual references — never treat an ERD as authority over a spec or migration.
 
 Whenever a new feature or spec change adds, removes, renames, or alters entities, keys, or relationships, update the matching ERD under `docs/product/flows/erd/` in the same PR using Arden's classic monochrome style config ([`mermaid-erd-style.json`](mermaid-erd-style.json)):
 

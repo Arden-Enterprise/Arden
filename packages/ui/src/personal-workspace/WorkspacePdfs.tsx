@@ -1,9 +1,11 @@
 import { useRef, useState, type ReactNode } from "react";
-import { ApiError, deleteUploadedPdf, loadUploadedPdf, renameUploadedPdf,
-  type UploadedPdf, type UploadedPdfContent } from "../shared/api-client";
+import { ApiError, deleteUploadedPdf, loadUploadedPdf, renameUploadedPdf, type UploadedPdf } from "../shared/api-client";
 import { Icon } from "../shared/Icon";
 import { IslandCell, IslandRow, IslandTable } from "../shared/IslandTable";
-import type { Platform } from "../shared/types";
+import type { Platform, PrivateNote } from "../shared/types";
+import { IslandPagination } from "../shared/IslandPagination";
+import { SearchField } from "../shared/SearchField";
+import { useListPage } from "../shared/useListPage";
 import { SharePeoplePanel } from "./SharePeoplePanel";
 import { KnowledgeDialog } from "../knowledge/KnowledgeDialog";
 import { KnowledgeLoading } from "../knowledge/KnowledgeLoading";
@@ -11,7 +13,7 @@ import { libraryDateLabel } from "../knowledge/libraryDisplay";
 import { downloadPdf, pdfBytesLabel, pdfFileName, pdfSizeLabel } from "../knowledge/PdfDocument";
 import { PdfReader } from "../knowledge/PdfReader";
 import { UploadedPdfActions } from "./UploadedPdfActions";
-import { useUploadedPdfs } from "../knowledge/useKnowledgeScreenData";
+import { useUploadedPdfContent, useUploadedPdfs, type UploadedPdfList } from "../knowledge/useKnowledgeScreenData";
 import { uploadedDraftSourceKey } from "../knowledge/PublishingDraftPicker";
 import type { PrivateNotesController } from "./usePrivateNotes";
 import { ItemActionsMenu } from "./ItemActionsMenu";
@@ -19,26 +21,41 @@ import { itemActions } from "./PrivateNotesTree";
 import { noteItem } from "./privateNotesModel";
 
 type Action = { kind: "rename" | "share" | "delete"; file: UploadedPdf };
+type PdfRow = { kind: "workspace"; note: PrivateNote; title: string }
+  | { kind: "upload"; file: UploadedPdf; title: string };
 
-export function WorkspacePdfs({ platform, organizationId, authorEmail, sections, controller, onUpload, onCreateReviewDraft, onMessage }: {
+export function WorkspacePdfs({ platform, organizationId, authorEmail, sections, controller, uploads, previewId, onSelectPdf,
+  onUpload, onCreateReviewDraft, onMessage }: {
   platform: Platform; organizationId: string; authorEmail: string;
   sections: ReactNode;
   controller?: PrivateNotesController;
+  uploads?: UploadedPdfList;
+  previewId?: string;
+  onSelectPdf: (id?: string) => void;
   onUpload?: () => void;
   onCreateReviewDraft: (sourceKey: string) => void;
   onMessage: (message: string) => void;
 }) {
-  const state = useUploadedPdfs(platform, organizationId, Boolean(organizationId));
+  const localUploads = useUploadedPdfs(platform, organizationId, !uploads && Boolean(organizationId));
+  const state = uploads ?? localUploads;
+  const content = useUploadedPdfContent(platform, organizationId, previewId);
+  const preview = content.data;
   const working = useRef(false);
   const [action, setAction] = useState<Action | null>(null);
-  const [preview, setPreview] = useState<UploadedPdfContent | null>(null);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
-  const [opening, setOpening] = useState<"preview" | "download" | null>(null);
+  const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState("");
+  const [query, setQuery] = useState("");
   const originals = state.data ?? [];
   const workspaceFiles = controller?.state.notes.filter(note => note.kind === "pdf") ?? [];
-  const close = () => { setAction(null); setPreview(null); setError(""); };
+  const rows: PdfRow[] = [
+    ...workspaceFiles.map(note => ({ kind: "workspace" as const, note, title: note.title })),
+    ...originals.map(file => ({ kind: "upload" as const, file, title: file.name })),
+  ];
+  const needle = query.trim().toLocaleLowerCase();
+  const { visible, pager, transitionKey } = useListPage(rows.filter(row => row.title.toLocaleLowerCase().includes(needle)), needle);
+  const close = () => { setAction(null); setError(""); };
 
   async function run(work: () => Promise<void>, fallback: string) {
     if (working.current) return;
@@ -49,15 +66,14 @@ export function WorkspacePdfs({ platform, organizationId, authorEmail, sections,
     finally { working.current = false; setBusy(false); }
   }
 
-  function open(file: UploadedPdf, download = false) {
+  function download(file: UploadedPdf) {
     void run(async () => {
-      setOpening(download ? "download" : "preview");
+      setDownloading(true);
       try {
         const content = await loadUploadedPdf(platform, organizationId, file.id);
-        if (download) downloadPdf(content.pdfBase64, content.name);
-        else setPreview(content);
-      } finally { setOpening(null); }
-    }, "Couldn’t open this PDF. Try again.");
+        downloadPdf(content.pdfBase64, content.name);
+      } finally { setDownloading(false); }
+    }, "Couldn’t download this PDF. Try again.");
   }
 
   function saveName() {
@@ -93,15 +109,17 @@ export function WorkspacePdfs({ platform, organizationId, authorEmail, sections,
         </button>}
       </div>
     </div>
-    {!action && !preview && error && <p className="field-error" role="alert">{error}</p>}
-    {opening && <KnowledgeLoading label={opening === "preview" ? "Opening PDF…" : "Preparing download…"} className="knowledge-loading-notice" />}
+    {!action && error && <p className="field-error" role="alert">{error}</p>}
+    {downloading && <KnowledgeLoading label="Preparing download…" className="knowledge-loading-notice" />}
     {state.refreshing && !state.loading && <KnowledgeLoading label="Refreshing PDFs…" className="knowledge-loading-notice" />}
     {state.loading && <KnowledgeLoading label="Loading PDFs…" className="island knowledge-loading-surface" />}
     {Boolean(state.error) && <div className="island island-empty"><p role="alert">Couldn’t load your original PDFs.</p>
       <button type="button" className="secondary-button" onClick={() => void state.refresh()}>Retry</button></div>}
-    {originals.length + workspaceFiles.length > 0 && <IslandTable label="PDFs" className="release-document-register knowledge-flow-enter"
-        minWidth={355} columns="minmax(150px, 1fr) minmax(104px, .35fr) 40px" headers={["Name", "Uploaded at", <span className="sr-only">Actions</span>]}>
-        {controller && workspaceFiles.map(note => {
+    {rows.length > 0 && <SearchField value={query} onChange={setQuery} placeholder="Search PDFs…" shortcutHint="" />}
+    {visible.length > 0 && <IslandTable label="PDFs" className="release-document-register knowledge-flow-enter" transitionKey={transitionKey}
+        minWidth={355} columns="minmax(150px, 1fr) minmax(104px, .35fr) 40px" headers={["Name", "Uploaded at", <span className="sr-only">Actions</span>]}
+        footer={pager.total > pager.pageSize && <IslandPagination label="PDFs" noun="PDFs" {...pager} />}>
+        {controller && visible.flatMap(row => row.kind === "workspace" ? [row.note] : []).map(note => {
           const item = noteItem(note, controller.collections);
           const folder = controller.collections.find(entry => entry.id === note.collectionId);
           return <IslandRow key={`workspace:${note.id}`} className="library-row">
@@ -121,9 +139,9 @@ export function WorkspacePdfs({ platform, organizationId, authorEmail, sections,
             </IslandCell>
           </IslandRow>;
         })}
-        {originals.map(file => <IslandRow key={`original:${file.id}`} className="library-row">
+        {visible.flatMap(row => row.kind === "upload" ? [row.file] : []).map(file => <IslandRow key={`original:${file.id}`} className="library-row">
           <IslandCell className="island-row-cell is-name">
-            <button type="button" className="island-row-name library-row-name" disabled={busy} onClick={() => open(file)}
+            <button type="button" className="island-row-name library-row-name" disabled={busy} onClick={() => onSelectPdf(file.id)}
               aria-label={`Open ${file.name}`} data-tooltip={file.name}>
               <span className="library-row-icon" aria-hidden="true"><Icon name="pdf" size={16} /></span>
               <strong className="library-row-title">{file.name}</strong>
@@ -133,7 +151,7 @@ export function WorkspacePdfs({ platform, organizationId, authorEmail, sections,
           <IslandCell className="island-row-cell release-document-actions">
             <UploadedPdfActions name={file.name} disabled={busy} onAction={kind => {
               if (kind === "create-draft") { onCreateReviewDraft(uploadedDraftSourceKey(file.id)); return; }
-              if (kind === "download") { open(file, true); return; }
+              if (kind === "download") { download(file); return; }
               setError("");
               if (kind === "rename") setName(file.name);
               setAction({ kind, file });
@@ -141,6 +159,7 @@ export function WorkspacePdfs({ platform, organizationId, authorEmail, sections,
           </IslandCell>
         </IslandRow>)}
       </IslandTable>}
+    {rows.length > 0 && !visible.length && <div className="island island-empty"><p role="status">No matching PDFs.</p></div>}
     {!state.loading && !state.error && !controller?.loading && !originals.length && !workspaceFiles.length &&
       <div className="island island-empty"><h3>No PDFs yet</h3></div>}
     {action?.kind === "rename" && <KnowledgeDialog compact dismissible={!busy} onClose={close} title="Rename PDF">
@@ -169,8 +188,14 @@ export function WorkspacePdfs({ platform, organizationId, authorEmail, sections,
           onClick={() => remove(action.file)}>{busy ? "Deleting…" : "Delete PDF"}</button>
       </div>
     </KnowledgeDialog>}
-    {preview && <KnowledgeDialog className="uploaded-pdf-preview" title={preview.name} onClose={close}>
-      <div className="uploaded-pdf-preview-body">
+    {previewId && <KnowledgeDialog className="uploaded-pdf-preview" title={preview?.name ?? "PDF preview"}
+      onClose={() => onSelectPdf()}>
+      {content.loading && <KnowledgeLoading label="Opening PDF…" />}
+      {Boolean(content.error) && <div className="reason-dialog-body">
+        <p role="alert">Couldn’t open this PDF.</p>
+        <button type="button" className="secondary-button" onClick={() => void content.refresh()}>Retry</button>
+      </div>}
+      {preview && <div className="uploaded-pdf-preview-body">
         <PdfReader base64={preview.pdfBase64} title={preview.name} />
         <aside className="uploaded-pdf-details" aria-label="File details">
           <h3>File details</h3>
@@ -185,7 +210,7 @@ export function WorkspacePdfs({ platform, organizationId, authorEmail, sections,
             <Icon name="download" size={16} />Download PDF
           </button>
         </aside>
-      </div>
+      </div>}
     </KnowledgeDialog>}
   </div>;
 }

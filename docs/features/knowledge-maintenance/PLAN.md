@@ -21,9 +21,9 @@
 
 ## Prerequisites & Merge Sequencing
 
-1. **In-flight PR `#157` (`feat/admin-self-approval-permission`, ADR `0043`, migration `0109`):** Owned by another contributor; do **not** modify `#157`. Keep the docs PR (`docs/flow4-provenance-summary-consolidation`) as a **Draft** until `#157` merges into `staging`, then rebase the 5 overlapping doc files (`GLOSSARY.md`, `docs/decisions/README.md`, `docs/features/root-workspace/SPEC.md`, `docs/product/knowledge-lifecycle.md`, `docs/product/README.md`) and merge the docs PR.
-2. **In-flight PR `#159` (`feat/workspace-list-navigation`):** Let `#159` settle on `staging` before cutting Batch 3 (`T-25`) to avoid unnecessary conflicts in `AppSidebar` / `Home` / `My Workspace`.
-3. **Migration numbering (`0110+`):** Recheck `git ls-tree --name-only origin/staging apps/api/migrations/` before creating each migration; renumber together with all 5 release inventories if another PR claims the slot first.
+1. **PR `#157` (`feat/admin-self-approval-permission`, [ADR 0043](../../decisions/0043-self-approval-permission.md), migration `0109`):** Merged to `staging` (`a4a3619`) on 2026-12-02 and reconciled into this branch (`docs/flow4-provenance-summary-consolidation`).
+2. **PR `#159` (`feat/workspace-list-navigation`):** Merged to `staging` (`d208e7c`) on 2026-12-02 — Batch 3 (`T-25`) builds directly on the post-`#159` workspace navigation.
+3. **Migration numbering (`0110+`):** `0109` is occupied on `origin/staging` (`a4a3619`); next free migration slot is `0110`. Recheck `git ls-tree --name-only origin/staging apps/api/migrations/` before creating each migration; renumber together with all 5 release inventories if another PR (such as `feat/organization-deletion`) claims `0110` first.
 
 ---
 
@@ -62,9 +62,9 @@
 
 ## Batch 1 — Flow 4 Core Alignment & Hybrid Similar-Case Linking
 
-- **Branch:** `feat/flow4-governance-and-case-linking` (from post-`#157` `origin/staging`)
+- **Branch:** `feat/flow4-governance-and-case-linking` (from `origin/staging` `a4a3619`+)
 - **Migration:** `0110_flow4_governance_expiry_and_case_links.sql` *(also includes `'DRAFT_SUMMARY'` in `ai_usage.operation` `CHECK` alongside `'MAINTENANCE_SIMILARITY'` so Batch 3 requires 0 migrations)*
-- **Blocked by:** PR `#157` (`0109` / ADR `0043`) merged to `staging` and docs PR merged.
+- **Blocked by:** None (`PR #157` / migration `0109` / [ADR 0043](../../decisions/0043-self-approval-permission.md) merged on `staging` `a4a3619`; docs PR `#160` ready to merge).
 
 ### Slice T-19 — Flow 4 Root/IAM governance, real expiry, RLS hardening & pagination
 **Target files:**
@@ -152,9 +152,9 @@
 
 ## Batch 3 — Editable Document Summary & Workspace Navigation Consolidation
 
-- **Branch:** `feat/document-summary-and-nav-cleanup` (from post-Batch-2 & post-`#159` `origin/staging`)
+- **Branch:** `feat/document-summary-and-nav-cleanup` (from post-Batch-2 `origin/staging`)
 - **Migration:** **None** (if `'DRAFT_SUMMARY'` landed in `0110`, plus optional tiny validation check if not already in `0111`).
-- **Blocked by:** Batch 2 (`canUpdate` / `Edit summary`), Batch 1 (unified `Report an issue` dialog), and PR `#159` settling on `staging`.
+- **Blocked by:** Batch 2 (`canUpdate` / `Edit summary`) and Batch 1 (unified `Report an issue` dialog). *(PR `#159` is already merged on `staging` `d208e7c`.)*
 
 ### Slice T-24 — AI-generated, user-editable Document summary & `Key takeaways` alignment
 **Target files:**
@@ -191,8 +191,6 @@
 
 | Risk | Impact | Mitigation |
 | --- | --- | --- |
-| Migration `0110`/`0111` claimed by another PR before Batch 1/2 merges | Medium | Recheck `origin/staging` migrations before every push; keep all 5 inventory files updated atomically in the migration commit. |
-| PR `#157` (ADR `0043`) changes its interpretation notes before merging | High | Docs PR stays Draft until `#157` lands; re-verify ADR `0043` final rules before starting `T-19` and `T-22`. |
-| PR `#159` (`feat/workspace-list-navigation`) touches `AppSidebar`/`Home` | Medium | Sequence Batch 3 (`T-25`) after `#159` settles on `staging`. |
+| Migration `0110`/`0111` claimed by another PR (e.g., `feat/organization-deletion`) before Batch 1/2 merges | Medium | Recheck `origin/staging` migrations before every push; keep all 5 inventory files updated atomically in the migration commit. |
 | New `SECURITY DEFINER` routines break post-ownership handoff on staging | High | Register every new/updated routine in `deploy/release/security-definer-owner-repair.sql` and prove with `test_schema_recovery.py` + real PostgreSQL 17 tests under `arden_runtime`. |
 | Rolling deploy breaks `/v2/maintenance-analyses` consumers | High | Preserve `/v2/maintenance-analyses` untouched; introduce versioned `/v3/maintenance-analyses` with `parity-manifest.json` coverage. |

@@ -7,6 +7,7 @@ import { ArdenShell } from "../src/app/ArdenShell";
 import { allowedRoute, parseWorkspacePath, rememberReturnPath, routeForView, takeReturnPath, workspacePath } from "../src/app/workspaceRoute";
 import * as apiClient from "../src/shared/api-client";
 import * as privateApi from "../src/shared/private-workspace-api";
+import { installTestDialogs } from "./dialogTestSupport";
 
 vi.mock("../src/shared/api-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/shared/api-client")>();
@@ -19,7 +20,8 @@ describe("workspace routes", () => {
   it("round-trips every workspace screen through its path", () => {
     const paths = ["/", "/master-list", "/master-list/version-1", "/publishing", "/publishing/submissions", "/publishing/new", "/documents/version-1", "/publishing/drafts/draft-1", "/reports/case-1",
       "/reviews", "/reviews/submission-1", "/reviews/maintenance", "/reviews/maintenance/case-1",
-      "/ask", "/ask/chat-1", "/workspace", "/workspace/pdfs", "/workspace/notes/note-1", "/workspace/folders/c-1", "/workspace/trash", "/workspace/archive",
+      "/ask", "/ask/chat-1", "/workspace", "/workspace/pdfs", "/workspace/pdfs/file-1", "/workspace/notes/note-1",
+      "/workspace/folders/c-1", "/workspace/trash", "/workspace/archive",
       "/admin"];
     for (const path of paths) expect(workspacePath(parseWorkspacePath(path)!)).toBe(path);
     expect(parseWorkspacePath("/ask/")).toEqual({ view: "ask-arden", conversationId: null });
@@ -131,6 +133,99 @@ afterEach(() => {
 });
 
 describe("ArdenShell browser history", () => {
+  it("shows folder notes in the Notes overview and opens older uploads from the sidebar", async () => {
+    const restoreDialogs = installTestDialogs();
+    const createdAt = "2026-11-24T00:00:00Z";
+    const nested = { ...privateNote("nested", "Nested note"), collectionId: "folder" };
+    const workspacePdf = { ...privateNote("workspace-pdf", "Workspace file"), kind: "pdf" as const, collectionId: "folder" };
+    const originals = Array.from({ length: 12 }, (_, i) => ({
+      id: `file-${i + 1}`, name: `Original ${i + 1}`, createdAt, sizeBytes: 600,
+    }));
+    vi.mocked(privateApi.listPrivateNotes).mockResolvedValue({ items: [nested, workspacePdf], nextCursor: null });
+    vi.mocked(privateApi.loadPrivateNote).mockImplementation(async (_platform, _org, id) => id === nested.id ? nested : workspacePdf);
+    vi.mocked(privateApi.listPrivateCollections).mockResolvedValue([
+      { id: "folder", title: "Onboarding", parentId: null, favoritedAt: null, createdAt, updatedAt: createdAt },
+    ]);
+    vi.mocked(apiClient.listUploadedPdfs).mockResolvedValue(originals);
+    const loadPdf = vi.spyOn(apiClient, "loadUploadedPdf").mockResolvedValue({ ...originals[11]!, pdfBase64: "JVBERi0xLjQK" });
+    try {
+      await enterWorkspace();
+      const nav = within(screen.getByRole("navigation", { name: "Workspace" }));
+      fireEvent.click(nav.getByRole("button", { name: "My Workspace" }));
+      const workspace = within(await screen.findByRole("main", { name: "My Workspace" }));
+      const nestedRow = await workspace.findByRole("button", { name: /^Nested note/ });
+      expect(within(nestedRow).getByText("Onboarding")).toBeTruthy();
+      expect(workspace.queryByRole("button", { name: /Workspace file/ })).toBeNull();
+      expect(nav.getByRole("button", { name: "Publishing" }).querySelector("svg text")?.textContent).toBe("\uf9f7");
+
+      const uploadShortcuts = within(await nav.findByRole("group", { name: "Uploaded PDFs" }));
+      expect(uploadShortcuts.getAllByRole("button")).toHaveLength(9);
+      fireEvent.click(nav.getByRole("button", { name: "View all" }));
+      const overflow = within(await screen.findByRole("dialog", { name: "My Workspace items" }));
+      fireEvent.change(overflow.getByRole("searchbox"), { target: { value: "original 12" } });
+      expect(overflow.queryByRole("button", { name: "Original 1" })).toBeNull();
+      fireEvent.click(overflow.getByRole("button", { name: "Original 12" }));
+      await screen.findByRole("dialog", { name: "Original 12" });
+      await waitFor(() => expect(window.location.pathname).toBe("/workspace/pdfs/file-12"));
+      expect(loadPdf).toHaveBeenCalledExactlyOnceWith("web", "org-1", "file-12");
+      window.history.back();
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await waitFor(() => expect(window.location.pathname).toBe("/workspace"));
+      window.history.forward();
+      await screen.findByRole("dialog", { name: "Original 12" });
+
+      fireEvent.click(screen.getByRole("button", { name: "Close dialog" }));
+      const table = within(await screen.findByRole("table", { name: "PDFs" }));
+      expect(table.getAllByRole("row")).toHaveLength(11);
+      expect(table.getByRole("button", { name: "Open Workspace file" })).toBeTruthy();
+      fireEvent.click(within(screen.getByRole("navigation", { name: "PDFs pages" })).getByRole("button", { name: "Next page" }));
+      expect(table.getAllByRole("row")).toHaveLength(4);
+      expect(table.getByRole("button", { name: "Open Original 12" })).toBeTruthy();
+      fireEvent.change(screen.getByRole("searchbox", { name: "Search PDFs" }), { target: { value: "original 2" } });
+      expect(table.getAllByRole("row")).toHaveLength(2);
+      expect(table.getByRole("button", { name: "Open Original 2" })).toBeTruthy();
+      expect(apiClient.listUploadedPdfs).toHaveBeenCalledTimes(1);
+    } finally {
+      cleanup();
+      restoreDialogs();
+    }
+  });
+
+  it("searches and pages Publishing registers as the user types or chooses a status", async () => {
+    const date = "2026-11-24T00:00:00Z";
+    const drafts: apiClient.KnowledgeDraftSummary[] = Array.from({ length: 12 }, (_, index) => ({
+      id: `draft-${index}`, title: `Draft ${index + 1}`, organizationId: "org-1", classification: "INTERNAL",
+      responsibleDepartmentId: "dept-1", targetScopeType: null, versionId: `version-${index}`, mimeType: "text/plain",
+      contentHash: "hash", currentVersion: 1, hasPendingSubmission: false, createdAt: date, updatedAt: date,
+    }));
+    const submissions: apiClient.KnowledgeSubmission[] = Array.from({ length: 12 }, (_, index) => ({
+      id: `submission-${index}`, title: `Submission ${index + 1}`, draftId: `submitted-${index}`,
+      snapshotVersionId: `snapshot-${index}`, classification: "INTERNAL", responsibleDepartmentId: "dept-1",
+      targetScopeType: "ORGANIZATION", targetDepartmentId: null, contentHash: "hash",
+      status: index === 11 ? "REJECTED" : "PENDING_REVIEW", publicationState: "NONE", submittedAt: date,
+      publishedVersionId: null, decisionComment: null,
+    }));
+    vi.mocked(apiClient.listKnowledgeDrafts).mockResolvedValue(drafts);
+    vi.mocked(apiClient.listKnowledgeSubmissions).mockResolvedValue(submissions);
+    await enterWorkspace();
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Workspace" })).getByRole("button", { name: "Publishing" }));
+    const draftTable = within(await screen.findByRole("table", { name: "Drafts" }));
+    expect(draftTable.getAllByRole("row")).toHaveLength(11);
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Drafts pages" })).getByRole("button", { name: "Next page" }));
+    expect(draftTable.getAllByRole("row")).toHaveLength(3);
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search drafts" }), { target: { value: "draft 4" } });
+    expect(draftTable.getByRole("button", { name: "Draft 4" })).toBeTruthy();
+    expect(draftTable.getAllByRole("row")).toHaveLength(2);
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Publishing" })).getByRole("button", { name: "Submissions" }));
+    const submissionsTable = within(await screen.findByRole("table", { name: "Submissions" }));
+    expect(submissionsTable.getAllByRole("row")).toHaveLength(11);
+    fireEvent.change(screen.getByRole("combobox", { name: "Submission status" }), { target: { value: "Rejected" } });
+    expect(submissionsTable.getAllByRole("row")).toHaveLength(2);
+    expect(submissionsTable.getByRole("button", { name: "Open details for Submission 12" })).toBeTruthy();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search submissions" }), { target: { value: "no match" } });
+    expect(screen.getByText("No matching submissions")).toBeTruthy();
+  });
+
   it("opens a Home type shortcut as the active Master List page and returns to Home", async () => {
     const guide: apiClient.PublishedKnowledge = { ...organizationPublication,
       management: { type: "Guide", version: "1.0", expirationDate: null, changeNote: "" } };
@@ -433,5 +528,24 @@ describe("ArdenShell entry addresses", () => {
     fireEvent.click(screen.getByRole("button", { name: /Workspace: Test Org/i }));
     expect(await screen.findByRole("heading", { name: "Choose your workspace" })).toBeTruthy();
     await waitFor(() => expect(window.location.pathname).toBe("/workspaces"));
+  });
+
+  it("clears uploaded PDF shortcuts while the next organization is loading", async () => {
+    twoOrganizations();
+    const createdAt = "2026-11-24T00:00:00Z";
+    let finish: (files: apiClient.UploadedPdf[]) => void = () => {};
+    const otherUploads = new Promise<apiClient.UploadedPdf[]>(resolve => { finish = resolve; });
+    vi.mocked(apiClient.listUploadedPdfs).mockImplementation(async (_platform, id) => id === "org-1"
+      ? [{ id: "first-pdf", name: "First private PDF", createdAt, sizeBytes: 600 }] : otherUploads);
+    render(createElement(ArdenShell, { platform: "web" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Test Org/ }));
+    expect(await screen.findByRole("button", { name: "First private PDF" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Workspace: Test Org/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Other Org/ }));
+    await screen.findByRole("button", { name: /Workspace: Other Org/i });
+    expect(screen.queryByRole("button", { name: "First private PDF" })).toBeNull();
+    finish([{ id: "other-pdf", name: "Other private PDF", createdAt, sizeBytes: 600 }]);
+    expect(await screen.findByRole("button", { name: "Other private PDF" })).toBeTruthy();
   });
 });

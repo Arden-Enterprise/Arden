@@ -67,6 +67,29 @@ describe("Root workspace shell", () => {
     expect(screen.getByRole("status").textContent).toContain("installation");
   });
 
+  it("explains the disabled organization pages and opens the switcher from the hint", async () => {
+    renderWorkspace();
+    await screen.findByRole("heading", { name: "Organizations" });
+    const hint = document.getElementById("root-nav-hint")!;
+    expect(hint.textContent).toContain("to use Library, Reviews, IAM admins");
+    for (const name of ["Library", "IAM admins"]) {
+      expect(screen.getByRole("button", { name }).getAttribute("aria-describedby")).toBe("root-nav-hint");
+    }
+    const choose = within(hint).getByRole("button", { name: "Choose an organization" });
+    fireEvent.click(choose);
+    // Cancelling returns focus to the hint button, not the switcher.
+    fireEvent.keyDown(await screen.findByRole("dialog", { name: "Switch organization" }), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Switch organization" })).toBeNull());
+    expect(document.activeElement).toBe(choose);
+    fireEvent.click(choose);
+    const palette = await screen.findByRole("dialog", { name: "Switch organization" });
+    fireEvent.change(within(palette).getByRole("combobox"), { target: { value: "harb" } });
+    fireEvent.keyDown(within(palette).getByRole("combobox"), { key: "Enter" });
+    expect(await screen.findByText("Administration of Harbor Logistics")).toBeTruthy();
+    expect(document.getElementById("root-nav-hint")).toBeNull();
+    expect(screen.getByRole("button", { name: "Library" }).getAttribute("aria-describedby")).toBeNull();
+  });
+
   it("switches organization from the Ctrl K palette, keeps the address, and returns focus on Escape", async () => {
     renderWorkspace();
     await screen.findByRole("heading", { name: "Organizations" });

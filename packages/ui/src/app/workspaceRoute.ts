@@ -4,7 +4,7 @@ import type { WorkspaceView } from "../shared/types";
 /** Where My Workspace is: Notes, PDFs, an item, a folder, Trash or Archive. */
 export type PrivateLocation =
   | { kind: "root" }
-  | { kind: "pdfs" }
+  | { kind: "pdfs"; id?: string }
   | { kind: "note"; id: string }
   | { kind: "collection"; id: string }
   | { kind: "trash" }
@@ -98,7 +98,10 @@ export function parseWorkspacePath(pathname: string, search?: string): Workspace
     case "private":
     case "workspace":
       if (first === undefined) return { view: "personal-workspace", at: { kind: "root" } };
-      if (section === "workspace" && first === "pdfs" && second === undefined) return { view: "personal-workspace", at: { kind: "pdfs" } };
+      if (section === "workspace" && first === "pdfs") {
+        if (second === undefined) return { view: "personal-workspace", at: { kind: "pdfs" } };
+        return id(second) ? { view: "personal-workspace", at: { kind: "pdfs", id: second } } : null;
+      }
       if (second === undefined && (first === "trash" || first === "archive")) return { view: "personal-workspace", at: { kind: first } };
       if (first === "notes" && id(second)) return { view: "personal-workspace", at: { kind: "note", id: second! } };
       if ((first === "folders" || first === "collections") && id(second)) return { view: "personal-workspace", at: { kind: "collection", id: second! } };
@@ -152,7 +155,7 @@ function reviewsPath(at: KnowledgeReviewLocation): string {
 function privatePath(at: PrivateLocation): string {
   switch (at.kind) {
     case "root": return "/workspace";
-    case "pdfs": return "/workspace/pdfs";
+    case "pdfs": return at.id ? `/workspace/pdfs/${encodeURIComponent(at.id)}` : "/workspace/pdfs";
     case "trash": return "/workspace/trash";
     case "archive": return "/workspace/archive";
     case "note": return `/workspace/notes/${encodeURIComponent(at.id)}`;
@@ -189,8 +192,9 @@ export function routeForView(view: WorkspaceView, features: FeatureLocations): W
 export function allowedRoute(route: WorkspaceRoute, capabilities: RouteCapabilities): WorkspaceRoute {
   if (route.view === "organization-access" && !capabilities.admin) return homeRoute;
   if (route.view === "personal-workspace" && !capabilities.privateNotes) {
-    return capabilities.uploadedPdfs && (route.at.kind === "pdfs" || route.at.kind === "root")
-      ? { view: "personal-workspace", at: { kind: "pdfs" } } : homeRoute;
+    if (!capabilities.uploadedPdfs) return homeRoute;
+    if (route.at.kind === "pdfs") return route;
+    return route.at.kind === "root" ? { view: "personal-workspace", at: { kind: "pdfs" } } : homeRoute;
   }
   // Reviews belongs to Organization Admins and members with an active reviewer grant.
   if (route.view === "review-queue" && !capabilities.reviews) return homeRoute;

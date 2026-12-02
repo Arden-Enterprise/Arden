@@ -52,6 +52,11 @@ const pdfItemBodyLimit = maxPdfBase64Length + maxBodyBytes * 6 + 4096;
 const maxTitleCodePoints = 200;
 const defaultListLimit = 50;
 const uuidPattern = "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
+type PublishingQuery = { limit?: string; cursor?: string };
+const publishingQuerySchema = { type: "object", additionalProperties: false, properties: {
+  limit: { type: "string", pattern: "^(?:[1-9][0-9]?|100)$", maxLength: 3 },
+  cursor: { type: "string", minLength: 1, maxLength: 1024 },
+} };
 // Decision 0013: legacy classification is optional input and no longer routes review.
 const classificationSchema = { type: "string", enum: [...allKnowledgeClassifications] } as const;
 /** Request shape for Target Readers (draft save) and approved readers (review decision). */
@@ -1268,18 +1273,21 @@ export function buildApp(dependencies: AppDependencies) {
     }
   });
 
-  app.get<{ Params: { organizationId: string } }>("/api/v1/organizations/:organizationId/knowledge/drafts", {
+  app.get<{ Params: { organizationId: string }; Querystring: PublishingQuery }>("/api/v1/organizations/:organizationId/knowledge/drafts", {
     schema: { params: { type: "object", required: ["organizationId"], properties: {
       organizationId: { type: "string", pattern: uuidPattern },
-    } } },
+    } }, querystring: publishingQuerySchema },
   }, async (request, reply) => {
     const context = await requestActor(request, reply);
     if (!context) return;
     try {
-      const drafts = await dependencies.repository.listKnowledgeDrafts(context.userId, request.params.organizationId);
+      const cursor = request.query.cursor ? decodeCursor(request.query.cursor, true) : null;
+      if (request.query.cursor && !cursor) return reply.code(400).send(safeError("INVALID_REQUEST", "The cursor is invalid.", request.id));
+      const limit = Number(request.query.limit ?? 100);
+      const drafts = await dependencies.repository.listKnowledgeDrafts(context.userId, request.params.organizationId, { limit, cursor });
       if (!drafts) return reply.code(404).send(resourceNotAvailable(request.id));
       reply.header("Cache-Control", "no-store");
-      return { items: drafts.map(representSharedDraftSummary) };
+      return representPublishingPage(drafts, limit, representSharedDraftSummary);
     } catch (error) {
       request.log.error({ errorType: safeErrorType(error), requestId: request.id }, "Shared draft list failed");
       return reply.code(500).send(safeError("INTERNAL_ERROR", "The request could not be completed.", request.id));
@@ -1925,18 +1933,21 @@ export function buildApp(dependencies: AppDependencies) {
     }
   });
 
-  app.get<{ Params: { organizationId: string } }>("/api/v1/organizations/:organizationId/knowledge/submissions", {
+  app.get<{ Params: { organizationId: string }; Querystring: PublishingQuery }>("/api/v1/organizations/:organizationId/knowledge/submissions", {
     schema: { params: { type: "object", required: ["organizationId"], properties: {
       organizationId: { type: "string", pattern: uuidPattern },
-    } } },
+    } }, querystring: publishingQuerySchema },
   }, async (request, reply) => {
     const context = await requestActor(request, reply);
     if (!context) return;
     try {
-      const submissions = await dependencies.repository.listKnowledgeSubmissions(context.userId, request.params.organizationId);
+      const cursor = request.query.cursor ? decodeCursor(request.query.cursor, true) : null;
+      if (request.query.cursor && !cursor) return reply.code(400).send(safeError("INVALID_REQUEST", "The cursor is invalid.", request.id));
+      const limit = Number(request.query.limit ?? 100);
+      const submissions = await dependencies.repository.listKnowledgeSubmissions(context.userId, request.params.organizationId, { limit, cursor });
       if (!submissions) return reply.code(404).send(resourceNotAvailable(request.id));
       reply.header("Cache-Control", "no-store");
-      return { items: submissions.map(representSubmission) };
+      return representPublishingPage(submissions, limit, representSubmission);
     } catch (error) {
       request.log.error({ errorType: safeErrorType(error), requestId: request.id }, "Knowledge submission list failed");
       return reply.code(500).send(safeError("INTERNAL_ERROR", "The request could not be completed.", request.id));
@@ -2953,7 +2964,17 @@ function encodeCursor(cursor: DraftCursor): string {
   return Buffer.from(JSON.stringify(cursor), "utf8").toString("base64url");
 }
 
-function decodeCursor(value: string): DraftCursor | null {
+function representPublishingPage<T extends { id: string; listCursorAt?: string }, R>(
+  rows: T[], limit: number, represent: (row: T) => R,
+) {
+  const items = rows.slice(0, limit).map(represent);
+  const last = rows[limit - 1];
+  return rows.length > limit && last?.listCursorAt
+    ? { items, nextCursor: encodeCursor({ updatedAt: last.listCursorAt, draftId: last.id }) }
+    : { items };
+}
+
+function decodeCursor(value: string, exactTimestamp = false): DraftCursor | null {
   if (value.length > 1024 || !/^[A-Za-z0-9_-]+$/.test(value)) return null;
   try {
     const parsed: unknown = JSON.parse(Buffer.from(value, "base64url").toString("utf8"));
@@ -2961,7 +2982,10 @@ function decodeCursor(value: string): DraftCursor | null {
     const record = parsed as Record<string, unknown>;
     if (typeof record.updatedAt !== "string" || !Number.isFinite(Date.parse(record.updatedAt))) return null;
     if (typeof record.draftId !== "string" || !new RegExp(uuidPattern, "i").test(record.draftId)) return null;
-    return { updatedAt: new Date(record.updatedAt).toISOString(), draftId: record.draftId };
+    const normalized = new Date(record.updatedAt).toISOString();
+    if (exactTimestamp && (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/.test(record.updatedAt)
+      || `${record.updatedAt.slice(0, 23)}Z` !== normalized)) return null;
+    return { updatedAt: exactTimestamp ? record.updatedAt : normalized, draftId: record.draftId };
   } catch {
     return null;
   }

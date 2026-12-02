@@ -377,8 +377,25 @@ export function loadKnowledgeOptions(platform: Platform, organizationId: string)
   return request(platform, `${knowledgePath(organizationId)}/options`);
 }
 
-export async function listKnowledgeDrafts(platform: Platform, organizationId: string): Promise<KnowledgeDraftSummary[]> {
-  return (await request<{ items: KnowledgeDraftSummary[] }>(platform, `${knowledgePath(organizationId)}/drafts`)).items;
+async function loadPublishingList<T extends { id: string }>(platform: Platform, path: string): Promise<T[]> {
+  const items = new Map<string, T>();
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const page: { items: T[]; nextCursor?: string } = await request(platform,
+      cursor ? `${path}?${new URLSearchParams({ cursor })}` : path);
+    for (const item of page.items) if (!items.has(item.id)) items.set(item.id, item);
+    cursor = page.nextCursor;
+    if (cursor) {
+      if (seen.has(cursor)) throw new Error("The list couldn’t be loaded. Try again.");
+      seen.add(cursor);
+    }
+  } while (cursor);
+  return [...items.values()];
+}
+
+export function listKnowledgeDrafts(platform: Platform, organizationId: string): Promise<KnowledgeDraftSummary[]> {
+  return loadPublishingList(platform, `${knowledgePath(organizationId)}/drafts`);
 }
 
 export function deleteKnowledgeDraft(platform: Platform, organizationId: string,
@@ -534,9 +551,8 @@ export function withdrawKnowledgeSubmission(platform: Platform, organizationId: 
   return request(platform, `${knowledgePath(organizationId)}/submissions/${submissionId}/withdraw`, { method: "POST" });
 }
 
-export async function listKnowledgeSubmissions(platform: Platform, organizationId: string): Promise<KnowledgeSubmission[]> {
-  const result = await request<{ items: KnowledgeSubmission[] }>(platform, `${knowledgePath(organizationId)}/submissions`);
-  return result.items;
+export function listKnowledgeSubmissions(platform: Platform, organizationId: string): Promise<KnowledgeSubmission[]> {
+  return loadPublishingList(platform, `${knowledgePath(organizationId)}/submissions`);
 }
 
 /** Pending queue plus the reviewer's decided submissions; servers before REV-02 return no history. */
@@ -1030,14 +1046,18 @@ export async function apiRequest<T>(platform: Platform, path: string, init: Requ
   return request<T>(platform, path, init);
 }
 
-export type IamPermission = "MEMBERS" | "DEPARTMENTS" | "REVIEWER_GRANTS" | "DOCUMENT_GOVERNANCE" | "SHARING";
+export type IamPermission = "MEMBERS" | "DEPARTMENTS" | "REVIEWER_GRANTS" | "DOCUMENT_GOVERNANCE" | "SHARING" | "SELF_APPROVAL";
 export const iamPermissionOptions: ReadonlyArray<{ id: IamPermission; label: string; description: string }> = [
   { id: "MEMBERS", label: "Members", description: "Invite and deactivate members, assign departments" },
   { id: "DEPARTMENTS", label: "Departments", description: "Create, edit and delete departments" },
   { id: "REVIEWER_GRANTS", label: "Reviewer grants", description: "Grant and revoke other members' review permission" },
   { id: "DOCUMENT_GOVERNANCE", label: "Document governance", description: "Catalog, audited inspection, direct withdrawal" },
   { id: "SHARING", label: "Sharing configuration", description: "Direct-share settings" },
+  { id: "SELF_APPROVAL", label: "Self-approval", description: "Approve or reject their own submissions without a reviewer grant" },
 ];
+/** Decision 0043: a new IAM admin receives every permission except Self-approval, which Root enables separately. */
+export const defaultIamPermissions: readonly IamPermission[] = iamPermissionOptions
+  .map((option) => option.id).filter((id) => id !== "SELF_APPROVAL");
 export type RootOrganization = { id: string; name: string; status: string; createdAt: string; memberCount: number; departmentCount: number; pendingReviewCount: number;
   unreadNoticeCount: number; iamAdminCount: number };
 export type IamAdmin = { membershipId: string; fullName: string; email: string; permissions: IamPermission[] };
