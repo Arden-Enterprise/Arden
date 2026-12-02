@@ -117,6 +117,8 @@ erDiagram
         text title
         text status
         integer current_version_no
+        uuid pdf_upload_request_id "nullable"
+        text pdf_upload_request_hash "nullable"
     }
     private_version {
         uuid id PK
@@ -130,7 +132,7 @@ erDiagram
         uuid id PK
         uuid organization_id FK
         uuid document_id FK "private item, nullable"
-        uuid uploaded_pdf_id FK "uploaded PDF, nullable"
+        uuid private_version_id FK "pinned private PDF, nullable"
         uuid company_document_id FK "Release Document, nullable"
         uuid working_version_id FK "sealed PDF, nullable"
         text shared_title "nullable"
@@ -193,7 +195,8 @@ erDiagram
     private_folder |o--o{ private_document : "groups"
     private_document ||--o{ private_version : "versions"
     membership ||--o{ private_version : "creates"
-    private_document |o--o{ direct_share : "shares current private item"
+    private_document |o--o{ direct_share : "shares private item"
+    private_version |o--o{ direct_share : "pins exact private PDF"
     membership ||--o{ direct_share : "shares or receives"
     arden_system__administrator ||--o{ arden_system__admin_session : "authenticates"
     arden_system__administrator |o--o{ arden_system__administration_event : "audits"

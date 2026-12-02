@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError, findKnowledgeReaders, type KnowledgeReaderMatch } from "../shared/api-client";
-import { listItemShares, revokeItemShare, shareItem, type ItemShares, type ShareScope } from "../shared/direct-share-api";
+import { listItemShares, revokeItemShare, shareItem, type ItemShares } from "../shared/direct-share-api";
 import { Icon } from "../shared/Icon";
 import type { Platform } from "../shared/types";
 
@@ -8,17 +8,15 @@ import type { Platform } from "../shared/types";
  * Decision 0034 (spec F03-SHR): give named members of this organization view-only access to a private item,
  * without review, and revoke it. Departments and the whole organization are reached by contributing a copy.
  */
-export function SharePeoplePanel({ platform, organizationId, item, onBack, onContribute, scope = "private-workspace", authorEmail }: {
+export function SharePeoplePanel({ platform, organizationId, item, onBack, onContribute, authorEmail }: {
   platform: Platform;
   organizationId: string;
   item: { id: string; title: string };
   onBack: () => void;
   /** Switches to contributing a copy, suggested as the item reaches many people. */
   onContribute?: () => void;
-  scope?: ShareScope;
   authorEmail?: string;
 }) {
-  const pinnedPdf = scope === "uploaded-pdfs";
   const [shares, setShares] = useState<ItemShares | null>(null);
   const [selected, setSelected] = useState<KnowledgeReaderMatch[]>([]);
   const [query, setQuery] = useState("");
@@ -32,11 +30,11 @@ export function SharePeoplePanel({ platform, organizationId, item, onBack, onCon
   useEffect(() => {
     mounted.current = true;
     let present = true;
-    void listItemShares(platform, organizationId, item.id, scope)
+    void listItemShares(platform, organizationId, item.id)
       .then((loaded) => { if (present) setShares(loaded); })
       .catch((cause: unknown) => { if (present) setError(message(cause, "Who has access couldn’t be loaded.")); });
     return () => { present = false; mounted.current = false; };
-  }, [platform, organizationId, item.id, scope]);
+  }, [platform, organizationId, item.id]);
 
   useEffect(() => {
     if (query.trim().length < 2) { setMatches([]); setSearching(false); return; }
@@ -72,26 +70,26 @@ export function SharePeoplePanel({ platform, organizationId, item, onBack, onCon
       if (mounted.current) setBusy(false);
     }
   };
-  const share = () => run(() => shareItem(platform, organizationId, item.id, selected.map((member) => member.id), scope), () => {
+  const share = () => run(() => shareItem(platform, organizationId, item.id, selected.map((member) => member.id)), () => {
     const names = selected.map((member) => member.name).join(", ");
     setSelected([]);
     return `Shared with ${names}`;
   });
   const revoke = (shareId: string | null, name?: string) =>
-    run(() => revokeItemShare(platform, organizationId, item.id, shareId, scope), () => {
+    run(() => revokeItemShare(platform, organizationId, item.id, shareId), () => {
       return name ? `${name} no longer has access` : "Nobody else has access now";
     });
 
   return <div className="share-island release-file-share"
     onKeyDown={event => { if (event.key === "Escape" && busy) { event.preventDefault(); event.stopPropagation(); } }}>
-    <p className="island-meta">{pinnedPdf ? "Recipients can view the version you share."
-      : "Recipients can view the latest saved version."}</p>
+    <p className="island-meta">New shares follow the latest saved version.</p>
     {!shares && !error && <p className="island-meta" role="status">Loading who has access…</p>}
     {shares && <section aria-label="People with access" className="share-people">
       {recipients.length === 0 ? <p className="island-meta">Only you have access.</p>
         : <ul className="share-recipients">{recipients.map((recipient) => <li key={recipient.shareId}>
           <span className="km-member-identity"><strong>{recipient.name}</strong>
-            <small>{recipient.active ? recipient.email ?? "" : "No longer an active member"}</small></span>
+            <small>{[recipient.active ? recipient.email : "No longer an active member",
+              recipient.pinned ? "Pinned version" : null].filter(Boolean).join(" · ")}</small></span>
           <button type="button" className="secondary-button" disabled={busy}
             aria-label={`Revoke access for ${recipient.name}`} onClick={() => void revoke(recipient.shareId, recipient.name)}>Revoke</button>
         </li>)}</ul>}

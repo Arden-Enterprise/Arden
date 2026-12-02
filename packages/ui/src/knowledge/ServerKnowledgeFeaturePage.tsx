@@ -9,7 +9,7 @@ import { KnowledgeHeading, KnowledgeNotice } from "./KnowledgePrimitives";
 import { Icon } from "../shared/Icon";
 import { IslandCell, IslandRow, IslandTable } from "../shared/IslandTable";
 import {
-  ApiError, createKnowledgeDraft, createPdfKnowledgeDraft, decideKnowledgeReview, loadKnowledgeDraft,
+  ApiError, createKnowledgeDraft, decideKnowledgeReview, loadKnowledgeDraft,
   withdrawKnowledgeSubmission, retryKnowledgePublication,
   listPublishedVersions, type PublishedVersionChoice, loadKnowledgeReview, loadPublishedKnowledge, type PublicationRenewalState, saveKnowledgeDraft, replaceKnowledgePdf,
   submitKnowledgeDraft, type KnowledgeDraftRecord, type KnowledgeDraftSummary, type KnowledgeReviewDetail,
@@ -338,7 +338,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       reviews: publicationReviews,
       contributions: draftList || (homeActive && screen === "editor"),
       documentOwnership: submissionHistory || (homeActive && screen === "document"),
-      uploadedPdfs: homeActive && screen === "create",
+      uploadedPdfs: embedded && homeActive && screen === "create",
       publicationManagement: submissionHistory && Boolean(selectedSubmissionId || focusContributionDocumentId),
       submissionHistory,
       catalog: (homeBrowse && libraryTab === "organization") || masterBrowse,
@@ -844,17 +844,12 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     if (creatingDraft.current) return;
     creatingDraft.current = true;
     void run(async () => {
-      const request = JSON.stringify([source.key, source.kind === "original" ? source.title : null]);
+      const request = source.key;
       const attempt = draftCreateAttempts.current.get(request) ?? { key: crypto.randomUUID() };
       draftCreateAttempts.current.set(request, attempt);
       try {
-        let loaded: KnowledgeDraftRecord;
-        if (source.kind === "original") {
-          loaded = await createPdfKnowledgeDraft(platform, organizationId, { title: source.title, uploadedPdfId: source.id }, attempt.key);
-        } else {
-          attempt.createdId ??= (await createKnowledgeDraft(platform, organizationId, source.versionId, undefined, attempt.key)).id;
-          loaded = await loadKnowledgeDraft(platform, organizationId, attempt.createdId);
-        }
+        attempt.createdId ??= (await createKnowledgeDraft(platform, organizationId, source.versionId, undefined, attempt.key)).id;
+        const loaded = await loadKnowledgeDraft(platform, organizationId, attempt.createdId);
         draftCreateAttempts.current.delete(request);
         finishCreation(loaded);
       } catch (cause) {
@@ -1824,9 +1819,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
           busy={busy} onBusy={setBusy} onDirty={setCreationDirty} onCancel={cancelCreation}
           uploads={uploadRequest} onSaved={finishCreation} onOpenSaved={id => guardDiscard(creationDirty, () => { void openDraft(id); })} />
         : <PublishingDraftPicker key={draftSource.navigationId ?? "new"} notes={workspaceNotes}
-          originals={uploadRequest.data ?? []} initialSource={draftSource.key}
-          isLoading={workspaceNotesLoading || uploadRequest.loading}
-          retryOriginals={uploadRequest.error ? () => void uploadRequest.refresh() : undefined}
+          initialSource={draftSource.key} isLoading={workspaceNotesLoading}
           busy={busy} onCreate={createPublishingDraft} onCancel={showDrafts} onOpenWorkspace={onOpenMyWorkspace} />)
       : screen === "editor" && draft && editor ? <>
         <header className="draft-editor-header">
