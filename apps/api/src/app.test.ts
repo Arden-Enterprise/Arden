@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { comparisonPdf } from "./knowledge/pdf-text.test-support.js";
 import { buildApp } from "./app.js";
+import * as notificationRealtime from "./notifications/realtime.js";
 import type { AuthProvider, SupabaseSignUp } from "./auth/provider.js";
 import { ReviewerGrantConflictError, ReviewerGrantSelfError, type ReviewBaseVersion, type PublishedVersionSummary, type ActiveMembership, type ArdenDataRepository, type DecidedReview, type AuthorizedAiSource, type CreatedOrganization, type CreateSharedDraftResult, type OrganizationSetup, type DecideReviewResult, type DeleteDepartmentResult, type DraftCursor, type DraftListItem, type DraftPatch, type DraftUpdateResult, type DraftWrite, type KnowledgeDraftVersion, type KnowledgeOptions, type MembershipSummary, type OrganizationAdminData, type PrivateContributionSource, type PrivateDraft, type PublishedKnowledge, type ReviewerGrantInput, type ReviewerGrantRecord, type ReviewDetail, type SharedDraftPatch, type SharedKnowledgeDraft, type SharedKnowledgeSubmission, type StoredContentFields, type SubmitKnowledgeDraftResult, type UpdateSharedDraftResult, type WithdrawKnowledgeSubmissionResult, type RetryKnowledgePublicationResult, type GovernancePublication, type GovernanceInspectionView, type GovernanceDocumentView, type PublicationReport, type OpenGovernanceInspectionResult, type DirectWithdrawalResult, type ReportPublicationResult, type PublicationChangeInput, type RequestPublicationChangeResult, type PublicationRenewalInput, type PublicationRenewalState, type RequestPublicationRenewalResult } from "./db/repository.js";
 import type { AssignedReview } from "./knowledge/review-queue.js";
@@ -1199,6 +1200,35 @@ describe("API auth and private draft routes", () => {
     expect(stale.statusCode).toBe(412);
     expect(stale.json().error.code).toBe("VERSION_CONFLICT");
     expect(repository.currentBody).toBe("Private body");
+  });
+
+  it("broadcasts private changes only after a successful save without delaying it for delivery", async () => {
+    let delivered!: () => void;
+    const send = vi.spyOn(notificationRealtime, "broadcastSharedItemChange")
+      .mockReturnValue(new Promise<void>(resolve => { delivered = resolve; }));
+    const listShares = vi.fn(async () => ({ settings: { enabled: true, recipientLimit: 10 }, recipients: [{
+      membershipId: otherId, shareId: versionId, name: "Reader", email: null, active: true, sharedAt: new Date(0),
+    }] }));
+    const liveApp = buildApp({ checkDatabase: async () => undefined, auth: null, authTrustedOrigins: ["http://localhost:5180"],
+      secureCookies: false, repository: Object.assign(repository, { directShares: { listShares,
+        settings: async () => null, updateSettings: async () => null, share: async () => ({ kind: "not-found" as const }),
+        revoke: async () => null, listSharedWithMe: async () => [], getSharedItem: async () => null,
+      } }), storage,
+      testActor: { userId: ownerId, email: "owner@example.test", fullName: "Owner", emailVerified: true },
+      notificationRealtime: { endpoint: "https://realtime.example.test/realtime/v1",
+        signingKey: new TextEncoder().encode("a".repeat(64)), namespace: "test" },
+    });
+    try {
+      const url = `/api/v1/organizations/${organizationId}/private-workspace/drafts/${draftId}`;
+      const headers = { origin: "http://localhost:5180", "if-match": '"1"' };
+      expect((await liveApp.inject({ method: "PATCH", url, headers, payload: { body: "Rejected save" } })).statusCode).toBe(412);
+      expect(send).not.toHaveBeenCalled();
+      const response = await liveApp.inject({ method: "PATCH", url, headers: { ...headers, "if-match": '"2"' }, payload: { body: "Saved words" } });
+      expect(response.statusCode).toBe(200);
+      expect(repository.currentBody).toBe("Saved words");
+    } finally { delivered(); await liveApp.close(); }
+    expect(listShares).toHaveBeenCalledExactlyOnceWith(ownerId, organizationId, draftId);
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.anything(), { organizationId, membershipId: otherId, itemId: draftId });
   });
 
   it("updates with an expected version and advances the immutable version number", async () => {

@@ -742,6 +742,7 @@ button.review-row:disabled { cursor: progress; }
 .direct-share-copy { display: grid; gap: 2px; min-width: 0; }
 .direct-share-copy strong, .direct-share-copy span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .direct-share-copy span { color: var(--arden-text-secondary); font-size: 12px; }
+.shared-item-live { display: contents; }
 .shared-item-label { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--arden-warning); font-size: 13px; }
 .shared-item-text { max-width: 760px; color: var(--arden-text-primary); font-size: 15px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
 
@@ -774,6 +775,9 @@ button.review-row:disabled { cursor: progress; }
   border-right-color: transparent;
   border-radius: 50%;
 }
+.review-board-refresh { display: inline-flex; align-items: center; gap: 8px; }
+.review-board-refresh .knowledge-loading-spinner { visibility: hidden; }
+.review-board-refresh[aria-busy="true"] .knowledge-loading-spinner { visibility: visible; }
 
 @media (prefers-reduced-motion: no-preference) {
   .knowledge-loading-spinner { animation: knowledge-spin 800ms linear infinite; }

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ApiError } from "../shared/api-client";
-import { listSharedWithMe, loadSharedItem, loadSharedPdf, type SharedItem, type SharedItemSummary } from "../shared/direct-share-api";
+import { listSharedWithMe, loadSharedPdf, type SharedItem, type SharedItemSummary } from "../shared/direct-share-api";
 import { Icon } from "../shared/Icon";
 import type { Platform } from "../shared/types";
 import { PrivatePdfView } from "../personal-workspace/PrivatePdfView";
+import { useLiveSharedItem } from "./useLiveSharedItem";
+import { useNotifications } from "../notifications/NotificationProvider";
 
 const shortDate = (value: string) => new Date(value).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 const failure = (cause: unknown, fallback: string) => cause instanceof ApiError && cause.status === 404
@@ -19,6 +21,8 @@ export function DirectSharesSection({ platform, organizationId, refreshKey, onOp
   const [items, setItems] = useState<SharedItemSummary[] | null>(null);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const subscribe = useNotifications()?.subscribeSharedItems;
+  useEffect(() => subscribe?.(() => setAttempt(value => value + 1)), [subscribe]);
   useEffect(() => {
     let present = true;
     setError("");
@@ -49,47 +53,50 @@ export function DirectSharesSection({ platform, organizationId, refreshKey, onOp
  * A directly shared item, read only: the owner's current saved text, or their PDF without a Download action.
  * Hiding Download is a display rule; it does not stop someone saving what their browser shows.
  */
-export function SharedItemReader({ platform, organizationId, itemId, renderText, onBack, onLost }: {
+type SharedItemReaderProps = {
   platform: Platform; organizationId: string; itemId: string;
   renderText: (item: SharedItem) => ReactNode;
   onBack: () => void;
   /** Called when the item is no longer shared with this member. */
   onLost: () => void;
-}) {
-  const [item, setItem] = useState<SharedItem | null>(null);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    let present = true;
-    setItem(null); setError("");
-    void loadSharedItem(platform, organizationId, itemId).then((loaded) => { if (present) setItem(loaded); })
-      .catch((cause: unknown) => {
-        if (!present) return;
-        setError(failure(cause, "This item couldn’t be opened."));
-        if (cause instanceof ApiError && cause.status === 404) onLost();
-      });
-    return () => { present = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload only for another item
-  }, [platform, organizationId, itemId]);
-  const loadPdf = useCallback((id: string) => loadSharedPdf(platform, organizationId, id), [platform, organizationId]);
+};
+
+export function SharedItemReader(props: SharedItemReaderProps) {
+  return <LiveSharedItemReader key={`${props.platform}:${props.organizationId}:${props.itemId}`} {...props} />;
+}
+
+function LiveSharedItemReader({ platform, organizationId, itemId, renderText, onBack, onLost }: SharedItemReaderProps) {
+  const { item, error, pending, unavailable, root, refresh, reportAccessFailure } = useLiveSharedItem(platform, organizationId, itemId, onLost);
+  const loadPdf = useCallback(async (id: string, signal?: AbortSignal) => {
+    try { return await loadSharedPdf(platform, organizationId, id, signal); }
+    catch (cause) { reportAccessFailure(cause); throw cause; }
+  }, [platform, organizationId, reportAccessFailure]);
 
   const label = item ? <p className="shared-item-label" role="note"><Icon name="people" size={13} />
     Shared by {item.ownerName} — not reviewed · view only</p> : null;
   const back = <button type="button" className="secondary-button" onClick={onBack}>Back to Home</button>;
-  if (error) return <section className="shared-item-reader"><div className="pn-page-toolbar">{back}</div>
-    <p className="admin-feedback is-error" role="alert">{error}</p></section>;
+  const updates = <>
+    {error && <p className="admin-feedback is-error" role="alert">{error}{" "}
+      {!unavailable && <button type="button" className="pn-link-button" onClick={refresh}>Try again</button>}</p>}
+    {pending && <p className="shared-item-label" role="status">New content is available.{" "}
+      <button type="button" className="pn-link-button" onClick={refresh}>Update</button></p>}
+  </>;
+  if (error && !item) return <section className="shared-item-reader"><div className="pn-page-toolbar">{back}</div>
+    {updates}</section>;
   if (!item) return <section className="shared-item-reader"><p className="island-meta" role="status">Opening the shared item…</p></section>;
   if (item.kind === "pdf") {
-    return <PrivatePdfView itemId={item.id} title={item.title} revision={item.version} loadPdf={loadPdf} allowDownload={false}
+    return <div className="shared-item-live" ref={root}><PrivatePdfView itemId={item.id} title={item.title} revision={item.version} loadPdf={loadPdf} allowDownload={false} retainOnRefresh
       heading={<><span className="pn-page-icon" aria-hidden="true"><Icon name="pdf" size={22} /></span><h2>{item.title}</h2></>}
-      notice={label} toolbar={<><span className="note-toolbar-spacer" />{back}</>} />;
+      notice={<>{label}{updates}</>} toolbar={<><span className="note-toolbar-spacer" />{back}</>} /></div>;
   }
-  return <section className="pn-page shared-item-reader" aria-label={item.title}>
+  return <div className="shared-item-live" ref={root}><section className="pn-page shared-item-reader" aria-label={item.title}>
     <div className="pn-page-toolbar"><span className="note-toolbar-spacer" />{back}</div>
     <div className="pn-page-body">
       <div className="pn-page-heading"><span className="pn-page-icon" aria-hidden="true"><Icon name="document" size={22} /></span><h2>{item.title}</h2></div>
       {label}
+      {updates}
       <p className="pn-page-meta">Updated {shortDate(item.updatedAt)}</p>
       {renderText(item)}
     </div>
-  </section>;
+  </section></div>;
 }

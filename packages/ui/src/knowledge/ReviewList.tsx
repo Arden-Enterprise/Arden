@@ -108,7 +108,12 @@ export function ReviewList({ pending, decided, departmentName, busy, refreshing 
           onKeyDown={(event) => { if (event.key === "Escape") { setQuery(""); setFilterOpen(false); } }} />
       </label>}
       <span className="review-board-spacer" />
-      <button type="button" className="island-link-button review-board-refresh" disabled={busy || refreshing} onClick={onRefresh}>Refresh</button>
+      <button type="button" className="island-link-button review-board-refresh" aria-busy={refreshing}
+        disabled={busy || refreshing} onClick={onRefresh}>
+        <span className="knowledge-loading-spinner" aria-hidden="true" />
+        Refresh
+      </button>
+      <span className="sr-only" role="status">{refreshing ? "Refreshing reviews…" : ""}</span>
       <button type="button" className={`island-icon-button review-board-tool${filterOpen ? " is-active" : ""}`}
         aria-label="Filter" aria-pressed={filterOpen} data-tooltip="Filter"
         onClick={() => { if (filterOpen) setQuery(""); setFilterOpen(!filterOpen); }}><Icon name="filter" size={14} /></button>
