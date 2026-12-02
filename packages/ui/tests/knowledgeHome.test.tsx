@@ -50,7 +50,7 @@ function navigate(page: ReturnType<typeof render>, location: KnowledgeHomeLocati
 }
 
 describe("Home source contract", () => {
-  it.each(["web", "desktop"] as const)("returns an author's notification or citation to Publishing Submissions on %s", async platform => {
+  it.each(["web", "desktop"] as const)("keeps submission navigation for an author's notification and opens their restricted citation in Home on %s", async platform => {
     setup();
     const own = { ...department, isAuthor: true };
     vi.mocked(api.loadPublishedKnowledge).mockResolvedValue(own);
@@ -62,8 +62,8 @@ describe("Home source contract", () => {
     page.rerender(createElement(ServerKnowledgeFeaturePage, { ...props, platform, citationTarget: {
       documentId: own.draftId, versionId: own.id, excerpt: "Exact document content", navigationId: "own-citation" } }));
     await screen.findByRole("heading", { name: "Document information" });
-    fireEvent.click(screen.getByRole("button", { name: "Submissions" }));
-    expect(screen.getByRole("heading", { name: "Publishing" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Home" }));
+    expect(tab(/Shared with me/).getAttribute("aria-selected")).toBe("true");
   });
   it("counts the API's Shared list while the author's publications remain readable elsewhere", async () => {
     const lists = setup();

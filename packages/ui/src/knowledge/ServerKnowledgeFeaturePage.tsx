@@ -1136,9 +1136,14 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         .then((loaded) => {
           if (!present) return;
           if (loaded.id !== citationTarget.versionId) throw new Error("citation-version-mismatch");
-          setReaderBack(loaded.isAuthor ? "submissions" : "library");
+          const citation = "documentId" in citationTarget ? citationTarget : null;
+          if (citation) {
+            setReaderBack(isOrganizationPublication(loaded) ? "master-list" : "library");
+          } else {
+            setReaderBack(loaded.isAuthor ? "submissions" : "library");
+          }
           setLibraryTab(loaded.targetReaders?.mode === "ORGANIZATION" ? "organization" : loaded.targetReaders == null ? "other" : "shared");
-          setOpenedCitation("documentId" in citationTarget ? citationTarget : null);
+          setOpenedCitation(citation);
           setDocument(loaded); setScreen("document");
         })
         .catch((cause: unknown) => {

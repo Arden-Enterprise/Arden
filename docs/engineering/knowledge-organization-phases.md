@@ -131,12 +131,12 @@ Search, Ask Arden and Target Readers are unchanged. My Contributions continues t
 list the author's drafts and publications. A colleague in the same responsible
 department still sees readable Department/Selected publications in Shared.
 
-For notification/citation entry, the authorized publication detail includes only
-an actor-relative `isAuthor` boolean. An authored document returns to My
-Contributions; another author's document returns to Organization, Shared or Other
-according to its existing reader mode. Ordinary entry from an Organization list
-retains that list as its Back destination. Home counts use the server's filtered
-list without a second authorship filter or display-name comparison in the UI.
+An authored document opened from a publication notification returns to
+Submissions. From a citation, the reader returns to Master List for a current
+Organization publication and to Home for a restricted or earlier publication.
+Ordinary entry from an Organization list retains that list as its Back
+destination. Home counts use the server's filtered list without a second
+authorship filter or display-name comparison in the UI.
 
 Acceptance: KM2-P1-AUTH-1 (Department/Selected author excluded, colleague retained),
 -2 (own Organization/default readable lists unchanged), -3 (identity-safe detail,
