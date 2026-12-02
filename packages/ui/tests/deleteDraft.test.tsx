@@ -73,6 +73,31 @@ it("ignores a late successful mutation after leaving the dialog", async () => {
   expect(view.onDeleted).not.toHaveBeenCalled();
 });
 
+it.each([true, false, undefined])("offers deletion in Publishing Drafts only when Core reports eligibility (%s)", async canDelete => {
+  const list = vi.spyOn(api, "listKnowledgeDrafts").mockResolvedValue([{ ...draft, canDelete }]);
+  vi.spyOn(api, "listKnowledgeSubmissions").mockResolvedValue([]);
+  vi.spyOn(api, "loadKnowledgeOptions").mockResolvedValue({ departments: [], audiences: [] });
+  const remove = vi.spyOn(api, "deleteKnowledgeDraft").mockResolvedValue({ deleted: true });
+  render(createElement(ServerKnowledgeFeaturePage, {
+    platform: "web", organizationId: "org", organizationName: "Example", view: "knowledge", active: true,
+    contextOpen: false, onToggleContext: vi.fn(),
+    routeRequest: { location: { kind: "drafts" }, navigationId: "drafts" },
+  }));
+  const table = await screen.findByRole("table", { name: "Drafts" });
+  const action = within(table).queryByRole("button", { name: `Delete draft ${draft.title}` });
+  if (!canDelete) {
+    expect(action).toBeNull();
+    expect(remove).not.toHaveBeenCalled();
+    return;
+  }
+  expect(action).not.toBeNull();
+  fireEvent.click(action!);
+  list.mockResolvedValue([]);
+  fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete draft" }));
+  await waitFor(() => expect(remove).toHaveBeenCalledWith("web", "org", draft.id, draft.currentVersion));
+  await waitFor(() => expect(screen.queryByRole("button", { name: `Delete draft ${draft.title}` })).toBeNull());
+});
+
 it("keeps unsubmitted copies from Private reachable under Publishing Drafts", async () => {
   const origin = { ...draft, id: "copy", title: "Contributed PDF", mimeType: "application/pdf" as const };
   vi.spyOn(api, "listKnowledgeDrafts").mockResolvedValue([origin]);

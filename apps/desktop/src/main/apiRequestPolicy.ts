@@ -370,7 +370,8 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
   const knowledgeSubmit = knowledgeDraftSubmit.test(url.pathname) && request.method === "POST"
     && !request.body && Boolean(request.ifMatch) && Boolean(request.idempotencyKey);
   const knowledgeDelete = knowledgeDraftDelete.test(url.pathname) && request.method === "POST"
-    && request.body === undefined && Boolean(request.ifMatch) && !request.idempotencyKey && !url.search;
+    && request.body === undefined && Boolean(request.ifMatch) && !request.idempotencyKey && !url.search
+    && request.timeoutMs === undefined;
   const knowledgeDecision = knowledgeReviewDecision.test(url.pathname) && request.method === "POST"
     && Boolean(request.body) && Boolean(request.idempotencyKey) && !request.ifMatch;
   // T5.1 withdrawal and T6.3 publication retry: bodyless author actions that are idempotent by state.

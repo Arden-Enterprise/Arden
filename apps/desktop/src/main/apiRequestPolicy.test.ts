@@ -529,6 +529,10 @@ describe("desktop API request allowlist", () => {
     assert.equal(validateDesktopApiRequest(request), true);
     assert.equal(validateDesktopApiRequest({ ...request, ifMatch: undefined }), false);
     assert.equal(validateDesktopApiRequest({ ...request, body: "{}" }), false);
+    for (const change of [{ method: "GET" }, { idempotencyKey },
+      { path: `${request.path}?all=true` }, { timeoutMs: 60_000 }]) {
+      assert.equal(validateDesktopApiRequest({ ...request, ...change }), false);
+    }
   });
 
   it("allows exactly the decision 0034 private PDF routes and their size limits", () => {
