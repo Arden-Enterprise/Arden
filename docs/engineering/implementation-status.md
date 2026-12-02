@@ -8,12 +8,13 @@ Admin description in the historical inventory below.
 
 | Slice | State | Migrations | Evidence and limits |
 | --- | --- | --- | --- |
-| B: no admin self-approval or self-granted reviewer grant | Merged (PR #135) | `0095` | Core and PostgreSQL refusals with mutation-checked real-database tests |
+| B: no admin self-approval or self-granted reviewer grant (self-approval part superseded by ADR 0043) | Merged (PR #135) | `0095` | Core and PostgreSQL refusals with mutation-checked real-database tests |
 | C1/C2: five IAM permissions in Core and PostgreSQL | Merged (PR #138, #139) | `0096`–`0098` | Per-permission refusals in Core and in admin-mode database writes |
 | D: Root user, Root route group, console organization and IAM management | Merged (PR #142) | `0099`, `0100` | Real PostgreSQL with a dedicated `arden_system_auth` login |
 | E: author and Root notices (B3, B4), Root renewal on behalf | PR #145, merged (`b75215a`) | `0104` | Mutation-checked real-database tests; Root reads its notices in the console |
 | F: one Root, setup into existing organizations, recovery command | PR #145, merged (`b75215a`) | `0105` | Mutation-checked real-database tests; the built command was run on a disposable database |
 | Root workspace screens ([spec](../features/root-workspace/SPEC.md)) | PR #150, in review | `0108` | Component tests for RW-AC1 to RW-AC11 and G1 to G15; real PostgreSQL in CI for the organization summary, renewal guard and hint, Root names, department options, version history, review queue and Ask Arden recheck |
+| [ADR 0043](../decisions/0043-self-approval-permission.md): Root and Self-approval IAM admins decide their own submissions; reviewers never do; sidebar hint | Branch `feat/admin-self-approval-permission`, not merged | `0109` | Unit tests; real PostgreSQL 17 after full ownership handoff (CI rehearsal run locally); not rehearsed on a shared target or deployed |
 
 Root keeps the isolated `arden_system` sign-in. Its hidden, department-less membership in each organization holds the
 `ROOT`, `ORG_ADMIN` and five IAM roles and is provisioned only by `arden_system` routines that `arden_system_auth` alone

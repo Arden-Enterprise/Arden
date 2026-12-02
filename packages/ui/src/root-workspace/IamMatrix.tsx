@@ -17,7 +17,7 @@ function failure(cause: unknown, fallback: string): string {
   return cause instanceof ApiError && cause.message ? cause.message : fallback;
 }
 
-/** RW-AC8: every IAM admin against the five permissions; changes are staged and saved once (G12 guards the last admin). */
+/** RW-AC8: every IAM admin against the six permissions (0043 adds Self-approval); changes are staged and saved once (G12 guards the last admin). */
 export function IamMatrix({ platform, organization }: Props) {
   const unsaved = useRootUnsavedChanges();
   const [admins, setAdmins] = useState<IamAdmin[] | null>(null);
@@ -79,8 +79,8 @@ export function IamMatrix({ platform, organization }: Props) {
   const candidates = members.filter((member) => !adminIds.has(member.id));
 
   return <section className="root-iam" aria-label="IAM admins">
-    <p className="root-lead">Members with the permissions you enable. They decide submissions only with a reviewer grant,
-      and never their own. Changes take effect on the admin’s next request.</p>
+    <p className="root-lead">Members with the permissions you enable. They decide other people’s submissions only with a
+      reviewer grant, and their own only with Self-approval. Changes take effect on the admin’s next request.</p>
     {error && <p role="alert" className="system-console-error">{error}</p>}
     {message && <p role="status" className="root-iam-message">{message}</p>}
     {admins === null ? <p role="status" className="system-console-loading">Loading IAM admins…</p> : <>
