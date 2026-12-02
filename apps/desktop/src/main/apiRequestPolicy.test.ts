@@ -963,3 +963,45 @@ it("allows maintenance link-suggestions and link confirm/dismiss on both member 
     }
   }
 });
+
+it("allows Publishing department scope, discard-update, transfer-department, F4-05b handoff/requests, and graph contributorId on member and Root routes (T-22/T-23)", () => {
+  const memberId = "88888888-8888-4888-8888-888888888888";
+  for (const orgPrefix of [
+    `/api/v1/organizations/${organizationId}`,
+    `/api/v1/root/organizations/${organizationId}`,
+  ]) {
+    // Publishing -> Department draft scope
+    assert.equal(validateDesktopApiRequest({ path: `${orgPrefix}/knowledge/drafts?scope=DEPARTMENT&limit=20`, method: "GET" }), true);
+    assert.equal(validateDesktopApiRequest({ path: `${orgPrefix}/knowledge/drafts?scope=MY`, method: "GET" }), true);
+    assert.equal(validateDesktopApiRequest({ path: `${orgPrefix}/knowledge/drafts?scope=ALL`, method: "GET" }), false);
+    assert.equal(validateDesktopApiRequest({ path: `${orgPrefix}/knowledge/submissions?scope=DEPARTMENT`, method: "GET" }), false);
+
+    // discard-update (bodyless POST with ETag)
+    const discardPath = `${orgPrefix}/knowledge/drafts/${sourcePrivateVersionId}/discard-update`;
+    assert.equal(validateDesktopApiRequest({ path: discardPath, method: "POST", ifMatch: '"2"' }), true);
+    assert.equal(validateDesktopApiRequest({ path: discardPath, method: "POST" }), false);
+    assert.equal(validateDesktopApiRequest({ path: discardPath, method: "POST", ifMatch: '"2"', body: "{}" }), false);
+
+    // transfer-department (POST with JSON body)
+    const transferPath = `${orgPrefix}/knowledge/documents/${sourcePrivateVersionId}/transfer-department`;
+    assert.equal(validateDesktopApiRequest({
+      path: transferPath, method: "POST", body: JSON.stringify({ targetDepartmentId: memberId, reason: "Reorg" }),
+    }), true);
+    assert.equal(validateDesktopApiRequest({ path: transferPath, method: "POST" }), false);
+
+    // Flow 4 publication-requests & F4-05b handoff
+    const casePrefix = `${orgPrefix}/knowledge/maintenance/cases/${sourcePrivateVersionId}`;
+    assert.equal(validateDesktopApiRequest({ path: `${casePrefix}/publication-requests`, method: "GET" }), true);
+    assert.equal(validateDesktopApiRequest({ path: `${casePrefix}/publication-requests?extra=1`, method: "GET" }), false);
+    assert.equal(validateDesktopApiRequest({
+      path: `${casePrefix}/handoff`, method: "POST", idempotencyKey, body: JSON.stringify({ expectedRevision: 2, note: "Please update section 3" }),
+    }), true);
+    assert.equal(validateDesktopApiRequest({
+      path: `${casePrefix}/handoff`, method: "POST", body: JSON.stringify({ expectedRevision: 2, note: "Missing key" }),
+    }), false);
+
+    // Knowledge Graph contributorId query param
+    assert.equal(validateDesktopApiRequest({ path: `${orgPrefix}/knowledge/graph?contributorId=${memberId}`, method: "GET" }), true);
+    assert.equal(validateDesktopApiRequest({ path: `${orgPrefix}/knowledge/graph?contributorId=not-a-uuid`, method: "GET" }), false);
+  }
+});

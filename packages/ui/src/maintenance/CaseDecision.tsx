@@ -1,6 +1,8 @@
 import { useId, useState } from "react";
-import type { MaintenanceCase } from "./maintenance-client";
-import { IdField, NoteField } from "./CaseFields";
+import type { MaintenanceCase, MaintenancePublicationRequest } from "./maintenance-client";
+import { NoteField } from "./CaseFields";
+
+const uuidInput = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 type Proof = NonNullable<MaintenanceCase["publicationProof"]>;
 
@@ -20,13 +22,34 @@ function proofMessage(proof: Proof) {
   return "No applicable change yet. The case stays open until a correction or withdrawal applies.";
 }
 
-function PublicationChange({ item, busy, onLinkPublication, onLinkPublicationRequest }: {
-  item: MaintenanceCase; busy: boolean; onLinkPublication?: () => void; onLinkPublicationRequest?: (submissionId: string) => void;
+function requestSummaryLabel(request: MaintenancePublicationRequest): string {
+  const kind = request.requestType === "WITHDRAWAL" ? "Withdrawal" : request.versionLabel ? `v${request.versionLabel}` : "Update";
+  const status = request.status === "PENDING_REVIEW" ? "Pending review"
+    : request.status === "APPROVED" ? (request.publicationState === "ACTIVE" ? "Published" : "Approved") : "Rejected";
+  return `${kind} · ${status}`;
+}
+
+function PublicationChange({ item, publicationRequests = [], busy, onLinkPublication, onLinkPublicationRequest }: {
+  item: MaintenanceCase;
+  publicationRequests?: readonly MaintenancePublicationRequest[];
+  busy: boolean;
+  onLinkPublication?: () => void;
+  onLinkPublicationRequest?: (submissionId: string) => void;
 }) {
   const titleId = useId();
-  const [requestId, setRequestId] = useState("");
+  const pickerId = useId();
+  const [query, setQuery] = useState("");
   const proof = item.publicationProof;
   const applicableVersion = proof?.state === "applicable" ? proof.publishedVersionId : null;
+  const trimmed = query.trim();
+  const lowered = trimmed.toLowerCase();
+  const matchingRequests = publicationRequests.filter((request) => !lowered
+    || request.title.toLowerCase().includes(lowered)
+    || (request.versionLabel ?? "").toLowerCase().includes(lowered)
+    || request.requestType.toLowerCase().includes(lowered)
+    || request.status.toLowerCase().includes(lowered)
+    || request.submissionId.toLowerCase().includes(lowered)).slice(0, 6);
+  const directUuid = uuidInput.test(trimmed) ? trimmed : null;
   return <div className="maintenance-subcard" role="group" aria-labelledby={titleId}>
     <div className="maintenance-subcard-head">
       <p id={titleId}>Publication change</p>
@@ -34,16 +57,36 @@ function PublicationChange({ item, busy, onLinkPublication, onLinkPublicationReq
     </div>
     {proof && <p className="maintenance-rail-copy" role="status">{proofMessage(proof)}</p>}
     {item.publicationLinkSubmissionId && <p className="island-note" role="status">Request linked. The case stays open until it takes effect.</p>}
-    {onLinkPublicationRequest && <IdField label="Publication request ID" help="Paste the ID of the author's replacement or withdrawal request."
-      value={requestId} onChange={setRequestId} actionLabel="Link request" busy={busy} onAction={onLinkPublicationRequest} />}
+    {onLinkPublicationRequest && <div className="maintenance-field">
+      <label className="island-field" htmlFor={pickerId}>
+        <span>Link replacement or withdrawal request</span>
+        <input id={pickerId} value={query} autoComplete="off" spellCheck={false}
+          placeholder="Search requests or paste request ID…"
+          onChange={(event) => setQuery(event.target.value)} />
+      </label>
+      {matchingRequests.length > 0 && <ul className="maintenance-picker-list" aria-label="Matching publication requests">
+        {matchingRequests.map((request) => <li key={request.submissionId}>
+          <button type="button" className="maintenance-picker-item" disabled={busy || item.publicationLinkSubmissionId === request.submissionId}
+            onClick={() => { onLinkPublicationRequest(request.submissionId); setQuery(""); }}>
+            <span>{request.title}</span>
+            <small>{requestSummaryLabel(request)}</small>
+          </button>
+        </li>)}
+      </ul>}
+      {directUuid && !matchingRequests.some((request) => request.submissionId === directUuid) && (
+        <button type="button" className="secondary-button" disabled={busy}
+          onClick={() => { onLinkPublicationRequest(directUuid); setQuery(""); }}>Link request</button>
+      )}
+    </div>}
     {applicableVersion && item.publicationLinkVersionId !== applicableVersion && <button type="button" className="secondary-button"
       disabled={busy} onClick={() => onLinkPublication?.()}>Link current publication</button>}
     {item.publicationLinkVersionId && <p className="island-note is-success" role="status">Publication linked.</p>}
   </div>;
 }
 
-export function CaseDecision({ item, busy, onResolve, onConfirmPublication, onLinkPublication, onLinkPublicationRequest }: {
+export function CaseDecision({ item, publicationRequests, busy, onResolve, onConfirmPublication, onLinkPublication, onLinkPublicationRequest }: {
   item: MaintenanceCase;
+  publicationRequests?: readonly MaintenancePublicationRequest[];
   busy: boolean;
   onResolve: (explanation: string, rationale: string) => void;
   onConfirmPublication?: (explanation: string, rationale: string) => void;
@@ -71,7 +114,7 @@ export function CaseDecision({ item, busy, onResolve, onConfirmPublication, onLi
     <NoteField label="Reporter explanation" placeholder="What the reporter will read" help="Visible to the reporter."
       value={explanation} onChange={setExplanation} maxLength={2000} required />
     <NoteField label="Reviewer rationale" placeholder="Evidence and reasoning for reviewers" help="Only reviewers see this." value={rationale} onChange={setRationale} maxLength={2000} required />
-    <PublicationChange item={item} busy={busy} onLinkPublication={onLinkPublication} onLinkPublicationRequest={onLinkPublicationRequest} />
+    <PublicationChange item={item} publicationRequests={publicationRequests} busy={busy} onLinkPublication={onLinkPublication} onLinkPublicationRequest={onLinkPublicationRequest} />
     <div className="maintenance-decision-actions">
       {applicable && <button type="button" className="primary-button" disabled={busy || !notesReady || !linked} aria-describedby={helpId}
         onClick={() => onConfirmPublication?.(explanation.trim(), rationale.trim())}>Record published outcome</button>}

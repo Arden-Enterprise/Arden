@@ -392,7 +392,7 @@ export function OrganizationAdminPage({ platform, organizationId, organizationNa
           </div>
         </div>}
         {tab === "documents" && <div role="tabpanel" aria-label="Documents"><GovernanceDocumentsPanel platform={platform}
-          organizationId={organizationId} departmentName={departmentName} requestedInspection={requestedInspection}
+          organizationId={organizationId} departmentName={departmentName} departments={data.departments} requestedInspection={requestedInspection}
           onInspectionRequestHandled={onInspectionRequestHandled} /></div>}
         {tab === "sharing" && <div role="tabpanel" aria-label="Sharing"><DirectSharingSettings platform={platform}
           organizationId={organizationId} /></div>}

@@ -1040,4 +1040,49 @@ describe("T-07 Governance Monitor Mode projection", () => {
     expect(payload?.relationships).toHaveLength(1);
     expect(payload?.relationships[0]?.targetDocumentId).toBe(docPeer.documentId);
   });
+
+  it("projects ADR 0044 provenance, filters by contributorId, and searches provenance display names", async () => {
+    const store = new FakeGraphStore();
+    const bobId = makeUuid("55555555", 1);
+    const carolId = makeUuid("55555555", 2);
+    const docOriginal = makeDoc({
+      documentId: makeUuid("10000000", 11),
+      title: "Onboarding Guide",
+      originalAuthorId: bobId,
+      originalAuthorDisplayName: "Bob Original",
+      contributors: [
+        { memberId: carolId, displayName: "Carol Contributor", latestPublishedAt: "2026-11-25T10:00:00Z" },
+        { memberId: null, displayName: null, latestPublishedAt: "2026-11-24T10:00:00Z" },
+      ],
+      canUpdate: true,
+    });
+    const docOther = makeDoc({
+      documentId: makeUuid("10000000", 12),
+      title: "Finance Checklist",
+      originalAuthorId: null,
+      originalAuthorDisplayName: null,
+      contributors: [],
+      canUpdate: false,
+    });
+    store.snapshot!.documents = [docOriginal, docOther];
+
+    const service = new GraphProjectionService(store);
+    const byContributor = await service.getGraph(userId, orgId, { contributorId: carolId });
+    expect(byContributor?.documents.map((d) => d.documentId)).toEqual([docOriginal.documentId]);
+    expect(byContributor?.documents[0]).toMatchObject({
+      originalAuthorId: bobId,
+      originalAuthorDisplayName: "Bob Original",
+      contributors: [
+        { memberId: carolId, displayName: "Carol Contributor", latestPublishedAt: "2026-11-25T10:00:00Z" },
+        { memberId: null, displayName: null, latestPublishedAt: "2026-11-24T10:00:00Z" },
+      ],
+      canUpdate: true,
+    });
+
+    const byOriginal = await service.getGraph(userId, orgId, { contributorId: bobId });
+    expect(byOriginal?.documents.map((d) => d.documentId)).toEqual([docOriginal.documentId]);
+
+    const bySearch = await service.getGraph(userId, orgId, { q: "Carol Contributor" });
+    expect(bySearch?.documents.map((d) => d.documentId)).toEqual([docOriginal.documentId]);
+  });
 });

@@ -59,7 +59,10 @@ export class PgNotificationStore implements NotificationStore {
       const rows = await client.query<NotificationRow>(`SELECT n.notification_id, n.event_type,
           n.resource_type, n.resource_id, n.publication_title, n.shared_by_name,
           to_char(n.expires_on, 'YYYY-MM-DD') AS expires_on, n.request_reason, n.created_at, n.read_at,
-          CASE WHEN c.id IS NOT NULL THEN n.message END AS case_message,
+          CASE
+            WHEN n.resource_type = 'DOCUMENT' AND cd.id IS NOT NULL THEN n.message
+            WHEN c.id IS NOT NULL THEN n.message
+          END AS case_message,
           COALESCE(c.reporter_id = n.recipient_membership_id, false) AS case_reporter
         FROM (
           SELECT n.id AS notification_id, n.event_type, n.resource_type, n.resource_id, n.publication_title,
@@ -75,7 +78,11 @@ export class PgNotificationStore implements NotificationStore {
            ORDER BY n.created_at DESC, n.id DESC LIMIT $6
         ) n
         LEFT JOIN maintenance_case c ON n.event_type = 'MAINTENANCE_CASE_UPDATED'
+          AND n.resource_type = 'MAINTENANCE_CASE'
           AND c.id = n.resource_id AND c.organization_id = n.organization_id
+        LEFT JOIN company_document cd ON n.event_type = 'MAINTENANCE_CASE_UPDATED'
+          AND n.resource_type = 'DOCUMENT'
+          AND cd.id = n.resource_id AND cd.organization_id = n.organization_id AND cd.status = 'ACTIVE'
         ORDER BY n.created_at DESC, n.notification_id DESC`,
       [organizationId, input.unreadOnly, visibleReviewIds, input.cursor?.createdAt ?? null,
         input.cursor?.id ?? null, input.limit + 1]);
@@ -102,7 +109,14 @@ export class PgNotificationStore implements NotificationStore {
         } : {}),
         ...(row.event_type === "ADMIN_DEPARTMENT_CHANGED" ? { sharedByName: row.shared_by_name ?? undefined } : {}),
         ...(row.event_type === "MAINTENANCE_CASE_UPDATED" && row.case_message !== null
-          ? { maintenance: { message: row.case_message, reporter: row.case_reporter } } : {}),
+          ? {
+            maintenance: {
+              message: row.case_message,
+              reporter: row.case_reporter,
+              ...(row.resource_type === "DOCUMENT" ? { documentHandoff: true } : {}),
+            },
+          }
+          : {}),
       }));
       return { items, unreadCount: Number(count.rows[0]?.unread_count ?? 0),
         nextCursor: hasMore && last ? encodeNotificationCursor({ createdAt: last.created_at, id: last.notification_id }) : null };

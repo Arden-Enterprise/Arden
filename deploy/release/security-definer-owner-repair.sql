@@ -9,7 +9,7 @@ SELECT pg_advisory_xact_lock(hashtext('arden:migrations'));
 DO $repair_internal_execution$
 DECLARE
     item record;
-    -- Exact `arden` inventory after migrations 0001-0113 (69 routines).
+    -- Exact `arden` inventory after migrations 0001-0114 (77 routines).
     -- `arden_system` routines are never transferred to the migration role (see the owner template).
     expected_names text[] := ARRAY[
         -- Reviewed baseline (0001-0022).
@@ -62,7 +62,13 @@ DECLARE
         'organization_is_locked', 'private_workspace_is_locked', 'share_organization_lifecycle_lock',
         -- 0113 organization lifecycle notices (ADR 0044).
         'enqueue_organization_lifecycle_notices', 'claim_organization_lifecycle_notices',
-        'complete_organization_lifecycle_notice', 'fail_organization_lifecycle_notice'];
+        'complete_organization_lifecycle_notice', 'fail_organization_lifecycle_notice',
+        -- 0114 department-maintained published documents and provenance (ADR 0044/0045).
+        'actor_can_maintain_published_document', 'document_has_active_publication',
+        'discard_update_draft',
+        'transfer_document_owner_department', 'create_publication_change_request',
+        'list_document_provenance', 'list_maintenance_publication_requests',
+        'notify_owner_department_handoff'];
     -- Flow 4 includes overloaded routines: match their exact signatures.
     expected_maintenance_signatures text[] := ARRAY[
         'enqueue_maintenance_submission_notices()',
@@ -71,10 +77,8 @@ DECLARE
         'list_closed_publication_reports(uuid)',
         'list_maintenance_document_versions(uuid, uuid)',
         'list_maintenance_eligible_reviewers(uuid)',
-
         'maintenance_actor_can_review_version(uuid)',
         'maintenance_auto_link_similar_cases(uuid)',
-
         'maintenance_lock_document(uuid)',
         'maintenance_membership_can_review_version(uuid, uuid)',
         'maintenance_next_event_sequence(uuid)',

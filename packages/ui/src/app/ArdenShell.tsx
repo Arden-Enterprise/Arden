@@ -920,7 +920,12 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
       navigate("knowledge");
     } else if (target.view === "contribution") {
       setRequestedReviewId(null);
-      navigate("knowledge", "submissions", target.documentId);
+      if (target.openDraft) {
+        setActiveView("knowledge");
+        requestRouteLocation({ view: "knowledge", at: { kind: "draft", id: target.documentId } }, "push");
+      } else {
+        navigate("knowledge", "submissions", target.documentId);
+      }
     } else if (target.view === "reported-case" || target.view === "maintenance-case") {
       showRoute(target.view === "reported-case"
         ? { view: "knowledge", at: { kind: "report", caseId: target.caseId } }
@@ -1260,6 +1265,11 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
                 organizationId={serverOrganizationId}
                 organizationName={activeMembership?.organization.name}
                 onOpenDocument={openGraphDocument}
+                onUpdateDocument={(doc) => {
+                  setRequestedReviewId(null);
+                  setActiveView("knowledge");
+                  requestRouteLocation({ view: "knowledge", at: { kind: "draft", id: doc.documentId } }, "push");
+                }}
                 pinnedDocumentIds={basket.documentIds}
                 onPinDocument={(doc) => {
                   if (basket.documentIds.has(doc.documentId)) basket.removeDocument(doc.documentId);

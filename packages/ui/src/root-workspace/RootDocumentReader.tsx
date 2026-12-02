@@ -79,14 +79,22 @@ export function RootDocumentReader({ platform, organization, publicationId, onBa
         publishedDate: document.publishedAt,
         expirationDate: document.management?.expirationDate ?? undefined,
         readers: readersLabel(document.targetReaders?.mode),
+        showProvenance: true,
+        originalAuthorDisplayName: document.originalAuthorDisplayName !== undefined
+          ? document.originalAuthorDisplayName
+          : (document.authorName ?? null),
+        contributors: document.contributors,
+        activeEditor: document.activeEditor,
         earlier: document.earlier,
         currentPublishedVersionId: document.currentPublishedVersionId,
         activeVersionId: document.id,
         versions: versions.length ? versions.map((version) => ({ id: version.publishedVersionId, label: version.label || "",
-          publishedAt: version.publishedAt, ...(version.publishedVersionId === document.id && !document.earlier
+          publishedAt: version.publishedAt, authorDisplayName: version.authorDisplayName,
+          ...(version.publishedVersionId === document.id && !document.earlier
             ? validity(document) : { status: version.current ? "PUBLISHED" as const : "EARLIER" as const }) }))
           : [{ id: document.id, label: document.management?.version || document.versionLabel || "",
-            publishedAt: document.publishedAt, ...(document.earlier ? { status: "EARLIER" as const } : validity(document)) }],
+            publishedAt: document.publishedAt, authorDisplayName: document.authorName ?? null,
+            ...(document.earlier ? { status: "EARLIER" as const } : validity(document)) }],
       }}
       content={document.mimeType === "application/pdf" && document.pdfBase64
         ? <PdfReader base64={document.pdfBase64} title={document.title} focus={null} />

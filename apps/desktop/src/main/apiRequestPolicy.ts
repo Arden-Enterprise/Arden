@@ -39,14 +39,14 @@ const knowledgeDraftItem = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/
 const knowledgeDraftVersions = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/versions(?:/${uuid})?$`);
 const knowledgeDraftVersionItem = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/versions/${uuid}$`);
 const knowledgeDraftSubmit = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/submit$`);
-const knowledgeDraftDelete = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/delete$`);
+const knowledgeDraftDelete = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/(delete|discard-update)$`);
 const knowledgeSubmissionWithdraw = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/submissions/${uuid}/(withdraw|publication-retry)$`);
 const knowledgeChangeRequest = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/documents/${uuid}/change-requests$`);
 const knowledgeRenewals = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/renewals$`);
 const knowledgeRenewalRequest = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/documents/${uuid}/renewal$`);
-// Decision 0023 governance: reads, and actions that carry a reason or message body.
+// Decision 0023/0044 governance: reads, and actions that carry a reason or message body.
 const governanceRead = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/(governance/publications|governance/inspections/${uuid}|documents/${uuid}/responsible-view)$`);
-const governanceWithBody = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/(governance/publications/${uuid}/inspections|documents/${uuid}/withdrawal)$`);
+const governanceWithBody = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/(governance/publications/${uuid}/inspections|documents/${uuid}/(withdrawal|transfer-department))$`);
 const knowledgeReviewChanges = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/reviews/${uuid}/changes$`);
 const knowledgeVersionHistory = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/(documents/${uuid}/versions|reviews/${uuid}/changes)$`);
 const knowledgeReviewItem = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/reviews/${uuid}$`);
@@ -68,13 +68,14 @@ const maintenanceCase = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/mai
 const maintenanceHistory = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/history$`);
 const maintenanceReviewers = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/reviewers$`);
 const maintenanceVersions = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/versions(?:/${uuid})?$`);
+const maintenancePublicationRequests = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/publication-requests$`);
 const maintenanceVersionItem = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/versions/${uuid}$`);
 const maintenanceLinks = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/links$`);
 const maintenanceLinkSuggestions = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/link-suggestions$`);
 const maintenanceLinkAction = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/links/${uuid}/(confirm|dismiss)$`);
 const maintenanceAnalysis = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/analysis$`);
 const maintenanceCompare = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/compare$`);
-const maintenanceCommand = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/(claim|reassign|decisions|compare|messages|publication-confirmation|publication-link|links|analysis|analysis-cancellation)$`);
+const maintenanceCommand = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/(claim|reassign|decisions|compare|messages|handoff|publication-confirmation|publication-link|links|analysis|analysis-cancellation)$`);
 const closedReportQuery = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/reports$`);
 const aiAnswerPath = new RegExp(`^/api/v1/organizations/${uuid}/ai/answers$`);
 const writingActionPath = new RegExp(`^/api/v1/organizations/${uuid}/ai/writing-actions$`);
@@ -454,8 +455,13 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
     (url.pathname === "/api/v1/me" && request.method === "GET") ||
     privateDraftRequest || privatePdfRequest || directShareRequest
   ) && !request.idempotencyKey;
+  const draftScopeValues = url.searchParams.getAll("scope");
+  const validDraftScope = draftScopeValues.length === 0
+    || (url.pathname.endsWith("/knowledge/drafts") && draftScopeValues.length === 1
+      && (draftScopeValues[0] === "MY" || draftScopeValues[0] === "DEPARTMENT"));
   const queryAllowed = (collection || (knowledgeGet && publishingList.test(url.pathname)))
-    && [...url.searchParams.keys()].every((key) => key === "limit" || key === "cursor");
+    && [...url.searchParams.keys()].every((key) => key === "limit" || key === "cursor" || (key === "scope" && url.pathname.endsWith("/knowledge/drafts")))
+    && validDraftScope;
   const catalogGet = knowledgeCatalogRead.test(url.pathname) && request.method === "GET"
     && !request.body && !request.ifMatch && !request.idempotencyKey;
   const placementGet = knowledgePlacement.test(url.pathname) && request.method === "GET"
@@ -478,7 +484,7 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
     && maintenanceListQuery(url);
   const maintenanceCreate = maintenanceCollection.test(url.pathname) && request.method === "POST"
     && Boolean(request.body) && Boolean(request.idempotencyKey) && !request.ifMatch && !url.search;
-  const maintenanceRead = (maintenanceCase.test(url.pathname) || maintenanceHistory.test(url.pathname) || maintenanceReviewers.test(url.pathname) || maintenanceVersions.test(url.pathname) || maintenanceLinks.test(url.pathname) || maintenanceLinkSuggestions.test(url.pathname) || maintenanceAnalysis.test(url.pathname))
+  const maintenanceRead = (maintenanceCase.test(url.pathname) || maintenanceHistory.test(url.pathname) || maintenanceReviewers.test(url.pathname) || maintenanceVersions.test(url.pathname) || maintenancePublicationRequests.test(url.pathname) || maintenanceLinks.test(url.pathname) || maintenanceLinkSuggestions.test(url.pathname) || maintenanceAnalysis.test(url.pathname))
     && request.method === "GET" && !request.body && !request.ifMatch && !request.idempotencyKey
     && (!url.search || (maintenanceHistory.test(url.pathname) && [...url.searchParams.keys()].every((key) => key === "cursor")));
   const knowledgeGraphGet = knowledgeGraphPath.test(url.pathname) && request.method === "GET"
@@ -526,6 +532,7 @@ const graphQueryKeys = new Set([
   "collectionId",
   "readerScope",
   "validity",
+  "contributorId",
   "includeLinks",
   "relationshipTypes",
   "monitor",
@@ -549,6 +556,7 @@ function graphQuery(url: URL): boolean {
         if (Array.from(value).length > 120) return false;
         break;
       case "ownerDepartmentId":
+      case "contributorId":
       case "focusDocumentId":
         if (!uuidPattern.test(value)) return false;
         break;

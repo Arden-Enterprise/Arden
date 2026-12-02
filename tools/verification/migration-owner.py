@@ -10,8 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "deploy" / "release
 from management import migration_role_name, migration_role_probe_sql, valid_migration_role_probe
 
 
-REVIEWED_FULL_SCHEMA_MIGRATION_COUNT = 113
-REVIEWED_BASELINE_DEFINER_COUNT = 55
+REVIEWED_FULL_SCHEMA_MIGRATION_COUNT = 114
+REVIEWED_BASELINE_DEFINER_COUNT = 63
 # Isolated System Admin executors (0072/0074). They stay superuser-owned and outside the transfer.
 REVIEWED_SYSTEM_DEFINERS = {
     "console_report(uuid, text, uuid, timestamp with time zone, timestamp with time zone, text, text, integer, integer)",
@@ -90,10 +90,18 @@ def verify_full_schema(container):
                         "WHERE n.nspname='arden' AND p.prosecdef AND "
                         "p.proowner='postgres'::regrole").splitlines())
     reviewed = REVIEWED_MAINTENANCE_DEFINERS | REVIEWED_GRAPH_DEFINERS | {
+        "actor_can_maintain_published_document(uuid)",
+        "document_has_active_publication(uuid)",
         "capture_review_submission_base()",
+        "create_publication_change_request(uuid, text, text, uuid, uuid, text)",
+        "discard_update_draft(uuid, integer, text)",
+        "list_document_provenance(uuid[])",
+        "list_maintenance_publication_requests(uuid)",
         "list_shared_company_files(uuid)",
+        "notify_owner_department_handoff(uuid, text, text)",
         "publication_history_access_ids(uuid)",
         "review_submission_base_version(uuid)",
+        "transfer_document_owner_department(uuid, uuid, text, text)",
         "update_organization_direct_share_settings(uuid, boolean, integer, text)",
         "organization_is_locked(uuid)",
         "private_workspace_is_locked(uuid)",
