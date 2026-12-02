@@ -195,11 +195,12 @@ Requested by the user on 7 November 2026. The organization invitation email keep
 
 ## Root workspace (decision 0041, 1 December 2026)
 
-Root works in its own workspace after signing in, not in the member shell ([spec](docs/features/root-workspace/SPEC.md)). It reuses the Island tokens and the System Console sidebar:
+Root works in its own workspace after signing in, not in the member shell ([spec](docs/features/root-workspace/SPEC.md)). It reuses the Island tokens and, since 2 December 2026, the member navigation island (`AppSidebar` markup and widths: 256px, 224px below 1200px, a 72px icon rail below 900px), so both workspaces look the same:
 
-- The sidebar has a `ROOT` chip, an organization switcher (`Ctrl K` / `Cmd K`), and three groups: Organization (Library, Reviews, Contribute, Ask Arden, Notices), Govern (IAM admins, Administration) and Installation (All organizations, Overview & reports, Service health). Sign out sits at the bottom.
+- The sidebar's workspace card is the organization switcher (`Ctrl K` / `Cmd K`): the organization's initials and name with a `ROOT` chip. Three groups with icons follow: Organization (Library, Reviews, Contribute, Ask Arden, Notices), Govern (IAM admins, Administration) and Installation (All organizations, Overview & reports, Service health). The member account menu sits at the bottom with Root's name and only Log out.
+- Page titles use the member page-header scale. Administration shows the member page's own header (its tab title) instead of a second title.
 - Organization items stay disabled until Root picks an organization. They use the disabled text token and `aria-disabled`, never container opacity.
-- A status island at the bottom centre reads `Root in <organization> · Every action is audited`. It never covers controls.
+- A status island with the member status-island surface, at the bottom centre, reads `Root in <organization> · Every action is audited`. It never covers controls.
 - Organizations are cards with labelled counts (pending reviews, unread notices, IAM admins) and filters. Archived organizations stay hidden until the Archived filter is chosen.
 - IAM admins are a matrix of `role="switch"` buttons. Unsaved changes get an amber ring, and one Save / Discard bar saves them.
 - Before Root does anything that notifies someone, the screen says so: opening a document tells its author once per document per UTC day; Ask Arden citations notify nobody.

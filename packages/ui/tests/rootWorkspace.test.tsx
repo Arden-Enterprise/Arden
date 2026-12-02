@@ -62,7 +62,8 @@ describe("Root workspace shell", () => {
     expect(await screen.findByRole("heading", { name: "Organizations" })).toBeTruthy();
     expect(document.querySelectorAll("main#arden-main")).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Notices" }).getAttribute("aria-disabled")).toBe("true");
-    expect(screen.getByText(/Root workspace/)).toBeTruthy();
+    expect(screen.getByRole("navigation", { name: "Root workspace" })).toBeTruthy();
+    expect(screen.getByText("ROOT")).toBeTruthy();
     expect(screen.queryByText(/System Console/)).toBeNull();
     expect(screen.getByRole("status").textContent).toContain("installation");
   });
@@ -192,10 +193,15 @@ describe("Root workspace shell", () => {
     expect(await screen.findByRole("listitem", { name: "Acme" })).toBeTruthy();
   });
 
-  it("signs out through the system session", async () => {
+  it("signs out through the system session from the member-style account menu", async () => {
     const { onSignOut } = renderWorkspace();
     await screen.findByRole("heading", { name: "Organizations" });
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
+    const menu = screen.getByRole("menu", { name: "Account" });
+    expect(within(menu).getByText("Root · All organizations")).toBeTruthy();
+    // Root has no member Settings, Archived or Trash.
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Log out"]);
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Log out" }));
     expect(onSignOut).toHaveBeenCalledTimes(1);
   });
 

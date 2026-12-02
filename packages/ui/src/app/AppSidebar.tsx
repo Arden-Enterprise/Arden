@@ -78,8 +78,11 @@ export function initialsOf(label: string): string {
   return label.split(/[\s.@]+/).filter(Boolean).map((part) => part[0]).slice(0, 2).join("").toUpperCase();
 }
 
-/** Notion-style account menu: identity, Settings, Private Archived and Trash, and sign-out. */
-function SidebarAccountMenu({ memberName, memberRole, organizationName, trashCount, onSignOut, onOpenSettings, onOpenTrash, onOpenArchive }: {
+/**
+ * Notion-style account menu: identity, Settings, Private Archived and Trash, and sign-out. The Root workspace
+ * reuses it with only the identity and sign-out, so each optional item appears only with its handler.
+ */
+export function SidebarAccountMenu({ memberName, memberRole, organizationName, trashCount, onSignOut, onOpenSettings, onOpenTrash, onOpenArchive }: {
   memberName: string;
   memberRole: string;
   organizationName: string;
@@ -142,14 +145,16 @@ function SidebarAccountMenu({ memberName, memberRole, organizationName, trashCou
           <div><strong>{memberName}</strong><small>{memberRole} · {organizationName}</small></div>
         </div>
         <div className="sidebar-account-separator" role="separator" />
-        <button type="button" role="menuitem" onClick={() => choose(onOpenSettings)}><Icon name="settings" size={15} /><b>Settings</b></button>
+        {onOpenSettings && <button type="button" role="menuitem" onClick={() => choose(onOpenSettings)}>
+          <Icon name="settings" size={15} /><b>Settings</b>
+        </button>}
         {onOpenArchive && <button type="button" role="menuitem" onClick={() => choose(onOpenArchive)}>
           <Icon name="archive" size={15} /><b>Archived</b>
         </button>}
         {onOpenTrash && <button type="button" role="menuitem" onClick={() => choose(onOpenTrash)}>
           <Icon name="trash" size={15} /><b>Trash</b>{trashCount ? <small className="sidebar-account-count" data-count={trashCount} aria-hidden="true" /> : null}
         </button>}
-        <div className="sidebar-account-separator" role="separator" />
+        {(onOpenSettings || onOpenArchive || onOpenTrash) && <div className="sidebar-account-separator" role="separator" />}
         <button type="button" role="menuitem" className="sidebar-account-signout" onClick={() => { setOpen(false); onSignOut(); }}><b>Log out</b></button>
       </div>}
     </div>

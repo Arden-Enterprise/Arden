@@ -1,6 +1,6 @@
 # Root workspace — screens for the installation Root (ADR 0041)
 
-- Spec revision/date: 4 / 2026-12-02. Revision 2 applied a first independent cross-review; revision 3 applies a second one and folds every change into the body. Revision 4 applies [ADR 0043](../../decisions/0043-self-approval-permission.md): Root's own submissions in Reviews and in the pending count, the Self-approval column, and the sidebar hint before an organization is chosen.
+- Spec revision/date: 5 / 2026-12-02. Revision 2 applied a first independent cross-review; revision 3 applies a second one and folds every change into the body. Revision 4 applies [ADR 0043](../../decisions/0043-self-approval-permission.md): Root's own submissions in Reviews and in the pending count, the Self-approval column, and the sidebar hint before an organization is chosen. Revision 5 (maintainer request, 2026-12-02: the Root UI must match the member UI) renders the sidebar as the member navigation island and moves sign-out into the member account menu; groups, routes and behaviour are unchanged.
 - Decision state: **accepted** by the maintainer on 2026-12-01 after two cross-reviews and a grilling session (G1–G15). Implements accepted [ADR 0041](../../decisions/0041-root-and-iam-administration.md) without changing an accepted contract.
 - Originator and decision owner: requesting project maintainer, who on 2026-12-01 asked for designed Root screens and a full plan decided that "Needs Root" includes organizations with no IAM admin, and accepted grilling decisions G1–G15 (below). Record author: coding agent. Approval: given on 2026-12-01.
 - Baseline: `origin/staging` `03b2408` (slices A–F merged in `b75215a`; migrations `0001`–`0107`); `origin/main` `2b796c9`.
@@ -51,11 +51,12 @@ A `RootOrganizationContext` adapter supplies what member screens read from the m
 ## Information architecture
 
 - **Sidebar.**
-  - Top: the brand with a `ROOT` chip, then an organization switcher that opens a `Ctrl K` / `Cmd K` palette.
+  - Presentation: the member navigation island (`AppSidebar` classes, icons and widths, including the 224px and 72px icon-rail breakpoints).
+  - Top: the member workspace card is the organization switcher. It shows the organization's initials and name (or All organizations) with a `ROOT` chip and opens a `Ctrl K` / `Cmd K` palette.
   - **Organization** group: Library, Reviews (pending count), Contribute, Ask Arden, Notices (unread count). These stay disabled, using the disabled text token with `aria-disabled` and no container opacity, until an organization is chosen. Until then a muted hint under the group label reads "Choose an organization to use Library, Reviews, IAM admins and the other organization pages". Its "Choose an organization" button opens the switcher palette, and the disabled items point to the hint with `aria-describedby`.
   - **Govern** group: IAM admins, Administration.
   - **Installation** group: All organizations, Overview & reports, Service health. Service health shows a visible status label.
-  - Footer: Root's account and **Sign out**.
+  - Footer: the member account menu with Root's name and role; its only action is **Log out**.
 - **Views.** `rootView` takes one of these values:
   - `"organizations"`
   - `"library"`

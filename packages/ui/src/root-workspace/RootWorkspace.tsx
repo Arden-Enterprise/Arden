@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { initialsOf, SidebarAccountMenu } from "../app/AppSidebar";
 import { OrganizationAdminPage } from "../organization/OrganizationAdminPage";
+import { Icon, type IconName } from "../shared/Icon";
 import { listRootOrganizations, setOrganizationApiScope, type RootOrganization } from "../shared/api-client";
 import type { Platform } from "../shared/types";
 import { RootNoticesPanel } from "../system-console/RootOrganizations";
@@ -14,7 +16,9 @@ import { RootReviewsPage } from "./RootReviewsPage";
 import { isRootPath, parseRootPath, rootPath, type RootRoute } from "./rootRoute";
 import { RootUnsavedProvider, trapFocus, useRootUnsavedChanges } from "./rootUnsaved";
 
-type Props = { platform: Platform; sessionExpiresAt: string; onSignOut: () => void };
+type Props = { platform: Platform; sessionExpiresAt: string; onSignOut: () => void;
+  /** Root's full name for the account menu; "Root" when the session has none. */
+  rootName?: string };
 type OrganizationRoute = Extract<RootRoute, { organizationId: string }>;
 
 const sessionWarningMs = 5 * 60 * 1000;
@@ -22,6 +26,10 @@ const titles: Record<RootRoute["view"], string> = {
   organizations: "Organizations", reports: "Overview & reports", health: "Service health", library: "Library",
   reviews: "Reviews", contribute: "Contribute", ask: "Ask Arden", notices: "Notices", iam: "IAM admins",
   administration: "Administration",
+};
+const navIcons: Record<RootRoute["view"], IconName> = {
+  library: "book-open", reviews: "review", contribute: "paper-plane", ask: "chat", notices: "flag", iam: "shield",
+  administration: "organization", organizations: "building", reports: "rectangle-list", health: "layers",
 };
 // Screens appear here as each one ships (docs/features/root-workspace/PLAN.md).
 const organizationNav: Array<OrganizationRoute["view"]> = ["library", "reviews", "contribute", "ask", "notices"];
@@ -69,7 +77,7 @@ export function RootWorkspace(props: Props) {
   </>;
 }
 
-function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setRoute, organizations, setOrganizations,
+function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, rootName = "Root", route, setRoute, organizations, setOrganizations,
   organization, landmark }: Props & { route: RootRoute; setRoute: (route: RootRoute) => void; organizations: RootOrganization[] | null;
   setOrganizations: (items: RootOrganization[]) => void; organization: RootOrganization | null; landmark: boolean }) {
   const unsaved = useRootUnsavedChanges();
@@ -228,42 +236,55 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
     (opener?.isConnected ? opener : switcher.current)?.focus();
   };
 
-  const navButton = (view: OrganizationRoute["view"]) => <button type="button" key={view}
-    className={route.view === view ? "is-active" : ""} aria-current={route.view === view ? "page" : undefined}
-    aria-disabled={organization ? undefined : true}
-    aria-describedby={organization ? undefined : "root-nav-hint"}
-    onClick={() => { if (organization) leaveTo({ view, organizationId: organization.id } as OrganizationRoute); }}>
-    {titles[view]}
-  </button>;
+  const navItem = (view: RootRoute["view"], label: string, enabled: boolean, go: () => void) => {
+    const active = route.view === view;
+    return <button type="button" key={view} className={`sidebar-nav-item${active ? " is-active" : ""}`}
+      aria-current={active ? "page" : undefined} aria-disabled={enabled ? undefined : true}
+      aria-describedby={enabled ? undefined : "root-nav-hint"} data-tooltip={label}
+      onClick={() => { if (enabled) go(); }}>
+      <Icon name={navIcons[view]} size={18} /><span className="sidebar-nav-label">{label}</span>
+    </button>;
+  };
+  const navButton = (view: OrganizationRoute["view"]) => navItem(view, titles[view], Boolean(organization),
+    () => { if (organization) leaveTo({ view, organizationId: organization.id } as OrganizationRoute); });
+  const organizationLabel = organization?.name ?? "All organizations";
 
   return <main className="system-console root-workspace" id={landmark ? "arden-main" : undefined}>
-    <aside className="system-console-sidebar">
-      <div className="system-console-brand"><span className="system-console-mark">A</span>
-        <div><strong>Arden</strong><small><span className="root-chip">ROOT</span> Root workspace</small></div></div>
-      <button type="button" ref={switcher} className="root-switcher" aria-haspopup="dialog"
-        aria-label={`Switch organization (current: ${organization?.name ?? "none"})`} disabled={sendingInvitations}
-        onClick={() => openPalette(null)}>
-        <span>{organization?.name ?? "All organizations"}</span><kbd>Ctrl K</kbd>
-      </button>
-      <nav aria-label="Root workspace">
-        <div className="root-nav-group">Organization</div>
-        {!organization && <p className="root-nav-hint" id="root-nav-hint">
-          <button type="button" disabled={sendingInvitations}
-            onClick={(event) => openPalette(event.currentTarget)}>Choose an organization</button>
-          {" "}to use Library, Reviews, IAM admins and the other organization pages.</p>}
-        {organizationNav.map(navButton)}
-        <div className="root-nav-group">Govern</div>
-        {governNav.map(navButton)}
-        <div className="root-nav-group">Installation</div>
-        {installationNav.map((item) => <button type="button" key={item.view}
-          className={route.view === item.view ? "is-active" : ""} aria-current={route.view === item.view ? "page" : undefined}
-          onClick={() => leaveTo({ view: item.view })}>{item.label}</button>)}
-      </nav>
-      <button type="button" className="system-console-signout" disabled={sendingInvitations}
-        onClick={() => unsaved.requestLeave(onSignOut)}>Sign out</button>
-    </aside>
+    {/* The member navigation island (AppSidebar) with Root's groups; its Island rules apply under `.arden-app-shell`. */}
+    <div className="arden-app-shell root-sidebar-shell">
+      <aside id="arden-primary-navigation" className="app-sidebar" aria-label="Main navigation">
+        <div className="sidebar-workspace-row">
+          <button type="button" ref={switcher} className="access-card" aria-haspopup="dialog"
+            aria-label={`Switch organization (current: ${organization?.name ?? "none"})`} disabled={sendingInvitations}
+            data-tooltip={organizationLabel} onClick={() => openPalette(null)}>
+            <span className="access-card-mark" aria-hidden="true">
+              {organization ? initialsOf(organization.name) : <Icon name="building" size={15} />}</span>
+            <span className="access-card-copy"><strong>{organizationLabel}</strong>
+              <span><span className="root-chip">ROOT</span> Switch · Ctrl K</span></span>
+            <span className="access-card-switch" aria-hidden="true"><Icon name="expand" size={14} /></span>
+          </button>
+        </div>
+        <nav className="sidebar-navigation" aria-label="Root workspace">
+          <span className="meta-label navigation-label">ORGANIZATION</span>
+          {!organization && <p className="root-nav-hint" id="root-nav-hint">
+            <button type="button" disabled={sendingInvitations}
+              onClick={(event) => openPalette(event.currentTarget)}>Choose an organization</button>
+            {" "}to use Library, Reviews, IAM admins and the other organization pages.</p>}
+          {organizationNav.map(navButton)}
+          <span className="meta-label navigation-label">GOVERN</span>
+          {governNav.map(navButton)}
+          <span className="meta-label navigation-label">INSTALLATION</span>
+          {installationNav.map((item) => navItem(item.view, item.label, true, () => leaveTo({ view: item.view })))}
+        </nav>
+        <div className="sidebar-session">
+          <SidebarAccountMenu memberName={rootName} memberRole="Root" organizationName={organizationLabel}
+            onSignOut={() => { if (!sendingInvitations) unsaved.requestLeave(onSignOut); }} />
+        </div>
+      </aside>
+    </div>
     <div className="system-console-main">
-      <header className="system-console-header"><h1>{titles[route.view]}</h1></header>
+      {/* Administration brings the member page header (its tab title), as in the member app; the h1 stays for screen readers. */}
+      <header className={route.view === "administration" ? "sr-only" : "system-console-header"}><h1>{titles[route.view]}</h1></header>
       {sessionEnding && <p className="root-session-warning" role="alert">Your session ends in 5 minutes. Save your work.</p>}
       {notice && <p className="root-notice">{notice}</p>}
       {listFailed && <p role="alert" className="system-console-error">Couldn’t load organizations.
