@@ -1,4 +1,4 @@
-"""Rehearse the publication reset, 0022-0112 forward upgrade and scoped restore on a disposable CI DB.
+"""Rehearse the publication reset, 0022-0113 forward upgrade and scoped restore on a disposable CI DB.
 
 This is verification, not a release/migration command. It accepts only the
 GitHub job's PostgreSQL service and creates its own unpredictable test database.
@@ -16,7 +16,7 @@ import uuid
 
 def validate_migration_inventory(migrations):
     """Keep this destructive disposable rehearsal bounded to reviewed history."""
-    if [p.name[:4] for p in migrations] != [f"{n:04}" for n in range(1, 113)]:
+    if [p.name[:4] for p in migrations] != [f"{n:04}" for n in range(1, 114)]:
         raise ValueError("Revisit this bounded rehearsal before changing migration inventory")
 
 
@@ -140,7 +140,7 @@ def main():
                         'arden-private-object://rehearsal.pdf', repeat('a', 64), 123);
         """)
         sql("BEGIN; " + migration_sql(migrations[109:]) + "\nCOMMIT;")
-        assert sql("SELECT count(*) FROM public.arden_schema_migrations;").strip() == b"112"
+        assert sql("SELECT count(*) FROM public.arden_schema_migrations;").strip() == b"113"
         assert sql("SELECT count(*) FROM pg_tables WHERE schemaname IN ('arden','arden_system');").strip() == b"54"
         assert sql("SELECT count(*) FROM information_schema.columns WHERE table_schema='arden' "
                    "AND table_name='case_link' AND column_name IN "
@@ -159,7 +159,7 @@ def main():
         assert sql("SELECT value FROM public.outside_restore_boundary;").strip() == b"preserve-external-service"
         assert sql("SELECT to_regclass('arden.knowledge_index_generation') IS NULL;").strip() == b"t"
         assert sql("SELECT count(*) FROM pg_trigger WHERE tgname='trg_audit_event_append_only';").strip() == b"1"
-        print("PASS: atomic reset/forward failures, populated 0021->0112 upgrade, "
+        print("PASS: atomic reset/forward failures, populated 0021->0113 upgrade, "
               "exact table/ledger restore, external boundary preserved")
     finally:
         docker("exec", container, "dropdb", "-U", "postgres", database)

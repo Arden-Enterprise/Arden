@@ -108,6 +108,23 @@ export function OrganizationActions({ organization, onDelete, onViewDeletion }: 
   </span>;
 }
 
+function unavailableReason(preview: OrganizationDeletionPreview): string {
+  return preview.scheduling.available === false && preview.scheduling.reason === "MAIL_NOT_CONFIGURED"
+    ? "Deletion can’t be scheduled on this installation: members are told by email, and email isn’t configured."
+    : "Deletion can’t be scheduled on this installation yet: the cleanup that erases the organization after the "
+      + "recovery window isn’t available.";
+}
+
+/** Aggregate delivery of the scheduling emails; never names or addresses. */
+function noticeSummary(notices: NonNullable<OrganizationDeletionState["notices"]>): string {
+  const total = notices.queued + notices.accepted + notices.failed;
+  if (total === 0) return "No members to email";
+  const parts = [`${notices.accepted} of ${total} sent`];
+  if (notices.queued) parts.push(`${notices.queued} waiting`);
+  if (notices.failed) parts.push(`${notices.failed} not sent`);
+  return parts.join(" · ");
+}
+
 function errorMessage(cause: unknown, fallback: string): string {
   return cause instanceof ApiError && cause.message ? cause.message : fallback;
 }
@@ -208,8 +225,7 @@ export function DeleteOrganizationDialog({ platform, organization, onClose, onSc
         <ImpactList preview={preview} />
         <p className="root-deletion-warning">Private items are deleted too. Nobody, including you, can open or export them
           once deletion is scheduled. Ask members to download anything they need before you continue.</p>
-        {!available && <p role="status" className="root-deletion-unavailable">Deletion can’t be scheduled on this
-          installation yet: the cleanup that erases the organization after the recovery window isn’t available.</p>}
+        {!available && <p role="status" className="root-deletion-unavailable">{unavailableReason(preview)}</p>}
         <fieldset className="root-deletion-fields" disabled={!available || submitting}>
           <label>Type <strong>{preview.organization.name}</strong> to confirm
             <input value={confirmationName} onChange={(event) => setConfirmationName(event.target.value)}
@@ -305,6 +321,7 @@ export function DeletionStatusDialog({ platform, organization, onClose, onCancel
           <dt>{due || state.organization.status === "PURGING" ? "Recovery window ended" : "Erased after"}</dt>
           <dd>{formatDeadline(operation.deleteAfter)}</dd>
           <dt>If cancelled</dt><dd>Returns to {operation.previousStatus.toLowerCase()}; revoked invitations stay revoked.</dd>
+          {state.notices && <><dt>Member emails</dt><dd>{noticeSummary(state.notices)}</dd></>}
         </dl>
         {operation.canCancel ? <fieldset className="root-deletion-fields" disabled={submitting}>
           <label>Your Root password

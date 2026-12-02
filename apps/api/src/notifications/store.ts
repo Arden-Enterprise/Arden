@@ -53,6 +53,7 @@ export class PgNotificationStore implements NotificationStore {
       const count = await client.query<{ unread_count: string }>(`SELECT count(*)::text AS unread_count
         FROM notification n
         WHERE n.organization_id = $1 AND n.read_at IS NULL
+          AND n.event_type NOT IN ('ORGANIZATION_DELETION_SCHEDULED', 'ORGANIZATION_DELETION_CANCELLED')
           AND (n.event_type <> 'REVIEW_REQUESTED' OR n.resource_id = ANY($2::uuid[]))`,
       [organizationId, visibleReviewIds]);
       const rows = await client.query<NotificationRow>(`SELECT n.notification_id, n.event_type,
@@ -66,6 +67,8 @@ export class PgNotificationStore implements NotificationStore {
                  n.organization_id, n.recipient_id AS recipient_membership_id, n.message
             FROM notification n
            WHERE n.organization_id = $1
+             -- ADR 0044 lifecycle envelopes are delivered by email only and never listed in the inbox.
+             AND n.event_type NOT IN ('ORGANIZATION_DELETION_SCHEDULED', 'ORGANIZATION_DELETION_CANCELLED')
              AND ($2::boolean = false OR n.read_at IS NULL)
              AND (n.event_type <> 'REVIEW_REQUESTED' OR n.resource_id = ANY($3::uuid[]))
              AND ($4::timestamptz IS NULL OR (n.created_at, n.id) < ($4::timestamptz, $5::uuid))
