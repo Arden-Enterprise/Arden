@@ -169,7 +169,6 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
           await client.query("DELETE FROM knowledge_base WHERE organization_id = $1", [ids.organization]);
           await client.query("DELETE FROM reviewer_grant WHERE organization_id = $1", [ids.organization]);
           await client.query("DELETE FROM direct_share WHERE organization_id = $1", [ids.organization]);
-          await client.query("DELETE FROM uploaded_pdf WHERE organization_id = $1", [ids.organization]);
           const draftAuthors = [ids.ownerMembership, ids.managerMembership, ids.organizationReviewerMembership];
           await client.query("DELETE FROM working_version WHERE document_id IN (SELECT id AS shared_draft_id FROM company_document WHERE author_id = ANY($1::uuid[]))", [draftAuthors]);
           await client.query("DELETE FROM company_document WHERE author_id = ANY($1::uuid[])", [draftAuthors]);
@@ -1848,6 +1847,9 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
     const id = result.file.id;
     expect(await add("Original PDF")).toMatchObject({ kind: "replayed", file: { id } });
     expect(await add("Changed input")).toEqual({ kind: "conflict" });
+    expect((await repo.listDrafts(ids.owner, ids.organization, 100, null))?.items)
+      .toContainEqual(expect.objectContaining({ id, title: "Original PDF" }));
+    expect(await repo.getDraft(ids.manager, ids.organization, id)).toBeNull();
     expect(await repo.uploadedPdfs.rename(ids.manager, ids.organization, id, "Foreign")).toBeNull();
     expect(await repo.uploadedPdfs.remove(ids.manager, ids.organization, id, "foreign")).toBeNull();
     expect(await repo.uploadedPdfs.read(ids.owner, randomUUID(), id, async file => file)).toBeNull();
@@ -1862,10 +1864,29 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
     if (share.kind !== "shared") throw new Error("Share did not commit");
     const shareId = share.shares.recipients[0]!.shareId;
     expect(await repo.uploadedPdfs.rename(ids.owner, ids.organization, id, "Renamed")).toMatchObject({ name: "Renamed" });
+    expect(await repo.directShares.listShares(ids.owner, ids.organization, id)).toMatchObject({
+      recipients: [{ shareId, pinned: true }],
+    });
+    const replacement = { ...source, sourceUri: `arden-private-object://${randomUUID()}.pdf`, contentHash: "f".repeat(64) };
+    expect((await repo.updateDraft(ids.owner, ids.organization, id, 1, {}, replacement, "replace-original")).kind).toBe("updated");
+    expect(await repo.getDraft(ids.owner, ids.organization, id)).toMatchObject({ sourceUri: replacement.sourceUri });
+    expect(await repo.getDraft(ids.manager, ids.organization, id)).toBeNull();
+    const recipient = await pool!.connect();
+    try {
+      await recipient.query("BEGIN");
+      await recipient.query("SET LOCAL ROLE arden_runtime");
+      await recipient.query("SET LOCAL search_path TO arden, public");
+      await recipient.query("SELECT set_config('arden.actor_id', $1, true), set_config('arden.organization_id', $2, true)",
+        [ids.manager, ids.organization]);
+      expect((await recipient.query("SELECT id FROM private_version WHERE document_id = $1", [id])).rows).toEqual([]);
+    } finally {
+      await recipient.query("ROLLBACK");
+      recipient.release();
+    }
     expect(await repo.directShares.getSharedItem(ids.manager, ids.organization, shareId))
       .toMatchObject({ title: "Original PDF", sourceUri: source.sourceUri });
-    expect(await repo.uploadedPdfs.remove(ids.owner, ids.organization, id, "remove-original")).toEqual({ eraseUri: source.sourceUri });
-    expect(await repo.uploadedPdfs.remove(ids.owner, ids.organization, id, "remove-retry")).toEqual({ eraseUri: source.sourceUri });
+    expect(await repo.uploadedPdfs.remove(ids.owner, ids.organization, id, "remove-original")).toEqual({ sourceUris: expect.arrayContaining([source.sourceUri, replacement.sourceUri]) });
+    expect(await repo.uploadedPdfs.remove(ids.owner, ids.organization, id, "remove-retry")).toEqual({ sourceUris: expect.arrayContaining([source.sourceUri, replacement.sourceUri]) });
     expect(await add("Original PDF")).toEqual({ kind: "unavailable" });
     expect(await repo.directShares.getSharedItem(ids.manager, ids.organization, shareId)).toBeNull();
     expect(await repo.getKnowledgeDraft(ids.owner, ids.organization, copy.draft.id)).toMatchObject({ sourceUri: copySource.sourceUri });

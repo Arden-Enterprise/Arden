@@ -104,7 +104,7 @@ function Workspace({ connect, onOpen }: { connect?: boolean; onOpen?: () => void
       privateNotes: { controller, pageVisible: !onOpen, onOpen: onOpen ?? vi.fn() },
     }),
     createElement(PersonalWorkspacePage, {
-      controller, platform: "web", organizationId: connect ? "org" : "", canUseNotes: true, authorEmail: "", onCreateReviewDraft: vi.fn(), contextOpen: false, onToggleContext: vi.fn(),
+      controller, platform: "web", organizationId: connect ? "org" : "", authorEmail: "", onCreateReviewDraft: vi.fn(), contextOpen: false, onToggleContext: vi.fn(),
     }));
 }
 const tree = () => screen.getByRole("group", { name: "Private items" });

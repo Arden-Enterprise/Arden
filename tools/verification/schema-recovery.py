@@ -1,4 +1,4 @@
-"""Rehearse the publication reset, 0022-0109 forward upgrade and scoped restore on a disposable CI DB.
+"""Rehearse the publication reset, 0022-0110 forward upgrade and scoped restore on a disposable CI DB.
 
 This is verification, not a release/migration command. It accepts only the
 GitHub job's PostgreSQL service and creates its own unpredictable test database.
@@ -16,7 +16,7 @@ import uuid
 
 def validate_migration_inventory(migrations):
     """Keep this destructive disposable rehearsal bounded to reviewed history."""
-    if [p.name[:4] for p in migrations] != [f"{n:04}" for n in range(1, 110)]:
+    if [p.name[:4] for p in migrations] != [f"{n:04}" for n in range(1, 111)]:
         raise ValueError("Revisit this bounded rehearsal before changing migration inventory")
 
 
@@ -105,7 +105,7 @@ def main():
             "('10000000-0000-4000-8000-000000000001','Preserve on reviewer upgrade','ORGANIZATION');")
         before_reviewer_upgrade = snapshot()
         forward = ("BEGIN; SELECT pg_advisory_xact_lock(hashtext('arden:migrations'));\n"
-                   + migration_sql(migrations[21:]) + "\n")
+                   + migration_sql(migrations[21:109]) + "\n")
         try:
             sql(forward + "SELECT 1/0; COMMIT;")
             raise AssertionError("Expected failed reviewer migration rehearsal")
@@ -128,6 +128,24 @@ def main():
         assert sql("SELECT column_default FROM information_schema.columns "
                    "WHERE table_schema='arden' AND table_name='review_submission' "
                    "AND column_name='review_rule';").strip() == b"'GRANT_SCOPE'::text"
+        sql("""
+            INSERT INTO arden.account (id, email, full_name)
+                VALUES ('10000000-0000-4000-8000-000000000011', 'pdf-owner@example.test', 'Original Owner');
+            INSERT INTO arden.membership (id, organization_id, account_id)
+                VALUES ('10000000-0000-4000-8000-000000000012', '10000000-0000-4000-8000-000000000001',
+                        '10000000-0000-4000-8000-000000000011');
+            INSERT INTO arden.uploaded_pdf (id, organization_id, owner_id, name, file_uri, content_hash, size_bytes)
+                VALUES ('10000000-0000-4000-8000-000000000013', '10000000-0000-4000-8000-000000000001',
+                        '10000000-0000-4000-8000-000000000012', 'Existing PDF',
+                        'arden-private-object://rehearsal.pdf', repeat('a', 64), 123);
+        """)
+        sql("BEGIN; " + migration_sql(migrations[109:]) + "\nCOMMIT;")
+        assert sql("SELECT count(*) FROM public.arden_schema_migrations;").strip() == b"110"
+        assert sql("SELECT count(*) FROM pg_tables WHERE schemaname IN ('arden','arden_system');").strip() == b"54"
+        assert sql("SELECT to_regclass('arden.uploaded_pdf') IS NULL AND EXISTS ("
+                   "SELECT 1 FROM arden.private_document d JOIN arden.private_version v ON v.document_id=d.id "
+                   "WHERE d.id='10000000-0000-4000-8000-000000000013' AND d.title='Existing PDF' "
+                   "AND v.size_bytes=123 AND v.file_uri='arden-private-object://rehearsal.pdf');").strip() == b"t"
         # Recover only Arden and its ledger, keeping the external service probe.
         restore = docker("exec", "-i", container, "pg_restore", "--file=-", data=backup)
         restore += docker("exec", "-i", container, "pg_restore", "--file=-", data=ledger)
@@ -137,7 +155,7 @@ def main():
         assert sql("SELECT value FROM public.outside_restore_boundary;").strip() == b"preserve-external-service"
         assert sql("SELECT to_regclass('arden.knowledge_index_generation') IS NULL;").strip() == b"t"
         assert sql("SELECT count(*) FROM pg_trigger WHERE tgname='trg_audit_event_append_only';").strip() == b"1"
-        print("PASS: atomic reset/forward failures, populated 0021->0109 upgrade, "
+        print("PASS: atomic reset/forward failures, populated 0021->0110 upgrade, "
               "exact table/ledger restore, external boundary preserved")
     finally:
         docker("exec", container, "dropdb", "-U", "postgres", database)
