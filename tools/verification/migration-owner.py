@@ -91,7 +91,7 @@ def verify_full_schema(container):
                         "p.proowner='postgres'::regrole").splitlines())
     reviewed = REVIEWED_MAINTENANCE_DEFINERS | REVIEWED_GRAPH_DEFINERS | {
         "actor_can_maintain_published_document(uuid)",
-        "actor_can_access_unpublished_draft(uuid)",
+        "actor_can_access_unpublished_draft(uuid, uuid, uuid, uuid)",
         "actor_is_renewal_target_author(uuid, uuid)",
         "capture_review_submission_base()",
         "create_publication_change_request(uuid, text, text, uuid, uuid, text)",

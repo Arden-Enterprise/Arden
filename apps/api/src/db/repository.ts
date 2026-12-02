@@ -2277,8 +2277,8 @@ export class ArdenRepository implements ArdenDataRepository {
       const canMaintainActive = row.has_published_version
         ? (await client.query<{ can_maintain: boolean; can_republish: boolean }>(
           `SELECT actor_can_maintain_published_document($1) AS can_maintain,
-                  actor_can_access_unpublished_draft($1) AS can_republish`,
-          [draftId],
+                  actor_can_access_unpublished_draft($1, $2, $3, $4) AS can_republish`,
+          [draftId, row.author_membership_id, row.responsible_department_id, row.active_editor_id],
         )).rows[0]
         : null;
       // Decision 0044: on published documents (active or expired), Target Readers + Owner Department (or Root)

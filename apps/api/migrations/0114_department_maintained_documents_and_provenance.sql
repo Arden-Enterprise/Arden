@@ -223,73 +223,71 @@ GRANT EXECUTE ON FUNCTION arden.actor_can_maintain_published_document(uuid) TO a
 --     teammate ever published a version or holds an active edit.
 --   * Expired publications (current_publication still exists) NEVER fall back to private initial-draft
 --     access, preventing transferred-out or Target-Readers-excluded authors from reading newer drafts.
-CREATE OR REPLACE FUNCTION arden.actor_can_access_unpublished_draft(p_document_id uuid)
+CREATE OR REPLACE FUNCTION arden.actor_can_access_unpublished_draft(
+    p_document_id uuid,
+    p_author_id uuid,
+    p_owner_department_id uuid,
+    p_active_editor_id uuid
+)
  RETURNS boolean
  LANGUAGE sql
  STABLE SECURITY DEFINER
  SET search_path TO 'arden', 'pg_temp'
 AS $function$
-    SELECT p_document_id IS NOT NULL AND EXISTS (
-        SELECT 1
-          FROM company_document d
-          JOIN organization o
-            ON o.id = d.organization_id
-           AND o.status = 'ACTIVE'
-          JOIN membership om
-            ON om.id = d.author_id
-           AND om.organization_id = d.organization_id
-           AND om.account_id = NULLIF(current_setting('arden.actor_id', true), '')::uuid
-           AND om.status = 'ACTIVE'
-          JOIN account ua
-            ON ua.id = om.account_id
-           AND ua.status = 'ACTIVE'
-         WHERE d.id = p_document_id
-           AND d.organization_id = NULLIF(current_setting('arden.organization_id', true), '')::uuid
-           AND d.source_published_version_id IS NULL
-           AND (
+    SELECT p_document_id IS NOT NULL
+       AND p_author_id IS NOT NULL
+       AND actor_owns_private_membership(p_author_id)
+       AND (
+           NOT EXISTS (
+               SELECT 1
+                 FROM published_version pv
+                 JOIN review_submission rs ON rs.id = pv.review_submission_id
+                WHERE pv.document_id = p_document_id
+                  AND rs.organization_id = NULLIF(current_setting('arden.organization_id', true), '')::uuid
+           )
+           OR (
                NOT EXISTS (
                    SELECT 1
-                     FROM published_version pv
-                    WHERE pv.document_id = d.id
+                     FROM current_publication cp
+                    WHERE cp.document_id = p_document_id
+                      AND cp.organization_id = NULLIF(current_setting('arden.organization_id', true), '')::uuid
                )
-               OR (
-                   NOT EXISTS (
-                       SELECT 1
-                         FROM current_publication cp
-                        WHERE cp.document_id = d.id
-                          AND cp.organization_id = d.organization_id
+               AND (p_active_editor_id IS NULL OR p_active_editor_id = p_author_id)
+               AND NOT EXISTS (
+                   SELECT 1
+                     FROM published_version pv
+                     JOIN review_submission rs ON rs.id = pv.review_submission_id
+                    WHERE pv.document_id = p_document_id
+                      AND rs.organization_id = NULLIF(current_setting('arden.organization_id', true), '')::uuid
+                      AND COALESCE(pv.author_id, p_author_id) <> p_author_id
+               )
+               AND (
+                   iam_membership_has_permission(
+                       p_author_id,
+                       NULLIF(current_setting('arden.organization_id', true), '')::uuid,
+                       'ROOT'
                    )
-                   AND (d.active_editor_id IS NULL OR d.active_editor_id = om.id)
-                   AND NOT EXISTS (
-                       SELECT 1
-                         FROM published_version pv
-                        WHERE pv.document_id = d.id
-                          AND COALESCE(pv.author_id, d.author_id) <> om.id
-                   )
-                   AND (
-                       iam_membership_has_permission(om.id, d.organization_id, 'ROOT')
-                       OR (
-                           d.owner_department_id IS NOT NULL
-                           AND EXISTS (
-                               SELECT 1 FROM department dep
-                                WHERE dep.id = d.owner_department_id
-                                  AND dep.organization_id = d.organization_id
-                                  AND dep.status = 'ACTIVE'
-                           )
-                           AND EXISTS (
-                               SELECT 1 FROM department_membership dm
-                                WHERE dm.membership_id = om.id
-                                  AND dm.department_id = d.owner_department_id
-                                  AND dm.status = 'ACTIVE'
-                           )
+                   OR (
+                       p_owner_department_id IS NOT NULL
+                       AND EXISTS (
+                           SELECT 1 FROM department dep
+                            WHERE dep.id = p_owner_department_id
+                              AND dep.organization_id = NULLIF(current_setting('arden.organization_id', true), '')::uuid
+                              AND dep.status = 'ACTIVE'
+                       )
+                       AND EXISTS (
+                           SELECT 1 FROM department_membership dm
+                            WHERE dm.membership_id = p_author_id
+                              AND dm.department_id = p_owner_department_id
+                              AND dm.status = 'ACTIVE'
                        )
                    )
                )
            )
-    );
+       );
 $function$;
-REVOKE ALL ON FUNCTION arden.actor_can_access_unpublished_draft(uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION arden.actor_can_access_unpublished_draft(uuid) TO arden_runtime;
+REVOKE ALL ON FUNCTION arden.actor_can_access_unpublished_draft(uuid, uuid, uuid, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION arden.actor_can_access_unpublished_draft(uuid, uuid, uuid, uuid) TO arden_runtime;
 
 -- Narrowly scoped lookup so the author of the target published version can read and decide an
 -- on-behalf renewal under FORCE RLS even when the publication has expired and draft access is closed.
@@ -325,7 +323,7 @@ ALTER POLICY shared_draft_author_read ON company_document
         AND organization_id = NULLIF(current_setting('arden.organization_id', true), '')::uuid
         AND (
             actor_can_maintain_published_document(id)
-            OR actor_can_access_unpublished_draft(id)
+            OR actor_can_access_unpublished_draft(id, author_id, owner_department_id, active_editor_id)
         )
     );
 
@@ -336,7 +334,7 @@ ALTER POLICY shared_draft_author_update ON company_document
         AND organization_id = NULLIF(current_setting('arden.organization_id', true), '')::uuid
         AND (
             actor_can_maintain_published_document(id)
-            OR actor_can_access_unpublished_draft(id)
+            OR actor_can_access_unpublished_draft(id, author_id, owner_department_id, active_editor_id)
         )
     )
     WITH CHECK (
@@ -344,7 +342,7 @@ ALTER POLICY shared_draft_author_update ON company_document
         AND organization_id = NULLIF(current_setting('arden.organization_id', true), '')::uuid
         AND (
             (status = 'ACTIVE' AND actor_can_maintain_published_document(id))
-            OR (status IN ('ACTIVE', 'ARCHIVED') AND actor_can_access_unpublished_draft(id))
+            OR (status IN ('ACTIVE', 'ARCHIVED') AND actor_can_access_unpublished_draft(id, author_id, owner_department_id, active_editor_id))
         )
     );
 
@@ -366,7 +364,7 @@ ALTER POLICY flow2_working_version_author_update ON working_version
            AND d.organization_id = NULLIF(current_setting('arden.organization_id', true), '')::uuid
            AND (
                actor_can_maintain_published_document(d.id)
-               OR actor_can_access_unpublished_draft(d.id)
+               OR actor_can_access_unpublished_draft(d.id, d.author_id, d.owner_department_id, d.active_editor_id)
            )
            AND (d.active_editor_id IS NULL OR actor_owns_private_membership(d.active_editor_id))
     ))
@@ -377,7 +375,7 @@ ALTER POLICY flow2_working_version_author_update ON working_version
            AND d.organization_id = NULLIF(current_setting('arden.organization_id', true), '')::uuid
            AND (
                actor_can_maintain_published_document(d.id)
-               OR actor_can_access_unpublished_draft(d.id)
+               OR actor_can_access_unpublished_draft(d.id, d.author_id, d.owner_department_id, d.active_editor_id)
            )
            AND (d.active_editor_id IS NULL OR actor_owns_private_membership(d.active_editor_id))
     ));
@@ -625,7 +623,12 @@ BEGIN
                 actor_membership = NEW.submitted_by_id
                 AND (
                     actor_can_maintain_published_document(source_row.shared_draft_id)
-                    OR actor_can_access_unpublished_draft(source_row.shared_draft_id)
+                    OR actor_can_access_unpublished_draft(
+                        source_row.shared_draft_id,
+                        source_row.author_membership_id,
+                        source_row.responsible_department_id,
+                        source_row.active_editor_id
+                    )
                 )
             ))
             OR source_row.current_version_no IS DISTINCT FROM source_row.version_no
@@ -770,18 +773,30 @@ BEGIN
         RAISE EXCEPTION 'Review decision and submission status diverged' USING ERRCODE = '23514';
     END IF;
     -- Decision 0032 + 0044: the active target-version author decides an on-behalf renewal without a reviewer grant.
+    -- Because this constraint trigger is DEFERRABLE INITIALLY DEFERRED, it runs at COMMIT under arden_runtime;
+    -- use actor_is_renewal_target_author so an expired latest version authored by a teammate still validates.
     IF COALESCE(current_setting('arden.org_admin', true), 'false') <> 'true'
        AND NOT EXISTS (
            SELECT 1
              FROM review_submission rs
-             JOIN company_document d ON d.id = rs.document_id
-             LEFT JOIN published_version pv
-               ON pv.id = rs.target_published_version_id
-              AND pv.document_id = d.id
             WHERE rs.id = NEW.review_submission_id
               AND rs.request_type = 'RENEWAL'
               AND rs.on_behalf_of_author
-              AND COALESCE(pv.author_id, d.author_id) = NEW.reviewer_id
+              AND (
+                  (
+                      actor_owns_private_membership(NEW.reviewer_id)
+                      AND actor_is_renewal_target_author(rs.document_id, rs.target_published_version_id)
+                  )
+                  OR EXISTS (
+                      SELECT 1
+                        FROM company_document d
+                        LEFT JOIN published_version pv
+                          ON pv.id = rs.target_published_version_id
+                         AND pv.document_id = d.id
+                       WHERE d.id = rs.document_id
+                         AND COALESCE(pv.author_id, d.author_id) = NEW.reviewer_id
+                  )
+              )
        )
        AND NOT actor_has_review_scope(submission_row.organization_id,
            submission_row.responsible_department_id, submission_row.classification,
@@ -1618,11 +1633,11 @@ AS $function$
                af.actor_id,
                af.is_admin,
                actor_can_maintain_published_document(d.id) AS can_maintain,
-               actor_can_access_unpublished_draft(d.id) AS can_access_draft,
+               actor_can_access_unpublished_draft(d.id, d.author_id, d.owner_department_id, d.active_editor_id) AS can_access_draft,
                (
                    d.id IN (SELECT id FROM readable_docs)
                    OR actor_can_maintain_published_document(d.id)
-                   OR actor_can_access_unpublished_draft(d.id)
+                   OR actor_can_access_unpublished_draft(d.id, d.author_id, d.owner_department_id, d.active_editor_id)
                ) AS can_read_identities
           FROM requested req
           JOIN actor_flags af ON true
@@ -1632,7 +1647,7 @@ AS $function$
            AND d.status = 'ACTIVE'
          WHERE d.id IN (SELECT id FROM readable_docs)
             OR actor_can_maintain_published_document(d.id)
-            OR actor_can_access_unpublished_draft(d.id)
+            OR actor_can_access_unpublished_draft(d.id, d.author_id, d.owner_department_id, d.active_editor_id)
             OR af.is_admin
             OR EXISTS (
                 SELECT 1
@@ -2070,5 +2085,93 @@ BEGIN
         SELECT notice.notification_id, org FROM notice;
     END IF;
     RETURN QUERY SELECT 'REQUESTED'::text, created;
+END;
+$function$;
+
+-- 16. Align approved READER_CHANGE share notices with newly authorized requesters (Owner Department
+--     maintainers, IAM_DOCUMENT_GOVERNANCE, and Root — ADR 0044 Decision #5).
+-- Already part of the reviewed baseline SECURITY DEFINER inventory from 0061/0092.
+CREATE OR REPLACE FUNCTION arden.notify_arden_publication_share()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'arden', 'pg_temp'
+AS $function$
+DECLARE
+    share_submission_id uuid;
+    author_membership_id uuid;
+    publication_title text;
+    shared_by_name text;
+    share_notification_type text;
+    recipient record;
+    inserted_notification_id uuid;
+BEGIN
+    -- This function runs only for an existing publication whose approved reader selection changed.
+    IF TG_OP <> 'UPDATE'
+       OR OLD.published_version_id IS DISTINCT FROM NEW.published_version_id
+       OR OLD.reader_policy_id IS NOT DISTINCT FROM NEW.reader_policy_id THEN
+        RETURN NEW;
+    END IF;
+
+    -- apply_publication_change updates this pointer inside the review-decision transaction. Resolve
+    -- the exact approved request. The new selection determines whether it is a personal or group share.
+    SELECT s.id AS submission_id, s.submitted_by_id AS submitted_by_membership_id, pv.title,
+           CASE
+               WHEN iam_membership_has_permission(author.id, s.organization_id, 'ROOT') THEN 'Root'
+               ELSE COALESCE(NULLIF(btrim(ua.full_name), ''), 'A colleague')
+           END,
+           CASE WHEN rs.mode = 'SELECTED_MEMBERS'
+                THEN 'DOCUMENT_SHARED_PERSONAL' ELSE 'DOCUMENT_SHARED_GROUP' END
+      INTO share_submission_id, author_membership_id, publication_title, shared_by_name, share_notification_type
+      FROM review_submission s
+      JOIN company_document d ON d.id = s.document_id
+                             AND d.organization_id = s.organization_id
+      JOIN membership author ON author.id = s.submitted_by_id
+                            AND author.organization_id = s.organization_id
+      JOIN account ua ON ua.id = author.account_id
+      JOIN published_version pv ON pv.id = s.target_published_version_id
+                               AND pv.document_id = s.document_id
+      JOIN reader_policy rs ON rs.id = s.approved_reader_policy_id
+                           AND rs.organization_id = s.organization_id
+     WHERE s.organization_id = NEW.organization_id
+       AND s.document_id = NEW.document_id
+       AND s.request_type = 'READER_CHANGE'
+       AND s.status = 'APPROVED'
+       AND s.target_published_version_id = NEW.published_version_id
+       AND s.approved_reader_policy_id = NEW.reader_policy_id
+     ORDER BY s.submitted_at DESC, s.id DESC
+     LIMIT 1;
+    IF NOT FOUND THEN RETURN NEW; END IF;
+
+    FOR recipient IN
+        SELECT om.id AS membership_id
+          FROM membership om
+          JOIN account recipient_account ON recipient_account.id = om.account_id
+                                        AND recipient_account.status = 'ACTIVE'
+          JOIN organization o ON o.id = om.organization_id AND o.status = 'ACTIVE'
+         WHERE om.organization_id = NEW.organization_id
+           AND om.status = 'ACTIVE'
+           AND om.id <> author_membership_id
+           AND om.id IN (
+               SELECT reader_mode_memberships(NEW.organization_id, rs.mode, rs.department_id, rs.id)
+                 FROM reader_policy rs
+                WHERE rs.id = NEW.reader_policy_id
+                  AND rs.organization_id = NEW.organization_id)
+         ORDER BY om.id
+    LOOP
+        inserted_notification_id := NULL;
+        INSERT INTO notification (organization_id, recipient_id, event_key,
+            event_type, resource_type, resource_id, publication_title, shared_by_name)
+        VALUES (NEW.organization_id, recipient.membership_id,
+            'publication:' || NEW.published_version_id::text || ':shared:' || share_submission_id::text,
+            share_notification_type, 'PUBLICATION', NEW.published_version_id, publication_title, shared_by_name)
+        ON CONFLICT (event_key, recipient_id) DO NOTHING
+        RETURNING id AS notification_id INTO inserted_notification_id;
+        IF inserted_notification_id IS NOT NULL THEN
+            INSERT INTO notification_outbox (notification_id, organization_id)
+            VALUES (inserted_notification_id, NEW.organization_id);
+        END IF;
+    END LOOP;
+    RETURN NEW;
 END;
 $function$;
