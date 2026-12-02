@@ -11,7 +11,7 @@ from management import migration_role_name, migration_role_probe_sql, valid_migr
 
 
 REVIEWED_FULL_SCHEMA_MIGRATION_COUNT = 114
-REVIEWED_BASELINE_DEFINER_COUNT = 63
+REVIEWED_BASELINE_DEFINER_COUNT = 64
 # Isolated System Admin executors (0072/0074). They stay superuser-owned and outside the transfer.
 REVIEWED_SYSTEM_DEFINERS = {
     "console_report(uuid, text, uuid, timestamp with time zone, timestamp with time zone, text, text, integer, integer)",
@@ -91,7 +91,8 @@ def verify_full_schema(container):
                         "p.proowner='postgres'::regrole").splitlines())
     reviewed = REVIEWED_MAINTENANCE_DEFINERS | REVIEWED_GRAPH_DEFINERS | {
         "actor_can_maintain_published_document(uuid)",
-        "document_has_active_publication(uuid)",
+        "actor_can_access_unpublished_draft(uuid)",
+        "actor_is_renewal_target_author(uuid, uuid)",
         "capture_review_submission_base()",
         "create_publication_change_request(uuid, text, text, uuid, uuid, text)",
         "discard_update_draft(uuid, integer, text)",

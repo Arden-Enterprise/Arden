@@ -23,7 +23,7 @@ SET search_path TO arden, public;
 --      zero reviewer/approver identities), per-version authors, authorized active editor state,
 --      and canUpdate.
 --
--- Operator-class migration: apply as the trusted superuser (like 0108-0112). Adds 8 reviewed
+-- Operator-class migration: apply as the trusted superuser (like 0108-0112). Adds 9 reviewed
 -- SECURITY DEFINER routines registered in deploy/release/security-definer-owner-repair.sql.
 
 -- 1. Single-editor lock columns and ADR 0046 summary length guard (0 new tables).
@@ -216,46 +216,116 @@ $function$;
 REVOKE ALL ON FUNCTION arden.actor_can_maintain_published_document(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION arden.actor_can_maintain_published_document(uuid) TO arden_runtime;
 
-CREATE OR REPLACE FUNCTION arden.document_has_active_publication(p_document_id uuid)
+-- Original-author private draft predicate:
+--   * Never-published initial drafts remain strictly Original-author-private (ADR 0014).
+--   * Withdrawn documents (publication history exists, no current_publication) may be reopened only
+--     by the Original author when they still belong to the Owner Department (or are Root) and no
+--     teammate ever published a version or holds an active edit.
+--   * Expired publications (current_publication still exists) NEVER fall back to private initial-draft
+--     access, preventing transferred-out or Target-Readers-excluded authors from reading newer drafts.
+CREATE OR REPLACE FUNCTION arden.actor_can_access_unpublished_draft(p_document_id uuid)
  RETURNS boolean
  LANGUAGE sql
  STABLE SECURITY DEFINER
  SET search_path TO 'arden', 'pg_temp'
 AS $function$
-    SELECT EXISTS (
+    SELECT p_document_id IS NOT NULL AND EXISTS (
         SELECT 1
-          FROM current_publication cp
-          JOIN published_version pv
-            ON pv.id = cp.published_version_id
-           AND pv.document_id = cp.document_id
-          JOIN review_submission s
-            ON s.id = pv.review_submission_id
-           AND s.organization_id = cp.organization_id
-         WHERE cp.document_id = p_document_id
-           AND cp.organization_id = NULLIF(current_setting('arden.organization_id', true), '')::uuid
-           AND cp.valid_from <= now()
-           AND (cp.valid_until IS NULL OR cp.valid_until > now())
-           AND pv.published_at <= now()
-           AND s.publication_state = 'ACTIVE'
+          FROM company_document d
+          JOIN organization o
+            ON o.id = d.organization_id
+           AND o.status = 'ACTIVE'
+          JOIN membership om
+            ON om.id = d.author_id
+           AND om.organization_id = d.organization_id
+           AND om.account_id = NULLIF(current_setting('arden.actor_id', true), '')::uuid
+           AND om.status = 'ACTIVE'
+          JOIN account ua
+            ON ua.id = om.account_id
+           AND ua.status = 'ACTIVE'
+         WHERE d.id = p_document_id
+           AND d.organization_id = NULLIF(current_setting('arden.organization_id', true), '')::uuid
+           AND d.source_published_version_id IS NULL
            AND (
-               publication_expiration_date(pv.id, pv.metadata) IS NULL
-               OR publication_expiration_date(pv.id, pv.metadata) >= (now() AT TIME ZONE 'UTC')::date
+               NOT EXISTS (
+                   SELECT 1
+                     FROM published_version pv
+                    WHERE pv.document_id = d.id
+               )
+               OR (
+                   NOT EXISTS (
+                       SELECT 1
+                         FROM current_publication cp
+                        WHERE cp.document_id = d.id
+                          AND cp.organization_id = d.organization_id
+                   )
+                   AND (d.active_editor_id IS NULL OR d.active_editor_id = om.id)
+                   AND NOT EXISTS (
+                       SELECT 1
+                         FROM published_version pv
+                        WHERE pv.document_id = d.id
+                          AND COALESCE(pv.author_id, d.author_id) <> om.id
+                   )
+                   AND (
+                       iam_membership_has_permission(om.id, d.organization_id, 'ROOT')
+                       OR (
+                           d.owner_department_id IS NOT NULL
+                           AND EXISTS (
+                               SELECT 1 FROM department dep
+                                WHERE dep.id = d.owner_department_id
+                                  AND dep.organization_id = d.organization_id
+                                  AND dep.status = 'ACTIVE'
+                           )
+                           AND EXISTS (
+                               SELECT 1 FROM department_membership dm
+                                WHERE dm.membership_id = om.id
+                                  AND dm.department_id = d.owner_department_id
+                                  AND dm.status = 'ACTIVE'
+                           )
+                       )
+                   )
+               )
            )
     );
 $function$;
-REVOKE ALL ON FUNCTION arden.document_has_active_publication(uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION arden.document_has_active_publication(uuid) TO arden_runtime;
+REVOKE ALL ON FUNCTION arden.actor_can_access_unpublished_draft(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION arden.actor_can_access_unpublished_draft(uuid) TO arden_runtime;
+
+-- Narrowly scoped lookup so the author of the target published version can read and decide an
+-- on-behalf renewal under FORCE RLS even when the publication has expired and draft access is closed.
+CREATE OR REPLACE FUNCTION arden.actor_is_renewal_target_author(
+    p_document_id uuid,
+    p_target_published_version_id uuid
+)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'arden', 'pg_temp'
+AS $function$
+    SELECT p_document_id IS NOT NULL AND EXISTS (
+        SELECT 1
+          FROM company_document d
+          LEFT JOIN published_version pv
+            ON pv.id = p_target_published_version_id
+           AND pv.document_id = d.id
+         WHERE d.id = p_document_id
+           AND d.organization_id = NULLIF(current_setting('arden.organization_id', true), '')::uuid
+           AND actor_owns_private_membership(COALESCE(pv.author_id, d.author_id))
+    );
+$function$;
+REVOKE ALL ON FUNCTION arden.actor_is_renewal_target_author(uuid, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION arden.actor_is_renewal_target_author(uuid, uuid) TO arden_runtime;
 
 -- 5. Update Flow 2 RLS policies for Target-Readers-gated department maintenance & lock enforcement.
--- On active unexpired published documents, Target Readers + Owner Department (or Root) strictly governs access
--- (an Original author excluded from SELECTED_MEMBERS or moved out after a transfer cannot bypass).
+-- On published documents (active or expired), Target Readers + Owner Department (or Root) strictly governs
+-- access; expired publications never fall back to private Original-author draft access.
 ALTER POLICY shared_draft_author_read ON company_document
     USING (
         source_published_version_id IS NULL
         AND organization_id = NULLIF(current_setting('arden.organization_id', true), '')::uuid
         AND (
             actor_can_maintain_published_document(id)
-            OR (NOT document_has_active_publication(id) AND actor_owns_private_membership(author_id))
+            OR actor_can_access_unpublished_draft(id)
         )
     );
 
@@ -266,7 +336,7 @@ ALTER POLICY shared_draft_author_update ON company_document
         AND organization_id = NULLIF(current_setting('arden.organization_id', true), '')::uuid
         AND (
             actor_can_maintain_published_document(id)
-            OR (NOT document_has_active_publication(id) AND actor_owns_private_membership(author_id))
+            OR actor_can_access_unpublished_draft(id)
         )
     )
     WITH CHECK (
@@ -274,7 +344,7 @@ ALTER POLICY shared_draft_author_update ON company_document
         AND organization_id = NULLIF(current_setting('arden.organization_id', true), '')::uuid
         AND (
             (status = 'ACTIVE' AND actor_can_maintain_published_document(id))
-            OR (status IN ('ACTIVE', 'ARCHIVED') AND NOT document_has_active_publication(id) AND actor_owns_private_membership(author_id))
+            OR (status IN ('ACTIVE', 'ARCHIVED') AND actor_can_access_unpublished_draft(id))
         )
     );
 
@@ -296,7 +366,7 @@ ALTER POLICY flow2_working_version_author_update ON working_version
            AND d.organization_id = NULLIF(current_setting('arden.organization_id', true), '')::uuid
            AND (
                actor_can_maintain_published_document(d.id)
-               OR (NOT document_has_active_publication(d.id) AND actor_owns_private_membership(d.author_id))
+               OR actor_can_access_unpublished_draft(d.id)
            )
            AND (d.active_editor_id IS NULL OR actor_owns_private_membership(d.active_editor_id))
     ))
@@ -307,7 +377,7 @@ ALTER POLICY flow2_working_version_author_update ON working_version
            AND d.organization_id = NULLIF(current_setting('arden.organization_id', true), '')::uuid
            AND (
                actor_can_maintain_published_document(d.id)
-               OR (NOT document_has_active_publication(d.id) AND actor_owns_private_membership(d.author_id))
+               OR actor_can_access_unpublished_draft(d.id)
            )
            AND (d.active_editor_id IS NULL OR actor_owns_private_membership(d.active_editor_id))
     ));
@@ -359,19 +429,14 @@ CREATE TRIGGER trg_protect_company_document_maintenance
 BEFORE UPDATE ON company_document
 FOR EACH ROW EXECUTE FUNCTION arden.protect_company_document_maintenance();
 
--- Align renewal_author_read with current published_version.author_id (ADR 0044 Decision #5).
+-- Align renewal_author_read with current published_version.author_id (ADR 0044 Decision #5),
+-- using a narrowly authorized lookup that still succeeds after the publication expires.
 ALTER POLICY renewal_author_read ON review_submission
     USING (
         request_type = 'RENEWAL'
         AND on_behalf_of_author
         AND organization_id = NULLIF(current_setting('arden.organization_id', true), '')::uuid
-        AND EXISTS (
-            SELECT 1
-              FROM company_document d
-              LEFT JOIN published_version pv ON pv.id = review_submission.target_published_version_id
-             WHERE d.id = review_submission.document_id
-               AND actor_owns_private_membership(COALESCE(pv.author_id, d.author_id))
-        )
+        AND actor_is_renewal_target_author(document_id, target_published_version_id)
     );
 
 -- 6. Align validate_shared_submission with ADR 0044 Decisions #1, #2, #4, #5.
@@ -545,7 +610,9 @@ BEGIN
           FROM working_version v JOIN company_document d ON d.id = v.document_id
          WHERE v.id = NEW.working_version_id;
 
-        has_published := document_has_active_publication(source_row.shared_draft_id);
+        has_published := EXISTS (
+            SELECT 1 FROM published_version pv WHERE pv.document_id = source_row.shared_draft_id
+        );
         actor_membership := governance_actor_membership(NEW.organization_id);
 
         IF source_row.status <> 'ACTIVE'
@@ -556,7 +623,10 @@ BEGIN
             OR (NOT has_published AND source_row.author_membership_id IS DISTINCT FROM NEW.submitted_by_id)
             OR (has_published AND NOT (
                 actor_membership = NEW.submitted_by_id
-                AND actor_can_maintain_published_document(source_row.shared_draft_id)
+                AND (
+                    actor_can_maintain_published_document(source_row.shared_draft_id)
+                    OR actor_can_access_unpublished_draft(source_row.shared_draft_id)
+                )
             ))
             OR source_row.current_version_no IS DISTINCT FROM source_row.version_no
             OR source_row.version_no IS DISTINCT FROM NEW.snapshot_version_no
@@ -680,6 +750,101 @@ BEGIN
         'requestType', 'RENEWAL', 'publishedVersionId', request.target_published_version_id,
         'decidedAs', 'AUTHOR', 'selfApproved', false, 'requestId', p_request_id));
     RETURN 'DECIDED';
+END;
+$function$;
+
+-- Align on-behalf renewal decision triggers & target-state lookup with current published_version.author_id
+-- so a teammate who authored the latest version can decide on-behalf renewals even after expiry.
+CREATE OR REPLACE FUNCTION arden.enforce_flow2_review_outcome()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO 'arden', 'pg_temp'
+AS $function$
+DECLARE submission_row record; publication_count integer;
+BEGIN
+    IF NOT NEW.is_snapshot_review THEN RETURN NEW; END IF;
+    SELECT status, publication_state, organization_id, owner_department_id AS responsible_department_id,
+           classification, target_scope AS target_scope_type, review_rule, request_type
+      INTO STRICT submission_row FROM review_submission WHERE id = NEW.review_submission_id;
+    IF submission_row.status IS DISTINCT FROM NEW.decision THEN
+        RAISE EXCEPTION 'Review decision and submission status diverged' USING ERRCODE = '23514';
+    END IF;
+    -- Decision 0032 + 0044: the active target-version author decides an on-behalf renewal without a reviewer grant.
+    IF COALESCE(current_setting('arden.org_admin', true), 'false') <> 'true'
+       AND NOT EXISTS (
+           SELECT 1
+             FROM review_submission rs
+             JOIN company_document d ON d.id = rs.document_id
+             LEFT JOIN published_version pv
+               ON pv.id = rs.target_published_version_id
+              AND pv.document_id = d.id
+            WHERE rs.id = NEW.review_submission_id
+              AND rs.request_type = 'RENEWAL'
+              AND rs.on_behalf_of_author
+              AND COALESCE(pv.author_id, d.author_id) = NEW.reviewer_id
+       )
+       AND NOT actor_has_review_scope(submission_row.organization_id,
+           submission_row.responsible_department_id, submission_row.classification,
+           submission_row.target_scope_type, submission_row.review_rule) THEN
+        RAISE EXCEPTION 'Review decision lacks current reviewer authority' USING ERRCODE = '23514';
+    END IF;
+    SELECT count(*) INTO publication_count FROM published_version
+     WHERE review_submission_id = NEW.review_submission_id;
+    IF NEW.decision = 'APPROVED' THEN
+        IF publication_count <> 0
+           OR (submission_row.request_type = 'CONTENT' AND submission_row.publication_state <> 'PREPARING')
+           OR (submission_row.request_type <> 'CONTENT' AND submission_row.publication_state <> 'NONE') THEN
+            RAISE EXCEPTION 'Approval must enter PREPARING without activating a publication'
+                USING ERRCODE = '23514';
+        END IF;
+    ELSIF publication_count <> 0 THEN
+        RAISE EXCEPTION 'Rejected submission cannot be published' USING ERRCODE = '23514';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM audit_event a WHERE a.review_decision_id = NEW.id
+        AND a.event_type = 'KNOWLEDGE_REVIEW_DECIDED' AND a.outcome = 'SUCCESS') THEN
+        RAISE EXCEPTION 'Review decision needs a separate audit record' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION arden.publication_change_target_state(p_submission_id uuid)
+ RETURNS TABLE(target_is_current boolean, newer_version_preparing boolean)
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'arden', 'pg_temp'
+AS $function$
+DECLARE
+    org uuid := NULLIF(current_setting('arden.organization_id', true), '')::uuid;
+    actor uuid := governance_actor_membership(NULLIF(current_setting('arden.organization_id', true), '')::uuid);
+    request review_submission%ROWTYPE;
+BEGIN
+    IF actor IS NULL THEN RETURN; END IF;
+    SELECT s.* INTO request FROM review_submission s
+     WHERE s.id = p_submission_id AND s.organization_id = org AND s.request_type <> 'CONTENT';
+    IF NOT FOUND THEN RETURN; END IF;
+    IF NOT (governance_is_org_admin(actor, org)
+        -- 0043: the submitter may decide their own request as Root or as an IAM admin with Self-approval.
+        OR (request.submitted_by_id = actor AND (iam_membership_has_permission(actor, org, 'ROOT')
+            OR (org_admin_marker_held(actor, org) AND iam_membership_has_permission(actor, org, 'IAM_SELF_APPROVAL'))))
+        OR actor_has_review_scope(request.organization_id, request.owner_department_id,
+               request.classification, request.target_scope, request.review_rule)
+        OR EXISTS (
+            SELECT 1
+              FROM company_document d
+              LEFT JOIN published_version pv
+                ON pv.id = request.target_published_version_id
+               AND pv.document_id = d.id
+             WHERE d.id = request.document_id
+               AND COALESCE(pv.author_id, d.author_id) = actor
+        )) THEN
+        RETURN;
+    END IF;
+    RETURN QUERY SELECT
+        EXISTS (SELECT 1 FROM current_publication cp WHERE cp.document_id = request.document_id
+                  AND cp.organization_id = org AND cp.published_version_id = request.target_published_version_id),
+        EXISTS (SELECT 1 FROM review_submission c WHERE c.document_id = request.document_id
+                  AND c.status = 'APPROVED' AND c.publication_state = 'PREPARING');
 END;
 $function$;
 
@@ -989,10 +1154,32 @@ BEGIN
 
     is_root := iam_membership_has_permission(actor, org, 'ROOT');
     is_governance_admin := governance_is_org_admin(actor, org);
-    can_maintain := CASE
-        WHEN document_has_active_publication(doc.id) THEN actor_can_maintain_published_document(doc.id)
-        ELSE (doc.author_id = actor)
-    END;
+    can_maintain := actor_can_maintain_published_document(doc.id)
+        OR (
+            -- Keep discard available to the current eligible editor who owns the lock even after expiry
+            -- (while keeping save and submit disabled after expiry).
+            doc.active_editor_id = actor
+            AND doc.owner_department_id IS NOT NULL
+            AND EXISTS (
+                SELECT 1 FROM department dep
+                 WHERE dep.id = doc.owner_department_id
+                   AND dep.organization_id = org
+                   AND dep.status = 'ACTIVE'
+            )
+            AND EXISTS (
+                SELECT 1 FROM department_membership dm
+                 WHERE dm.membership_id = actor
+                   AND dm.department_id = doc.owner_department_id
+                   AND dm.status = 'ACTIVE'
+            )
+            AND (
+                actor_in_reader_selection(COALESCE(cur_pub.reader_policy_id, cur_ver.reader_policy_id))
+                OR (
+                    doc.author_id = actor
+                    AND COALESCE(cur_ver.author_id, doc.author_id) = actor
+                )
+            )
+        );
 
     IF NOT (is_root OR is_governance_admin OR can_maintain) THEN
         RETURN QUERY SELECT 'NOT_FOUND'::text, NULL::integer, NULL::text;
@@ -1431,10 +1618,11 @@ AS $function$
                af.actor_id,
                af.is_admin,
                actor_can_maintain_published_document(d.id) AS can_maintain,
+               actor_can_access_unpublished_draft(d.id) AS can_access_draft,
                (
                    d.id IN (SELECT id FROM readable_docs)
                    OR actor_can_maintain_published_document(d.id)
-                   OR (d.author_id = af.actor_id AND NOT document_has_active_publication(d.id))
+                   OR actor_can_access_unpublished_draft(d.id)
                ) AS can_read_identities
           FROM requested req
           JOIN actor_flags af ON true
@@ -1444,7 +1632,7 @@ AS $function$
            AND d.status = 'ACTIVE'
          WHERE d.id IN (SELECT id FROM readable_docs)
             OR actor_can_maintain_published_document(d.id)
-            OR (d.author_id = af.actor_id AND NOT document_has_active_publication(d.id))
+            OR actor_can_access_unpublished_draft(d.id)
             OR af.is_admin
             OR EXISTS (
                 SELECT 1
@@ -1539,24 +1727,24 @@ AS $function$
            END AS version_authors,
            ad.can_maintain AS can_update,
            CASE
-               WHEN (ad.can_maintain OR (ad.author_id = ad.actor_id AND NOT document_has_active_publication(ad.id)) OR ad.is_admin)
+               WHEN (ad.can_maintain OR ad.can_access_draft OR ad.is_admin)
                     AND ad.active_editor_id IS NOT NULL
                THEN (ad.active_editor_id = ad.actor_id)
                ELSE false
            END AS active_editor_is_self,
            CASE
-               WHEN (ad.can_maintain OR (ad.author_id = ad.actor_id AND NOT document_has_active_publication(ad.id)) OR ad.is_admin)
+               WHEN (ad.can_maintain OR ad.can_access_draft OR ad.is_admin)
                     AND ad.active_editor_id IS NOT NULL
                THEN ed_name.val
                ELSE NULL
            END AS active_editor_display_name,
            CASE
-               WHEN (ad.can_maintain OR (ad.author_id = ad.actor_id AND NOT document_has_active_publication(ad.id)) OR ad.is_admin)
+               WHEN (ad.can_maintain OR ad.can_access_draft OR ad.is_admin)
                THEN ad.active_editor_updated_at
                ELSE NULL
            END AS active_editor_updated_at,
            CASE
-               WHEN (ad.author_id = ad.actor_id OR ad.can_maintain OR ad.is_admin)
+               WHEN (ad.can_maintain OR ad.can_access_draft OR ad.is_admin)
                     AND ad.active_editor_id IS NOT NULL
                THEN (
                    ad.active_editor_updated_at <= now() - interval '24 hours'
@@ -1575,7 +1763,7 @@ AS $function$
                ELSE false
            END AS active_editor_stale,
            CASE
-               WHEN (ad.author_id = ad.actor_id OR ad.can_maintain OR ad.is_admin)
+               WHEN (ad.can_maintain OR ad.can_access_draft OR ad.is_admin)
                THEN EXISTS (
                    SELECT 1 FROM review_submission s
                     WHERE s.document_id = ad.id AND s.status = 'PENDING_REVIEW'
@@ -1712,7 +1900,7 @@ DECLARE
 BEGIN
     IF actor IS NULL OR p_case_id IS NULL
        OR p_key IS NULL OR char_length(btrim(p_key)) NOT BETWEEN 1 AND 160
-       OR p_message IS NULL OR char_length(btrim(p_message)) NOT BETWEEN 1 AND 500 THEN
+       OR p_message IS NULL OR char_length(btrim(p_message)) NOT BETWEEN 1 AND 200 THEN
         RAISE EXCEPTION 'Invalid Owner Department handoff notice' USING ERRCODE = '22023';
     END IF;
 

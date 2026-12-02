@@ -2275,21 +2275,19 @@ export class ArdenRepository implements ArdenDataRepository {
       }, await this.loadSelectionFacts(client, organizationId, proposedReaders));
       const isRoot = await this.actorIsRoot(client, userId, organizationId);
       const canMaintainActive = row.has_published_version
-        ? (await client.query<{ can_maintain: boolean; has_active_pub: boolean }>(
+        ? (await client.query<{ can_maintain: boolean; can_republish: boolean }>(
           `SELECT actor_can_maintain_published_document($1) AS can_maintain,
-                  document_has_active_publication($1) AS has_active_pub`,
+                  actor_can_access_unpublished_draft($1) AS can_republish`,
           [draftId],
         )).rows[0]
         : null;
-      // Decision 0044: on active unexpired published documents, Target Readers + Owner Department (or Root)
-      // strictly governs maintenance — Original authors removed from SELECTED_MEMBERS or after transfer cannot bypass.
-      if (canMaintainActive?.has_active_pub && !canMaintainActive.can_maintain) {
+      // Decision 0044: on published documents (active or expired), Target Readers + Owner Department (or Root)
+      // strictly governs maintenance — expired publications never fall back to private Original-author draft access.
+      if (row.has_published_version && !canMaintainActive?.can_maintain && !canMaintainActive?.can_republish) {
         return { kind: "not-found" };
       }
       const actorInOwnerDepartment = row.has_published_version
-        ? Boolean(canMaintainActive?.can_maintain
-          || (!canMaintainActive?.has_active_pub
-            && await this.actorInActiveDepartment(client, actorMembershipId, organizationId, row.responsible_department_id)))
+        ? Boolean(canMaintainActive?.can_maintain || canMaintainActive?.can_republish)
         : false;
       const ready = canSubmitReaderSnapshot({
         responsibleDepartmentId: row.responsible_department_id,
@@ -3663,16 +3661,6 @@ export class ArdenRepository implements ArdenDataRepository {
          AND dm.is_primary AND dm.status = 'ACTIVE' AND d.status = 'ACTIVE'
        LIMIT 1`, [userId, organizationId]);
     return result.rows[0]?.department_id ?? null;
-  }
-
-  private async actorInActiveDepartment(client: PoolClient, membershipId: string, organizationId: string,
-    departmentId: string): Promise<boolean> {
-    const result = await client.query(`
-      SELECT 1 FROM department_membership dm
-        JOIN department d ON d.id = dm.department_id AND d.organization_id = $2 AND d.status = 'ACTIVE'
-       WHERE dm.membership_id = $1 AND dm.department_id = $3 AND dm.status = 'ACTIVE'
-       LIMIT 1`, [membershipId, organizationId, departmentId]);
-    return (result.rowCount ?? 0) > 0;
   }
 
   private async actorIsGovernanceAdminOrRoot(client: PoolClient, userId: string, organizationId: string): Promise<boolean> {

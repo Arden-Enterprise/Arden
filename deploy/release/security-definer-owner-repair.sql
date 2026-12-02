@@ -9,7 +9,7 @@ SELECT pg_advisory_xact_lock(hashtext('arden:migrations'));
 DO $repair_internal_execution$
 DECLARE
     item record;
-    -- Exact `arden` inventory after migrations 0001-0114 (77 routines).
+    -- Exact `arden` inventory after migrations 0001-0114 (78 routines).
     -- `arden_system` routines are never transferred to the migration role (see the owner template).
     expected_names text[] := ARRAY[
         -- Reviewed baseline (0001-0022).
@@ -64,8 +64,8 @@ DECLARE
         'enqueue_organization_lifecycle_notices', 'claim_organization_lifecycle_notices',
         'complete_organization_lifecycle_notice', 'fail_organization_lifecycle_notice',
         -- 0114 department-maintained published documents and provenance (ADR 0044/0045).
-        'actor_can_maintain_published_document', 'document_has_active_publication',
-        'discard_update_draft',
+        'actor_can_maintain_published_document', 'actor_can_access_unpublished_draft',
+        'actor_is_renewal_target_author', 'discard_update_draft',
         'transfer_document_owner_department', 'create_publication_change_request',
         'list_document_provenance', 'list_maintenance_publication_requests',
         'notify_owner_department_handoff'];

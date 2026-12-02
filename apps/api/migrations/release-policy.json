@@ -682,7 +682,7 @@
     {
       "id": "0114",
       "filename": "0114_department_maintained_documents_and_provenance.sql",
-      "sha256": "540de3fdff28b223f492918e84b064ffb8766db3792207bedfc8618206452205",
+      "sha256": "ab98ad501947430a1ea802bb42c5cc23bf89b0a67f108d7068a7ff0f109eed84",
       "rollout": "operator"
     }
   ]
