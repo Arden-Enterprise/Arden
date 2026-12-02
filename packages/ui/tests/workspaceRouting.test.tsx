@@ -259,7 +259,7 @@ describe("ArdenShell browser history", () => {
     await screen.findByRole("heading", { name: "Publishing" });
     expect(window.location.pathname).toBe("/publishing/submissions");
     const nav = screen.getByRole("navigation", { name: "Workspace" });
-    expect((await within(nav).findByRole("button", { name: "Publishing" })).getAttribute("aria-current")).toBe("page");
+    await waitFor(() => expect(within(nav).getByRole("button", { name: "Publishing" }).getAttribute("aria-current")).toBe("page"));
   });
 
   it("gives each screen an address so Back and Forward move between screens instead of leaving Arden", async () => {
