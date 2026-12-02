@@ -2,6 +2,15 @@
 
 Knowledge Maintenance tracks problems with published organizational knowledge from intake through a human decision. Its vocabulary distinguishes evidence, publication state, and resolution.
 
+## Organization deletion (F02-DEL, planned)
+
+The detailed contract is [F02-DEL](docs/features/organization-deletion/SPEC.md), accepted product workflow with proposed engineering design and no implementation yet.
+
+- **Pending deletion:** org access is closed; retained data is recoverable by Root cancellation before the fixed 30-day deadline.
+- **Purging:** irreversible cleanup of a due operation; failures remain unavailable and resume the same operation.
+- **Deletion receipt:** minimal installation-level record of an operation/outcome, independent of a deleted tenant membership; operational completion does not promise backup erasure.
+- **AI write fence:** an acknowledged boundary that prevents previously admitted or replayed AI work from recreating derivatives after cleanup, including after restart.
+
 ## Language
 
 **Publication problem report**

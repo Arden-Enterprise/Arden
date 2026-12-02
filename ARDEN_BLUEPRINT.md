@@ -100,6 +100,8 @@ Uploads must enforce size/type limits, content-type verification, safe extractio
 
 ## 5. Canonical data and workflows
 
+Organization-deletion extension, 1 December 2026: [ADR 0042](docs/decisions/0042-organization-deletion-and-retention.md) and [F02-DEL](docs/features/organization-deletion/SPEC.md) accept Root-only confirmation, immediate access denial, a 30-day cancellation window and resumable canonical/file/AI erasure. Private items within the org are erased without a new Root read/export grant; installation identities and other orgs survive. Core owns lifecycle policy/state and Python owns Chroma cleanup. No implementation, migration or deployment is delivered; backup/audit retention and durable AI fencing must be resolved before scheduling can be enabled.
+
 Core tables/entities:
 
 | Group | Records |

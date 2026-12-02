@@ -57,6 +57,10 @@ Scope: verified-account bootstrap, departments, invitations, membership and auth
 | F02-AC4 | Invitation rows show the recipient email clearly without attaching the Member role label to it. | Requested by the maintainer on 12 November 2026; verify the web administration list. |
 | F02-AC5 | The invitation HTML email shows Arden's web logo centered above the message; the invitation action, expiry and fallback link stay readable on desktop and narrow screens, and plain text remains available. | Local HTML/CID implementation and browser layout checks on `feat/invitation-email-branding`; live SMTP and mail-client rendering remain unverified. |
 
+### F02-DEL Organization deletion (accepted 1 December 2026; recorded 2 December)
+
+The maintainer accepted the Root-only deletion workflow and requested its specification/plan against staging `41b5a79e` (main `fdaba40c`, identical tree). The detailed owning contract is [Organization deletion](../features/organization-deletion/SPEC.md), F02-DEL-AC1–AC16, with [ADR 0042](../decisions/0042-organization-deletion-and-retention.md) and its [delivery plan](../features/organization-deletion/PLAN.md). It adds preview/confirmation, immediate org access denial, a 30-day cancellation window, resumable cross-store purge and an installation receipt. Private items within the org are included without granting Root read/export access; global accounts, Root and other organizations survive. Product workflow accepted; engineering design proposed; implementation and all application verification not started. Backup/audit retention and durable AI fencing remain explicit prerequisites. The earlier suspend/archive/restore commands remain deferred; ARD-89 tracker reconciliation is pending connector access.
+
 ### F02 invitation email presentation
 
 - **Goal and path:** An invited person opens the HTML email and sees the Arden logo centered before the invitation message. The action, expiry and copyable link follow below the logo. The plain-text email remains usable when HTML is unavailable.

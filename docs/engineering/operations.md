@@ -7,6 +7,10 @@ staging cleanup or a physical legacy-schema drop.
 
 Read [AGENTS.md](../../AGENTS.md), [the technology guide](technology-guide.md), and [security/data rules](security-and-data.md). This is the operational policy for the intended product. The repository includes reviewed SQL migration/local database tooling and the [branch-based app release implementation](release-pipeline.md). Its [approved design and delivery status](release-pipeline-design.md) distinguish implementation from live activation. Worker, installer and backup automation remain separate work.
 
+### Planned organization deletion (ADR 0042)
+
+[F02-DEL](../features/organization-deletion/SPEC.md) and its [plan](../features/organization-deletion/PLAN.md) record an accepted Root-only workflow, not an available operator command or authorization to delete data. Before scheduling is enabled, record audit/receipt and backup/replica retention, prove restart-safe AI fencing and cross-store purge, and rehearse real runtime/worker execution after the full ownership handoff. Restore old backups only in isolation and reconcile a newer deletion ledger before enabling traffic or reindexing. Rollback must preserve pending/purging access gates and progress; it cannot undo erased content. Staging rehearsal, deployment and production deletion each require their own authorization. Do not substitute ad-hoc SQL, volume removal or a shortened production recovery window.
+
 ### Reader AI diagnostic retention
 
 The Summary reliability follow-up emits operation/HTTP request IDs, stage, safe

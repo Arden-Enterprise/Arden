@@ -1,5 +1,9 @@
 # Implementation status and rollout boundaries
 
+## Organization deletion (ADR 0042) — specification only, 2 December 2026
+
+[F02-DEL](../features/organization-deletion/SPEC.md) records the accepted Root-only workflow and [implementation plan](../features/organization-deletion/PLAN.md) against staging `41b5a79e` / main `fdaba40c` (same tree, migrations through `0108`). It covers immediate access denial, a 30-day cancellation window, resumable database/file/AI purge and an installation receipt. The API/schema design is proposed. No feature code, migration, application verification, publication or deployment is delivered by the documentation task. Backup/audit policy, durable AI fencing and external-notice design are implementation prerequisites. Related ARD-89 scope/ownership could not be checked because Linear tools are unavailable; suspend/archive/restore commands remain deferred.
+
 ## Root user and IAM admins (ADR 0041) — slices B–F, 30 November–1 December 2026
 
 [ADR 0041](../decisions/0041-root-and-iam-administration.md) replaces the read-only, no-membership System Admin with one

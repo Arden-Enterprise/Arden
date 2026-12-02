@@ -4,6 +4,8 @@ These are application design and implementation requirements. The current backen
 
 ## 1. Trust model and truthful guarantees
 
+Organization-deletion addition (accepted product workflow, not implemented): [ADR 0042](../decisions/0042-organization-deletion-and-retention.md) and [F02-DEL](../features/organization-deletion/SPEC.md) own confirmation, immediate tenant access denial, the 30-day recovery window and all-store cleanup. Deletion grants no private-content read/export capability and never deletes a global account just because its org is removed. Recheck in-flight disclosure/activation, preserve pending-window data, fence late AI writes and retain only an allowlisted installation receipt. Backup/audit retention is unresolved; truthful completion and isolated restore must follow the spec's separate policy gates. No operational deletion is authorized by this documentation.
+
 - The customer controls the installation, infrastructure, database, backups, connectors, model endpoint, outbound network policy, and updates. Arden-operated services are optional, not a hidden prerequisite.
 - Application privacy protects against unauthorized application users. Customer host/root/database administrators and any separately accepted recovery mechanism are different trust actors; server-side plaintext processing is not E2EE against them.
 - Self-hosting does not automatically eliminate all egress. Model downloads, external connectors, remote embeds, updates, telemetry, crash reports, package registries, and optional providers need documented data flows and customer-controlled policy.
