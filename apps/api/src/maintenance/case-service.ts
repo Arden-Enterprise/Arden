@@ -538,9 +538,10 @@ export class MaintenanceCaseService {
   }
 
   handoffToOwnerDepartment(userId: string, organizationId: string, caseId: string, expectedRevision: number,
-    note: string, commandKey: string): Promise<CaseProjection> {
+    note: string, commandKey: string): Promise<CaseProjection & { handoffNotifiedCount?: number }> {
     const cleanNote = note.trim();
     if (cleanNote.length < 1 || cleanNote.length > 2000) throw new MaintenanceError("INVALID");
+    let notifiedCount: number | undefined;
     return this.withCommand(userId, organizationId, caseId, commandKey,
       ["handoff", String(expectedRevision), cleanNote], async (tx, actor, row) => {
         if (row.assigneeMembershipId !== actor.membershipId || !(await this.canActorReview(tx, actor, row))) {
@@ -554,13 +555,15 @@ export class MaintenanceCaseService {
         await this.append(tx, row, actor.membershipId, "MESSAGE", "REVIEWER",
           `Requested Owner Department update: ${cleanNote}`, new Date().toISOString());
         if (tx.notifyOwnerDepartmentHandoff) {
-          await tx.notifyOwnerDepartmentHandoff(
+          notifiedCount = await tx.notifyOwnerDepartmentHandoff(
             row.caseId,
             `${row.caseId}:r${row.revision}`,
-            "A maintenance reviewer requested an update for this document.",
+            formatOwnerDepartmentHandoffMessage(cleanNote),
           );
         }
-      });
+      }).then((projection) => notifiedCount === undefined
+      ? projection
+      : { ...projection, handoffNotifiedCount: notifiedCount });
   }
 
   confirmPublication(userId: string, organizationId: string, caseId: string, expectedRevision: number,
@@ -1463,6 +1466,14 @@ export class MaintenanceCaseService {
       recipientMembershipId: recipient, logicalKey, message,
     });
   }
+}
+
+function formatOwnerDepartmentHandoffMessage(note: string): string {
+  const compact = note.replace(/\s+/g, " ").trim();
+  const prefix = "Update requested: ";
+  const maxBody = 200 - prefix.length;
+  if (compact.length <= maxBody) return `${prefix}${compact}`;
+  return `${prefix}${compact.slice(0, maxBody - 1).trimEnd()}…`;
 }
 
 function encodeCaseCursor(row: Pick<CaseRecord, "createdAt" | "caseId">): string {

@@ -258,7 +258,7 @@ export function listMaintenancePublicationRequests(platform: Platform, organizat
 }
 
 export function handoffMaintenanceToOwnerDepartment(platform: Platform, organizationId: string, caseId: string,
-  input: { expectedRevision: number; note: string }, idempotencyKey: string): Promise<MaintenanceCase> {
+  input: { expectedRevision: number; note: string }, idempotencyKey: string): Promise<MaintenanceCase & { handoffNotifiedCount?: number }> {
   return apiRequest(platform, `${base(organizationId)}/cases/${caseId}/handoff`, {
     method: "POST", headers: { "Idempotency-Key": idempotencyKey }, body: JSON.stringify(input),
   });

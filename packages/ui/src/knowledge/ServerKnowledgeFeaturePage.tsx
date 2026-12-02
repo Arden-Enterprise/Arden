@@ -244,7 +244,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const linkKey = useRef<CommandKey | null>(null);
   const confirmLinkKey = useRef<CommandKey | null>(null);
   const dismissLinkKey = useRef<CommandKey | null>(null);
-  const handoffKey = useRef<CommandKey | null>(null);
+  const handoffKey = useRef<{ caseId: string; note: string; revision: number; key: string } | null>(null);
   const [maintenanceComparison, setMaintenanceComparison] = useState<MaintenanceComparison | null>(null);
   const [versionPair, setVersionPair] = useState<VersionPair | null>(null);
   const maintenanceVersions = useRef<MaintenanceVersion[]>([]);
@@ -970,10 +970,10 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       }, (cause: unknown) => {
         if (draftSessionEpoch.current !== sessionEpoch) return null;
         failedValues.current = { values, pdf };
-        setAutosave(cause instanceof ApiError && (cause.status === 409 || cause.code === "DRAFT_LOCKED")
+        setAutosave(cause instanceof ApiError && cause.code === "DRAFT_LOCKED"
           ? { state: "conflict", message: cause.message || "Another teammate is currently editing this document." }
-          : cause instanceof ApiError && cause.status === 412
-            ? { state: "conflict", message: "This draft changed in another window." }
+          : cause instanceof ApiError && (cause.status === 412 || cause.status === 409)
+            ? { state: "conflict", message: cause.message || "This draft changed in another window." }
             : { state: "error" });
         return null;
       })
@@ -994,6 +994,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       await discardUpdateDraft(platform, organizationId, draft.id, versionToDiscard);
       const reloaded = await loadKnowledgeDraft(platform, organizationId, draft.id);
       savedValues.current = null;
+      failedValues.current = null;
       setReplacementPdf(null); setReplacementError(""); setSubmitAttempted(false); setSubmitError(null);
       submitRequestKey.current = null;
       latestDraft.current = reloaded;
@@ -1033,7 +1034,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         setMessage(statusLabel(submission.status));
         await refreshContributions();
       } catch (cause) {
-        if (cause instanceof ApiError && (cause.status === 409 || cause.code === "DRAFT_LOCKED")) {
+        if (cause instanceof ApiError && cause.code === "DRAFT_LOCKED") {
           setAutosave({ state: "conflict", message: cause.message || "Another teammate is currently editing this document." });
         } else if (cause instanceof ApiError && (cause.code === "SUBMISSION_CONFLICT" || cause.status === 412)) {
           setAutosave({ state: "conflict", message: "This draft changed in another window." });
@@ -1342,23 +1343,26 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       && item.title.toLocaleLowerCase().includes(normalizedQuery);
   });
   const departmentDraftItems = departmentDrafts.filter(item => item.title.toLocaleLowerCase().includes(normalizedQuery));
+  // Decision 0044: for a clean published document (no active update draft), never claim active_editor_id
+  // via background version-only normalization until the user actually edits or submits.
+  const shouldAutosaveDetails = detailsOutOfSync && !(draft?.hasPublishedVersion && !draft.activeEditor);
   const autosaveLabel = !draft || draft.hasPendingSubmission || lockedByOther ? ""
     : saveFailed ? (titleError ? "" : "Couldn’t save changes.")
       : autosave.state === "conflict" ? autosave.message ?? ""
-        : autosave.state === "saving" || dirty || detailsOutOfSync ? "Saving…"
+        : autosave.state === "saving" || dirty || shouldAutosaveDetails ? "Saving…"
           : autosave.state === "saved" ? "All changes saved" : "";
   // Save shortly after the author stops typing. A failed save waits for the next change or Retry.
   useEffect(() => {
     if (!active || screen !== "editor" || !draft || !editor || draft.hasPendingSubmission || lockedByOther || busy) return;
-    if (!(dirty || detailsOutOfSync) || autosave.state === "conflict" || autosave.state === "saving") return;
+    if (!(dirty || shouldAutosaveDetails) || autosave.state === "conflict" || autosave.state === "saving") return;
     // A new title, field or chosen PDF is a new change, so it is saved even after a failed attempt.
     if (saveFailed) return;
     // Typing waits for a pause; choosing a replacement PDF is a single deliberate action and saves at once.
-    const timer = window.setTimeout(() => { void persistDraft(detailsOutOfSync); }, replacementPdf ? 0 : 1200);
+    const timer = window.setTimeout(() => { void persistDraft(shouldAutosaveDetails); }, replacementPdf ? 0 : 1200);
     return () => window.clearTimeout(timer);
     // persistDraft reads the latest values through refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, screen, draft, editor, replacementPdf, dirty, detailsOutOfSync, busy, lockedByOther, autosave.state, saveFailed]);
+  }, [active, screen, draft, editor, replacementPdf, dirty, shouldAutosaveDetails, busy, lockedByOther, autosave.state, saveFailed]);
 
 
   const selectedDocument = drafts.find(item => item.id === selectedSubmission?.draftId);
@@ -1646,20 +1650,50 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
           onHandoffToOwnerDepartment={async (note) => {
             if (!maintenanceCase?.revision) return;
             const { caseId, revision } = maintenanceCase;
-            const key = commandKey(handoffKey, caseId, revision, note);
             const request = caseLoad.current.request;
+            if (handoffKey.current?.caseId !== caseId || handoffKey.current.note !== note) {
+              handoffKey.current = { caseId, note, revision, key: crypto.randomUUID() };
+            }
+            const command = handoffKey.current;
             setBusy(true);
             setMaintenanceActionError("");
+            let next: MaintenanceCase & { handoffNotifiedCount?: number };
             try {
-              const next = await handoffMaintenanceToOwnerDepartment(platform, organizationId, caseId, {
-                expectedRevision: revision, note,
-              }, key);
-              handoffKey.current = null;
-              await refreshMaintenance(next, request);
-              setMessage("Owner Department notified");
+              next = await handoffMaintenanceToOwnerDepartment(platform, organizationId, caseId, {
+                expectedRevision: command.revision, note,
+              }, command.key);
             } catch (caught) {
+              // Definitive rejections clear the saved key; uncertain/network failures retain the original
+              // revision and key so retrying replays the original command without double-notifying.
+              const definitiveRejection = caught instanceof ApiError
+                && (caught.status === 400 || caught.status === 401 || caught.status === 403
+                  || caught.status === 404 || caught.status === 409 || caught.status === 412 || caught.status === 422);
+              if (handoffKey.current === command && definitiveRejection) {
+                handoffKey.current = null;
+              }
               if (caseLoad.current.request === request) void reloadMaintenanceInPlace(request, caseActionError(caught));
+              setBusy(false);
               throw caught;
+            }
+            if (handoffKey.current === command) handoffKey.current = null;
+            const notified = next.handoffNotifiedCount;
+            const confirmation = notified === 0
+              ? "Update request logged, but no active eligible Owner Department members could be notified."
+              : typeof notified === "number" && notified > 0
+                ? notified === 1
+                  ? "Owner Department notified (1 member)."
+                  : `Owner Department notified (${notified} members).`
+                : "Owner Department handoff recorded.";
+            try {
+              await refreshMaintenance(next, request);
+              if (caseLoad.current.request === request) setMessage(confirmation);
+            } catch {
+              // Keep the acknowledged handoff visible without making it look retryable when history reload fails.
+              if (caseLoad.current.request === request) {
+                setMaintenanceCase(next);
+                setMessage(confirmation);
+                setMaintenanceActionError("The handoff was saved, but case history could not refresh.");
+              }
             } finally {
               setBusy(false);
             }

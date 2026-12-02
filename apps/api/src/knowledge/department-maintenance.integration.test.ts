@@ -230,8 +230,10 @@ describe.skipIf(!adminUrl)("ADR 0044 department-maintained documents & provenanc
         await client.query(`DELETE FROM case_event WHERE organization_id = $1`, [org]);
         await client.query(`DELETE FROM case_intake_key WHERE organization_id = $1`, [org]);
         await client.query(`DELETE FROM maintenance_case WHERE organization_id = $1`, [org]);
+        await client.query(`DELETE FROM publication_renewal WHERE organization_id = $1`, [org]);
         await client.query(`DELETE FROM current_publication WHERE organization_id = $1`, [org]);
         await client.query(`DELETE FROM published_version WHERE document_id IN (SELECT id FROM company_document WHERE organization_id = $1)`, [org]);
+        await client.query(`DELETE FROM review_decision WHERE review_submission_id IN (SELECT id FROM review_submission WHERE organization_id = $1)`, [org]);
         await client.query(`DELETE FROM review_submission WHERE organization_id = $1`, [org]);
         await client.query(`DELETE FROM working_version WHERE document_id IN (SELECT id FROM company_document WHERE organization_id = $1)`, [org]);
         await client.query(`DELETE FROM company_document WHERE organization_id = $1`, [org]);
@@ -492,12 +494,105 @@ describe.skipIf(!adminUrl)("ADR 0044 department-maintained documents & provenanc
     expect(handedOff.kind).toBe("assigned");
     if (handedOff.kind === "assigned") {
       expect(handedOff.revision).toBe(3);
+      expect(handedOff.handoffNotifiedCount).toBeGreaterThanOrEqual(1);
     }
 
-    // Omar Ops (in new Owner Department Ops) received the handoff notification; Bob (former dept Eng) did NOT!
+    // Omar Ops (in new Owner Department Ops) received the handoff notification with the requested change; Bob (former dept Eng) did NOT!
     const omarNotifs = await repo.notifications.list(outsider.userId, org, { cursor: null, unreadOnly: false, limit: 20, visibleReviewIds: [] });
-    expect(omarNotifs?.items.some((n) => n.type === "MAINTENANCE_CASE_UPDATED" && n.resourceType === "DOCUMENT" && n.resourceId === docShared && n.maintenance?.documentHandoff === true)).toBe(true);
+    expect(omarNotifs?.items.some((n) =>
+      n.type === "MAINTENANCE_CASE_UPDATED"
+      && n.resourceType === "DOCUMENT"
+      && n.resourceId === docShared
+      && n.maintenance?.documentHandoff === true
+      && n.maintenance.message.includes("Please update escalation contacts for Ops."))).toBe(true);
     const bobNotifs = await repo.notifications.list(bob.userId, org, { cursor: null, unreadOnly: false, limit: 20, visibleReviewIds: [] });
     expect(bobNotifs?.items.some((n) => n.type === "MAINTENANCE_CASE_UPDATED" && n.resourceType === "DOCUMENT" && n.resourceId === docShared)).toBe(false);
+
+    // 12. Expired publications after transfer never fall back to Original-author private draft access,
+    //     while the current eligible editor who saved an update before expiry can still discard their own lock.
+    const omarDraftBeforeExpiry = await repo.getKnowledgeDraft(outsider.userId, org, docShared);
+    expect(omarDraftBeforeExpiry).not.toBeNull();
+    const omarEditBeforeExpiry = await repo.updateKnowledgeDraft(
+      outsider.userId, org, docShared, omarDraftBeforeExpiry!.currentVersion,
+      { title: "Ops Secret Update Before Expiry" }, null, randomUUID(),
+    );
+    expect(omarEditBeforeExpiry.kind).toBe("updated");
+    if (omarEditBeforeExpiry.kind !== "updated") throw new Error("expected updated");
+
+    const expClient = await adminPool!.connect();
+    await expClient.query("BEGIN");
+    try {
+      await expClient.query("SET LOCAL session_replication_role = replica");
+      await expClient.query("SET LOCAL search_path TO arden, public");
+      await expClient.query(
+        `UPDATE published_version
+            SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{expirationDate}', '"2020-01-01"'::jsonb)
+          WHERE id = $1`,
+        [verV3],
+      );
+      await expClient.query("COMMIT");
+    } catch (error) {
+      await expClient.query("ROLLBACK");
+      throw error;
+    } finally {
+      expClient.release();
+    }
+
+    // Transferred-out Original author (Alice) MUST NOT see Ops's draft once expired.
+    expect(await repo.getKnowledgeDraft(alice.userId, org, docShared)).toBeNull();
+    expect(await repo.updateKnowledgeDraft(alice.userId, org, docShared, omarEditBeforeExpiry.draft.currentVersion, { title: "Alice hijack" }, null, randomUUID()))
+      .toEqual({ kind: "not-found" });
+
+    // Current editor (Omar) cannot save or submit after expiry, but CAN discard his own update draft & lock.
+    expect(await repo.updateKnowledgeDraft(outsider.userId, org, docShared, omarEditBeforeExpiry.draft.currentVersion, { title: "Post-expiry edit" }, null, randomUUID()))
+      .toEqual({ kind: "not-found" });
+    expect(await repo.submitKnowledgeDraft(outsider.userId, org, docShared, omarEditBeforeExpiry.draft.currentVersion, randomUUID(), randomUUID()))
+      .toEqual({ kind: "not-found" });
+    const omarDiscardAfterExpiry = await repo.discardUpdateDraft(
+      outsider.userId, org, docShared, omarEditBeforeExpiry.draft.currentVersion, randomUUID(),
+    );
+    expect(omarDiscardAfterExpiry.kind).toBe("discarded");
+
+    // 13. Teammate who authored the latest published version (Bob, not Original author Alice) can read
+    //     and decide an on-behalf renewal even after that version has expired.
+    const renClient = await adminPool!.connect();
+    await renClient.query("BEGIN");
+    try {
+      await renClient.query("SET LOCAL session_replication_role = replica");
+      await renClient.query("SET LOCAL search_path TO arden, public");
+      await renClient.query(
+        `UPDATE published_version
+            SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{expirationDate}', '"2020-01-01"'::jsonb)
+          WHERE id = $1`,
+        [verV2],
+      );
+      await renClient.query(`UPDATE current_publication SET published_version_id = $1 WHERE document_id = $2`, [verV2, docShared]);
+      await renClient.query("COMMIT");
+    } catch (error) {
+      await renClient.query("ROLLBACK");
+      throw error;
+    } finally {
+      renClient.release();
+    }
+
+    const onBehalf = await repo.requestPublicationRenewal(
+      reviewer.userId, org, docShared,
+      { expirationDate: "2099-12-31", reason: "Renew Bob's expired v2", idempotencyKey: randomUUID() },
+      randomUUID(),
+    );
+    expect(onBehalf.kind).toBe("requested");
+    if (onBehalf.kind !== "requested") throw new Error(`expected requested, got ${onBehalf.kind}`);
+    const bobRenewalState = await repo.listPublicationRenewalState(bob.userId, org);
+    expect(bobRenewalState?.find((item) => item.documentId === docShared)?.pending).toMatchObject({
+      submissionId: onBehalf.submission.id,
+      onBehalfOfAuthor: true,
+      canDecide: true,
+    });
+    const bobDecided = await repo.decideReview(
+      bob.userId, org, onBehalf.submission.id, "APPROVE",
+      onBehalf.submission.snapshotVersionId, onBehalf.submission.contentHash,
+      "Confirmed still accurate", randomUUID(), randomUUID(),
+    );
+    expect(bobDecided).toMatchObject({ kind: "decided", submission: { status: "APPROVED", requestType: "RENEWAL" } });
   }, 60_000);
 });
