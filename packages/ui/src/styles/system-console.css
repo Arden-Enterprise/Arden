@@ -14,6 +14,7 @@
   --arden-text-primary: #f2f1f7;
   --arden-text-secondary: #a5a4b1;
   --arden-text-muted: #8c8b98;
+  --arden-text-disabled: #777683;
   --arden-violet: #8b82f6;
   --arden-violet-hover: #a69eff;
   --arden-accent-subtle: rgb(139 130 246 / 14%);
@@ -32,6 +33,8 @@
   --arden-radius-sm: 8px;
   --arden-radius-md: 12px;
   --arden-radius-island: 14px;
+  --arden-shadow-float: 0 18px 40px -20px rgb(0 0 0 / 80%);
+  --arden-shell-gap: 12px;
 
   min-height: 100vh; display: grid; grid-template-columns: 260px minmax(0, 1fr);
   color: var(--arden-text-primary); background: var(--arden-bg-app); font-family: var(--arden-font-body);
@@ -99,17 +102,39 @@
 .system-console-report-tabs button.is-active { color: var(--arden-text-primary); border-color: var(--arden-violet); background: var(--arden-accent-subtle); }
 .root-workspace { position: relative; }
 .root-workspace .root-chip { padding: 2px 5px; border: 1px solid var(--arden-border-strong); border-radius: 5px; color: var(--arden-text-primary); font-size: 9.5px; font-weight: 700; letter-spacing: .08em; }
-.root-switcher { display: flex; align-items: center; gap: 10px; width: 100%; margin: 0 0 14px; padding: 9px 10px; border: 1px solid var(--arden-border); border-radius: var(--arden-radius-md); color: var(--arden-text-primary); background: var(--arden-surface-base); text-align: left; cursor: pointer; }
-.root-switcher span { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
-.root-switcher kbd, .root-palette kbd { padding: 2px 5px; border: 1px solid var(--arden-border); border-radius: 5px; color: var(--arden-text-secondary); font: 600 10.5px/1.2 ui-monospace, monospace; }
-.root-nav-group { margin: 14px 0 4px; padding: 0 12px; color: var(--arden-text-muted); font-size: 10.5px; font-weight: 650; letter-spacing: .09em; text-transform: uppercase; }
-.root-nav-hint { margin: 0 0 6px; padding: 0 12px; color: var(--arden-text-muted); font-size: 12px; line-height: 1.45; }
-.root-nav-hint button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
-.system-console-sidebar nav button[aria-disabled="true"] { color: var(--arden-text-muted); cursor: not-allowed; }
-.system-console-sidebar nav button[aria-disabled="true"]:hover { background: transparent; }
-.root-status-island { position: fixed; left: calc(50% + 130px); bottom: 18px; z-index: 20; display: flex; gap: 10px; align-items: center; max-width: calc(100vw - 320px); padding: 9px 14px; border: 1px solid var(--arden-border-strong); border-radius: var(--arden-radius-md); color: var(--arden-text-secondary); background: var(--arden-surface-base); font-size: 12.5px; transform: translateX(-50%); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.root-status-island strong { color: var(--arden-text-primary); }
-.root-workspace .system-console-main { padding-bottom: 88px; }
+.root-palette kbd { padding: 2px 5px; border: 1px solid var(--arden-border); border-radius: 5px; color: var(--arden-text-secondary); font: 600 10.5px/1.2 ui-monospace, monospace; }
+/* The Root sidebar is the member navigation island (AppSidebar markup inside `.arden-app-shell`, island-shell.css).
+   This wrapper takes the member shell's first column: 256px plus the 12px shell gap the island bleeds into. */
+.system-console.root-workspace { grid-template-columns: 268px minmax(0, 1fr); }
+.root-workspace > .root-sidebar-shell { position: sticky; top: 0; z-index: 4; display: block; align-self: start; height: 100dvh; min-height: 0;
+  padding: var(--arden-shell-gap) 0 0 var(--arden-shell-gap); overflow: visible; background: transparent; transition: none; }
+.root-sidebar-shell .access-card-mark { display: grid; place-items: center; flex: none; }
+.root-sidebar-shell .access-card-copy .root-chip { margin-right: 2px; padding: 1px 4px; font-size: 9px; }
+.root-sidebar-shell .navigation-label { display: block; }
+.root-sidebar-shell .sidebar-nav-item { cursor: pointer; }
+.root-sidebar-shell .sidebar-nav-item[aria-disabled="true"] { color: var(--arden-text-disabled); cursor: not-allowed; }
+.root-sidebar-shell .sidebar-nav-item[aria-disabled="true"] svg { color: var(--arden-text-disabled); }
+.root-sidebar-shell .sidebar-nav-item[aria-disabled="true"]:hover { color: var(--arden-text-disabled); background: transparent; }
+.root-nav-hint { margin: 0 0 6px; padding: 0 10px; color: var(--arden-text-muted); font-size: 12px; line-height: 1.45; white-space: normal; }
+.root-nav-hint button { padding: 0; border: 0; background: none; color: var(--arden-text-secondary); font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.root-nav-hint button:hover { color: var(--arden-text-primary); }
+/* Page titles use the member page-header scale (island-shell.css `.workspace-page-header h1`). */
+.root-workspace .system-console-main { padding: 28px clamp(20px, 3vw, 40px) 88px; }
+.root-workspace .system-console-header { margin-bottom: 20px; }
+.root-workspace .system-console-header h1 { margin: 0; font: 600 34px/1.2 var(--arden-font-heading); letter-spacing: -.03em; }
+/* The member status island's surface (island-shell.css `.status-island`), at the bottom centre of the content column. */
+.root-status-island { position: fixed; left: calc(50% + 134px); bottom: 18px; z-index: 20; display: flex; gap: 10px; align-items: center;
+  max-width: calc(100vw - 320px); height: 44px; padding: 0 14px 0 8px; box-sizing: border-box; border: 1px solid rgb(255 255 255 / 14%); border-radius: 10px;
+  color: var(--arden-text-secondary); background: var(--arden-surface-raised); background-clip: padding-box;
+  box-shadow: var(--arden-shadow-float), inset 0 1px 0 rgb(255 255 255 / 8%); font-size: 13px; transform: translateX(-50%); white-space: nowrap; overflow: hidden; }
+.root-status-island strong { color: var(--arden-text-primary); font-weight: 600; }
+.root-status-island > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+/* Same widths as the member shell (island-shell.css): 224px below 1200px, then the 72px icon rail below 900px. These follow the base rules so they override them. */
+@media (min-width: 900px) and (max-width: 1199px) { .system-console.root-workspace { grid-template-columns: 236px minmax(0, 1fr); }
+  .root-status-island { left: calc(50% + 118px); max-width: calc(100vw - 284px); } }
+@media (max-width: 899px) { .system-console.root-workspace { grid-template-columns: 84px minmax(0, 1fr); }
+  .root-sidebar-shell .root-nav-hint { display: none; }
+  .root-status-island { left: calc(50% + 42px); max-width: calc(100vw - 120px); } }
 .root-overlay { position: fixed; inset: 0; z-index: 40; display: grid; place-items: start center; padding-top: 12vh; background: rgb(0 0 0 / 55%); }
 .root-palette, .root-confirm { width: min(520px, calc(100vw - 32px)); padding: 12px; border: 1px solid var(--arden-border-strong); border-radius: var(--arden-radius-island); background: var(--arden-surface-raised); color: var(--arden-text-primary); }
 .root-palette input { width: 100%; padding: 10px 12px; border: 1px solid var(--arden-border-strong); border-radius: var(--arden-radius-sm); color: var(--arden-text-primary); background: var(--arden-bg-sidebar); font-size: 14px; }
