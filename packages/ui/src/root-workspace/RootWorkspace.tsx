@@ -83,6 +83,8 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
   const organizationKey = organization?.id ?? null;
   useEffect(() => { setAskDocumentId(null); }, [organizationKey]);
   const switcher = useRef<HTMLButtonElement>(null);
+  // The control that opened the chooser gets focus back on cancel; the switcher is the fallback.
+  const paletteOpener = useRef<HTMLElement | null>(null);
 
   // Each Root history entry carries its position, so Back/Forward can be undone without rewriting an entry.
   const historyIndex = useRef(0);
@@ -195,6 +197,7 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k" && !sendingInvitations) {
         event.preventDefault();
+        paletteOpener.current = null;
         setPaletteOpen(true);
       }
     };
@@ -211,7 +214,12 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
   const openOrganization = (item: RootOrganization) => {
     if (item.status === "ACTIVE") leaveTo({ view: "administration", organizationId: item.id });
   };
-  const closePalette = () => { setPaletteOpen(false); switcher.current?.focus(); };
+  const openPalette = (opener: HTMLElement | null) => { paletteOpener.current = opener; setPaletteOpen(true); };
+  const closePalette = () => {
+    setPaletteOpen(false);
+    const opener = paletteOpener.current;
+    (opener?.isConnected ? opener : switcher.current)?.focus();
+  };
 
   const navButton = (view: OrganizationRoute["view"]) => <button type="button" key={view}
     className={route.view === view ? "is-active" : ""} aria-current={route.view === view ? "page" : undefined}
@@ -227,13 +235,14 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
         <div><strong>Arden</strong><small><span className="root-chip">ROOT</span> Root workspace</small></div></div>
       <button type="button" ref={switcher} className="root-switcher" aria-haspopup="dialog"
         aria-label={`Switch organization (current: ${organization?.name ?? "none"})`} disabled={sendingInvitations}
-        onClick={() => setPaletteOpen(true)}>
+        onClick={() => openPalette(null)}>
         <span>{organization?.name ?? "All organizations"}</span><kbd>Ctrl K</kbd>
       </button>
       <nav aria-label="Root workspace">
         <div className="root-nav-group">Organization</div>
         {!organization && <p className="root-nav-hint" id="root-nav-hint">
-          <button type="button" disabled={sendingInvitations} onClick={() => setPaletteOpen(true)}>Choose an organization</button>
+          <button type="button" disabled={sendingInvitations}
+            onClick={(event) => openPalette(event.currentTarget)}>Choose an organization</button>
           {" "}to use Library, Reviews, IAM admins and the other organization pages.</p>}
         {organizationNav.map(navButton)}
         <div className="root-nav-group">Govern</div>

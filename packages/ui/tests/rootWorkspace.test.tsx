@@ -75,7 +75,13 @@ describe("Root workspace shell", () => {
     for (const name of ["Library", "IAM admins"]) {
       expect(screen.getByRole("button", { name }).getAttribute("aria-describedby")).toBe("root-nav-hint");
     }
-    fireEvent.click(within(hint).getByRole("button", { name: "Choose an organization" }));
+    const choose = within(hint).getByRole("button", { name: "Choose an organization" });
+    fireEvent.click(choose);
+    // Cancelling returns focus to the hint button, not the switcher.
+    fireEvent.keyDown(await screen.findByRole("dialog", { name: "Switch organization" }), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Switch organization" })).toBeNull());
+    expect(document.activeElement).toBe(choose);
+    fireEvent.click(choose);
     const palette = await screen.findByRole("dialog", { name: "Switch organization" });
     fireEvent.change(within(palette).getByRole("combobox"), { target: { value: "harb" } });
     fireEvent.keyDown(within(palette).getByRole("combobox"), { key: "Enter" });

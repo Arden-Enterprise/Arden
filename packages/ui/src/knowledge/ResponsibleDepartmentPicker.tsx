@@ -35,7 +35,7 @@ export function ResponsibleDepartmentPicker({ departments, value, memberCounts, 
     </label>
     <p id={hintId} className="island-field-hint">Root has no department of its own. The department you choose owns this
       document, and its reviewers decide it.</p>
-    <p className="responsible-department-notice">You can’t approve your own submission. A reviewer with a matching grant
-      decides it.</p>
+    <p className="responsible-department-notice">You can decide your own submission under Reviews, or a reviewer with a
+      matching grant decides it.</p>
   </div>;
 }

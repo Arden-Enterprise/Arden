@@ -140,7 +140,7 @@ export function IamAdminsPanel({ platform, organizationId }: { platform: Platfor
 
   return <div className="root-iam-admins">
     <p className="system-console-footnote">IAM admins are members with the permissions you enable. They decide
-      submissions only with a reviewer grant and never their own.</p>
+      other people's submissions only with a reviewer grant, and their own only with Self-approval.</p>
     {error && <div role="alert" className="system-console-error">{error}</div>}
     {message && <div role="status" className="root-iam-message">{message}</div>}
     {admins === null ? <p role="status" className="system-console-loading">Loading IAM admins…</p> : <>
