@@ -1,0 +1,27 @@
+{
+  "request": {
+    "contractVersion": 1,
+    "requestId": "9a1c4f31-6d8a-4e2b-9f10-3c7b2d18e405",
+    "title": "Incident Response Runbook",
+    "documentType": "Procedure",
+    "text": "When a production outage occurs, the on-call engineer declares an incident in the status channel within 10 minutes, assigns an incident commander, posts updates every 30 minutes, and records a blameless postmortem within 3 business days."
+  },
+  "response": {
+    "contractVersion": 1,
+    "requestId": "9a1c4f31-6d8a-4e2b-9f10-3c7b2d18e405",
+    "summary": "Defines production incident escalation steps for on-call engineers, including declaring an incident within 10 minutes, assigning an incident commander, posting 30-minute updates, and completing a postmortem within 3 business days.",
+    "usageContractVersion": 1,
+    "usageEvents": [
+      {
+        "eventId": "33333333-3333-4333-8333-333333333333",
+        "operation": "DRAFT_SUMMARY",
+        "provider": "OPENAI",
+        "model": "gpt-6-luna",
+        "inputTokens": 78,
+        "outputTokens": 42,
+        "latencyMs": 310,
+        "usageComplete": true
+      }
+    ]
+  }
+}

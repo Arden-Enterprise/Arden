@@ -45,14 +45,12 @@ export type NavigationItem = {
   knowledgeSection?: KnowledgeSection;
 };
 
-/** Home is the published-knowledge start page (requested 15 Nov 2026); it replaced the sample My Work dashboard. */
+/** Home is the unified published-knowledge start page (ADR 0042 / ADR 0046); Ask Arden lives in the Topbar. */
 export const workNavigation: NavigationItem[] = [
   { label: "Home", shortLabel: "Home", icon: "home", view: "knowledge", knowledgeSection: "home" },
-  { label: "Master List", shortLabel: "Master", icon: "rectangle-list", view: "knowledge", knowledgeSection: "master-list" },
   { label: "My Workspace", shortLabel: "Workspace", icon: "folder", view: "personal-workspace" },
   { label: "Publishing", shortLabel: "Publish", icon: "paper-plane", view: "knowledge", knowledgeSection: "drafts" },
   { label: "Graph", shortLabel: "Graph", icon: "graph", view: "graph" },
-  { label: "Ask Arden", shortLabel: "Ask", icon: "chat", view: "ask-arden" },
 ];
 
 export const knowledgeNavigation: NavigationItem[] = [
@@ -62,6 +60,7 @@ export const knowledgeNavigation: NavigationItem[] = [
 export const adminNavigation: NavigationItem = { label: "Administration", shortLabel: "Admin", icon: "organization", view: "organization-access" };
 
 export function isNavigationItemActive(item: NavigationItem, view: WorkspaceView, knowledgeSection: KnowledgeSection): boolean {
+  if (item.knowledgeSection === "home") return view === "knowledge" && (knowledgeSection === "home" || knowledgeSection === "master-list");
   if (item.knowledgeSection === "drafts") return view === "knowledge" && ["drafts", "submissions", "create"].includes(knowledgeSection);
   return item.view === view && (!item.knowledgeSection || item.knowledgeSection === knowledgeSection);
 }

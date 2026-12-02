@@ -25,6 +25,7 @@ import { registerWritingRoutes } from "./writing/routes.js";
 import { compareLines } from "./maintenance/diff.js";
 import { visibleVersionText } from "./maintenance/version-text.js";
 import { extractPdfComparisonText, type ComparableText } from "./knowledge/pdf-text.js";
+import { registerDraftSummaryRoutes } from "./knowledge/draft-summary-routes.js";
 import { registerReviewerAiRoutes } from "./knowledge/review-ai-routes.js";
 import type { ReaderAiClient } from "./reader-ai/summary.js";
 import { canRead, readerModes, type ReaderSelection, type TargetReadersInput } from "./target-readers/policy.js";
@@ -97,6 +98,7 @@ type AppDependencies = {
   useUiSurfaceV3?: boolean;
   privateNoteAiOrganizations?: ReadonlySet<string>;
   reviewerAiOrganizations?: ReadonlySet<string>;
+  draftSummaryAiOrganizations?: ReadonlySet<string>;
   readerAi?: ReaderAiClient | null;
   notificationRealtime?: NotificationRealtimeConfiguration | null;
   testActor?: SessionContext;
@@ -205,6 +207,9 @@ export function buildApp(dependencies: AppDependencies) {
   const reviewerAiOrganizations = dependencies.reviewerAiOrganizations ?? new Set<string>();
   registerReviewerAiRoutes(app, dependencies.repository, dependencies.storage, dependencies.askArden ?? null,
     requestActor, uuidPattern, reviewerAiOrganizations);
+  const draftSummaryAiOrganizations = dependencies.draftSummaryAiOrganizations ?? new Set<string>();
+  registerDraftSummaryRoutes(app, dependencies.repository, dependencies.storage, dependencies.askArden ?? null,
+    requestActor, uuidPattern, draftSummaryAiOrganizations);
   registerSystemConsoleRoutes(app, systemServices?.console, systemActor, uuidPattern,
     dependencies.systemHealthProbe ?? (async () => ({
       auth: { status: "not_configured", latencyMs: null }, ardenAi: { status: "not_configured", latencyMs: null } })));
@@ -2382,6 +2387,7 @@ export function buildApp(dependencies: AppDependencies) {
         && matchesPublicationScope(item.targetReaders?.mode, scope)
         && (scope !== "SHARED" || !item.authoredByActor));
       return { items: readable.map(({ sourceUri: _sourceUri, authoredByActor: _authoredByActor, targetReaders, ...item }) => ({ ...item,
+        ...(item.management?.summary ? { summary: item.management.summary } : {}),
         targetReaders: representReaderMode(targetReaders),
         publishedAt: item.publishedAt.toISOString(), validFrom: item.validFrom.toISOString(),
         validUntil: item.validUntil?.toISOString() ?? null })) };
@@ -2477,6 +2483,7 @@ export function buildApp(dependencies: AppDependencies) {
           ...(stillAuthorized.activeEditor ? { activeEditor: stillAuthorized.activeEditor } : {}),
           earlier: publication.earlier ?? false, currentPublishedVersionId: publication.currentPublishedVersionId ?? publication.id,
           management: publication.management,
+          ...(publication.management?.summary ? { summary: publication.management.summary } : {}),
           canEditRelationships,
           classification: publication.classification,
           responsibleDepartmentId: publication.responsibleDepartmentId,

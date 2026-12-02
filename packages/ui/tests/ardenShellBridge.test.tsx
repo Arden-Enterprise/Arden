@@ -235,6 +235,14 @@ describe("ArdenShell Web URL query preservation and history navigation", () => {
   });
 });
 
+async function openAskArdenPage() {
+  const buttons = screen.getAllByRole("button", { name: "Ask Arden" });
+  fireEvent.click(buttons[0]!);
+  const panel = await screen.findByRole("complementary", { name: "Ask Arden" });
+  fireEvent.click(within(panel).getByRole("button", { name: "Open Ask Arden" }));
+  return screen.findByRole("main", { name: "Ask Arden" });
+}
+
 describe("ArdenShell unified Company chat and Private isolation", () => {
   // The full shell crosses three screens. Give a busy CI worker time for those renders.
   it("shares one live Company chat across AskArdenPage, Graph AgentPanel, and survives a Private visit", async () => {
@@ -275,9 +283,8 @@ describe("ArdenShell unified Company chat and Private isolation", () => {
     render(createElement(ArdenShell, { platform: "web", renderGraphView: (ctx) => createElement(GraphHarness, ctx) }));
     const primaryNav = within(await screen.findByRole("navigation", { name: "Workspace" }));
 
-    // 1. Start conversation on AskArdenPage and open Sources panel.
-    fireEvent.click(primaryNav.getByRole("button", { name: "Ask Arden" }));
-    const askMain = await screen.findByRole("main", { name: "Ask Arden" });
+    // 1. Start conversation on AskArdenPage via topbar Ask Arden -> Open Ask Arden and open Sources panel.
+    const askMain = await openAskArdenPage();
     fireEvent.change(within(askMain).getByRole("textbox", { name: "Ask Arden" }), { target: { value: "What is the travel policy?" } });
     fireEvent.click(within(askMain).getByRole("button", { name: "Send message" }));
     expect(await within(askMain).findByText("Manager sign-off is required.")).toBeTruthy();
@@ -336,8 +343,8 @@ describe("ArdenShell unified Company chat and Private isolation", () => {
     expect(within(restoredPanel).getByText("Submit receipts within 14 days.")).toBeTruthy();
     expect(within(restoredPanel).queryByText("Return the badge on Friday.")).toBeNull();
 
-    // And returning to AskArdenPage shows both turns as well.
-    fireEvent.click(primaryNav.getByRole("button", { name: "Ask Arden" }));
+    // And returning to AskArdenPage from the open AgentPanel shows both turns as well.
+    fireEvent.click(within(restoredPanel).getByRole("button", { name: "Open Ask Arden" }));
     const askAgain = await screen.findByRole("main", { name: "Ask Arden" });
     expect(within(askAgain).getByText("Manager sign-off is required.")).toBeTruthy();
     expect(within(askAgain).getByText("Submit receipts within 14 days.")).toBeTruthy();
@@ -375,8 +382,7 @@ describe("ArdenShell GraphIntentBus desktop parity and shell ReportIssueDialog h
         conversationId: "company-chat", revision: 2, turnId: "turn-2" });
     render(createElement(ArdenShell, { platform, renderGraphView: (ctx) => createElement(GraphHarness, ctx) }));
     await screen.findByRole("button", { name: /Workspace: Test Org/i });
-    fireEvent.click(screen.getAllByRole("button", { name: "Ask Arden" })[0]);
-    const askMain = within(await screen.findByRole("main", { name: "Ask Arden" }));
+    const askMain = within(await openAskArdenPage());
     fireEvent.change(askMain.getByRole("textbox", { name: "Ask Arden" }), { target: { value: "What is the policy?" } });
     fireEvent.click(askMain.getByRole("button", { name: "Send message" }));
     fireEvent.click(await askMain.findByRole("button", { name: "Show travel policy in Graph" }));
@@ -428,8 +434,7 @@ describe("ArdenShell GraphIntentBus desktop parity and shell ReportIssueDialog h
     expect(bus.peekPending()).toEqual([]);
 
     // Start a Company conversation on AskArdenPage.
-    fireEvent.click(screen.getAllByRole("button", { name: "Ask Arden" })[0]);
-    const askMain = await screen.findByRole("main", { name: "Ask Arden" });
+    const askMain = await openAskArdenPage();
     fireEvent.change(within(askMain).getByRole("textbox", { name: "Ask Arden" }), { target: { value: "Desktop check?" } });
     fireEvent.click(within(askMain).getByRole("button", { name: "Send message" }));
     expect(await within(askMain).findByText("Desktop thread stays alive.")).toBeTruthy();
@@ -552,8 +557,7 @@ describe("ArdenShell GraphIntentBus desktop parity and shell ReportIssueDialog h
     render(createElement(ArdenShell, { platform: "web", renderGraphView: (ctx) => createElement(GraphHarness, ctx) }));
     await screen.findByRole("button", { name: /Workspace: Test Org/i });
 
-    fireEvent.click(screen.getAllByRole("button", { name: "Ask Arden" })[0]);
-    const askMain = await screen.findByRole("main", { name: "Ask Arden" });
+    const askMain = await openAskArdenPage();
     fireEvent.change(within(askMain).getByRole("textbox", { name: "Ask Arden" }), { target: { value: "Expense rules?" } });
     fireEvent.click(within(askMain).getByRole("button", { name: "Send message" }));
 

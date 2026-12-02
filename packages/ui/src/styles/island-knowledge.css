@@ -334,6 +334,8 @@
 .km-form-section > :not(h3) { padding: 14px 18px 16px; }
 .km-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 24px; align-items: start; }
 .km-form-wide { grid-column: 1 / -1; }
+.km-summary-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.km-summary-header label { font-size: 12px; font-weight: 500; color: var(--arden-text-secondary); }
 .km-readonly-fields { margin: 0; }
 .km-readonly-fields > div { display: grid; gap: 6px; min-width: 0; }
 .km-readonly-fields dt { color: var(--arden-text-secondary); font-size: 12px; font-weight: 600; }
@@ -393,6 +395,8 @@
 .knowledge-reader-information select { width: 100%; min-height: 28px; padding: 3px 26px 3px 8px; border-radius: 8px; font-size: 12px; }
 .knowledge-reader-information select:disabled { opacity: 1; color: var(--arden-text-primary); }
 .knowledge-reader-summary { display: grid; gap: 7px; margin: 4px 16px 16px; padding: 14px; border-radius: 12px; background: var(--arden-bg-sidebar); }
+.knowledge-reader-summary-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.knowledge-reader-summary-action { margin: 4px 16px 12px; }
 .knowledge-reader-summary h3 { margin: 0; font-size: 12px !important; }
 .knowledge-reader-summary p { margin: 0; color: var(--arden-text-secondary); font-size: 12px; line-height: 1.6; }
 .knowledge-reader-surface { min-width: 0; padding: 0; overflow: hidden; }

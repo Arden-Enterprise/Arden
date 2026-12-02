@@ -1,0 +1,187 @@
+{
+  "$defs": {
+    "DraftSummaryRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "contractVersion": {
+          "const": 1,
+          "title": "Contractversion",
+          "type": "integer"
+        },
+        "documentType": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Documenttype"
+        },
+        "requestId": {
+          "format": "uuid",
+          "title": "Requestid",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 20000,
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "requestId",
+        "title",
+        "text"
+      ],
+      "title": "DraftSummaryRequest",
+      "type": "object"
+    },
+    "DraftSummaryResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "contractVersion": {
+          "const": 1,
+          "title": "Contractversion",
+          "type": "integer"
+        },
+        "requestId": {
+          "format": "uuid",
+          "title": "Requestid",
+          "type": "string"
+        },
+        "summary": {
+          "maxLength": 600,
+          "minLength": 1,
+          "title": "Summary",
+          "type": "string"
+        },
+        "usageContractVersion": {
+          "const": 1,
+          "default": 1,
+          "title": "Usagecontractversion",
+          "type": "integer"
+        },
+        "usageEvents": {
+          "items": {
+            "$ref": "#/$defs/UsageEvent"
+          },
+          "maxItems": 1,
+          "minItems": 1,
+          "title": "Usageevents",
+          "type": "array"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "requestId",
+        "summary",
+        "usageEvents"
+      ],
+      "title": "DraftSummaryResponse",
+      "type": "object"
+    },
+    "UsageEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "eventId": {
+          "format": "uuid",
+          "title": "Eventid",
+          "type": "string"
+        },
+        "inputTokens": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Inputtokens"
+        },
+        "latencyMs": {
+          "anyOf": [
+            {
+              "maximum": 2147483647,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Latencyms"
+        },
+        "model": {
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Model",
+          "type": "string"
+        },
+        "operation": {
+          "enum": [
+            "CHAT_RETRIEVAL",
+            "CHAT_GENERATION",
+            "READER_QUESTION_RETRIEVAL",
+            "READER_QUESTION_GENERATION",
+            "READER_SUMMARY",
+            "INDEX_EMBEDDING",
+            "MAINTENANCE_ANALYSIS",
+            "MAINTENANCE_SIMILARITY",
+            "DRAFT_SUMMARY"
+          ],
+          "title": "Operation",
+          "type": "string"
+        },
+        "outputTokens": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Outputtokens"
+        },
+        "provider": {
+          "pattern": "^[A-Z0-9_-]{1,80}$",
+          "title": "Provider",
+          "type": "string"
+        },
+        "usageComplete": {
+          "title": "Usagecomplete",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "eventId",
+        "operation",
+        "provider",
+        "model",
+        "inputTokens",
+        "outputTokens",
+        "latencyMs",
+        "usageComplete"
+      ],
+      "title": "UsageEvent",
+      "type": "object"
+    }
+  },
+  "title": "Arden draft summary contract v1"
+}

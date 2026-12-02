@@ -149,7 +149,7 @@ describe("knowledge management components", () => {
   });
   it("clears retired Topic input on new saves without modifying historical response metadata", () => {
     const legacy = { ...publication.management!, topicId: "legacy-topic", topicName: "Legacy topic", effectiveDate: "2027-01-01" };
-    expect(editableKnowledgeMetadata(legacy)).toEqual({ type: "Guide", version: "1.0", expirationDate: null, changeNote: "" });
+    expect(editableKnowledgeMetadata(legacy)).toEqual({ type: "Guide", version: "1.0", expirationDate: null, changeNote: "", summary: "" });
     expect(legacy.topicId).toBe("legacy-topic");
     expect(legacy.topicName).toBe("Legacy topic");
     expect(editableKnowledgeMetadata(legacy)).not.toHaveProperty("effectiveDate");

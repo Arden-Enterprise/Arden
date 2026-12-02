@@ -40,6 +40,7 @@ const knowledgeDraftVersions = new RegExp(`^/api/v1/organizations/${uuid}/knowle
 const knowledgeDraftVersionItem = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/versions/${uuid}$`);
 const knowledgeDraftSubmit = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/submit$`);
 const knowledgeDraftDelete = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/(delete|discard-update)$`);
+const knowledgeDraftSummary = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/summary-draft$`);
 const knowledgeSubmissionWithdraw = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/submissions/${uuid}/(withdraw|publication-retry)$`);
 const knowledgeChangeRequest = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/documents/${uuid}/change-requests$`);
 const knowledgeRenewals = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/renewals$`);
@@ -168,7 +169,7 @@ export function desktopApiTimeout(request: DesktopApiRequest): number | undefine
   const pathname = parseRequestPathname(request.path);
   if (!pathname) return request.timeoutMs;
   if (request.method === "GET" && (knowledgeReviewChanges.test(pathname) || maintenanceLinkSuggestions.test(pathname))) return 45_000;
-  if (request.method === "POST" && (maintenanceCompare.test(pathname) || maintenanceAnalysis.test(pathname))) return 45_000;
+  if (request.method === "POST" && (maintenanceCompare.test(pathname) || maintenanceAnalysis.test(pathname) || knowledgeDraftSummary.test(pathname))) return 45_000;
   if (request.method === "POST" && knowledgeReviewAi.test(pathname)) return 85_000;
   if (request.method === "POST" && aiAnswerPath.test(pathname)) return 120_000;
   if (request.method === "POST" && writingActionPath.test(pathname)) return 90_000;
@@ -408,6 +409,9 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
     && writingBody(request.body) && !request.ifMatch && !request.idempotencyKey && request.timeoutMs === undefined;
   const reviewAi = knowledgeReviewAi.test(url.pathname) && request.method === "POST" && !url.search
     && reviewAiBody(request.body) && !request.ifMatch && !request.idempotencyKey && request.timeoutMs === undefined;
+  const draftSummaryAi = knowledgeDraftSummary.test(url.pathname) && request.method === "POST" && !url.search
+    && (request.body === undefined || request.body === "{}")
+    && !request.ifMatch && !request.idempotencyKey && request.timeoutMs === undefined;
   const aiConversationListGet = aiConversationListPath.test(url.pathname) && request.method === "GET"
     && !url.search && !request.body && !request.ifMatch && !request.idempotencyKey;
   const aiConversationItemGet = aiConversationItemPath.test(url.pathname) && request.method === "GET"
@@ -499,7 +503,7 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
   const maintenanceWrite = (maintenanceCommand.test(url.pathname) || maintenanceLinkAction.test(url.pathname)) && request.method === "POST"
     && Boolean(request.body) && Boolean(request.idempotencyKey) && !request.ifMatch && !url.search;
   return (uploadedPdfRequest || privateOrganizationRequest || placementGet || placementPatch || catalogGet || catalogPost || catalogPatch || otherRequest || sharedDraftCreate || knowledgeGet || knowledgeGraphGet || knowledgeDocumentRelationshipCreate || knowledgeDocumentRelationshipRemove || knowledgeCreate || knowledgePdfCreate || knowledgePatch
-    || knowledgeSubmit || knowledgeDelete || knowledgeDecision || knowledgeWithdraw || knowledgeChange || knowledgeRenewalsGet || knowledgeRenewalPost || governanceAllowed || grantCreate || grantDeactivate || aiAnswer || writingAction || reviewAi || aiConversationListGet || aiConversationItemGet || aiFeedback || readerSummary || adminGet
+    || knowledgeSubmit || knowledgeDelete || knowledgeDecision || knowledgeWithdraw || knowledgeChange || knowledgeRenewalsGet || knowledgeRenewalPost || governanceAllowed || grantCreate || grantDeactivate || aiAnswer || writingAction || reviewAi || draftSummaryAi || aiConversationListGet || aiConversationItemGet || aiFeedback || readerSummary || adminGet
     || adminPost || adminAction || accountPost || invitationGet
     || maintenanceList || maintenanceCreate || maintenanceRead || maintenanceWrite
     || systemConsoleGet || systemAuthRequest || systemAiFeedback

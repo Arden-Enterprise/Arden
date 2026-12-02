@@ -1,6 +1,6 @@
 import type { HomeSource, HomeSourceState } from "./useHomePublications";
 
-export type HomeTab = HomeSource | "reports";
+export type HomeTab = HomeSource | "all" | "reports";
 export function KnowledgeHomeNavigation({ tab, onTab, views }: {
   tab: HomeTab; onTab: (tab: HomeTab) => void; views: Record<HomeSource, HomeSourceState>;
 }) {
@@ -15,7 +15,8 @@ export function KnowledgeHomeNavigation({ tab, onTab, views }: {
       : (index + (event.key === "ArrowLeft" ? -1 : 1) + buttons.length) % buttons.length;
     buttons[next]?.focus(); buttons[next]?.click();
   }}>
-    <button id="home-tab-organization" type="button" role="tab" tabIndex={tab === "organization" ? 0 : -1} aria-selected={tab === "organization"} onClick={() => onTab("organization")}>Organization{count("organization")}</button>
+    <button id="home-tab-organization" type="button" role="tab" tabIndex={tab === "organization" ? 0 : -1} aria-selected={tab === "organization"} onClick={() => onTab("organization")}>Browse</button>
+    <button id="home-tab-all" type="button" role="tab" tabIndex={tab === "all" ? 0 : -1} aria-selected={tab === "all"} onClick={() => onTab("all")}>All documents{count("organization")}</button>
     <button id="home-tab-shared" type="button" role="tab" tabIndex={tab === "shared" ? 0 : -1} aria-selected={tab === "shared"} onClick={() => onTab("shared")}>Shared with me{count("shared")}</button>
     {(views.other.status !== "ready" || views.other.items.length > 0 || tab === "other") && <button id="home-tab-other" type="button" role="tab" tabIndex={tab === "other" ? 0 : -1} aria-selected={tab === "other"} onClick={() => onTab("other")}>Other documents{count("other")}</button>}
     <button id="home-tab-reports" type="button" role="tab" tabIndex={tab === "reports" ? 0 : -1} aria-selected={tab === "reports"} onClick={() => onTab("reports")}>My reports</button>
