@@ -172,7 +172,7 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, au
         {notice && <ActionToast key={notice.id} message={notice.message} onDismiss={() => setDismissedNotice(notice.id)} />}
         <div className="personal-grid">
           {view === "note" && current && selectedNote?.kind === "pdf" && <PrivatePdfView key={current.id} itemId={current.id}
-            title={current.title} revision={controller.pdfRevision} loadPdf={controller.loadPdf}
+            title={current.title} revision={controller.pdfRevision} loadPdf={controller.loadPdf} platform={platform}
             heading={<>
               <span className="pn-page-icon" aria-hidden="true"><Icon name="pdf" size={22} /></span>
               {renamingPage(current.id)
@@ -187,7 +187,6 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, au
               : <p className="pn-page-meta">AI needs selectable text in this PDF.</p>}
             toolbar={<>
               <FavoriteToggle item={current} controller={controller} disabled={busyAction === "favorite"} />
-              <span className="note-toolbar-spacer" />
               <button type="button" className="secondary-button" disabled={busyAction === "replace-pdf"}
                 onClick={() => void controller.replacePdf(current.id)}>{busyAction === "replace-pdf" ? "Replacing…" : "Replace file"}</button>
               {sharingActions}
