@@ -27,6 +27,7 @@ const titles: Record<RootRoute["view"], string> = {
   reviews: "Reviews", contribute: "Contribute", ask: "Ask Arden", notices: "Notices", iam: "IAM admins",
   administration: "Administration",
 };
+const ownHeader = new Set<RootRoute["view"]>(["administration", "reports", "health"]);
 const navIcons: Record<RootRoute["view"], IconName> = {
   library: "book-open", reviews: "review", contribute: "paper-plane", ask: "chat", notices: "flag", iam: "shield",
   administration: "organization", organizations: "building", reports: "rectangle-list", health: "layers",
@@ -91,6 +92,11 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, rootName = 
   const organizationKey = organization?.id ?? null;
   useEffect(() => { setAskDocumentId(null); }, [organizationKey]);
   const switcher = useRef<HTMLButtonElement>(null);
+  // The member sidebar's collapse toggle (ArdenShell keeps it in state the same way, not persisted).
+  const [navCollapsed, setNavCollapsed] = useState(false);
+  const collapseToggle = useRef<HTMLButtonElement>(null);
+  // A collapsed sidebar hides the switcher card, so focus falls back to the collapse toggle instead.
+  const switcherFallback = () => (navCollapsed ? collapseToggle.current : switcher.current);
   // The control that opened the chooser gets focus back on cancel; the switcher is the fallback.
   const paletteOpener = useRef<HTMLElement | null>(null);
 
@@ -233,7 +239,7 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, rootName = 
   const closePalette = () => {
     setPaletteOpen(false);
     const opener = paletteOpener.current;
-    (opener?.isConnected ? opener : switcher.current)?.focus();
+    (opener?.isConnected ? opener : switcherFallback())?.focus();
   };
 
   const navItem = (view: RootRoute["view"], label: string, enabled: boolean, go: () => void) => {
@@ -250,12 +256,14 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, rootName = 
     () => { if (organization) leaveTo({ view, organizationId: organization.id } as OrganizationRoute); });
   const organizationLabel = organization?.name ?? "All organizations";
 
-  return <main className="system-console root-workspace" id={landmark ? "arden-main" : undefined}>
+  return <main className={`system-console root-workspace${navCollapsed ? " is-nav-collapsed" : ""}`}
+    id={landmark ? "arden-main" : undefined}>
     {/* The member navigation island (AppSidebar) with Root's groups; its Island rules apply under `.arden-app-shell`. */}
     <div className="arden-app-shell root-sidebar-shell">
-      <aside id="arden-primary-navigation" className="app-sidebar" aria-label="Main navigation">
+      <aside id="arden-primary-navigation" className={`app-sidebar${navCollapsed ? " is-collapsed" : ""}`}
+        aria-label="Main navigation">
         <div className="sidebar-workspace-row">
-          <button type="button" ref={switcher} className="access-card" aria-haspopup="dialog"
+          <button type="button" ref={switcher} className="access-card" aria-haspopup="dialog" tabIndex={navCollapsed ? -1 : undefined}
             aria-label={`Switch organization (current: ${organization?.name ?? "none"})`} disabled={sendingInvitations}
             data-tooltip={organizationLabel} onClick={() => openPalette(null)}>
             <span className="access-card-mark" aria-hidden="true">
@@ -263,6 +271,12 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, rootName = 
             <span className="access-card-copy"><strong>{organizationLabel}</strong>
               <span><span className="root-chip">ROOT</span> Switch · Ctrl K</span></span>
             <span className="access-card-switch" aria-hidden="true"><Icon name="expand" size={14} /></span>
+          </button>
+          <button type="button" ref={collapseToggle} className="sidebar-nav-item sidebar-collapse"
+            onClick={() => setNavCollapsed((collapsed) => !collapsed)}
+            aria-label={navCollapsed ? "Expand navigation" : "Collapse navigation"} aria-expanded={!navCollapsed}
+            aria-controls="arden-primary-navigation" data-tooltip={navCollapsed ? "Expand navigation" : "Collapse navigation"}>
+            <Icon name="sidebar" size={18} /><span className="sidebar-nav-label">Collapse</span>
           </button>
         </div>
         <nav className="sidebar-navigation" aria-label="Root workspace">
@@ -283,9 +297,29 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, rootName = 
         </div>
       </aside>
     </div>
+    {/* The member page column (WorkspaceTopbar + scrolling page): top bar with the status island, then the page. */}
     <div className="system-console-main">
-      {/* Administration brings the member page header (its tab title), as in the member app; the h1 stays for screen readers. */}
-      <header className={route.view === "administration" ? "sr-only" : "system-console-header"}><h1>{titles[route.view]}</h1></header>
+      <header className="workspace-topbar root-topbar">
+        <div className="topbar-leading" />
+        <div className="status-island is-idle" role="region" aria-label="Status island">
+          <div className="status-island-content">
+            <span className="status-island-mark" aria-hidden="true">{organization ? initialsOf(organization.name) : "R"}</span>
+            <nav aria-label="Breadcrumb"><ol className="topbar-breadcrumb">
+              <li>{organization?.name ?? "Root"}</li><li aria-current="page">{titles[route.view]}</li>
+            </ol></nav>
+          </div>
+        </div>
+        <div className="topbar-actions">
+          <p className="root-audit-note" role="status"><Icon name="lock" size={14} />
+            <span title={organization ? `Root in ${organization.name} · Every action is audited` : undefined}>
+              {organization ? `Root in ${organization.name} · Every action is audited` : "Root · installation scope"}</span></p>
+        </div>
+      </header>
+      <div className="root-page-scroll">
+      {/* Pages that bring their own member page header (Administration, Reports, Service health) show only that one, as
+          the member app does; the Root h1 stays for screen readers. */}
+      <header className={ownHeader.has(route.view) ? "sr-only" : "root-page-header"}>
+        <h1>{titles[route.view]}</h1></header>
       {sessionEnding && <p className="root-session-warning" role="alert">Your session ends in 5 minutes. Save your work.</p>}
       {notice && <p className="root-notice">{notice}</p>}
       {listFailed && <p role="alert" className="system-console-error">Couldn’t load organizations.
@@ -341,13 +375,10 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, rootName = 
         <OrganizationAdminPage key={organization.id} platform={platform} embedded
         organizationId={organization.id} organizationName={organization.name} contextOpen={contextOpen}
         onToggleContext={() => setContextOpen((open) => !open)} onSendingInvitationsChange={setSendingInvitations} /></div>}
-    </div>
-    <div className="root-status-island" role="status">
-      {organization ? <><strong>Root in {organization.name}</strong><span>Every action is audited</span></>
-        : <><strong>Root</strong><span>installation scope · choose an organization to work in it</span></>}
+      </div>
     </div>
     {paletteOpen && <OrganizationPalette organizations={organizations ?? []} onClose={closePalette}
-      onChoose={(item) => { setPaletteOpen(false); switcher.current?.focus(); openOrganization(item); }} />}
+      onChoose={(item) => { setPaletteOpen(false); switcherFallback()?.focus(); openOrganization(item); }} />}
   </main>;
 }
 

@@ -1,6 +1,6 @@
 # Root workspace — screens for the installation Root (ADR 0041)
 
-- Spec revision/date: 5 / 2026-12-02. Revision 2 applied a first independent cross-review; revision 3 applies a second one and folds every change into the body. Revision 4 applies [ADR 0043](../../decisions/0043-self-approval-permission.md): Root's own submissions in Reviews and in the pending count, the Self-approval column, and the sidebar hint before an organization is chosen. Revision 5 (maintainer request, 2026-12-02: the Root UI must match the member UI) renders the sidebar as the member navigation island and moves sign-out into the member account menu; groups, routes and behaviour are unchanged.
+- Spec revision/date: 6 / 2026-12-03. Revision 2 applied a first independent cross-review; revision 3 applies a second one and folds every change into the body. Revision 4 applies [ADR 0043](../../decisions/0043-self-approval-permission.md): Root's own submissions in Reviews and in the pending count, the Self-approval column, and the sidebar hint before an organization is chosen. Revision 5 (maintainer request, 2026-12-02: the Root UI must match the member UI) renders the sidebar as the member navigation island and moves sign-out into the member account menu; groups, routes and behaviour are unchanged. Revision 6 (2026-12-03, same request: "giống giao diện luôn") adds the member collapse toggle, gives the page column the member top bar, status-island position, gutters and scrolling, and keeps organization cards inside their border.
 - Decision state: **accepted** by the maintainer on 2026-12-01 after two cross-reviews and a grilling session (G1–G15). Implements accepted [ADR 0041](../../decisions/0041-root-and-iam-administration.md) without changing an accepted contract.
 - Originator and decision owner: requesting project maintainer, who on 2026-12-01 asked for designed Root screens and a full plan decided that "Needs Root" includes organizations with no IAM admin, and accepted grilling decisions G1–G15 (below). Record author: coding agent. Approval: given on 2026-12-01.
 - Baseline: `origin/staging` `03b2408` (slices A–F merged in `b75215a`; migrations `0001`–`0107`); `origin/main` `2b796c9`.
@@ -51,7 +51,7 @@ A `RootOrganizationContext` adapter supplies what member screens read from the m
 ## Information architecture
 
 - **Sidebar.**
-  - Presentation: the member navigation island (`AppSidebar` classes, icons and widths, including the 224px and 72px icon-rail breakpoints).
+  - Presentation: the member navigation island (`AppSidebar` classes, icons and widths, including the 224px and 72px icon-rail breakpoints), with the member collapse toggle that narrows it to a 56px rail. While collapsed the switcher card leaves the tab order; `Ctrl K` / `Cmd K` still opens the palette, and focus returns to the toggle.
   - Top: the member workspace card is the organization switcher. It shows the organization's initials and name (or All organizations) with a `ROOT` chip and opens a `Ctrl K` / `Cmd K` palette.
   - **Organization** group: Library, Reviews (pending count), Contribute, Ask Arden, Notices (unread count). These stay disabled, using the disabled text token with `aria-disabled` and no container opacity, until an organization is chosen. Until then a muted hint under the group label reads "Choose an organization to use Library, Reviews, IAM admins and the other organization pages". Its "Choose an organization" button opens the switcher palette, and the disabled items point to the hint with `aria-describedby`.
   - **Govern** group: IAM admins, Administration.
@@ -72,9 +72,9 @@ A `RootOrganizationContext` adapter supplies what member screens read from the m
   `"reports"` hosts all nine existing System Console report sections with their date filters and organization detail.
 - **Landing.** After Root signs in, the workspace opens **Organizations** (ADR 0041 "Root sign-in"), unless G13 returns it to the screen it was using. Opening or creating an organization lands on its **Administration** view, as ADR 0041 states.
 - **Status island.**
-  - Position: bottom centre, the DESIGN.md morphing island.
+  - Position: the centre of the member 76px top bar, as in the member app (revision 6; previously bottom centre). It shows the organization's initials and a `<organization> | <page>` breadcrumb; the audit copy below sits at the bar's right end.
   - Copy: `Root in <organization> · Every action is audited`, with a Switch action.
-  - Behaviour: `role="status"`, polite. It never covers controls, because content keeps 70px of bottom padding.
+  - Behaviour: the audit copy is `role="status"`, polite, and truncates with its full text as a title on narrow bars. The bar sits above the page, so it never covers controls.
 - **Visual system.**
   - DESIGN.md Island tokens only.
   - Violet only for the active place, the primary action, AI work and focus. "New" tags and unread counts are neutral.
