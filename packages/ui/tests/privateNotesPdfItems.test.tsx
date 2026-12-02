@@ -145,8 +145,11 @@ describe("Keeping a PDF in Private", () => {
     await waitFor(() => expect(controllerRef.selectedNote?.kind).toBe("pdf"), { timeout: 5000 });
     expect(controllerRef.notice?.message).toBe("Added “scan”. AI needs selectable text");
     expect(screen.getByText("AI needs selectable text in this PDF.")).toBeTruthy();
+    // Opening the item resets the share panel; wait for its page before opening Share, so a slow runner
+    // cannot close the panel right after the click.
+    await screen.findByRole("heading", { name: "scan" }, { timeout: 5000 });
     fireEvent.click(screen.getByRole("button", { name: "Share" }));
-    fireEvent.click(screen.getByRole("button", { name: /Contribute to a department/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Contribute to a department/ }, { timeout: 5000 }));
     expect(screen.getByRole("note").textContent).toContain("This PDF needs selectable text before it can be published.");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
