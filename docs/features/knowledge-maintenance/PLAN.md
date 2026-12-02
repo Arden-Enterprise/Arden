@@ -33,9 +33,9 @@
 - **PR size:** Each batch ships on its own branch from refreshed `staging`, keeping total changed files well below Arden's **100-file ceiling**.
 - **Migration inventories:** Every SQL migration updates these files together in the same PR:
   - `apps/api/migrations/release-policy.json`
-  - `deploy/release/schema-recovery.py`
+  - `tools/verification/schema-recovery.py`
   - `deploy/release/tests/test_schema_recovery.py`
-  - `deploy/release/migration-owner.py`
+  - `tools/verification/migration-owner.py`
   - `deploy/release/security-definer-owner-repair.sql` (exact `SECURITY DEFINER` inventory — never bulk-transfer owners or relax RLS!)
 - **AI isolation ([ADR 0012](../../decisions/0012-separate-python-ai-service-and-chromadb.md) / [ADR 0037](../../decisions/0037-monorepo-ai-service-and-release-pipeline.md)):** Core owns all authorization pre-filtering before calling `services/ai/`. Every new or revised AI endpoint registers in `services/ai/schemas/parity-manifest.json`, checks per-org AI opt-in, and records `usageEvents` in `ai_usage`. Never break `/v2/maintenance-analyses` (its schema sets `additionalProperties: false` — ship `/v3/maintenance-analyses`).
 - **Desktop Electron (`apps/desktop/src/main/apiRequestPolicy.ts`):** Every new route, query parameter, raised body/response cap, and main-owned timeout (on both `/api/v1/organizations/*` and `/api/v1/root/organizations/*`) MUST be allowlisted and tested in `apiRequestPolicy.test.ts`.
@@ -43,11 +43,11 @@
   - Migration check: `node tools/releases/migrations.mjs check --base $(git rev-parse origin/staging)`
   - Release / ownership tests: `python -m unittest discover -s deploy/release/tests -v`
   - API unit tests: `pnpm --filter @arden/api test`
-  - Real PostgreSQL 17 integration tests (post-ownership handoff): `ARDEN_TEST_DATABASE_URL=... pnpm --filter @arden/api test:integration`
-  - AI service tests & parity: `pytest` inside `services/ai/`
+  - Real PostgreSQL 17 integration tests (post-ownership handoff): apply migrations with `ARDEN_MIGRATION_DATABASE_URL=... pnpm --filter @arden/api db:migrate`, transfer schema ownership with `python tools/verification/migration-owner.py --full-schema`, then run `ARDEN_TEST_DATABASE_URL=... pnpm --filter @arden/api test`
+  - AI service tests & parity: `uv run pytest -q`, `uv run ruff check .`, and `uv run mypy` inside `services/ai/`, plus `node tools/releases/ai-contract-parity.mjs`
   - Desktop policy & main tests: `pnpm --filter @arden/desktop test`
   - UI tests: `pnpm --filter @arden/ui exec vitest run --maxWorkers=2 <files>`
-  - Full typecheck/build: `pnpm build`
+  - Full typecheck/build: `pnpm typecheck && pnpm build`
 
 ## High-Risk Review Focus (Never Regress)
 
