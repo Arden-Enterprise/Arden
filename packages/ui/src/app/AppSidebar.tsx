@@ -3,6 +3,7 @@ import { Icon, type IconName } from "../shared/Icon";
 import type { Platform, WorkspaceView } from "../shared/types";
 import type { PrivateNotesController } from "../personal-workspace/usePrivateNotes";
 import { PrivateNotesNavSection } from "../personal-workspace/PrivateNotesTree";
+import type { UploadedPdfList } from "../knowledge/useKnowledgeScreenData";
 
 type AppSidebarProps = {
   activeView: WorkspaceView;
@@ -27,7 +28,8 @@ type AppSidebarProps = {
   onSignOut: () => void;
   onOpenSettings?: () => void;
   /** Private tree inside the main navigation (ADR 0029); omitted when the private workspace is unavailable. */
-  privateNotes?: { controller: PrivateNotesController; pageVisible: boolean; onOpen: () => void };
+  privateNotes?: { controller: PrivateNotesController; pageVisible: boolean; onOpen: () => void;
+    uploads?: UploadedPdfList; onOpenPdf?: (id: string) => void };
   /** Private trash, reached from the account menu. */
   trashCount?: number;
   onOpenTrash?: () => void;
@@ -50,7 +52,7 @@ export const workNavigation: NavigationItem[] = [
   { label: "Home", shortLabel: "Home", icon: "home", view: "knowledge", knowledgeSection: "home" },
   { label: "Master List", shortLabel: "Master", icon: "rectangle-list", view: "knowledge", knowledgeSection: "master-list" },
   { label: "My Workspace", shortLabel: "Workspace", icon: "folder", view: "personal-workspace" },
-  { label: "Publishing", shortLabel: "Publish", icon: "document", view: "knowledge", knowledgeSection: "drafts" },
+  { label: "Publishing", shortLabel: "Publish", icon: "paper-plane", view: "knowledge", knowledgeSection: "drafts" },
   { label: "Graph", shortLabel: "Graph", icon: "graph", view: "graph" },
   { label: "Ask Arden", shortLabel: "Ask", icon: "chat", view: "ask-arden" },
 ];
@@ -236,7 +238,8 @@ export function AppSidebar({
         {workNavigation.map(item => {
           if (item.view === "personal-workspace" && privateNotes && !navigationDisabled(item, authenticated, isUnassigned)) {
             return <PrivateNotesNavSection key={item.label} controller={privateNotes.controller} navItem={navButton(item)}
-              pageVisible={privateNotes.pageVisible} collapsed={collapsed} onOpen={privateNotes.onOpen} />;
+              pageVisible={privateNotes.pageVisible} collapsed={collapsed} onOpen={privateNotes.onOpen}
+              uploads={privateNotes.uploads} onOpenPdf={privateNotes.onOpenPdf} />;
           }
           return navButton(item);
         })}

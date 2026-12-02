@@ -9,6 +9,7 @@ import { SharePeoplePanel } from "./SharePeoplePanel";
 import { KnowledgeDialog } from "../knowledge/KnowledgeDialog";
 import { workspaceDraftSourceKey } from "../knowledge/PublishingDraftPicker";
 import { WorkspacePdfs } from "./WorkspacePdfs";
+import type { UploadedPdfList } from "../knowledge/useKnowledgeScreenData";
 import { NewWorkspaceNoteDialog } from "./NewWorkspaceNoteDialog";
 import { WorkspacePdfUpload } from "./WorkspacePdfUpload";
 import type { PrivateNotesController } from "./usePrivateNotes";
@@ -56,25 +57,29 @@ export function CollectionTitleInput({ title, onDone, emptyMessage = "A collecti
 }
 
 /** Lists a collection's (or the root's) children, collections first. */
-function ItemListing({ items, onOpen }: { items: TreeItem[]; onOpen: (item: TreeItem) => void }) {
+function ItemListing({ items, onOpen, noteLocation }: {
+  items: TreeItem[]; onOpen: (item: TreeItem) => void; noteLocation?: (item: TreeItem) => string;
+}) {
   return <ul className="pn-card-list">
     {items.map((item) => <li key={`${item.kind}:${item.id}`}>
       <button type="button" className="pn-card" onClick={() => onOpen(item)}>
         <Icon name={itemIcon(item)} size={17} />
         <span className="pn-card-copy"><strong>{item.title}</strong><span>{item.kind === "collection" ? "Folder"
-          : item.note.kind === "pdf" ? "PDF" : "Note"}</span></span>
+          : item.note.kind === "pdf" ? "PDF" : noteLocation?.(item) || "Note"}</span></span>
       </button>
     </li>)}
   </ul>;
 }
 
-export function PersonalWorkspacePage({ controller, platform, organizationId, canUseNotes, authorEmail, onCreateReviewDraft, contextOpen, onToggleContext }: {
+export function PersonalWorkspacePage({ controller, platform, organizationId, canUseNotes, authorEmail, onCreateReviewDraft,
+  uploads, contextOpen, onToggleContext }: {
   controller: PrivateNotesController;
   platform: Platform;
   organizationId: string;
   canUseNotes: boolean;
   authorEmail: string;
   onCreateReviewDraft: (sourceKey: string) => void;
+  uploads?: UploadedPdfList;
 } & ContextControlProps) {
   const [shareOpen, setShareOpen] = useState(false);
   const [newItem, setNewItem] = useState<{ kind: "note" | "pdf"; folderId: string | null } | null>(null);
@@ -99,7 +104,7 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, ca
   const overview = view === "root" || view === "pdfs";
   const sections = canUseNotes ? <nav className="island-seg workspace-section-tabs" aria-label="My Workspace">
     <button type="button" aria-current={view === "root" ? "page" : undefined} onClick={controller.openRoot}>Notes</button>
-    <button type="button" aria-current={view === "pdfs" ? "page" : undefined} onClick={controller.openPdfs}>PDFs</button>
+    <button type="button" aria-current={view === "pdfs" ? "page" : undefined} onClick={() => controller.openPdfs()}>PDFs</button>
   </nav> : null;
   const titleOf = (note: (typeof state.notes)[number]) => state.drafts[note.id]?.title ?? note.title;
   const current: TreeItem | null = view === "note" && selectedNote ? noteItem(selectedNote, collections, draft.title)
@@ -255,11 +260,18 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, ca
                   </div>
                 </div>
                 {(() => {
-                  const children = childrenOf(collections, state.notes.filter(note => note.kind !== "pdf"), null, titleOf);
-                  return children.length ? <ItemListing items={children} onOpen={open} />
+                  const allNotes = state.notes.filter(note => note.kind !== "pdf");
+                  const items = childrenOf(collections, allNotes, null, titleOf);
+                  const rootIds = new Set(items.filter(item => item.kind === "note").map(item => item.id));
+                  for (const note of allNotes) {
+                    if (!rootIds.has(note.id)) items.push(noteItem(note, collections, titleOf(note)));
+                  }
+                  return items.length ? <ItemListing items={items} onOpen={open}
+                    noteLocation={item => ancestorsOf(collections, item.parentId).map(folder => folder.title).join(" / ")} />
                     : !loading && <p className="pn-empty-page">No notes yet.</p>;
                 })()}
               </> : <WorkspacePdfs platform={platform} organizationId={organizationId} authorEmail={authorEmail} sections={sections}
+                uploads={uploads} previewId={focus.kind === "pdfs" ? focus.id : undefined} onSelectPdf={controller.openPdfs}
                 controller={canUseNotes ? controller : undefined} onMessage={setPdfMessage} onCreateReviewDraft={onCreateReviewDraft}
                 onUpload={canUseNotes && serverBacked ? () => openNewItem("pdf", null) : undefined} />}
             </div>

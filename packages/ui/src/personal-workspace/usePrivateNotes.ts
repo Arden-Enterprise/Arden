@@ -10,7 +10,7 @@ import { ancestorsOf, itemSubtree, notesIn, placeNote, placementOf, ROOT_LABEL, 
   type TreeItemRef } from "./privateNotesModel";
 
 /** What the Private Notes page shows: the selected note, a collection's contents, the root list, Trash or Archived. */
-export type NotesFocus = { kind: "note" } | { kind: "collection"; id: string } | { kind: "root" } | { kind: "pdfs" } | { kind: "trash" } | { kind: "archive" };
+export type NotesFocus = { kind: "note" } | { kind: "collection"; id: string } | { kind: "root" } | { kind: "pdfs"; id?: string } | { kind: "trash" } | { kind: "archive" };
 export type NotesNotice = { id: number; message: string };
 /** Where an inline rename input shows: the sidebar row or the page heading. */
 export type RenameTarget = TreeItemRef & { where: "tree" | "page" };
@@ -653,7 +653,7 @@ export function usePrivateNotes(initialNotes: PrivateNote[], initialCollections:
     openNote,
     openCollection,
     openRoot: () => setFocus({ kind: "root" }),
-    openPdfs: () => setFocus({ kind: "pdfs" }),
+    openPdfs: (id?: string) => setFocus(id ? { kind: "pdfs", id } : { kind: "pdfs" }),
     openTrash: () => { setFocus({ kind: "trash" }); void loadTrash(); },
     loadTrash,
     openArchive: () => { setFocus({ kind: "archive" }); void loadArchive(); },
