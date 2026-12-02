@@ -23,6 +23,9 @@ describe("Core PDF comparison preparation", () => {
     expect(await extractPdfComparisonText(comparisonPdf("After saturation"))).toEqual({ text: "Page 1\nAfter saturation" });
   }, parserTimeout);
   it("bounds extracted text", async () => {
+    const started = performance.now();
     expect(await extractPdfComparisonText(comparisonPdf("A".repeat(200001)))).toEqual({ reason: "TOO_LARGE" });
+    // The 10 s parser timer also answers TOO_LARGE; finishing well before it proves the length limit answered.
+    expect(performance.now() - started).toBeLessThan(9_000);
   }, parserTimeout);
 });
