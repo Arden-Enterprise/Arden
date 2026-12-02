@@ -10,6 +10,7 @@ import { PgIndexGenerationStore } from "../indexing/store.js";
 import type { IndexGenerationManifest } from "../indexing/contracts.js";
 import { canRead, type TargetReadersInput } from "../target-readers/policy.js";
 import { NotificationOutboxWorker } from "../notifications/outbox.js";
+import { PgNotificationStore } from "../notifications/store.js";
 
 const databaseUrl = process.env.ARDEN_TEST_DATABASE_URL;
 const pool = databaseUrl ? new Pool({ connectionString: databaseUrl, max: 4 }) : null;
@@ -1224,6 +1225,22 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
       submission: { approvedTargetReaders: { mode: "SELECTED_MEMBERS", memberIds: readers.slice(5, 7) } } });
     const asProposedRows = await selections(asProposed.submission.id);
     expect(asProposedRows.approved_selection_id).not.toBe(asProposedRows.proposed_selection_id);
+
+    // Compare policy contents, not the distinct immutable policy IDs; a replay emits no second notice.
+    const inbox = new PgNotificationStore((userId, organizationId, work) => superuser(async client => {
+      await client.query("SET LOCAL ROLE arden_runtime");
+      await client.query("SELECT set_config('arden.actor_id', $1, true), set_config('arden.organization_id', $2, true)",
+        [userId, organizationId]);
+      return work(client);
+    }));
+    const notices = await inbox.list(ids.owner, ids.organization,
+      { cursor: null, unreadOnly: false, limit: 50, visibleReviewIds: [] });
+    const approvals = notices?.items.filter(item => item.type === "REVIEW_APPROVED") ?? [];
+    expect(approvals.filter(item => item.resourceId === listed.submission.id)).toHaveLength(1);
+    expect(approvals.find(item => item.resourceId === listed.submission.id)?.approval)
+      .toMatchObject({ documentId: listed.draftId, readersNarrowed: true });
+    expect(approvals.find(item => item.resourceId === organization.submission.id)?.approval?.readersNarrowed).toBe(true);
+    expect(approvals.find(item => item.resourceId === asProposed.submission.id)?.approval?.readersNarrowed).toBe(false);
 
     // A content submission cannot lose the reader policy when it is frozen.
     await expect(sqlState(async (client) => {

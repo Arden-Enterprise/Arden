@@ -8,6 +8,18 @@ const notificationId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const publicationId = "abababab-abab-4aba-8aba-abababababab";
 
 describe("PostgreSQL notification store", () => {
+  it("maps the immutable approval comparison for Core without exposing a reader list", async () => {
+    const client = { query: vi.fn(async (query: string) => {
+      if (query.includes("SELECT 1")) return { rows: [{}], rowCount: 1 };
+      if (query.includes("unread_count")) return { rows: [{ unread_count: "1" }], rowCount: 1 };
+      return { rows: [{ notification_id: notificationId, event_type: "REVIEW_APPROVED", resource_type: "SUBMISSION",
+        resource_id: publicationId, submission_title: "Onboarding guide", submission_document_id: publicationId,
+        readers_narrowed: true, created_at: new Date("2026-12-02T10:00:00.000Z"), read_at: null }] };
+    }) };
+    const store = new PgNotificationStore(async (_user, _organization, work) => work(client as unknown as PoolClient));
+    const page = await store.list(userId, organizationId, { cursor: null, unreadOnly: false, limit: 10, visibleReviewIds: [] });
+    expect(page?.items[0]?.approval).toEqual({ title: "Onboarding guide", documentId: publicationId, readersNarrowed: true });
+  });
   it("maps share name and title for Core to authorize before presenting", async () => {
     const client = { query: vi.fn(async (query: string) => {
       if (query.includes("SELECT 1")) return { rows: [{}], rowCount: 1 };

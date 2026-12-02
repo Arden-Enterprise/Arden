@@ -57,11 +57,20 @@ export function ApprovedReadersField({ review, value, departments, departmentNam
 
   return <section className="review-approved-readers" aria-label="Read access">
     <h3 className="review-section-label">Read access</h3>
+    <div className="review-confirm-requested">
+      <span>Proposed by author</span>
+      <p className="review-read-access-value">{proposedLabel}</p>
+    </div>
     <div className="review-read-access-summary">
-      <p className="review-read-access-value">{label}</p>
+      <div>
+        <span className="review-section-label">After approval</span>
+        <p className="review-read-access-value">{value ? label : "Same as proposed readers"}</p>
+      </div>
       {canLimit && !editing && <button ref={editButton} type="button" className="secondary-button review-access-action" disabled={busy}
         aria-expanded={false} aria-controls={pickerId} onClick={openEditor}>Edit</button>}
     </div>
+    <p className="island-note">{value ? "The author will be notified that the reader scope was narrowed."
+      : "Keeping the readers proposed by the author."}</p>
     {canLimit && <fieldset ref={editor} id={pickerId} className="review-read-access-editor" hidden={!editing} disabled={busy}
       onKeyDown={event => {
         if (event.key === "Escape" && !busy) { event.stopPropagation(); closeEditor(); }
