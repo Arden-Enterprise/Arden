@@ -17,6 +17,17 @@ describe("desktop API request allowlist", () => {
     assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/iam-admins/${organizationId}`, method: "PUT",
       body: JSON.stringify({ permissions: [] }) }), true);
     assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/iam-admins/${organizationId}`, method: "GET" }), false);
+    // ADR 0042 deletion lifecycle: reads are plain GETs, scheduling needs an idempotency key, cancel is a plain POST.
+    assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/deletion-preview`, method: "GET" }), true);
+    assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/deletion`, method: "GET" }), true);
+    assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/deletion`, method: "POST", body: "{}",
+      idempotencyKey }), true);
+    assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/deletion`, method: "POST", body: "{}" }), false);
+    assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/deletion?force=1`, method: "POST", body: "{}",
+      idempotencyKey }), false);
+    assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/deletion/cancel`, method: "POST", body: "{}" }), true);
+    assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/deletion/cancel`, method: "GET" }), false);
+    assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/deletion-preview`, method: "POST", body: "{}" }), false);
     for (const method of ["GET", "POST"] as const) {
       const member = { path: `/api/v1/organizations/${organizationId}/administration`, method };
       assert.equal(validateDesktopApiRequest({ ...member, path: `${root}/${organizationId}/administration` }),

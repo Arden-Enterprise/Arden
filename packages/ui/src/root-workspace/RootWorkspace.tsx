@@ -259,6 +259,9 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
             setNotice(`${created.name} was created, but the organization list couldn't refresh.`);
             setListFailed(true);
           }
+        }} onLifecycleChanged={async () => {
+          try { setOrganizations(await listRootOrganizations(platform)); setNotice(null); }
+          catch { setListFailed(true); }
         }} />}
       {route.view === "reports" && <SystemConsolePage platform={platform} embedded="reports" />}
       {route.view === "health" && <SystemConsolePage platform={platform} embedded="health" />}
