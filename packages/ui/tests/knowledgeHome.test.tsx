@@ -30,7 +30,7 @@ const legacy = { ...common, id: "old-version", draftId: "old-doc", title: "Legac
 const catalog: api.KnowledgeCatalog = { canManage: true, collections: [{ id: "folder", name: "Company handbook", description: "", status: "ACTIVE", version: 1,
   cover: "handbook", allowedTypes: ["Guide", "Reference"], documentIds: [assigned.id] }] };
 const props = { platform: "web" as const, organizationId: "org", organizationName: "Synthetic organization", view: "knowledge" as const,
-  active: true, createdDraftId: null, contextOpen: false, onToggleContext: vi.fn() };
+  active: true, contextOpen: false, onToggleContext: vi.fn() };
 function setup() {
   vi.spyOn(api, "listKnowledgeDrafts").mockResolvedValue([]);
   vi.spyOn(api, "listKnowledgeSubmissions").mockResolvedValue([]);
@@ -50,20 +50,20 @@ function navigate(page: ReturnType<typeof render>, location: KnowledgeHomeLocati
 }
 
 describe("Home source contract", () => {
-  it.each(["web", "desktop"] as const)("returns an author's notification or citation to My Contributions on %s", async platform => {
+  it.each(["web", "desktop"] as const)("returns an author's notification or citation to Publishing Submissions on %s", async platform => {
     setup();
     const own = { ...department, isAuthor: true };
     vi.mocked(api.loadPublishedKnowledge).mockResolvedValue(own);
     const page = render(createElement(ServerKnowledgeFeaturePage, { ...props, platform, citationTarget: {
       kind: "publication" as const, versionId: own.id, navigationId: "own-notification" } }));
     await screen.findByRole("heading", { name: "Document information" });
-    fireEvent.click(screen.getByRole("button", { name: "My Contributions" }));
-    expect(screen.getByRole("heading", { name: "My Contributions" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Submissions" }));
+    expect(screen.getByRole("heading", { name: "Publishing" })).toBeTruthy();
     page.rerender(createElement(ServerKnowledgeFeaturePage, { ...props, platform, citationTarget: {
       documentId: own.draftId, versionId: own.id, excerpt: "Exact document content", navigationId: "own-citation" } }));
     await screen.findByRole("heading", { name: "Document information" });
-    fireEvent.click(screen.getByRole("button", { name: "My Contributions" }));
-    expect(screen.getByRole("heading", { name: "My Contributions" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Submissions" }));
+    expect(screen.getByRole("heading", { name: "Publishing" })).toBeTruthy();
   });
   it("counts the API's Shared list while the author's publications remain readable elsewhere", async () => {
     const lists = setup();
@@ -84,19 +84,20 @@ describe("Home source contract", () => {
     Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true,
       value: function (this: HTMLDialogElement) { this.open = false; } });
     setup();
-    const page = render(createElement(ServerKnowledgeFeaturePage, { ...props,
+    const flow = { ...props, embedded: true };
+    const page = render(createElement(ServerKnowledgeFeaturePage, { ...flow,
       routeRequest: { location: { kind: "create" }, navigationId: "new-1" } }));
     fireEvent.change(screen.getByLabelText("Choose PDF file"), {
       target: { files: [new File(["%PDF-1.7"], "Draft.pdf", { type: "application/pdf" })] },
     });
     fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Unsaved contribution" } });
     const target = { kind: "publication" as const, versionId: selected.id, navigationId: "guarded-share" };
-    page.rerender(createElement(ServerKnowledgeFeaturePage, { ...props, citationTarget: target }));
+    page.rerender(createElement(ServerKnowledgeFeaturePage, { ...flow, citationTarget: target }));
     expect(await screen.findByRole("heading", { name: "Discard changes?" })).toBeTruthy();
     expect(api.loadPublishedKnowledge).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Keep working" }));
     expect((screen.getByRole("textbox", { name: "Title" }) as HTMLInputElement).value).toBe("Unsaved contribution");
-    page.rerender(createElement(ServerKnowledgeFeaturePage, { ...props, citationTarget: { ...target, navigationId: "confirmed-share" } }));
+    page.rerender(createElement(ServerKnowledgeFeaturePage, { ...flow, citationTarget: { ...target, navigationId: "confirmed-share" } }));
     fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
     await waitFor(() => expect(api.loadPublishedKnowledge).toHaveBeenCalledWith("web", "org", selected.id));
   });
@@ -301,7 +302,7 @@ describe("connected Home composition", () => {
     await waitFor(() => expect(listReports).toHaveBeenCalledWith("web", "org", "mine"));
     fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
     expect(tab(/Other documents/)).toBe(document.activeElement);
-    expect(screen.queryByRole("tab", { name: "My Contributions" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Submissions" })).toBeNull();
     expect(api.listKnowledgeDrafts).not.toHaveBeenCalled();
   });
   it("keeps All usable when catalog fails and never reports Unassigned as empty", async () => {

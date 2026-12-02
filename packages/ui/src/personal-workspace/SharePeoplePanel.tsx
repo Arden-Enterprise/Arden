@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError, findKnowledgeReaders, type KnowledgeReaderMatch } from "../shared/api-client";
 import { listItemShares, revokeItemShare, shareItem, type ItemShares, type ShareScope } from "../shared/direct-share-api";
 import { Icon } from "../shared/Icon";
@@ -18,7 +18,7 @@ export function SharePeoplePanel({ platform, organizationId, item, onBack, onCon
   scope?: ShareScope;
   authorEmail?: string;
 }) {
-  const inFileDialog = scope !== "private-workspace";
+  const pinnedPdf = scope === "uploaded-pdfs";
   const [shares, setShares] = useState<ItemShares | null>(null);
   const [selected, setSelected] = useState<KnowledgeReaderMatch[]>([]);
   const [query, setQuery] = useState("");
@@ -27,13 +27,10 @@ export function SharePeoplePanel({ platform, organizationId, item, onBack, onCon
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
-  const heading = useRef<HTMLHeadingElement>(null);
-  const titleId = useId();
   const mounted = useRef(true);
 
   useEffect(() => {
     mounted.current = true;
-    heading.current?.focus();
     let present = true;
     void listItemShares(platform, organizationId, item.id, scope)
       .then((loaded) => { if (present) setShares(loaded); })
@@ -82,21 +79,16 @@ export function SharePeoplePanel({ platform, organizationId, item, onBack, onCon
   });
   const revoke = (shareId: string | null, name?: string) =>
     run(() => revokeItemShare(platform, organizationId, item.id, shareId, scope), () => {
-      if (inFileDialog) return name ? `Revoked access for ${name}` : "Direct access revoked";
       return name ? `${name} no longer has access` : "Nobody else has access now";
     });
 
-  return <div className={inFileDialog ? "share-island release-file-share" : "contribute-island share-island"}
-    role={inFileDialog ? undefined : "dialog"} aria-labelledby={inFileDialog ? undefined : titleId}
-    onKeyDown={(event) => { if (!inFileDialog && event.key === "Escape" && !busy) { event.stopPropagation(); onBack(); } }}>
-    {!inFileDialog && <div>
-      <h2 id={titleId} ref={heading} tabIndex={-1}>Share with people</h2>
-      <p className="island-meta">View only · Not reviewed</p>
-    </div>}
-    {inFileDialog && <p className="island-meta">Recipients can view the saved PDF shared with them.</p>}
+  return <div className="share-island release-file-share"
+    onKeyDown={event => { if (event.key === "Escape" && busy) { event.preventDefault(); event.stopPropagation(); } }}>
+    <p className="island-meta">{pinnedPdf ? "Recipients can view the version you share."
+      : "Recipients can view the latest saved version."}</p>
     {!shares && !error && <p className="island-meta" role="status">Loading who has access…</p>}
     {shares && <section aria-label="People with access" className="share-people">
-      {recipients.length === 0 ? <p className="island-meta">{inFileDialog ? "No direct shares." : "Only you have access."}</p>
+      {recipients.length === 0 ? <p className="island-meta">Only you have access.</p>
         : <ul className="share-recipients">{recipients.map((recipient) => <li key={recipient.shareId}>
           <span className="km-member-identity"><strong>{recipient.name}</strong>
             <small>{recipient.active ? recipient.email ?? "" : "No longer an active member"}</small></span>
@@ -105,8 +97,8 @@ export function SharePeoplePanel({ platform, organizationId, item, onBack, onCon
         </li>)}</ul>}
       {recipients.length > 1 && <button type="button" className="pn-link-button" disabled={busy} onClick={() => void revoke(null)}>Revoke all</button>}
     </section>}
-    {inFileDialog && shares && !shares.enabled && <p className="island-meta">Direct sharing is turned off for this organization.</p>}
-    {shares && (!inFileDialog || shares.enabled) && <div className="km-readers share-add">
+    {shares && !shares.enabled && <p className="island-meta">Direct sharing is turned off for this organization.</p>}
+    {shares?.enabled && <div className="km-readers share-add">
       {selected.length > 0 && <div className="km-selected-readers">{selected.map((member) => <button key={member.id} type="button" data-tooltip={member.email}
         onClick={() => setSelected((current) => current.filter((entry) => entry.id !== member.id))}>
         {member.name}<Icon name="close" size={11} /><span className="sr-only">Remove {member.name}</span></button>)}</div>}
@@ -122,14 +114,13 @@ export function SharePeoplePanel({ platform, organizationId, item, onBack, onCon
         ? "No other members found." : `${recipients.length + selected.length} of ${limit} people`}</small>
     </div>}
     {nearLimit && onContribute && <p className="share-choice-reason" role="note">
-      This item is reaching many people. To share it with a department or the whole organization, contribute a copy for review.{" "}
-      <button type="button" className="pn-link-button" onClick={onContribute}>Contribute instead</button>
+      <button type="button" className="pn-link-button" onClick={onContribute}>Create a review draft for a wider audience</button>
     </p>}
     {status && <p className="island-meta" role="status">{status}</p>}
     {error && <p role="alert" className="knowledge-form-error">{error}</p>}
     <div className="dialog-actions">
-      <button type="button" className="secondary-button" disabled={busy} onClick={onBack}>{inFileDialog ? "Done" : "Back"}</button>
-      <button type="button" className="primary-button" disabled={busy || selected.length === 0 || (inFileDialog && !shares?.enabled)} onClick={() => void share()}>
+      <button type="button" className="secondary-button" disabled={busy} onClick={onBack}>Done</button>
+      <button type="button" className="primary-button" disabled={busy || selected.length === 0 || !shares?.enabled} onClick={() => void share()}>
         {busy ? "Saving…" : "Share"}</button>
     </div>
   </div>;

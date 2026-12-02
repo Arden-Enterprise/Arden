@@ -1,5 +1,5 @@
 import type { Pool, PoolClient, QueryResult } from "pg";
-import { metadataSubmissionErrors, submittableVersion, validKnowledgeMetadata, type KnowledgeMetadata } from "@arden/domain";
+import { emptyKnowledgeMetadata, metadataSubmissionErrors, submittableVersion, validKnowledgeMetadata, type KnowledgeMetadata, type KnowledgeType } from "@arden/domain";
 import { PgKnowledgeCatalogStore, type KnowledgeCatalogStore } from "../knowledge/catalog-store.js";
 import { PgConversationStore, type AnswerFeedback, type ConversationStore } from "../answers/conversation-store.js";
 import { PgSurfaceHydrator, type UiSurfaceHydrator } from "../answers/ui-surface-hydrator.js";
@@ -766,6 +766,7 @@ export interface ArdenDataRepository {
     idempotencyKey: string;
     expectedSource: PrivateContributionSource;
     copiedContent: StoredContentFields;
+    suggestedType?: KnowledgeType | null;
     requestId: string;
   }): Promise<CreateSharedDraftResult>;
   createNewKnowledgeDraft(userId: string, organizationId: string, input: {
@@ -1716,6 +1717,7 @@ export class ArdenRepository implements ArdenDataRepository {
     idempotencyKey: string;
     expectedSource: PrivateContributionSource;
     copiedContent: StoredContentFields;
+    suggestedType?: KnowledgeType | null;
     requestId: string;
   }): Promise<CreateSharedDraftResult> {
     return this.withActorContext(userId, organizationId, async (client) => {
@@ -1742,13 +1744,14 @@ export class ArdenRepository implements ArdenDataRepository {
 
       // Decision 0014: the author's primary department owns the draft from creation, so no extra save is needed.
       const responsibleDepartmentId = await this.actorPrimaryDepartment(client, userId, organizationId);
+      const metadata = input.suggestedType ? { schemaVersion: 1, ...emptyKnowledgeMetadata(), type: input.suggestedType } : null;
       const inserted = await client.query<{ shared_draft_id: string }>(`
         INSERT INTO company_document (organization_id, author_id, source_private_version_id,
-                                  title, classification, owner_department_id, create_request_id, create_request_hash)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                                  title, classification, owner_department_id, create_request_id, create_request_hash, metadata)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         ON CONFLICT (author_id, create_request_id) WHERE create_request_id IS NOT NULL DO NOTHING
         RETURNING id AS shared_draft_id`, [organizationId, source.ownerMembershipId, input.sourceVersionId,
-        source.title, input.classification, responsibleDepartmentId, input.idempotencyKey, createRequestHash]);
+        source.title, input.classification, responsibleDepartmentId, input.idempotencyKey, createRequestHash, metadata]);
       const draftId = inserted.rows[0]?.shared_draft_id;
       if (!draftId) {
         const raced = await this.findSharedDraftByCreateRequest(client, source.ownerMembershipId, organizationId, input.idempotencyKey);

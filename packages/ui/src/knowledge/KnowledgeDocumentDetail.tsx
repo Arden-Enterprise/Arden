@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { knowledgeTypeLabel } from "@arden/domain";
 import { Icon } from "../shared/Icon";
 import type { KnowledgeCitationReference } from "./knowledgeCitation";
 import { clearHighlight, paintHighlight, quoteRanges } from "./citationHighlight";
@@ -222,7 +223,7 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
             aria-label="Hide document information" data-tooltip="Hide document information" onClick={() => toggleInformation(true)}><Icon name="sidebar" size={14} /></button>
         </div>
         <dl>
-          {metadata.type && <div><dt>Type</dt><dd>{metadata.type}</dd></div>}
+          {metadata.type && <div><dt>Type</dt><dd>{knowledgeTypeLabel(metadata.type)}</dd></div>}
           <div><dt>Version</dt><dd>{activeVersion.label || "Not recorded"}</dd></div>
           <div><dt>Status</dt><dd><span className={`island-chip knowledge-reader-status is-${activeVersion.status === "PUBLISHED" ? "effective" : activeVersion.status.toLowerCase()}`}>
             {statusLabel(activeVersion)}</span></dd></div>

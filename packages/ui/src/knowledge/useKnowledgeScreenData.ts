@@ -41,6 +41,11 @@ function useScreenRequest<T>(enabled: boolean, load: () => Promise<T>) {
   };
 }
 
+export function useUploadedPdfs(platform: Platform, organizationId: string, enabled: boolean) {
+  return useScreenRequest(enabled, useCallback(
+    () => listUploadedPdfs(platform, organizationId), [platform, organizationId]));
+}
+
 export function useKnowledgeScreenData(platform: Platform, organizationId: string, scopes: {
   reviews: boolean;
   contributions: boolean;
@@ -54,8 +59,7 @@ export function useKnowledgeScreenData(platform: Platform, organizationId: strin
   const reviewBoard = useScreenRequest(scopes.reviews, useCallback(
     () => listKnowledgeReviewBoard(platform, organizationId), [platform, organizationId],
   ));
-  const uploads = useScreenRequest(scopes.uploadedPdfs, useCallback(
-    () => listUploadedPdfs(platform, organizationId), [platform, organizationId]));
+  const uploads = useUploadedPdfs(platform, organizationId, scopes.uploadedPdfs);
   const drafts = useScreenRequest(scopes.contributions || scopes.documentOwnership,
     useCallback(() => listKnowledgeDrafts(platform, organizationId), [platform, organizationId]));
   const submissions = useScreenRequest(scopes.contributions || scopes.submissionHistory, useCallback(

@@ -116,9 +116,11 @@ The server-backed `Document text` field keeps one compact formatting toolbar (No
 
 ## Knowledge-context naming refinement (23 November 2026)
 
-The private workspace/root/navigation label is **Private**. Its right Ask Arden sidebar
-shows the saved note currently open as the only source. Switching notes or editing the
-note resets the sidebar. PDF imports contribute the text saved in the note. The
+**My Workspace** opens owned Notes and PDFs. Its right Ask Arden sidebar uses the
+saved item currently open. Switching items or editing the note resets the sidebar.
+**Publishing** is the entry for Drafts, Submissions and New draft. Creating a review
+draft copies an owned saved source. Share with people opens a separate named-member dialog.
+[ADR 0042](docs/decisions/0042-workspace-publishing.md) records source and bookmark behavior. The
 [context contract](docs/engineering/knowledge-source-contexts.md) records the
 organization opt-in and source restrictions.
 The disabled attachment plus and publication-version dropdown are removed from

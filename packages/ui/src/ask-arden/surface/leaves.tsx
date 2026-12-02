@@ -1,4 +1,5 @@
 import { useId, type ReactNode } from "react";
+import { knowledgeTypeLabel } from "@arden/domain";
 import type {
   BoundCalloutNode,
   BoundComparisonTableNode,
@@ -123,7 +124,7 @@ export function DocumentItemBlock({
         </div>
         <div className="arden-surface-doc-meta">
           <span className="arden-surface-meta-pill">{doc.ownerDepartmentName}</span>
-          <span className="arden-surface-meta-pill">{doc.type ?? "Uncategorized"}</span>
+          <span className="arden-surface-meta-pill">{knowledgeTypeLabel(doc.type ?? "Uncategorized")}</span>
           <span className="arden-surface-meta-pill is-numeric" aria-label={`Version ${doc.version}`}>
             {doc.version}
           </span>
@@ -154,7 +155,7 @@ function renderGovernanceFieldValue(
     case "authorDisplayName":
       return doc.authorDisplayName ?? "—";
     case "type":
-      return doc.type ?? "Uncategorized";
+      return knowledgeTypeLabel(doc.type ?? "Uncategorized");
     case "version":
       return doc.version;
     case "publishedAt":
@@ -369,7 +370,7 @@ export function LineageTreeBlock({
                 {formatRelationshipType(edge.relationshipType)}
               </span>
               <span className="arden-surface-lineage-peer">{edge.peerTitle}</span>
-              <span className="arden-surface-meta-pill">{edge.peerType ?? "Uncategorized"}</span>
+              <span className="arden-surface-meta-pill">{knowledgeTypeLabel(edge.peerType ?? "Uncategorized")}</span>
             </li>
           ))}
         </ul>

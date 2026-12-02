@@ -1,4 +1,4 @@
-import type { KnowledgeType, ValidityStatus } from "./knowledge-metadata.js";
+import { knowledgeTypeLabels, knowledgeTypes, type KnowledgeType, type ValidityStatus } from "./knowledge-metadata.js";
 
 /** Maximum authorized documents returned in a single Knowledge Graph payload. */
 export const GRAPH_MAX_DOCUMENTS = 500;
@@ -23,6 +23,11 @@ export const graphTypeCodes = [
   "UNCATEGORIZED",
 ] as const;
 export type GraphTypeCode = typeof graphTypeCodes[number];
+
+export function graphTypeLabel(code: GraphTypeCode): string {
+  const type = knowledgeTypes.find(candidate => knowledgeTypeToCode(candidate) === code);
+  return type ? knowledgeTypeLabels[type] : "Uncategorized";
+}
 
 export const graphReaderScopes = [
   "ORGANIZATION",

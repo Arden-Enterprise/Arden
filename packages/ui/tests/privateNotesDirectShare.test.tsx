@@ -15,12 +15,12 @@ vi.mock("../src/shared/useAutosizeTextarea", () => ({ useAutosizeTextarea: () =>
 
 /** Spec F03-SHR (decision 0034): sharing a private item with named people, without review. */
 let controllerRef: PrivateNotesController;
+const createDraft = vi.fn();
 function Workspace() {
   const controller = usePrivateNotes([], []);
   controllerRef = controller;
   return createElement("div", { className: "arden-app-shell" }, createElement(PersonalWorkspacePage, {
-    controller, platform: "web", organizationId: "org", contributionAttempt: null,
-    onContributionAttemptChange: vi.fn(), onKnowledgeDraftCreated: vi.fn(), contextOpen: false, onToggleContext: vi.fn(),
+    controller, platform: "web", organizationId: "org", canUseNotes: true, authorEmail: "", onCreateReviewDraft: createDraft, contextOpen: false, onToggleContext: vi.fn(),
   }));
 }
 
@@ -34,6 +34,7 @@ let restoreDialogs: () => void;
 
 const lan = { shareId: "s1", membershipId: "m-lan", name: "Lan Nguyen", email: "lan@example.test", active: true, sharedAt: "2026-11-26T00:00:00Z" };
 beforeEach(() => {
+  createDraft.mockClear();
   restoreDialogs = installTestDialogs();
   settings = { enabled: true, recipientLimit: 3 };
   itemShares = { ...settings, recipients: [lan] };
@@ -84,25 +85,24 @@ async function openShare() {
   await act(() => controllerRef.connectServer("web", "org"));
   await act(async () => { controllerRef.openNote("n1"); });
   await waitFor(() => expect(controllerRef.selectedNote?.sourceVersionId).toBe("v1"));
-  fireEvent.click(screen.getByRole("button", { name: "Share" }));
+  fireEvent.click(screen.getByRole("button", { name: "Share with people" }));
 }
 
 describe("Share with people", () => {
-  it("is offered with its consequence only while the organization allows it", async () => {
+  it("shows the share behavior and prevents new shares when the organization turns them off", async () => {
     await openShare();
-    const people = await screen.findByRole("button", { name: /Share with people/ });
-    expect(people.textContent).toContain("View only · Not reviewed");
+    expect(await screen.findByText("Recipients can view the latest saved version.")).toBeTruthy();
     cleanup();
     settings = { enabled: false, recipientLimit: 3 };
+    itemShares = { ...itemShares, ...settings };
     await openShare();
-    await waitFor(() => expect(requests.some((request) => request.path.endsWith("/direct-sharing"))).toBe(true));
-    expect(screen.queryByRole("button", { name: /Share with people/ })).toBeNull();
-    expect(screen.getByRole("button", { name: /Contribute to a department/ })).toBeTruthy();
+    expect(await screen.findByText("Direct sharing is turned off for this organization.")).toBeTruthy();
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    expect((screen.getByRole("button", { name: "Share" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("lists who has access, adds people by name, revokes one and suggests contributing near the limit", async () => {
     await openShare();
-    fireEvent.click(await screen.findByRole("button", { name: /Share with people/ }));
     const panel = await screen.findByRole("dialog", { name: "Share with people" });
     const access = await within(panel).findByRole("region", { name: "People with access" });
     expect(access.textContent).toContain("Lan Nguyen");
@@ -112,7 +112,7 @@ describe("Share with people", () => {
     const add = await within(panel).findByRole("button", { name: "Add Minh Tran, minh@example.test" });
     expect(within(panel).queryByRole("button", { name: /Add Lan Nguyen/ })).toBeNull();
     fireEvent.click(add);
-    expect(within(panel).getByRole("note").textContent).toContain("contribute a copy for review");
+    expect(within(panel).getByRole("note").textContent).toContain("Create a review draft for a wider audience");
     fireEvent.click(within(panel).getByRole("button", { name: "Share" }));
     await waitFor(() => expect(within(panel).getByText("Shared with Minh Tran")).toBeTruthy());
     expect(requests.find((request) => request.method === "POST" && request.path.endsWith("/shares"))?.body)
@@ -127,9 +127,9 @@ describe("Share with people", () => {
   it("switches to contributing a copy when an item reaches many people", async () => {
     itemShares = { ...itemShares, recipients: [lan, { ...lan, shareId: "s2", membershipId: "m-minh", name: "Minh Tran" }] };
     await openShare();
-    fireEvent.click(await screen.findByRole("button", { name: /Share with people/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "Contribute instead" }));
-    expect(screen.getByRole("dialog", { name: "Create review draft" })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Create a review draft for a wider audience" }));
+    expect(createDraft).toHaveBeenCalledWith("workspace:v1");
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
 

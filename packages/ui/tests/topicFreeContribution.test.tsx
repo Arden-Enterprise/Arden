@@ -36,7 +36,7 @@ async function open(value: api.KnowledgeDraftRecord, catalogUnavailable = false)
   vi.spyOn(api, "listKnowledgeDraftVersions").mockResolvedValue([]);
   vi.spyOn(api, "loadKnowledgeDraft").mockResolvedValue(value);
   render(createElement(ServerKnowledgeFeaturePage, { platform: "web", organizationId: "org", organizationName: "Synthetic organization",
-    active: true, view: "knowledge", createdDraftId: "draft", contextOpen: false, onToggleContext: vi.fn() }));
+    active: true, view: "knowledge", routeRequest: { location: { kind: "draft", id: "draft" }, navigationId: "draft" }, contextOpen: false, onToggleContext: vi.fn() }));
   const button = await screen.findByRole("button", { name: "Submit for review", exact: true });
   await waitFor(() => expect(api.listKnowledgeSubmissions).toHaveBeenCalled());
   await act(async () => { await vi.mocked(api.listKnowledgeSubmissions).mock.results[0]?.value; });
@@ -49,7 +49,7 @@ describe("Topic-free contribution readiness", () => {
     const button = await open(draft(), unavailable);
     expect(button.hasAttribute("disabled")).toBe(false);
     expect(screen.queryByLabelText(/Topic|Collection/)).toBeNull();
-    expect(screen.getByRole("button", { name: "← My Contributions", exact: true })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "← Drafts", exact: true })).toBeTruthy();
     fireEvent.click(button);
     await waitFor(() => expect(submit).toHaveBeenCalledWith("web", "org", "draft", 1, expect.any(String)));
   });

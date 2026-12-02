@@ -17,9 +17,9 @@ vi.mock("../src/knowledge/ArdenRichTextEditor", () => import("./richEditorStub")
 
 describe("workspace routes", () => {
   it("round-trips every workspace screen through its path", () => {
-    const paths = ["/", "/master-list", "/master-list/version-1", "/release-document", "/new", "/documents/version-1", "/drafts/draft-1", "/reports/case-1",
+    const paths = ["/", "/master-list", "/master-list/version-1", "/publishing", "/publishing/submissions", "/publishing/new", "/documents/version-1", "/publishing/drafts/draft-1", "/reports/case-1",
       "/reviews", "/reviews/submission-1", "/reviews/maintenance", "/reviews/maintenance/case-1",
-      "/ask", "/ask/chat-1", "/private", "/private/notes/note-1", "/private/collections/c-1", "/private/trash", "/private/archive",
+      "/ask", "/ask/chat-1", "/workspace", "/workspace/pdfs", "/workspace/notes/note-1", "/workspace/folders/c-1", "/workspace/trash", "/workspace/archive",
       "/admin"];
     for (const path of paths) expect(workspacePath(parseWorkspacePath(path)!)).toBe(path);
     expect(parseWorkspacePath("/ask/")).toEqual({ view: "ask-arden", conversationId: null });
@@ -37,10 +37,10 @@ describe("workspace routes", () => {
       knowledge: { home: { kind: "draft" as const, id: "draft-1" }, reviews: { kind: "maintenance-case" as const, caseId: "case-1" } },
       conversationId: "chat-1", private: { kind: "trash" as const },
     };
-    expect(workspacePath(routeForView("knowledge", features))).toBe("/drafts/draft-1");
+    expect(workspacePath(routeForView("knowledge", features))).toBe("/publishing/drafts/draft-1");
     expect(workspacePath(routeForView("review-queue", features))).toBe("/reviews/maintenance/case-1");
     expect(workspacePath(routeForView("ask-arden", features))).toBe("/ask/chat-1");
-    expect(workspacePath(routeForView("personal-workspace", features))).toBe("/private/trash");
+    expect(workspacePath(routeForView("personal-workspace", features))).toBe("/workspace/trash");
   });
 
   it("falls back to Home for a screen the member cannot open", () => {
@@ -58,7 +58,7 @@ describe("workspace routes", () => {
     rememberReturnPath("/reset-password");
     expect(takeReturnPath()).toBeNull();
     rememberReturnPath("/drafts/draft-1");
-    expect(takeReturnPath()).toBe("/drafts/draft-1");
+    expect(takeReturnPath()).toBe("/publishing/drafts/draft-1");
     expect(takeReturnPath()).toBeNull();
   });
 });
@@ -186,7 +186,7 @@ describe("ArdenShell browser history", () => {
     expect(apiClient.listPublishedKnowledge).toHaveBeenCalledExactlyOnceWith("web", "org-1", "ORGANIZATION");
   });
 
-  it("opens and reopens an owned draft through Release Document and browser history", async () => {
+  it("opens and reopens an owned draft through My Workspace and Publishing", async () => {
     const document = { id: "draft-1", organizationId: "org-1", title: "Equipment handover",
       classification: "INTERNAL" as const, responsibleDepartmentId: "dept-1", targetScopeType: null,
       hasPendingSubmission: false, createdAt: "2026-11-24T00:00:00Z", updatedAt: "2026-11-24T00:00:00Z" };
@@ -201,23 +201,17 @@ describe("ArdenShell browser history", () => {
     const nav = screen.getByRole("navigation", { name: "Workspace" });
     expect(screen.queryByRole("tab", { name: /My Contributions/ })).toBeNull();
     expect(apiClient.listKnowledgeDrafts).not.toHaveBeenCalled();
-    const release = within(nav).getByRole("button", { name: "Release Document" });
-    expect(release.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(release);
-    expect(release.getAttribute("aria-expanded")).toBe("true");
-    expect(window.location.pathname).toBe("/");
-    const sections = within(within(nav).getByRole("list", { name: "Release Document" }));
-    fireEvent.click(sections.getByRole("button", { name: "My Documents" }));
-    await screen.findByRole("heading", { name: "My Documents" });
-    await waitFor(() => expect(window.location.pathname).toBe("/release-document"));
-    expect(sections.getByRole("button", { name: "My Documents" }).getAttribute("aria-current")).toBe("page");
-    const documents = within(await screen.findByRole("table", { name: "My Documents" }));
-    expect(documents.getByRole("columnheader", { name: "Uploaded At" })).toBeTruthy();
+    fireEvent.click(within(nav).getByRole("button", { name: "My Workspace" }));
+    const workspace = within(await screen.findByRole("main", { name: "My Workspace" }));
+    fireEvent.click(workspace.getByRole("button", { name: "PDFs" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/workspace/pdfs"));
+    const documents = within(await screen.findByRole("table", { name: "PDFs" }));
+    expect(documents.getByRole("columnheader", { name: "Uploaded at" })).toBeTruthy();
     const fileActions = documents.getByRole("button", { name: "Actions for Equipment handover" });
     fireEvent.keyDown(fileActions, { key: "ArrowDown" });
     const menu = within(documents.getByRole("menu", { name: "Actions for Equipment handover" }));
     expect(menu.getAllByRole("menuitem")).toEqual(
-      ["Rename", "Share", "Download", "Delete"].map(name => menu.getByRole("menuitem", { name })));
+      ["Rename", "Share", "Create review draft", "Download", "Delete"].map(name => menu.getByRole("menuitem", { name })));
     expect(window.document.activeElement).toBe(menu.getByRole("menuitem", { name: "Rename" }));
     fireEvent.keyDown(window.document.activeElement!, { key: "End" });
     expect(window.document.activeElement).toBe(menu.getByRole("menuitem", { name: "Delete" }));
@@ -225,49 +219,47 @@ describe("ArdenShell browser history", () => {
     expect(documents.queryByRole("menu")).toBeNull();
     expect(window.document.activeElement).toBe(fileActions);
     expect(documents.queryByRole("columnheader", { name: "STATUS" })).toBeNull();
-    fireEvent.click(sections.getByRole("button", { name: "My Contributions" }));
-    await screen.findByRole("heading", { name: "My Contributions" });
-    await waitFor(() => expect(window.location.pathname).toBe("/release-document/contributions"));
+    fireEvent.click(within(nav).getByRole("button", { name: "Publishing" }));
+    await screen.findByRole("heading", { name: "Publishing" });
+    const publishing = within(screen.getByRole("navigation", { name: "Publishing" }));
+    fireEvent.click(publishing.getByRole("button", { name: "Submissions" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/publishing/submissions"));
     expect(await screen.findByText("No submissions yet")).toBeTruthy();
-    expect(sections.getByRole("button", { name: "My Contributions" }).getAttribute("aria-current")).toBe("page");
+    fireEvent.click(screen.getByRole("button", { name: "New draft" }));
+    await screen.findByRole("heading", { name: "New draft" });
+    await waitFor(() => expect(window.location.pathname).toBe("/publishing/new"));
     window.history.back();
-    await screen.findByRole("heading", { name: "My Documents" });
-    fireEvent.click(sections.getByRole("button", { name: "New submission" }));
-    await screen.findByRole("heading", { name: "New submission" });
-    await waitFor(() => expect(window.location.pathname).toBe("/new"));
-    expect(sections.getByRole("button", { name: "New submission" }).getAttribute("aria-current")).toBe("page");
-    window.history.back();
-    await screen.findByRole("heading", { name: "My Documents" });
-    fireEvent.click(sections.getByRole("button", { name: "My Contributions" }));
+    await screen.findByRole("heading", { name: "Publishing" });
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Publishing" })).getByRole("button", { name: "Drafts" }));
     const draftTable = within(await screen.findByRole("table", { name: "Drafts" }));
     fireEvent.click(draftTable.getByRole("button", { name: "Equipment handover" }));
     await screen.findByDisplayValue("Equipment handover");
-    await waitFor(() => expect(window.location.pathname).toBe("/drafts/draft-1"));
+    await waitFor(() => expect(window.location.pathname).toBe("/publishing/drafts/draft-1"));
     expect(load).toHaveBeenLastCalledWith("web", "org-1", "draft-1");
     window.history.back();
-    await screen.findByRole("heading", { name: "My Contributions" });
+    await screen.findByRole("heading", { name: "Publishing" });
     window.history.forward();
     await screen.findByDisplayValue("Equipment handover");
-    await waitFor(() => expect(window.location.pathname).toBe("/drafts/draft-1"));
+    await waitFor(() => expect(window.location.pathname).toBe("/publishing/drafts/draft-1"));
   });
 
-  it("opens My Documents directly after a reload", async () => {
+  it("routes an old My Documents bookmark to workspace PDFs", async () => {
     window.history.replaceState(null, "", "/release-document");
     await enterWorkspace();
-    await screen.findByRole("heading", { name: "My Documents" });
-    expect(window.location.pathname).toBe("/release-document");
+    await screen.findByRole("heading", { name: "My Workspace" });
+    expect(window.location.pathname).toBe("/workspace/pdfs");
     const nav = screen.getByRole("navigation", { name: "Workspace" });
-    await waitFor(() => expect(within(nav).getByRole("button", { name: "Release Document" }).getAttribute("aria-expanded")).toBe("true"));
+    await waitFor(() => expect(within(nav).getByRole("button", { name: "My Workspace" }).getAttribute("aria-current")).toBe("page"));
     expect(await screen.findByText("No PDFs yet")).toBeTruthy();
   });
 
-  it("opens My Contributions directly after a reload", async () => {
+  it("routes an old My Contributions bookmark to submissions", async () => {
     window.history.replaceState(null, "", "/release-document/contributions");
     await enterWorkspace();
-    await screen.findByRole("heading", { name: "My Contributions" });
-    expect(window.location.pathname).toBe("/release-document/contributions");
+    await screen.findByRole("heading", { name: "Publishing" });
+    expect(window.location.pathname).toBe("/publishing/submissions");
     const nav = screen.getByRole("navigation", { name: "Workspace" });
-    expect((await within(nav).findByRole("button", { name: "My Contributions" })).getAttribute("aria-current")).toBe("page");
+    await waitFor(() => expect(within(nav).getByRole("button", { name: "Publishing" }).getAttribute("aria-current")).toBe("page"));
   });
 
   it("gives each screen an address so Back and Forward move between screens instead of leaving Arden", async () => {
@@ -329,30 +321,27 @@ describe("ArdenShell browser history", () => {
     window.history.replaceState(null, "", "/private/notes/note-b");
     await enterWorkspace();
     await waitFor(() => expect(screen.getByDisplayValue("Note B")).toBeTruthy());
-    expect(window.location.pathname).toBe("/private/notes/note-b");
+    expect(window.location.pathname).toBe("/workspace/notes/note-b");
 
     fireEvent.click(screen.getAllByRole("button", { name: "Note A" })[0]);
-    await waitFor(() => expect(window.location.pathname).toBe("/private/notes/note-a"));
+    await waitFor(() => expect(window.location.pathname).toBe("/workspace/notes/note-a"));
     expect(await screen.findByDisplayValue("Note A")).toBeTruthy();
 
     window.history.back();
-    await waitFor(() => expect(window.location.pathname).toBe("/private/notes/note-b"));
+    await waitFor(() => expect(window.location.pathname).toBe("/workspace/notes/note-b"));
     await waitFor(() => expect(screen.getByDisplayValue("Note B")).toBeTruthy());
   });
 
   it("steps back through Private notes to Home without rewriting earlier entries", async () => {
     await enterWorkspace();
     const nav = within(screen.getByRole("navigation", { name: "Workspace" }));
-    fireEvent.click(nav.getByRole("button", { name: "Private" }));
-    // Private picks its first note on opening; that choice takes the Private entry instead of adding one.
-    await waitFor(() => expect(window.location.pathname).toMatch(/^\/private\/notes\//));
-    const firstPrivatePath = window.location.pathname;
-    const target = firstPrivatePath === "/private/notes/note-b" ? "Note A" : "Note B";
-    fireEvent.click(screen.getAllByRole("button", { name: target })[0]);
-    await waitFor(() => expect(window.location.pathname).not.toBe(firstPrivatePath));
-
+    fireEvent.click(nav.getByRole("button", { name: "My Workspace" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/workspace"));
+    const workspace = within(screen.getByRole("main", { name: "My Workspace" }));
+    fireEvent.click(workspace.getByRole("button", { name: /Note A/ }));
+    await waitFor(() => expect(window.location.pathname).toBe("/workspace/notes/note-a"));
     window.history.back();
-    await waitFor(() => expect(window.location.pathname).toBe(firstPrivatePath));
+    await waitFor(() => expect(window.location.pathname).toBe("/workspace"));
     window.history.back();
     await waitFor(() => expect(window.location.pathname).toBe("/"));
     await waitFor(() => expect(visibleSlot()).toBe("knowledge"));
@@ -361,7 +350,7 @@ describe("ArdenShell browser history", () => {
   it("opens the Private root when a linked note no longer exists", async () => {
     window.history.replaceState(null, "", "/private/notes/gone");
     await enterWorkspace();
-    await waitFor(() => expect(window.location.pathname).toBe("/private"));
+    await waitFor(() => expect(window.location.pathname).toBe("/workspace"));
   });
 
   it("opens a saved Ask Arden chat from its address, and a new chat when it cannot be opened", async () => {
@@ -416,7 +405,7 @@ describe("ArdenShell entry addresses", () => {
     expect(screen.queryByRole("button", { name: /sign in/i })).toBeNull();
     finish(null);
     await waitFor(() => expect(window.location.pathname).toBe("/sign-in"));
-    expect(takeReturnPath()).toBe("/private/notes/note-b");
+    expect(takeReturnPath()).toBe("/workspace/notes/note-b");
   });
 
   it("returns a reload to the organization opened last, and keeps the chooser at its own address", async () => {
