@@ -2,9 +2,9 @@
 
 Knowledge Maintenance tracks problems with published organizational knowledge from intake through a human decision. Its vocabulary distinguishes evidence, publication state, and resolution.
 
-## Organization deletion (F02-DEL, planned)
+## Organization deletion (F02-DEL, partially implemented)
 
-The detailed contract is [F02-DEL](docs/features/organization-deletion/SPEC.md), accepted product workflow with proposed engineering design and no implementation yet.
+The detailed contract is [F02-DEL](docs/features/organization-deletion/SPEC.md), accepted product workflow with proposed engineering design. Slice 1 (migration `0110`, PR #161 into staging) implements the lifecycle journal, access gate, Root preview/status/schedule/cancel and the shared UI, with scheduling refused outside tests; purge, notices, the AI fence, the receipt and any rollout are not delivered.
 
 - **Pending deletion:** org access is closed; retained data is recoverable by Root cancellation before the fixed 30-day deadline.
 - **Purging:** irreversible cleanup of a due operation; failures remain unavailable and resume the same operation.

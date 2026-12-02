@@ -46,7 +46,9 @@ ALTER TABLE arden.organization
         (status IN ('PENDING_DELETION', 'PURGING')
          AND deletion_operation_id IS NOT NULL
          AND deletion_requested_at IS NOT NULL
+         AND delete_after IS NOT NULL
          AND delete_after = deletion_requested_at + interval '720 hours'
+         AND deletion_previous_status IS NOT NULL
          AND deletion_previous_status IN ('ACTIVE', 'SUSPENDED', 'ARCHIVED')
          AND deletion_requested_by_id IS NOT NULL
          AND deletion_reason IS NOT NULL
@@ -100,7 +102,8 @@ BEGIN
             IF OLD.status = 'PURGING' THEN
                 RAISE EXCEPTION 'A purge cannot be cancelled' USING ERRCODE = 'AD412';
             END IF;
-            IF now() >= OLD.delete_after THEN
+            -- clock_timestamp(), not now(): a cancellation whose lock wait crossed the deadline is refused.
+            IF clock_timestamp() >= OLD.delete_after THEN
                 RAISE EXCEPTION 'The recovery window has ended' USING ERRCODE = 'AD412';
             END IF;
             IF NEW.status <> OLD.deletion_previous_status THEN
@@ -306,8 +309,10 @@ BEGIN
 END;
 $function$;
 
--- A job whose organization became locked during its lease goes back to the queue without consuming
--- an attempt; claim skips it until cancellation reopens the organization.
+-- A job whose activation was refused because its organization became locked goes back to the queue without
+-- consuming an attempt; claim skips it until cancellation reopens the organization. Only the Core worker's
+-- activation refusal (AR002) reports ORGANIZATION_UNAVAILABLE (AI service failures use AI_* codes), so the
+-- refund follows the code: a cancellation between the refused activation and this call still keeps the attempt.
 CREATE OR REPLACE FUNCTION arden.fail_knowledge_index_job(p_job_id uuid, p_worker_id uuid, p_error_code text, p_retryable boolean DEFAULT true)
  RETURNS text
  LANGUAGE plpgsql
@@ -324,12 +329,13 @@ BEGIN
         RAISE EXCEPTION 'Index job lease is no longer valid' USING ERRCODE = '40001';
     END IF;
 
-    IF p_error_code = 'ORGANIZATION_UNAVAILABLE' AND arden.organization_is_locked(generation_row.organization_id) THEN
+    IF p_error_code = 'ORGANIZATION_UNAVAILABLE' THEN
         UPDATE index_generation
            SET status = 'PENDING', started_at = NULL,
                job_status = 'PENDING', lease_owner_id = NULL, lease_expires_at = NULL, last_error_code = p_error_code,
                attempt_count = GREATEST(generation_row.attempt_count - 1, 0),
-               available_at = now() + interval '15 minutes',
+               available_at = CASE WHEN arden.organization_is_locked(generation_row.organization_id)
+                                   THEN now() + interval '15 minutes' ELSE now() END,
                job_updated_at = now()
          WHERE id = generation_row.id;
         RETURN 'PENDING';
@@ -539,7 +545,7 @@ BEGIN
         RAISE EXCEPTION 'Organization is not available' USING ERRCODE = '42704';
     END IF;
     IF v_org.deletion_operation_id = p_operation_id THEN
-        IF v_org.status = 'PURGING' OR now() >= v_org.delete_after THEN
+        IF v_org.status = 'PURGING' OR clock_timestamp() >= v_org.delete_after THEN
             RAISE EXCEPTION 'The recovery window has ended' USING ERRCODE = 'AD412';
         END IF;
         UPDATE arden.organization o

@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { accountPasswordMaximumLength } from "@arden/domain";
+import type { PoolClient } from "pg";
 import type { SystemAuthDatabase } from "../system-auth/database.js";
 import type { SystemPasswordConfirmer } from "../system-auth/confirmation.js";
 import type { SystemActor, SystemActorResolver } from "../system-auth/routes.js";
@@ -44,19 +45,23 @@ export type ScheduledOrganizationDeletion = {
   deleteAfter: Date; replayed: boolean;
 };
 
-export type OrganizationDeletionErrorCode = "ORGANIZATION_UNAVAILABLE" | "ROOT_UNAVAILABLE" | "INVALID_CONFIRMATION"
+export type OrganizationDeletionErrorCode = "ORGANIZATION_UNAVAILABLE" | "ROOT_UNAVAILABLE" | "SESSION_ENDED"
+  | "INVALID_CONFIRMATION"
   | "STALE_REVISION" | "DELETION_CONFLICT" | "IDEMPOTENCY_KEY_REUSED" | "RECOVERY_WINDOW_ENDED";
 
 export class OrganizationDeletionError extends Error {
   constructor(readonly code: OrganizationDeletionErrorCode, readonly detail?: string) { super(code); }
 }
 
+/** The Root administrator and the server-side session a lifecycle change is made under. */
+export type RootSessionActor = { adminId: string; sessionId: string };
+
 export interface OrganizationDeletionStore {
   preview(adminId: string, organizationId: string, requestId: string): Promise<OrganizationDeletionPreview>;
   state(adminId: string, organizationId: string): Promise<OrganizationDeletionState>;
-  schedule(adminId: string, organizationId: string, input: { confirmationName: string; reason: string;
+  schedule(actor: RootSessionActor, organizationId: string, input: { confirmationName: string; reason: string;
     expectedRevision: string; idempotencyKey: string }, requestId: string): Promise<ScheduledOrganizationDeletion>;
-  cancel(adminId: string, organizationId: string, operationId: string, requestId: string):
+  cancel(actor: RootSessionActor, organizationId: string, operationId: string, requestId: string):
     Promise<{ status: OrganizationLifecycleStatus; replayed: boolean }>;
 }
 
@@ -84,6 +89,23 @@ export class PgOrganizationDeletionStore implements OrganizationDeletionStore {
 
   private run<T>(adminId: string, work: Parameters<SystemAuthDatabase["transaction"]>[2]): Promise<T> {
     return this.database.transaction("session", { actorId: adminId }, work as never) as Promise<T>;
+  }
+
+  /**
+   * Runs a lifecycle change only while the Root session is still live. The session is rechecked in the same
+   * transaction as the routine, so a session revoked during password confirmation (for example by recovery) cannot
+   * commit the change.
+   */
+  private runInSession<T>(actor: RootSessionActor, work: (client: PoolClient) => Promise<T>): Promise<T> {
+    return this.database.transaction<T>("session", { actorId: actor.adminId, sessionId: actor.sessionId },
+      async (client: PoolClient) => {
+        const active = await client.query(
+          `SELECT 1 FROM arden_system.admin_session
+            WHERE id = $1 AND admin_id = $2 AND revoked_at IS NULL AND expires_at > now() FOR SHARE`,
+          [actor.sessionId, actor.adminId]);
+        if (!active.rowCount) throw new OrganizationDeletionError("SESSION_ENDED");
+        return work(client);
+      });
   }
 
   async preview(adminId: string, organizationId: string, requestId: string) {
@@ -134,10 +156,11 @@ export class PgOrganizationDeletionStore implements OrganizationDeletionStore {
     } catch (error) { return translate(error); }
   }
 
-  async schedule(adminId: string, organizationId: string, input: { confirmationName: string; reason: string;
+  async schedule(actor: RootSessionActor, organizationId: string, input: { confirmationName: string; reason: string;
     expectedRevision: string; idempotencyKey: string }, requestId: string) {
+    const { adminId } = actor;
     try {
-      return await this.run<ScheduledOrganizationDeletion>(adminId, async (client) => {
+      return await this.runInSession<ScheduledOrganizationDeletion>(actor, async (client) => {
         const row = (await client.query<{ operation_id: string; organization_status: string; requested_at: Date;
           delete_after: Date; replayed: boolean }>(
           "SELECT * FROM arden_system.schedule_organization_deletion($1, $2, $3, $4, $5, $6, $7)",
@@ -152,9 +175,10 @@ export class PgOrganizationDeletionStore implements OrganizationDeletionStore {
     } catch (error) { return translate(error); }
   }
 
-  async cancel(adminId: string, organizationId: string, operationId: string, requestId: string) {
+  async cancel(actor: RootSessionActor, organizationId: string, operationId: string, requestId: string) {
+    const { adminId } = actor;
     try {
-      return await this.run<{ status: OrganizationLifecycleStatus; replayed: boolean }>(adminId, async (client) => {
+      return await this.runInSession<{ status: OrganizationLifecycleStatus; replayed: boolean }>(actor, async (client) => {
         const row = (await client.query<{ organization_status: string; replayed: boolean }>(
           "SELECT * FROM arden_system.cancel_organization_deletion($1, $2, $3, $4)",
           [adminId, organizationId, operationId, requestId])).rows[0];
@@ -220,6 +244,8 @@ export function registerOrganizationDeletionRoutes(app: FastifyInstance, options
       switch (error.code) {
         case "ORGANIZATION_UNAVAILABLE":
           return reply.code(404).send(safeError("RESOURCE_NOT_AVAILABLE", "This resource is not available.", request.id));
+        case "SESSION_ENDED":
+          return reply.code(401).send(safeError("UNAUTHENTICATED", "Your Root session has ended. Sign in again.", request.id));
         case "ROOT_UNAVAILABLE":
           return reply.code(403).send(safeError("ROOT_UNAVAILABLE", "Root access is not available for this account.", request.id));
         case "INVALID_CONFIRMATION":
@@ -318,7 +344,7 @@ export function registerOrganizationDeletionRoutes(app: FastifyInstance, options
       }
       if (!await passwordConfirmed(root.actor, request.body.password, request, reply)) return;
       try {
-        const scheduled = await root.store.schedule(root.actor.adminId, request.params.organizationId, {
+        const scheduled = await root.store.schedule(root.actor, request.params.organizationId, {
           confirmationName: request.body.confirmationName, reason, expectedRevision: request.body.expectedRevision,
           idempotencyKey }, request.id);
         return reply.code(scheduled.replayed ? 200 : 202).send({ operation: {
@@ -341,7 +367,7 @@ export function registerOrganizationDeletionRoutes(app: FastifyInstance, options
       if (!root) return;
       if (!await passwordConfirmed(root.actor, request.body.password, request, reply)) return;
       try {
-        const cancelled = await root.store.cancel(root.actor.adminId, request.params.organizationId,
+        const cancelled = await root.store.cancel(root.actor, request.params.organizationId,
           request.body.operationId, request.id);
         return reply.send({ organization: { id: request.params.organizationId, status: cancelled.status },
           replayed: cancelled.replayed });

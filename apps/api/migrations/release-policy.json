@@ -658,7 +658,7 @@
     {
       "id": "0110",
       "filename": "0110_organization_deletion_lifecycle.sql",
-      "sha256": "c0f6a78b31afb27f25aa4580eef56e6b0b4afac2fc26e510b2bb1fe022f04c33",
+      "sha256": "8dfae141e5c816aa5d70f02cea2b0bc78439b53d90fed9d1912a773e17396431",
       "rollout": "operator"
     }
   ]

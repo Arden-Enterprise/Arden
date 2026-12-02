@@ -20,6 +20,7 @@ const suffix = randomUUID().replaceAll("-", "").slice(0, 10);
 const systemLogin = `arden_test_orgdel_${suffix}`;
 const password = randomUUID();
 const rootId = randomUUID();
+let root = { adminId: rootId, sessionId: "" };
 const author = { account: randomUUID(), membership: randomUUID() };
 const iamAdmin = { account: randomUUID(), membership: randomUUID() };
 let systemPool: Pool | null = null;
@@ -29,13 +30,16 @@ const organizations: string[] = [];
 let organizationId = "";
 let organizationName = "";
 let departmentId = "";
-let trashWorkspaceId = "";
 
 function loginUrl(user: string): string {
   const url = new URL(databaseUrl!);
   url.username = user;
   url.password = password;
   return url.href;
+}
+
+function quoteIdentifier(name: string): string {
+  return `"${name.replaceAll('"', '""')}"`;
 }
 
 function key(): string {
@@ -78,6 +82,25 @@ async function shiftDeletionIntoPast(organization: string, hours: number) {
   }
 }
 
+/** Superuser fixture write with triggers off: puts a pending deletion's deadline `seconds` from now. */
+async function moveDeadlineTo(organization: string, seconds: number) {
+  const client = await admin!.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SET LOCAL session_replication_role = replica");
+    await client.query(`UPDATE arden.organization o
+        SET deletion_requested_at = deadline.at - interval '720 hours', delete_after = deadline.at
+       FROM (SELECT clock_timestamp() + make_interval(secs => $2) AS at) deadline
+      WHERE o.id = $1`, [organization, seconds]);
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 async function createOrganization(name: string): Promise<{ id: string; departmentId: string }> {
   const created = await repository!.createOrganization(rootId, rootAccountEmail(rootId), null,
     { name, departmentName: "Operations" }, `create-${name}`, { rootCreator: true });
@@ -91,7 +114,7 @@ async function revision(organization: string): Promise<string> {
 }
 
 async function scheduleDeletion(organization: string, name: string, idempotencyKey = key()) {
-  return deletion!.schedule(rootId, organization, { confirmationName: name, reason: "Retired client workspace",
+  return deletion!.schedule(root, organization, { confirmationName: name, reason: "Retired client workspace",
     expectedRevision: await revision(organization), idempotencyKey }, `schedule-${idempotencyKey}`);
 }
 
@@ -129,7 +152,7 @@ describe.skipIf(!databaseUrl)("Organization deletion slice 1 with real PostgreSQ
     }
     await admin!.query(`CREATE ROLE ${systemLogin} LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`);
     await admin!.query(`GRANT arden_system_auth TO ${systemLogin}`);
-    await admin!.query(`GRANT CONNECT ON DATABASE ${identity.rows[0].database_name} TO ${systemLogin}`);
+    await admin!.query(`GRANT CONNECT ON DATABASE ${quoteIdentifier(identity.rows[0].database_name)} TO ${systemLogin}`);
     systemPool = new Pool({ connectionString: loginUrl(systemLogin), max: 4 });
     const systemDatabase = new SystemAuthDatabase(systemPool);
     rootStore = new PgRootAccessStore(systemDatabase);
@@ -138,6 +161,9 @@ describe.skipIf(!databaseUrl)("Organization deletion slice 1 with real PostgreSQ
       VALUES ($1, $2, 'Root Person', $3, 'ACTIVE', true)`,
     [rootId, `root-${suffix}@arden.test`, `scrypt$32768$8$1$${"0".repeat(32)}$${"1".repeat(128)}`]);
     await rootStore.provision(rootId, null);
+    const session = await admin!.query<{ id: string }>(`INSERT INTO arden_system.admin_session (admin_id, expires_at)
+      VALUES ($1, now() + interval '1 hour') RETURNING id`, [rootId]);
+    root = { adminId: rootId, sessionId: session.rows[0]!.id };
 
     organizationName = `Deletion QA ${suffix}`;
     const created = await createOrganization(organizationName);
@@ -185,6 +211,7 @@ describe.skipIf(!databaseUrl)("Organization deletion slice 1 with real PostgreSQ
         await client.query("DELETE FROM organization WHERE id = $1", [organization]);
       }
       await client.query("DELETE FROM arden_system.administration_event WHERE actor_id = $1", [rootId]);
+      await client.query("DELETE FROM arden_system.admin_session WHERE admin_id = $1", [rootId]);
       await client.query("DELETE FROM account WHERE id = ANY($1::uuid[])", [[rootId, author.account, iamAdmin.account]]);
       await client.query("DELETE FROM arden_system.administrator WHERE id = $1", [rootId]);
       await client.query("COMMIT");
@@ -195,7 +222,7 @@ describe.skipIf(!databaseUrl)("Organization deletion slice 1 with real PostgreSQ
       client.release();
     }
     const database = (await admin.query<{ name: string }>("SELECT current_database() AS name")).rows[0]!.name;
-    await admin.query(`REVOKE CONNECT ON DATABASE ${database} FROM ${systemLogin}`).catch(() => undefined);
+    await admin.query(`REVOKE CONNECT ON DATABASE ${quoteIdentifier(database)} FROM ${systemLogin}`).catch(() => undefined);
     await admin.query(`DROP ROLE IF EXISTS ${systemLogin}`).catch(() => undefined);
     await admin.end();
   });
@@ -229,20 +256,31 @@ describe.skipIf(!databaseUrl)("Organization deletion slice 1 with real PostgreSQ
 
     const current = preview.revision;
     const attempt = (input: { confirmationName?: string; reason?: string; expectedRevision?: string }) =>
-      deletion!.schedule(rootId, organizationId, { confirmationName: organizationName, reason: "Retired",
+      deletion!.schedule(root, organizationId, { confirmationName: organizationName, reason: "Retired",
         expectedRevision: current, idempotencyKey: key(), ...input }, "orgdel-refused");
     await expect(attempt({ confirmationName: organizationName.toLowerCase() })).rejects.toMatchObject({ code: "INVALID_CONFIRMATION" });
     await expect(attempt({ reason: "   " })).rejects.toMatchObject({ code: "INVALID_CONFIRMATION" });
     await expect(attempt({ reason: "x".repeat(501) })).rejects.toMatchObject({ code: "INVALID_CONFIRMATION" });
     await expect(attempt({ expectedRevision: "2000-01-01T00:00:00.000000Z" })).rejects.toMatchObject({ code: "STALE_REVISION" });
-    await expect(deletion!.schedule(rootId, organizationId, { confirmationName: organizationName, reason: "Retired",
+    await expect(deletion!.schedule(root, organizationId, { confirmationName: organizationName, reason: "Retired",
       expectedRevision: current, idempotencyKey: "short" }, "orgdel-key")).rejects.toMatchObject({ code: "INVALID_CONFIRMATION" });
     expect((await deletion!.state(rootId, organizationId)).organization.status).toBe("ACTIVE");
     expect((await admin!.query("SELECT 1 FROM arden.invitation WHERE organization_id = $1 AND status = 'PENDING'",
       [organizationId])).rowCount).toBe(1);
   });
 
-  it("pauses index activation for a job that was running when deletion was scheduled (AC6)", async () => {
+  // One scenario: each step depends on the pending deletion the previous step created, so it runs as a unit and
+  // passes when selected by name.
+  it("runs a pending deletion from scheduling to cancellation: paused work, closed access, restored state (AC5-AC7)",
+    async () => {
+    await admin!.query(`INSERT INTO arden.invitation (organization_id, invited_by_id, email, token_hash, status, expires_at)
+      VALUES ($1, $2, 'scenario-invitee@example.test', $3, 'PENDING', now() + interval '3 days')`,
+    [organizationId, iamAdmin.membership, "d".repeat(64)]);
+    const invitationStatus = async () => (await admin!.query<{ status: string }>(
+      "SELECT status FROM arden.invitation WHERE organization_id = $1 AND token_hash = $2",
+      [organizationId, "d".repeat(64)])).rows[0]?.status;
+
+    // Index activation pauses for a job that was running when deletion was scheduled (AC6).
     const submission = await submitAsAuthor("Running when locked");
     const decided = await repository!.decideReview(rootId, organizationId, submission.id, "APPROVE",
       submission.snapshotVersionId, submission.contentHash, null, randomUUID(), "orgdel-approve");
@@ -268,15 +306,13 @@ describe.skipIf(!databaseUrl)("Organization deletion slice 1 with real PostgreSQ
       [organizationId])).rowCount).toBe(0);
 
     // The replay returns the original operation; nothing new is created.
-    const replay = await deletion!.schedule(rootId, organizationId, { confirmationName: organizationName, reason: "Retired",
+    const replay = await deletion!.schedule(root, organizationId, { confirmationName: organizationName, reason: "Retired",
       expectedRevision: "ignored-on-replay", idempotencyKey }, "orgdel-replay");
     expect(replay).toMatchObject({ operationId: scheduled.operationId, status: "PENDING_DELETION", replayed: true });
     await expect(scheduleDeletion(organizationId, organizationName)).rejects.toMatchObject({ code: "DELETION_CONFLICT" });
-    expect((await admin!.query("SELECT status FROM arden.invitation WHERE organization_id = $1",
-      [organizationId])).rows.map((row) => row.status)).toEqual(["REVOKED"]);
-  });
+    expect(await invitationStatus()).toBe("REVOKED");
 
-  it("closes member, IAM admin and Root content access while deletion is pending (AC5)", async () => {
+    // Member, IAM admin and Root content access is closed while deletion is pending (AC5).
     const memberships = await repository!.listMemberships(author.account);
     expect(memberships.map((item) => item.organizationId)).not.toContain(organizationId);
     await expect(repository!.listKnowledgeDrafts(author.account, organizationId)).resolves.toBeNull();
@@ -292,9 +328,8 @@ describe.skipIf(!databaseUrl)("Organization deletion slice 1 with real PostgreSQ
       [organizationId])).rejects.toMatchObject({ code: "55000" });
     await expect(admin!.query("UPDATE arden.organization SET status = 'PURGING' WHERE id = $1", [organizationId]))
       .rejects.toMatchObject({ code: "55000" });
-  });
 
-  it("pauses notice delivery and private-trash retention without losing their timestamps (AC6)", async () => {
+    // Notice delivery and private-trash retention pause without losing their timestamps (AC6).
     expect((await admin!.query("SELECT 1 FROM arden.notification_outbox WHERE organization_id = $1",
       [organizationId])).rowCount).toBeGreaterThan(0);
     const outbox = await asRole("arden_notification_worker", "", "", (client) => client.query(
@@ -303,39 +338,36 @@ describe.skipIf(!databaseUrl)("Organization deletion slice 1 with real PostgreSQ
 
     const workspace = (await admin!.query<{ id: string }>(
       "INSERT INTO arden.private_workspace (membership_id, name) VALUES ($1, 'Mine') RETURNING id", [author.membership])).rows[0]!.id;
-    trashWorkspaceId = workspace;
     await admin!.query(`INSERT INTO arden.private_document (workspace_id, title, status, trashed_at, trash_batch_id)
       VALUES ($1, 'Old trash', 'ACTIVE', now() - interval '45 days', gen_random_uuid())`, [workspace]);
     const retention = await asRole("arden_runtime", "", "", (client) => client.query(
       "SELECT id FROM arden.private_document WHERE workspace_id = $1", [workspace]),
     { "arden.private_trash_retention": "true" });
     expect(retention.rowCount).toBe(0);
-  });
 
-  it("cancels before the deadline, restores the saved state and keeps revoked invitations revoked (AC7)", async () => {
+    // Cancellation before the deadline restores the saved state and keeps revoked invitations revoked (AC7).
     const state = await deletion!.state(rootId, organizationId);
     expect(state.operation).toMatchObject({ previousStatus: "ACTIVE", stage: "WAITING", canCancel: true });
-    await expect(deletion!.cancel(rootId, organizationId, randomUUID(), "orgdel-cancel-wrong"))
+    await expect(deletion!.cancel(root, organizationId, randomUUID(), "orgdel-cancel-wrong"))
       .rejects.toMatchObject({ code: "DELETION_CONFLICT" });
     const operationId = state.operation!.id;
-    await expect(deletion!.cancel(rootId, organizationId, operationId, "orgdel-cancel"))
+    await expect(deletion!.cancel(root, organizationId, operationId, "orgdel-cancel"))
       .resolves.toEqual({ status: "ACTIVE", replayed: false });
-    await expect(deletion!.cancel(rootId, organizationId, operationId, "orgdel-cancel-again"))
+    await expect(deletion!.cancel(root, organizationId, operationId, "orgdel-cancel-again"))
       .resolves.toEqual({ status: "ACTIVE", replayed: true });
     const cleared = await admin!.query("SELECT * FROM arden.organization WHERE id = $1", [organizationId]);
     expect(cleared.rows[0]).toMatchObject({ status: "ACTIVE", deletion_operation_id: null, delete_after: null,
       deletion_reason: null, deletion_progress: null });
-    expect((await admin!.query("SELECT status FROM arden.invitation WHERE organization_id = $1",
-      [organizationId])).rows.map((row) => row.status)).toEqual(["REVOKED"]);
+    expect(await invitationStatus()).toBe("REVOKED");
     expect((await repository!.listMemberships(author.account)).map((item) => item.organizationId)).toContain(organizationId);
 
     // Retention and the paused job resume once the organization reopens, from their original timestamps.
-    const retention = await asRole("arden_runtime", "", "", (client) => client.query(
-      "SELECT id FROM arden.private_document WHERE workspace_id = $1", [trashWorkspaceId]),
+    const resumed = await asRole("arden_runtime", "", "", (client) => client.query(
+      "SELECT id FROM arden.private_document WHERE workspace_id = $1", [workspace]),
     { "arden.private_trash_retention": "true" });
-    expect(retention.rowCount).toBe(1);
-    const job = await new PgIndexGenerationStore(admin!).claim(randomUUID(), 90);
-    expect(job?.organizationId).toBe(organizationId);
+    expect(resumed.rowCount).toBe(1);
+    const resumedJob = await new PgIndexGenerationStore(admin!).claim(randomUUID(), 90);
+    expect(resumedJob?.organizationId).toBe(organizationId);
     const events = await admin!.query<{ event_type: string; details: Record<string, unknown> }>(
       `SELECT event_type, details FROM arden_system.administration_event
         WHERE details ->> 'operationId' = $1 ORDER BY occurred_at`, [operationId]);
@@ -348,7 +380,7 @@ describe.skipIf(!databaseUrl)("Organization deletion slice 1 with real PostgreSQ
     const archived = await createOrganization(archivedName);
     await admin!.query("UPDATE arden.organization SET status = 'ARCHIVED' WHERE id = $1", [archived.id]);
     const first = await scheduleDeletion(archived.id, archivedName);
-    await expect(deletion!.cancel(rootId, archived.id, first.operationId, "orgdel-archived"))
+    await expect(deletion!.cancel(root, archived.id, first.operationId, "orgdel-archived"))
       .resolves.toEqual({ status: "ARCHIVED", replayed: false });
 
     const second = await scheduleDeletion(archived.id, archivedName);
@@ -356,7 +388,7 @@ describe.skipIf(!databaseUrl)("Organization deletion slice 1 with real PostgreSQ
     await shiftDeletionIntoPast(archived.id, 720);
     const due = await deletion!.state(rootId, archived.id);
     expect(due.operation).toMatchObject({ id: second.operationId, canCancel: false });
-    await expect(deletion!.cancel(rootId, archived.id, second.operationId, "orgdel-late"))
+    await expect(deletion!.cancel(root, archived.id, second.operationId, "orgdel-late"))
       .rejects.toMatchObject({ code: "RECOVERY_WINDOW_ENDED" });
     // Trusted writers cannot bypass the deadline either.
     await expect(admin!.query("UPDATE arden.organization SET status = 'ARCHIVED', deletion_operation_id = NULL, deletion_requested_at = NULL, delete_after = NULL, deletion_previous_status = NULL, deletion_requested_by_id = NULL, deletion_reason = NULL, deletion_progress = NULL WHERE id = $1",
@@ -368,25 +400,61 @@ describe.skipIf(!databaseUrl)("Organization deletion slice 1 with real PostgreSQ
     const name = `Concurrent QA ${suffix}`;
     const target = await createOrganization(name);
     const expectedRevision = await revision(target.id);
-    const results = await Promise.allSettled([0, 1, 2].map(() => deletion!.schedule(rootId, target.id, {
+    const results = await Promise.allSettled([0, 1, 2].map(() => deletion!.schedule(root, target.id, {
       confirmationName: name, reason: "Duplicate clicks", expectedRevision, idempotencyKey: key() }, "orgdel-race")));
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
     const operations = await admin!.query("SELECT deletion_operation_id FROM arden.organization WHERE id = $1", [target.id]);
     expect(operations.rows[0]?.deletion_operation_id).not.toBeNull();
 
     const sameKey = key();
-    const scheduledOnce = await Promise.all([0, 1].map(() => deletion!.schedule(rootId, organizationId, {
+    const scheduledOnce = await Promise.all([0, 1].map(() => deletion!.schedule(root, organizationId, {
       confirmationName: organizationName, reason: "Two tabs", expectedRevision: "unused", idempotencyKey: sameKey },
     "orgdel-same-key").catch((error: unknown) => error)));
     // The first request fails on the stale revision; neither creates an operation, and the key stays unused.
     expect(scheduledOnce.every((result) => (result as { code?: string }).code === "STALE_REVISION")).toBe(true);
     const fresh = await scheduleDeletion(organizationId, organizationName, sameKey);
-    await expect(deletion!.schedule(rootId, target.id, { confirmationName: name, reason: "Reuse",
+    await expect(deletion!.schedule(root, target.id, { confirmationName: name, reason: "Reuse",
       expectedRevision: "unused", idempotencyKey: sameKey }, "orgdel-reuse")).rejects.toMatchObject({ code: "IDEMPOTENCY_KEY_REUSED" });
-    await deletion!.cancel(rootId, organizationId, fresh.operationId, "orgdel-reuse-cancel");
-    const afterCancel = await deletion!.schedule(rootId, organizationId, { confirmationName: organizationName,
+    await deletion!.cancel(root, organizationId, fresh.operationId, "orgdel-reuse-cancel");
+    const afterCancel = await deletion!.schedule(root, organizationId, { confirmationName: organizationName,
       reason: "Replay after cancel", expectedRevision: "unused", idempotencyKey: sameKey }, "orgdel-replay-cancelled");
     expect(afterCancel).toMatchObject({ operationId: fresh.operationId, status: "CANCELLED", replayed: true });
     expect((await deletion!.state(rootId, organizationId)).organization.status).toBe("ACTIVE");
   });
+  it("refuses a lifecycle change once the Root session has ended, without changing anything", async () => {
+    const name = `Session QA ${suffix}`;
+    const target = await createOrganization(name);
+    const ended = (await admin!.query<{ id: string }>(`INSERT INTO arden_system.admin_session (admin_id, expires_at, revoked_at)
+      VALUES ($1, now() + interval '1 hour', now()) RETURNING id`, [rootId])).rows[0]!.id;
+    await expect(deletion!.schedule({ adminId: rootId, sessionId: ended }, target.id, { confirmationName: name,
+      reason: "Retired", expectedRevision: await revision(target.id), idempotencyKey: key() }, "orgdel-ended"))
+      .rejects.toMatchObject({ code: "SESSION_ENDED" });
+    expect((await deletion!.state(rootId, target.id)).organization.status).toBe("ACTIVE");
+    const scheduled = await scheduleDeletion(target.id, name);
+    await expect(deletion!.cancel({ adminId: rootId, sessionId: ended }, target.id, scheduled.operationId, "orgdel-ended"))
+      .rejects.toMatchObject({ code: "SESSION_ENDED" });
+    expect((await deletion!.state(rootId, target.id)).organization.status).toBe("PENDING_DELETION");
+  });
+
+  it("refuses a cancellation whose wait for the organization lock crosses the deadline (AC8)", async () => {
+    const name = `Deadline QA ${suffix}`;
+    const target = await createOrganization(name);
+    const scheduled = await scheduleDeletion(target.id, name);
+    await moveDeadlineTo(target.id, 2);
+    const holder = await admin!.connect();
+    try {
+      await holder.query("BEGIN");
+      await holder.query("SELECT 1 FROM arden.organization WHERE id = $1 FOR UPDATE", [target.id]);
+      // The cancellation starts before the deadline and waits on the lock until after it.
+      const cancellation = deletion!.cancel(root, target.id, scheduled.operationId, "orgdel-wait")
+        .then(() => "CANCELLED", (error: { code?: string }) => error.code);
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      await holder.query("COMMIT");
+      await expect(cancellation).resolves.toBe("RECOVERY_WINDOW_ENDED");
+    } finally {
+      await holder.query("ROLLBACK").catch(() => undefined);
+      holder.release();
+    }
+    expect((await deletion!.state(rootId, target.id)).organization.status).toBe("PENDING_DELETION");
+  }, 15_000);
 });

@@ -191,4 +191,39 @@ describe("Root organization deletion (ADR 0044 slice 1)", () => {
     expect(within(dialog).queryByRole("button", { name: "Cancel deletion" })).toBeNull();
     expect(within(dialog).queryByLabelText("Your Root password")).toBeNull();
   });
+  it("holds focus in the dialog while it loads, then moves to its controls and back to Actions on close", async () => {
+    let resolveState: (value: unknown) => void = () => undefined;
+    api.getOrganizationDeletionState.mockReturnValue(new Promise((resolve) => { resolveState = resolve; }));
+    renderPage();
+    const actions = screen.getByRole("button", { name: "Actions for Pending Co" });
+    fireEvent.click(actions);
+    fireEvent.click(screen.getByRole("menuitem", { name: "View deletion" }));
+    const dialog = await screen.findByRole("dialog", { name: "Deletion of Pending Co" });
+    expect(document.activeElement).toBe(dialog);
+    resolveState({ organization: { id: pending.id, name: "Pending Co", status: "PENDING_DELETION" }, revision: "rev-2",
+      checkedAt: "2026-12-02T09:00:00.000Z", operation: { id: operationId, requestedAt: "2026-12-02T08:00:00.000Z",
+        deleteAfter: "2027-01-01T08:00:00.000Z", previousStatus: "ACTIVE", stage: "WAITING", canCancel: true } });
+    await within(dialog).findByLabelText("Your Root password");
+    await waitFor(() => expect(dialog.contains(document.activeElement) && document.activeElement !== dialog).toBe(true));
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(actions);
+  });
+
+  it("refreshes the list when a cancellation whose response was lost turns out to have committed", async () => {
+    const waiting = { organization: { id: pending.id, name: "Pending Co", status: "PENDING_DELETION" }, revision: "rev-2",
+      checkedAt: "2026-12-02T09:00:00.000Z", operation: { id: operationId, requestedAt: "2026-12-02T08:00:00.000Z",
+        deleteAfter: "2027-01-01T08:00:00.000Z", previousStatus: "ACTIVE", stage: "WAITING", canCancel: true } };
+    api.getOrganizationDeletionState.mockResolvedValueOnce(waiting).mockResolvedValueOnce({ ...waiting,
+      organization: { ...waiting.organization, status: "ACTIVE" }, revision: "rev-3", operation: null });
+    api.cancelOrganizationDeletion.mockRejectedValueOnce(new ApiError(0, "Couldn’t confirm this action."));
+    const { onLifecycleChanged } = renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Pending Co" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "View deletion" }));
+    const dialog = await screen.findByRole("dialog", { name: "Deletion of Pending Co" });
+    fireEvent.change(await within(dialog).findByLabelText("Your Root password"), { target: { value: "secret" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel deletion" }));
+    await waitFor(() => expect(onLifecycleChanged).toHaveBeenCalled());
+    expect(api.getOrganizationDeletionState).toHaveBeenCalledTimes(2);
+  });
 });

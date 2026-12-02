@@ -30,14 +30,32 @@ function newIdempotencyKey(): string {
   return globalThis.crypto.randomUUID();
 }
 
-/** Keeps keyboard focus inside an open dialog and returns it to the opener on close. */
+const initialFocusSelector = "[data-autofocus], input, button:not(:disabled)";
+
+/**
+ * Keeps keyboard focus inside an open dialog and returns it to the opener on close. While the dialog shows only a
+ * loading message, the dialog itself holds focus; focus moves to its first control once the controls arrive.
+ */
 function useDialogFocus(onEscape: () => void, canEscape: boolean) {
   const dialog = useRef<HTMLFormElement & HTMLDivElement>(null);
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const first = dialog.current?.querySelector<HTMLElement>("[data-autofocus], input, button:not(:disabled)");
-    first?.focus();
-    return () => { opener?.isConnected && opener.focus(); };
+    const element = dialog.current;
+    if (!element) return undefined;
+    const focusFirst = () => {
+      const first = element.querySelector<HTMLElement>(initialFocusSelector);
+      if (first) { first.focus(); return true; }
+      return false;
+    };
+    if (!focusFirst()) element.focus();
+    const observer = new MutationObserver(() => {
+      if (document.activeElement === element && focusFirst()) observer.disconnect();
+    });
+    observer.observe(element, { childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      if (opener?.isConnected) opener.focus();
+    };
   }, []);
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === "Escape") {
@@ -73,7 +91,8 @@ export function OrganizationActions({ organization, onDelete, onViewDeletion }: 
     document.addEventListener("mousedown", close);
     return () => document.removeEventListener("mousedown", close);
   }, [open]);
-  const choose = (action: () => void) => { setOpen(false); action(); };
+  // The menu item disappears with the menu, so the persistent Actions button becomes the dialog's opener.
+  const choose = (action: () => void) => { setOpen(false); button.current?.focus(); action(); };
   return <span className="root-org-actions">
     <button ref={button} type="button" className="root-org-more" aria-haspopup="menu" aria-expanded={open}
       aria-controls={open ? menuId : undefined} aria-label={`Actions for ${organization.name}`}
@@ -115,7 +134,7 @@ function Dialog({ titleId, onClose, canClose, children, onSubmit }: { titleId: s
   canClose: boolean; children: ReactNode; onSubmit?: (event: FormEvent<HTMLFormElement>) => void }) {
   const { dialog, onKeyDown } = useDialogFocus(onClose, canClose);
   return <div className="root-overlay">
-    <form ref={dialog} role="dialog" aria-modal="true" aria-labelledby={titleId}
+    <form ref={dialog} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}
       className="root-confirm root-deletion" onKeyDown={onKeyDown} onSubmit={onSubmit ?? ((event) => event.preventDefault())}>
       {children}
     </form>
@@ -230,10 +249,16 @@ export function DeletionStatusDialog({ platform, organization, onClose, onCancel
   const [submitting, setSubmitting] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>({ kind: "idle" });
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<OrganizationDeletionState | null> => {
     setLoadError(null);
-    try { setState(await getOrganizationDeletionState(platform, organization.id)); }
-    catch (cause) { setLoadError(errorMessage(cause, "Couldn’t load the deletion status.")); }
+    try {
+      const loaded = await getOrganizationDeletionState(platform, organization.id);
+      setState(loaded);
+      return loaded;
+    } catch (cause) {
+      setLoadError(errorMessage(cause, "Couldn’t load the deletion status."));
+      return null;
+    }
   }, [platform, organization.id]);
   useEffect(() => { void load(); }, [load]);
 
@@ -251,7 +276,13 @@ export function DeletionStatusDialog({ platform, organization, onClose, onCancel
     } catch (cause) {
       setPassword("");
       setSubmitting(false);
-      if (cause instanceof ApiError && cause.status === 0) { setOutcome({ kind: "uncertain" }); await load(); return; }
+      if (cause instanceof ApiError && cause.status === 0) {
+        const reloaded = await load();
+        // The cancellation committed although its response was lost: refresh the list like a confirmed cancel.
+        if (reloaded && !deletionStatuses.has(reloaded.organization.status)) { await onCancelled(); return; }
+        setOutcome({ kind: "uncertain" });
+        return;
+      }
       setOutcome({ kind: "error", message: errorMessage(cause, "Couldn’t cancel the deletion.") });
       await load();
     }

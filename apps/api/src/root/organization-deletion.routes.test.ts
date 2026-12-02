@@ -6,6 +6,7 @@ import {
   OrganizationDeletionError,
   registerOrganizationDeletionRoutes,
   type OrganizationDeletionStore,
+  type RootSessionActor,
 } from "./organization-deletion.js";
 import { createRootGateway, registerRootRoutes } from "./routes.js";
 import type { RootAccessStore } from "./store.js";
@@ -33,12 +34,12 @@ class FakeDeletionStore implements OrganizationDeletionStore {
       operation: { id: operationId, requestedAt, deleteAfter, previousStatus: "ACTIVE" as const, stage: "WAITING",
         canCancel: true }, checkedAt: requestedAt };
   }
-  async schedule(_admin: string, organization: string, input: unknown) {
+  async schedule(_actor: RootSessionActor, organization: string, input: unknown) {
     if (this.failure) throw this.failure;
     this.scheduled.push({ organization, input });
     return { operationId, status: "PENDING_DELETION" as const, requestedAt, deleteAfter, replayed: this.replay };
   }
-  async cancel(_admin: string, organization: string, operation: string) {
+  async cancel(_actor: RootSessionActor, organization: string, operation: string) {
     if (this.failure) throw this.failure;
     this.cancelled.push({ organization, operation });
     return { status: "ACTIVE" as const, replayed: false };
@@ -198,6 +199,8 @@ describe("Root organization deletion routes (ADR 0044 slice 1)", () => {
     const cases: Array<[OrganizationDeletionError, number, string]> = [
       [new OrganizationDeletionError("ORGANIZATION_UNAVAILABLE"), 404, "RESOURCE_NOT_AVAILABLE"],
       [new OrganizationDeletionError("ROOT_UNAVAILABLE"), 403, "ROOT_UNAVAILABLE"],
+      // The Root session ended between password confirmation and the commit.
+      [new OrganizationDeletionError("SESSION_ENDED"), 401, "UNAUTHENTICATED"],
       [new OrganizationDeletionError("INVALID_CONFIRMATION", "Confirmation name does not match"), 400, "INVALID_CONFIRMATION"],
       [new OrganizationDeletionError("STALE_REVISION"), 409, "STALE_REVISION"],
       [new OrganizationDeletionError("DELETION_CONFLICT"), 409, "DELETION_CONFLICT"],
