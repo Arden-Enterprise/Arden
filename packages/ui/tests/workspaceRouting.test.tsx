@@ -268,6 +268,70 @@ describe("ArdenShell browser history", () => {
     expect(screen.queryByRole("button", { name: /Read Business travel/ })).toBeNull();
   });
 
+  it.each([
+    { publication: organizationPublication, isAuthor: true, readerPath: "/master-list/organization-policy", back: "Master List", backPath: "/master-list" },
+    { publication: organizationPublication, isAuthor: false, readerPath: "/master-list/organization-policy", back: "Master List", backPath: "/master-list" },
+    { publication: departmentPublication, isAuthor: true, readerPath: "/documents/restricted-policy", back: "Home", backPath: "/" },
+    { publication: { ...organizationPublication, id: "earlier-policy", earlier: true }, isAuthor: false,
+      readerPath: "/documents/earlier-policy", back: "Home", backPath: "/" },
+  ])("opens Ask Arden sources in the right reader (author: $isAuthor, publication: $publication.id)", async ({ publication, isAuthor, readerPath, back, backPath }) => {
+    const load = vi.spyOn(apiClient, "loadPublishedKnowledge").mockResolvedValue({ ...publication, isAuthor });
+    vi.spyOn(apiClient, "askArden").mockResolvedValue({
+      status: "ANSWERED", answer: "Twelve days.", conversationId: "conversation-source", revision: 1, turnId: "turn-source",
+      citations: [{ documentId: publication.draftId, versionId: publication.id, blockId: "b1", page: 2,
+        excerpt: "Leave policy excerpt.", title: publication.title, version: "1.0", scope: "Company", classification: "INTERNAL" }],
+    });
+    await enterWorkspace();
+    const nav = within(screen.getByRole("navigation", { name: "Workspace" }));
+    fireEvent.click(nav.getByRole("button", { name: "Ask Arden" }));
+    const ask = within(await screen.findByRole("main", { name: "Ask Arden" }));
+    fireEvent.change(ask.getByRole("textbox", { name: "Ask Arden" }), { target: { value: "How many leave days?" } });
+    fireEvent.click(ask.getByRole("button", { name: "Send message" }));
+    fireEvent.click(await ask.findByRole("button", { name: "View sources" }));
+    fireEvent.click(ask.getByRole("button", { name: "Open " + publication.title + " at this passage" }));
+    await screen.findByRole("heading", { name: publication.title });
+    await waitFor(() => expect(window.location.pathname).toBe(readerPath));
+    expect(load).toHaveBeenCalledWith("web", "org-1", publication.id);
+    fireEvent.click(within(screen.getByRole("main")).getByRole("button", { name: back }));
+    await waitFor(() => expect(window.location.pathname).toBe(backPath));
+  });
+
+  it("opens an answer's primary source in Master List even without a passage anchor", async () => {
+    const documentId = "00000000-0000-4000-8000-000000000001";
+    const versionId = "00000000-0000-4000-8000-000000000002";
+    const publication = { ...organizationPublication, id: versionId, draftId: documentId, isAuthor: true };
+    const load = vi.spyOn(apiClient, "loadPublishedKnowledge").mockResolvedValue(publication);
+    vi.spyOn(apiClient, "askArden").mockResolvedValue({
+      status: "ANSWERED", answer: "Twelve days.", citations: [],
+      conversationId: "conversation-primary", revision: 1, turnId: "turn-primary",
+      uiSurface: {
+        schemaVersion: 1, rootId: "root",
+        nodes: {
+          root: { kind: "stack", gap: "sm", childIds: ["answer", "source"] },
+          answer: { kind: "prose", markdown: "Twelve days." },
+          source: { kind: "open_reader", label: "Open primary source", documentId, publishedVersionId: versionId },
+        },
+        bindings: { documents: [{ documentId, publishedVersionId: versionId }], citationIndexes: [] },
+      },
+      hydratedDocuments: { [versionId]: {
+        documentId, publishedVersionId: versionId, title: publication.title, type: "Policy & Standard", version: "1.0",
+        ownerDepartmentId: "hr", ownerDepartmentName: "People Operations", authorDisplayName: null,
+        publishedAt: publication.publishedAt, validUntil: null, validityStatus: "Current", daysUntilExpiry: null,
+        readerScope: "ORGANIZATION", collectionName: null, openMaintenanceCaseCount: null,
+        openTarget: "READER", canReportIssue: false, canOpenMaintenance: false, canRenew: false,
+      } },
+    });
+    await enterWorkspace();
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Workspace" })).getByRole("button", { name: "Ask Arden" }));
+    const ask = within(await screen.findByRole("main", { name: "Ask Arden" }));
+    fireEvent.change(ask.getByRole("textbox", { name: "Ask Arden" }), { target: { value: "How many leave days?" } });
+    fireEvent.click(ask.getByRole("button", { name: "Send message" }));
+    fireEvent.click(await ask.findByRole("button", { name: "Open primary source" }));
+    await screen.findByRole("heading", { name: publication.title });
+    await waitFor(() => expect(window.location.pathname).toBe(`/master-list/${versionId}`));
+    expect(load).toHaveBeenCalledWith("web", "org-1", versionId);
+  });
+
   it("refuses a Master List link to a publication that is readable only by the department", async () => {
     const load = vi.spyOn(apiClient, "loadPublishedKnowledge").mockResolvedValue(departmentPublication);
     window.history.replaceState(null, "", "/master-list/restricted-policy");

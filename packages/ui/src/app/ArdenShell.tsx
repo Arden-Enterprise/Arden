@@ -1111,8 +1111,8 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
       publishedVersionId: document.publishedVersionId, title: document.title } });
   };
 
-  const openGraphDocument = (doc: Pick<GraphDocumentNode, "openTarget" | "title"> & Omit<GovernanceActionTarget, "kind">,
-    anchor?: { blockId?: string; page?: number }) => {
+  const openDocument = (doc: Pick<GraphDocumentNode, "openTarget" | "title"> & Omit<GovernanceActionTarget, "kind">,
+    sourceAnchor?: { blockId?: string; page?: number }) => {
     if (doc.openTarget === "MY_CONTRIBUTIONS") {
       setRequestedReviewId(null);
       navigate("knowledge", "submissions", doc.documentId);
@@ -1131,8 +1131,8 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
       return;
     }
     setRequestedReviewId(null);
-    if (anchor?.blockId || anchor?.page) {
-      openKnowledgeCitation({ documentId: doc.documentId, versionId: doc.publishedVersionId, ...anchor, excerpt: "" });
+    if (sourceAnchor) {
+      openKnowledgeCitation({ documentId: doc.documentId, versionId: doc.publishedVersionId, ...sourceAnchor, excerpt: "" });
       return;
     }
     setKnowledgeCitationTarget({
@@ -1150,7 +1150,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
       pin: (selected) => pinGraphContext(selected, undefined, activeView !== "ask-arden"),
       reader: (doc, anchor) => {
         if (contextOverlay && doc.openTarget !== "RESPONSIBLE_VIEW") setContextOpen(false);
-        openGraphDocument(doc, anchor);
+        openDocument(doc, anchor);
       },
       report: (doc) => openReportIssue({ documentId: doc.documentId, publishedVersionId: doc.publishedVersionId,
         title: doc.title, versionLabel: doc.version }),
@@ -1264,7 +1264,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
                 platform={platform}
                 organizationId={serverOrganizationId}
                 organizationName={activeMembership?.organization.name}
-                onOpenDocument={openGraphDocument}
+                onOpenDocument={openDocument}
                 onUpdateDocument={(doc) => {
                   setRequestedReviewId(null);
                   setActiveView("knowledge");
