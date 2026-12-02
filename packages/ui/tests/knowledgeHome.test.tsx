@@ -50,7 +50,7 @@ function navigate(page: ReturnType<typeof render>, location: KnowledgeHomeLocati
 }
 
 describe("Home source contract", () => {
-  it.each(["web", "desktop"] as const)("returns an author's notification or citation to Publishing Submissions on %s", async platform => {
+  it.each(["web", "desktop"] as const)("keeps submission navigation for an author's notification and opens their restricted citation in Home on %s", async platform => {
     setup();
     const own = { ...department, isAuthor: true };
     vi.mocked(api.loadPublishedKnowledge).mockResolvedValue(own);
@@ -62,8 +62,8 @@ describe("Home source contract", () => {
     page.rerender(createElement(ServerKnowledgeFeaturePage, { ...props, platform, citationTarget: {
       documentId: own.draftId, versionId: own.id, excerpt: "Exact document content", navigationId: "own-citation" } }));
     await screen.findByRole("heading", { name: "Document information" });
-    fireEvent.click(screen.getByRole("button", { name: "Submissions" }));
-    expect(screen.getByRole("heading", { name: "Publishing" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Home" }));
+    expect(tab(/Shared with me/).getAttribute("aria-selected")).toBe("true");
   });
   it("counts the API's Shared list while the author's publications remain readable elsewhere", async () => {
     const lists = setup();
@@ -78,7 +78,10 @@ describe("Home source contract", () => {
     expect(read(department.title)).toBeTruthy();
     expect(read(own.title)).toBeNull();
   });
-  it("keeps an unsaved contribution when cancelling a share notification navigation", async () => {
+  it.each([
+    { entry: "a share notification", target: { kind: "publication" as const, versionId: selected.id } },
+    { entry: "an Ask Arden source", target: { documentId: common.draftId, versionId: common.id, excerpt: "" } },
+  ])("keeps an unsaved contribution when opening $entry is cancelled", async ({ target }) => {
     Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true,
       value: function (this: HTMLDialogElement) { this.open = true; } });
     Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true,
@@ -91,15 +94,16 @@ describe("Home source contract", () => {
       target: { files: [new File(["%PDF-1.7"], "Draft.pdf", { type: "application/pdf" })] },
     });
     fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Unsaved contribution" } });
-    const target = { kind: "publication" as const, versionId: selected.id, navigationId: "guarded-share" };
-    page.rerender(createElement(ServerKnowledgeFeaturePage, { ...flow, citationTarget: target }));
+    page.rerender(createElement(ServerKnowledgeFeaturePage, { ...flow,
+      citationTarget: { ...target, navigationId: "guarded-open" } }));
     expect(await screen.findByRole("heading", { name: "Discard changes?" })).toBeTruthy();
     expect(api.loadPublishedKnowledge).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Keep working" }));
     expect((screen.getByRole("textbox", { name: "Title" }) as HTMLInputElement).value).toBe("Unsaved contribution");
-    page.rerender(createElement(ServerKnowledgeFeaturePage, { ...flow, citationTarget: { ...target, navigationId: "confirmed-share" } }));
+    page.rerender(createElement(ServerKnowledgeFeaturePage, { ...flow,
+      citationTarget: { ...target, navigationId: "confirmed-open" } }));
     fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
-    await waitFor(() => expect(api.loadPublishedKnowledge).toHaveBeenCalledWith("web", "org", selected.id));
+    await waitFor(() => expect(api.loadPublishedKnowledge).toHaveBeenCalledWith("web", "org", target.versionId));
   });
   it.each([department, selected])("opens a share notification at its exact document and returns to Shared: $title", async (publication) => {
     setup();

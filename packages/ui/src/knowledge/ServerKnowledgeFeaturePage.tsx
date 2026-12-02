@@ -1136,9 +1136,14 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         .then((loaded) => {
           if (!present) return;
           if (loaded.id !== citationTarget.versionId) throw new Error("citation-version-mismatch");
-          setReaderBack(loaded.isAuthor ? "submissions" : "library");
+          const citation = "documentId" in citationTarget ? citationTarget : null;
+          if (citation) {
+            setReaderBack(isOrganizationPublication(loaded) ? "master-list" : "library");
+          } else {
+            setReaderBack(loaded.isAuthor ? "submissions" : "library");
+          }
           setLibraryTab(loaded.targetReaders?.mode === "ORGANIZATION" ? "organization" : loaded.targetReaders == null ? "other" : "shared");
-          setOpenedCitation("documentId" in citationTarget ? citationTarget : null);
+          setOpenedCitation(citation?.blockId || citation?.page || citation?.excerpt ? citation : null);
           setDocument(loaded); setScreen("document");
         })
         .catch((cause: unknown) => {
@@ -1148,7 +1153,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         })
         .finally(() => { loading = false; if (present) setBusy(false); });
     };
-    if ("kind" in citationTarget && unsaved) setDiscardAction(() => open);
+    if (unsaved) setDiscardAction(() => open);
     else open();
     return () => {
       present = false;
