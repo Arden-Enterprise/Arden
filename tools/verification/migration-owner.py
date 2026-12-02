@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "deploy" / "release
 from management import migration_role_name, migration_role_probe_sql, valid_migration_role_probe
 
 
-REVIEWED_FULL_SCHEMA_MIGRATION_COUNT = 110
+REVIEWED_FULL_SCHEMA_MIGRATION_COUNT = 111
 REVIEWED_BASELINE_DEFINER_COUNT = 51
 # Isolated System Admin executors (0072/0074). They stay superuser-owned and outside the transfer.
 REVIEWED_SYSTEM_DEFINERS = {
@@ -25,7 +25,7 @@ REVIEWED_SYSTEM_DEFINERS = {
     "record_root_action(uuid, uuid, text, text, integer, text)",
     # Decision 0041 slice F (0105): the server recovery command resets Root.
     "recover_root(text, text, text, text)",
-    # ADR 0044 organization deletion (0110).
+    # ADR 0044 organization deletion (0111).
     "require_active_root(uuid)",
     "preview_organization_deletion(uuid, uuid)",
     "organization_deletion_state(uuid, uuid)",

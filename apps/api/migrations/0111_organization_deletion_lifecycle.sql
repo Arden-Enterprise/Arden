@@ -271,7 +271,7 @@ DECLARE
     newest_published_version integer;
     result_id uuid;
 BEGIN
-    -- Organization deletion (0110): activation shares the organization row lock that scheduling
+    -- Organization deletion (0111): activation shares the organization row lock that scheduling
     -- takes FOR UPDATE, and a locked organization never gets a new current publication.
     SELECT g.organization_id INTO STRICT v_organization_id FROM index_generation g WHERE g.job_id = p_job_id;
     PERFORM 1 FROM organization o
@@ -386,7 +386,7 @@ REVOKE ALL ON FUNCTION arden_system.organization_lifecycle_revision(timestamptz)
 CREATE FUNCTION arden_system.preview_organization_deletion(p_admin_id uuid, p_organization_id uuid)
 RETURNS TABLE (organization_id uuid, name text, status text, revision text,
                member_count integer, department_count integer, document_count integer,
-               published_version_count integer, private_item_count integer, uploaded_pdf_count integer,
+               published_version_count integer, private_item_count integer,
                pending_review_count integer, active_index_job_count integer, conversation_count integer,
                pending_invitation_count integer)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = arden_system, arden, pg_temp AS $$
@@ -409,7 +409,6 @@ BEGIN
               JOIN arden.private_workspace w ON w.id = pd.workspace_id
               JOIN arden.membership m ON m.id = w.membership_id
              WHERE m.organization_id = o.id AND pd.status <> 'PURGED'),
-           (SELECT count(*)::integer FROM arden.uploaded_pdf u WHERE u.organization_id = o.id AND u.removed_at IS NULL),
            (SELECT count(*)::integer FROM arden.review_submission s
              WHERE s.organization_id = o.id AND s.status = 'PENDING_REVIEW'),
            (SELECT count(*)::integer FROM arden.index_generation g

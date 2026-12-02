@@ -162,7 +162,7 @@ No hidden transfer of private items to Root or another organization. Private ite
 
 ## Proposed engineering contract
 
-Slice 1 (migration `0110`) implements the lifecycle fields, preview, status, schedule and cancel routes below; retry and receipt routes remain proposed. Implementation may refine names while preserving requirements and updating this spec/ERD together.
+Slice 1 (migration `0111`) implements the lifecycle fields, preview, status, schedule and cancel routes below; retry and receipt routes remain proposed. Implementation may refine names while preserving requirements and updating this spec/ERD together.
 
 ### Root lifecycle API
 
@@ -196,7 +196,7 @@ Enforce the state/field combinations, immutable deadline, one-operation concurre
 
 Reuse existing notification/outbox storage for typed lifecycle delivery if it can preserve durable email, revocation and bounded fan-out without widening the current dispatcher's capabilities. This needs an implementation design and matching ERD update if those tables change; today's Realtime outbox is not already an email queue. Do not smuggle email work into invitation tokens or audit rows. A new table requires the repository's minimality justification and an explicit spec amendment.
 
-The [Flow 1 ERD](../../product/flows/erd/flow-1-identity-access.mmd) shows the fields added by `0110`. Later slices allocate migration numbers against refreshed staging.
+The [Flow 1 ERD](../../product/flows/erd/flow-1-identity-access.mmd) shows the fields added by `0111`. Later slices allocate migration numbers against refreshed staging.
 
 ### AI and storage interfaces
 
@@ -260,8 +260,9 @@ Scheduling is refused by the server (`503 DELETION_SCHEDULING_UNAVAILABLE`, prev
 
 - 2026-12-02, revision 1: records the product proposal accepted on 2026-12-01, source comparison, proposed engineering design, acceptance and [implementation plan](PLAN.md). No feature code, migration or deployment is delivered.
 - Rejected product alternatives: immediate cascade-delete (no recovery or cross-store completion); archive-only (retains data rather than deleting); IAM deletion (widens ADR 0041); support-only deletion (unnecessary mandatory dependency for self-hosted Root).
+- 2026-12-02, revision 5: merged with staging `219b607`, which took migration `0110` (workspace PDF unification) and dropped `uploaded_pdf`. This work moved to migration `0111`; the preview no longer reports a separate uploaded-PDF count, because those files are now private items and already counted there.
 - 2026-12-02, revision 4: merged with staging `a4a3619`, which had already taken migration `0109` (self-approval) and ADR number `0042` (workspace publishing). This work moved to migration `0110` and ADR `0044` without behavior changes.
-- 2026-12-02, revision 3: slice 1 implemented on `feat/organization-deletion` (migration `0110`, Root lifecycle routes, shared UI). Field `deletion_progress_json` is named `deletion_progress` to match the post-`0092` naming, and the requester id has no cross-schema foreign key.
+- 2026-12-02, revision 3: slice 1 implemented on `feat/organization-deletion` (migration `0111`, Root lifecycle routes, shared UI). Field `deletion_progress_json` is named `deletion_progress` to match the post-`0092` naming, and the requester id has no cross-schema foreign key.
 - 2026-12-02, revision 2: the maintainer decided that the org's audit history is erased with the org, the receipt and backups are kept 6 months, and no Linear tracking is needed. The maintainer also confirmed the coding agent's proposals the same day: v1 supports a single AI replica; pending invitees are not notified; missing mail transport disables scheduling; the 30-day window is never shortened, including on staging (tests use controlled clocks).
 - Open engineering prerequisites: restart-safe AI fence/drain on the single replica; typed durable external notices using existing storage; complete foreign-key/file-reference inventory; operator configuration of 6-month backup expiry. No implementation may hide these behind a completed checkbox.
 - Implementation, verification, publication, merge and deployment are separate. No PR, merge or deployment is authorized by the documentation request.

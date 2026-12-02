@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  listKnowledgeDrafts, listKnowledgeReviewBoard, listKnowledgeSubmissions, listUploadedPdfs, loadUploadedPdf,
+  listKnowledgeDrafts, listKnowledgeReviewBoard, listKnowledgeSubmissions, listUploadedPdfs,
   listPublicationRenewals, loadKnowledgeCatalog, loadKnowledgeOptions,
 } from "../shared/api-client";
 import type { Platform } from "../shared/types";
@@ -42,17 +42,9 @@ function useScreenRequest<T>(enabled: boolean, load: () => Promise<T>, scope?: s
   };
 }
 
-export function useUploadedPdfs(platform: Platform, organizationId: string, enabled: boolean, ownerKey = "") {
+export function useUploadedPdfs(platform: Platform, organizationId: string, enabled: boolean) {
   return useScreenRequest(enabled, useCallback(
-    () => listUploadedPdfs(platform, organizationId), [platform, organizationId]), `${ownerKey}:${organizationId}`);
-}
-
-export type UploadedPdfList = ReturnType<typeof useUploadedPdfs>;
-
-export function useUploadedPdfContent(platform: Platform, organizationId: string, pdfId?: string) {
-  return useScreenRequest(Boolean(organizationId && pdfId), useCallback(
-    () => loadUploadedPdf(platform, organizationId, pdfId ?? ""), [platform, organizationId, pdfId]),
-  `${organizationId}:${pdfId ?? ""}`);
+    () => listUploadedPdfs(platform, organizationId), [platform, organizationId]), organizationId);
 }
 
 export function useKnowledgeScreenData(platform: Platform, organizationId: string, scopes: {

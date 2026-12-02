@@ -134,7 +134,11 @@ export async function executeStagingRelease(env, manifest, archive, send, getHea
     const pdfCutover = [pdfDetachmentIds, rootAndPdfIds].some(ids =>
       ids.join("\0") === error.migrationIds.join("\0") && ids.every(id =>
         manifest.migration_inventory.some(entry => entry.filename === `${id}.sql` && entry.rollout === "operator")));
-    if (!schemaCutover && !draftCutover && !pdfCutover) throw error;
+    const unifiedPdfId = "0110_unify_workspace_pdfs";
+    const workspacePdfCutover = [[unifiedPdfId], ["0109_admin_self_approval_permission", unifiedPdfId]].some(ids =>
+      ids.join("\0") === error.migrationIds.join("\0") && ids.every(id =>
+        manifest.migration_inventory.some(entry => entry.filename === `${id}.sql` && entry.rollout === "operator")));
+    if (!schemaCutover && !draftCutover && !pdfCutover && !workspacePdfCutover) throw error;
     operatorBlock = error;
   }
   await assertCurrentHead(env, getHead);

@@ -9,7 +9,7 @@ import { PgOrganizationDeletionStore } from "./organization-deletion.js";
 import { PgRootAccessStore, rootAccountEmail } from "./store.js";
 
 /**
- * ADR 0044 / F02-DEL slice 1 with real PostgreSQL roles (migration 0110): Root-only lifecycle routines, exact
+ * ADR 0044 / F02-DEL slice 1 with real PostgreSQL roles (migration 0111): Root-only lifecycle routines, exact
  * confirmation and revision binding, idempotent scheduling, access closed through the restrictive membership gate,
  * paused index activation, private-trash retention and notice delivery, and cancellation bounded by the deadline.
  */

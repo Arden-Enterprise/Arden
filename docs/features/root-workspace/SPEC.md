@@ -30,7 +30,7 @@ Deferred, with reasons:
 
 - Root Private notes: ADR 0041 allows them, but the handoff has no Root use case for them.
 - Maintenance cases inside Root Reviews: they belong to the separate Flow 4 surface.
-- Suspending, archiving and restoring organizations (G9, Linear ARD-89): needs its own rules for members, pending work and undo. The separately accepted [organization-deletion workflow](../organization-deletion/SPEC.md) (ADR 0044, 2026-12-01) now specifies deletion only. Slice 1 (migration `0110`) adds Root preview/schedule/cancel from the organization list with scheduling disabled outside tests; it does not add those three commands to this release.
+- Suspending, archiving and restoring organizations (G9, Linear ARD-89): needs its own rules for members, pending work and undo. The separately accepted [organization-deletion workflow](../organization-deletion/SPEC.md) (ADR 0044, 2026-12-01) now specifies deletion only. Slice 1 (migration `0111`) adds Root preview/schedule/cancel from the organization list with scheduling disabled outside tests; it does not add those three commands to this release.
 
 ## Approach
 

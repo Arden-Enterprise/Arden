@@ -8,7 +8,7 @@ import { recordSystemAdministrationEvent } from "../system-auth/store.js";
 
 /**
  * ADR 0044 / F02-DEL slice 1: Root previews, schedules and cancels organization deletion through reviewed
- * `arden_system` routines (migration 0110). These routes authenticate the isolated Root session directly; they never
+ * `arden_system` routines (migration 0111). These routes authenticate the isolated Root session directly; they never
  * pass through the active-organization forward, which cannot serve an organization that is no longer active.
  */
 
@@ -20,7 +20,7 @@ const lifecycleStatuses: readonly string[] = ["ACTIVE", "SUSPENDED", "ARCHIVED",
 
 export type OrganizationDeletionImpact = {
   memberCount: number; departmentCount: number; documentCount: number; publishedVersionCount: number;
-  privateItemCount: number; uploadedPdfCount: number; pendingReviewCount: number; activeIndexJobCount: number;
+  privateItemCount: number; pendingReviewCount: number; activeIndexJobCount: number;
   conversationCount: number; pendingInvitationCount: number;
 };
 
@@ -113,7 +113,7 @@ export class PgOrganizationDeletionStore implements OrganizationDeletionStore {
       return await this.run<OrganizationDeletionPreview>(adminId, async (client) => {
         const row = (await client.query<{ organization_id: string; name: string; status: string; revision: string;
           member_count: number; department_count: number; document_count: number; published_version_count: number;
-          private_item_count: number; uploaded_pdf_count: number; pending_review_count: number;
+          private_item_count: number; pending_review_count: number;
           active_index_job_count: number; conversation_count: number; pending_invitation_count: number }>(
           "SELECT * FROM arden_system.preview_organization_deletion($1, $2)", [adminId, organizationId])).rows[0];
         if (!row) throw new OrganizationDeletionError("ORGANIZATION_UNAVAILABLE");
@@ -126,7 +126,7 @@ export class PgOrganizationDeletionStore implements OrganizationDeletionStore {
           impact: {
             memberCount: row.member_count, departmentCount: row.department_count, documentCount: row.document_count,
             publishedVersionCount: row.published_version_count, privateItemCount: row.private_item_count,
-            uploadedPdfCount: row.uploaded_pdf_count, pendingReviewCount: row.pending_review_count,
+            pendingReviewCount: row.pending_review_count,
             activeIndexJobCount: row.active_index_job_count, conversationCount: row.conversation_count,
             pendingInvitationCount: row.pending_invitation_count,
           },

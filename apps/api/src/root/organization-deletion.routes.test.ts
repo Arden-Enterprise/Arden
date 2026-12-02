@@ -27,7 +27,7 @@ class FakeDeletionStore implements OrganizationDeletionStore {
     if (this.failure) throw this.failure;
     return { organization: { id: organizationId, name: "Acme", status: "ACTIVE" as const }, revision: "rev-1",
       impact: { memberCount: 3, departmentCount: 1, documentCount: 4, publishedVersionCount: 2, privateItemCount: 5,
-        uploadedPdfCount: 1, pendingReviewCount: 1, activeIndexJobCount: 0, conversationCount: 2, pendingInvitationCount: 1 } };
+        pendingReviewCount: 1, activeIndexJobCount: 0, conversationCount: 2, pendingInvitationCount: 1 } };
   }
   async state() {
     return { organization: { id: organizationId, name: "Acme", status: "PENDING_DELETION" as const }, revision: "rev-2",

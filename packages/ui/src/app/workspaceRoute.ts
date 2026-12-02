@@ -27,7 +27,7 @@ export type FeatureLocations = {
   graphSearch?: string;
 };
 
-export type RouteCapabilities = { admin: boolean; privateNotes: boolean; uploadedPdfs?: boolean; reviews: boolean };
+export type RouteCapabilities = { admin: boolean; privateNotes: boolean; reviews: boolean };
 
 export const homeRoute: WorkspaceRoute = { view: "knowledge", at: { kind: "home" } };
 
@@ -191,11 +191,7 @@ export function routeForView(view: WorkspaceView, features: FeatureLocations): W
  */
 export function allowedRoute(route: WorkspaceRoute, capabilities: RouteCapabilities): WorkspaceRoute {
   if (route.view === "organization-access" && !capabilities.admin) return homeRoute;
-  if (route.view === "personal-workspace" && !capabilities.privateNotes) {
-    if (!capabilities.uploadedPdfs) return homeRoute;
-    if (route.at.kind === "pdfs") return route;
-    return route.at.kind === "root" ? { view: "personal-workspace", at: { kind: "pdfs" } } : homeRoute;
-  }
+  if (route.view === "personal-workspace" && !capabilities.privateNotes) return homeRoute;
   // Reviews belongs to Organization Admins and members with an active reviewer grant.
   if (route.view === "review-queue" && !capabilities.reviews) return homeRoute;
   return route;

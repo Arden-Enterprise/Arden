@@ -1,6 +1,6 @@
 %% Flow 1 — Identity, Access, Private Workspace, Direct Share & Isolated System Admin (21 tables).
-%% Derived visual reference from SQL migrations 0001-0110 (2026-12-02).
-%% Migration 0110 (F02-DEL slice 1, ADR 0044) adds the organization deletion journal and two states.
+%% Derived visual reference from SQL migrations 0001-0111 (2026-12-02).
+%% Migration 0111 (F02-DEL slice 1, ADR 0044) adds the organization deletion journal and two states.
 %% The requesting Root id is stored without a cross-schema foreign key.
 %% DELETED is a receipt state after org removal, not a required physical organization row.
 %% Specs and SQL migrations are the source of truth; this ERD is a derived view.
@@ -20,7 +20,7 @@ erDiagram
         uuid id PK
         text name
         text slug UK
-        text status "ACTIVE, SUSPENDED, ARCHIVED, PENDING_DELETION, PURGING (0110)"
+        text status "ACTIVE, SUSPENDED, ARCHIVED, PENDING_DELETION, PURGING (0111)"
         uuid created_by_account_id
         boolean direct_share_enabled
         integer direct_share_recipient_limit
@@ -127,6 +127,8 @@ erDiagram
         text title
         text status
         integer current_version_no
+        uuid pdf_upload_request_id "nullable"
+        text pdf_upload_request_hash "nullable"
     }
     private_version {
         uuid id PK
@@ -140,7 +142,7 @@ erDiagram
         uuid id PK
         uuid organization_id FK
         uuid document_id FK "private item, nullable"
-        uuid uploaded_pdf_id FK "uploaded PDF, nullable"
+        uuid private_version_id FK "pinned private PDF, nullable"
         uuid company_document_id FK "Release Document, nullable"
         uuid working_version_id FK "sealed PDF, nullable"
         text shared_title "nullable"
@@ -167,7 +169,7 @@ erDiagram
         uuid actor_id FK "nullable"
         uuid target_id FK "nullable"
         text event_type
-        jsonb details "since 0092; allowlisted deletion events (0110) and the future receipt"
+        jsonb details "since 0092; allowlisted deletion events (0111) and the future receipt"
     }
     arden_system__auth_throttle {
         text bucket_key PK
@@ -204,7 +206,8 @@ erDiagram
     private_folder |o--o{ private_document : "groups"
     private_document ||--o{ private_version : "versions"
     membership ||--o{ private_version : "creates"
-    private_document |o--o{ direct_share : "shares current private item"
+    private_document |o--o{ direct_share : "shares private item"
+    private_version |o--o{ direct_share : "pins exact private PDF"
     membership ||--o{ direct_share : "shares or receives"
     arden_system__administrator ||--o{ arden_system__admin_session : "authenticates"
     arden_system__administrator |o--o{ arden_system__administration_event : "audits"

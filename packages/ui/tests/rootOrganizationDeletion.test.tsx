@@ -28,7 +28,7 @@ function preview(available = true): OrganizationDeletionPreview {
   return { organization: { id: acmeId, name: "Acme", status: "ACTIVE" }, revision: "rev-1", recoveryWindowHours: 720,
     scheduling: available ? { available: true } : { available: false, reason: "CLEANUP_NOT_AVAILABLE" },
     impact: { memberCount: 3, departmentCount: 1, documentCount: 4, publishedVersionCount: 2, privateItemCount: 5,
-      uploadedPdfCount: 1, pendingReviewCount: 1, activeIndexJobCount: 0, conversationCount: 2, pendingInvitationCount: 1 } };
+      pendingReviewCount: 1, activeIndexJobCount: 0, conversationCount: 2, pendingInvitationCount: 1 } };
 }
 
 function renderPage(organizations: RootOrganization[] = [acme, pending]) {

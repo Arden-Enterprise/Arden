@@ -119,7 +119,6 @@ function ImpactList({ preview }: { preview: OrganizationDeletionPreview }) {
     [preview.impact.documentCount, "company document", "company documents"],
     [preview.impact.publishedVersionCount, "published version", "published versions"],
     [preview.impact.privateItemCount, "private item", "private items"],
-    [preview.impact.uploadedPdfCount, "uploaded PDF", "uploaded PDFs"],
     [preview.impact.pendingReviewCount, "pending review", "pending reviews"],
     [preview.impact.activeIndexJobCount, "publication in preparation", "publications in preparation"],
     [preview.impact.conversationCount, "Ask Arden conversation", "Ask Arden conversations"],

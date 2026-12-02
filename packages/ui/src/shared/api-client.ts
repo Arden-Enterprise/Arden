@@ -458,14 +458,6 @@ export function loadUploadedPdf(platform: Platform, organizationId: string, id: 
   return request(platform, `${uploadedPdfsPath(organizationId)}/${id}`);
 }
 
-export function renameUploadedPdf(platform: Platform, organizationId: string, id: string, name: string): Promise<UploadedPdf> {
-  return request(platform, `${uploadedPdfsPath(organizationId)}/${id}`, { method: "PATCH", body: JSON.stringify({ name }) });
-}
-
-export function deleteUploadedPdf(platform: Platform, organizationId: string, id: string): Promise<{ deleted: true }> {
-  return request(platform, `${uploadedPdfsPath(organizationId)}/${id}/delete`, { method: "POST" });
-}
-
 async function encodeKnowledgePdf(file: File): Promise<string> {
   if (!/\.pdf$/i.test(file.name) || file.size === 0 || file.size > 5 * 1024 * 1024) {
     throw new ApiError(0, "Choose a PDF file up to 5 MB.");
@@ -1092,7 +1084,7 @@ export type OrganizationDeletionPreview = {
   recoveryWindowHours: number;
   scheduling: { available: true } | { available: false; reason: string };
   impact: { memberCount: number; departmentCount: number; documentCount: number; publishedVersionCount: number;
-    privateItemCount: number; uploadedPdfCount: number; pendingReviewCount: number; activeIndexJobCount: number;
+    privateItemCount: number; pendingReviewCount: number; activeIndexJobCount: number;
     conversationCount: number; pendingInvitationCount: number };
 };
 export type OrganizationDeletionState = {
