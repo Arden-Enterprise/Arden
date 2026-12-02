@@ -42,7 +42,7 @@ export function DeleteDraftDialog({ draft, platform, organizationId, onClose, on
       <button type="button" className="secondary-button" data-autofocus disabled={busy} onClick={onClose}>Keep draft</button>
       {needsRefresh
         ? <button type="button" className="secondary-button" onClick={onRefresh}>Refresh drafts</button>
-        : <button type="button" className="secondary-button contribution-withdraw-confirm" disabled={busy}
+        : <button type="button" className="admin-danger-button" disabled={busy}
           onClick={() => void confirm()}>{busy ? "Deleting…" : "Delete draft"}</button>}
     </div>
   </KnowledgeDialog>;

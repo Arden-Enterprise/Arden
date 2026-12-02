@@ -1,4 +1,5 @@
 import type { BlockNoteEditor } from "@blocknote/core";
+import { en } from "@blocknote/core/locales";
 import { BlockNoteView } from "@blocknote/ariakit";
 import { useCreateBlockNote } from "@blocknote/react";
 import { useEffect, useId, useRef, useState } from "react";
@@ -202,6 +203,10 @@ function useArdenEditor(body: string, instanceKey: string) {
   const editor = useCreateBlockNote({
     schema: ardenDocumentSchema,
     initialContent: initialDocument.blocks,
+    dictionary: {
+      ...en,
+      placeholders: { ...en.placeholders, default: "Enter content…", emptyDocument: "Enter content…" },
+    },
     domAttributes: { editor: { "aria-label": "Document text", spellcheck: "true" } },
   }, [instanceKey]);
   return { editor, initialDocument };
