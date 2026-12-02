@@ -3,7 +3,7 @@ import { useState } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as api from "../src/shared/api-client";
-import { NewSubmissionForm } from "../src/knowledge/NewSubmissionForm";
+import { RootPdfSubmissionForm } from "../src/knowledge/RootPdfSubmissionForm";
 
 vi.mock("../src/knowledge/PdfReader", () => ({
   PdfReader: ({ title }: { title: string }) => <div role="document" aria-label={`PDF: ${title}`} />,
@@ -39,7 +39,7 @@ function setup(platform: "web" | "desktop" = "web") {
   const onDirty = vi.fn();
   function Screen() {
     const [busy, setBusy] = useState(false);
-    return <NewSubmissionForm platform={platform} organizationId="org" authorName="Example Author" authorEmail="" options={options}
+    return <RootPdfSubmissionForm platform={platform} organizationId="org" authorName="Example Author" authorEmail="" options={options}
       optionsError={false} onRetryOptions={vi.fn()} busy={busy} onBusy={setBusy} onDirty={onDirty}
       onCancel={vi.fn()} onSaved={onSaved} onOpenSaved={vi.fn()}
       uploads={{ data: [original], loading: false, error: null, refresh: vi.fn() }} />;

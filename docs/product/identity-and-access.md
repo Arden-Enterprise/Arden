@@ -159,6 +159,8 @@ Manually restoring both title and body to the saved content also clears an ordin
 
 ### F03-SHR Share button and direct sharing
 
+The current My Workspace interface exposes **Share with people** and **Create review draft** as separate actions. Existing direct grants keep their version behavior. See [ADR 0042](../decisions/0042-workspace-publishing.md).
+
 - Spec revision/date: 1 / 2026-11-26. Decision state: **accepted** ([ADR 0034](../decisions/0034-share-button-direct-share-and-private-pdf.md)); it relaxes product contract item 4 and F03 owner-only access for named recipients.
 - Originator: requesting project maintainer (one-member sharing in Reports 1/3; the single Share button). Rules for review, cap and PDF: coding agent recommendation at the maintainer's request. Decision owner: requesting project maintainer. Record author: coding agent. Approval: maintainer, 2026-11-26, "Duyệt như đề xuất" after reviewing ADR 0034 as proposed, including the *agent choice* details. Team consultation: not recorded.
 - Baseline `origin/staging` c62b2f6, `origin/main` 9fa3d34. Affected repository: Arden only (Core, UI, migrations); Arden-AI unchanged. Linear: not prioritized. Delivery: not started.

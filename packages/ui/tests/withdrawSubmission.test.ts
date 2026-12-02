@@ -49,8 +49,8 @@ function renderContributions(status: api.KnowledgeSubmission["status"], items = 
   const submissions = vi.spyOn(api, "listKnowledgeSubmissions").mockResolvedValue(items);
   render(createElement(ServerKnowledgeFeaturePage, {
     platform: "web", organizationId: "org", organizationName: "Example", view: "knowledge",
-    active: true, createdDraftId: null, contextOpen: false, onToggleContext: vi.fn(),
-    routeRequest: { location: { kind: "my-contributions" }, navigationId: "my-contributions" },
+    active: true, contextOpen: false, onToggleContext: vi.fn(),
+    routeRequest: { location: { kind: "submissions" }, navigationId: "my-contributions" },
   }));
   return submissions;
 }
@@ -76,7 +76,7 @@ describe("T5.1 withdraw a pending review request", () => {
     // While confirming, the only "Withdraw request" button is the one inside the confirmation.
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Withdraw request" }));
     await waitFor(() => expect(withdraw).toHaveBeenCalledWith("web", "org", "submission"));
-    const table = screen.getByRole("table", { name: "My Contributions" });
+    const table = screen.getByRole("table", { name: "Submissions" });
     await within(table).findByText("Request withdrawn");
     await waitFor(() => expect(screen.queryByRole("button", { name: "Withdraw request" })).toBeNull());
   });
@@ -99,7 +99,7 @@ describe("T5.1 withdraw a pending review request", () => {
     });
 
     fireEvent.click(await screen.findByRole("button", { name: "Open details for Original guide" }));
-    const history = within(screen.getByRole("table", { name: "My Contributions" }));
+    const history = within(screen.getByRole("table", { name: "Submissions" }));
     expect(history.getAllByRole("row")).toHaveLength(3);
     expect(screen.getByText("Add the approval step.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Withdraw request" })).toBeNull();

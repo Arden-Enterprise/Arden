@@ -1,4 +1,4 @@
-import { knowledgeTypes } from "@arden/domain";
+import { knowledgeTypeLabels, knowledgeTypes } from "@arden/domain";
 import { Icon } from "../shared/Icon";
 import type { KnowledgeCatalog, PublishedKnowledge } from "../shared/api-client";
 import { KnowledgeLibraryBrowse, emptyLibraryFilters, visibleHandbooks, type LibraryFilters } from "./KnowledgeLibraryBrowse";
@@ -23,7 +23,7 @@ function OrganizationOverview({ items, catalog, catalogError, catalogLoading, on
       <header className="km-section-heading"><h2 id="km-types">Browse by type</h2></header>
       <div className="km-types">
         {knowledgeTypes.map(type => <button key={type} type="button" onClick={() => onBrowse({ ...emptyLibraryFilters(), type })}>
-          <Icon name={typeIcons[type]} size={20} /><strong>{type}</strong>
+          <Icon name={typeIcons[type]} size={20} /><strong>{knowledgeTypeLabels[type]}</strong>
         </button>)}
       </div>
     </section>

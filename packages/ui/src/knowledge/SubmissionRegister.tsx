@@ -10,7 +10,7 @@ import { reviewRequestPresentation } from "./reviewRequest";
 const contributionColumns = "minmax(196px, 3fr) minmax(104px, 1fr) minmax(104px, .85fr) minmax(168px, 1.2fr)";
 export const releaseDocumentTableMin = 650;
 
-export function MyContributions({ items, query, selected, busy, departmentName, onSelect, onOpenVersion, onWithdraw, onRetryPublication, documentActions }: {
+export function SubmissionRegister({ items, query, selected, busy, departmentName, onSelect, onOpenVersion, onWithdraw, onRetryPublication, documentActions }: {
   items: KnowledgeSubmission[];
   documentActions?: ReactNode;
   query: string;
@@ -28,7 +28,7 @@ export function MyContributions({ items, query, selected, busy, departmentName, 
   </div>;
 
   return <div className="island-split release-document-split knowledge-flow-enter">
-    <div className="island-main"><IslandTable label="My Contributions" className="release-document-register"
+    <div className="island-main"><IslandTable label="Submissions" className="release-document-register"
       minWidth={releaseDocumentTableMin} columns={contributionColumns}
       headers={["DOCUMENT", "DEPARTMENT", "SUBMITTED", "STATUS"]}>
       {rows.map(item => {

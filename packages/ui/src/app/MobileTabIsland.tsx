@@ -1,7 +1,6 @@
 import { Icon } from "../shared/Icon";
 import type { WorkspaceView } from "../shared/types";
-import { activeReleaseSection, isNavigationItemActive, knowledgeNavigation, navigationDisabled, releaseNavigation, workNavigation, type KnowledgeSection, type NavigationItem } from "./AppSidebar";
-import { ReleaseDocumentNavigation } from "./ReleaseDocumentNavigation";
+import { isNavigationItemActive, knowledgeNavigation, navigationDisabled, workNavigation, type KnowledgeSection, type NavigationItem } from "./AppSidebar";
 
 /** Phone-width primary destinations. The menu drawer keeps every other destination. */
 export function MobileTabIsland({ activeView, authenticated, showReviews = true, assignedReviewCount, knowledgeSection = "home", onNavigate }: {
@@ -20,9 +19,6 @@ export function MobileTabIsland({ activeView, authenticated, showReviews = true,
   ];
   return <nav className="mobile-tab-island" aria-label="Primary">
     {items.map((item) => {
-      if (item === releaseNavigation) return <ReleaseDocumentNavigation key={item.label} label={item.label} variant="mobile"
-        current={activeReleaseSection(activeView, knowledgeSection)}
-        onSelect={section => onNavigate("knowledge", section)} />;
       const active = isNavigationItemActive(item, activeView, knowledgeSection);
       const count = item.view === "review-queue" ? assignedReviewCount : undefined;
       return <button key={item.label} type="button" className={active ? "is-active" : ""} aria-current={active ? "page" : undefined}

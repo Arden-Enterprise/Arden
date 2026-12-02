@@ -11,6 +11,8 @@ RUN pnpm --filter @arden/api build && pnpm --filter @arden/web build
 RUN pnpm --filter @arden/api deploy --prod --legacy /release/api
 
 FROM node-base AS api
+# Apply current Alpine security patches to the digest-pinned runtime.
+RUN apk upgrade --no-cache busybox busybox-binsh libcrypto3 libssl3 ssl_client
 ARG REVISION
 ARG SOURCE_TREE
 ARG MIGRATIONS

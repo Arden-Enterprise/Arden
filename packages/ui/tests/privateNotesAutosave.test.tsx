@@ -17,8 +17,7 @@ let controllerRef: PrivateNotesController;
 function Harness({ seed, page = false }: { seed: PrivateNote[]; page?: boolean }) {
   controllerRef = usePrivateNotes(seed, []);
   return page ? createElement(PersonalWorkspacePage, {
-    controller: controllerRef, platform: "web", organizationId: "org", contributionAttempt: null,
-    onContributionAttemptChange: vi.fn(), onKnowledgeDraftCreated: vi.fn(), contextOpen: false, onToggleContext: vi.fn(),
+    controller: controllerRef, platform: "web", organizationId: "org", canUseNotes: true, authorEmail: "", onCreateReviewDraft: vi.fn(), contextOpen: false, onToggleContext: vi.fn(),
   }) : null;
 }
 const notes: PrivateNote[] = [

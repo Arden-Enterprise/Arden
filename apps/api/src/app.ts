@@ -1,6 +1,6 @@
 import Fastify, { LogController, type FastifyError, type FastifyReply, type FastifyRequest } from "fastify";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { accountPasswordMaximumLength, accountPasswordMaximumLengthMessage, accountPasswordRequirementsMessage, meetsAccountPasswordRequirements, parseSemanticDocument, plainTextToSemanticDocument, serializeSemanticDocument, validateSemanticDocument, semanticDocumentHasText, matchesPublicationScope, publicationScopes, type PublicationScope } from "@arden/domain";
+import { accountPasswordMaximumLength, accountPasswordMaximumLengthMessage, accountPasswordRequirementsMessage, meetsAccountPasswordRequirements, parseSemanticDocument, plainTextToSemanticDocument, serializeSemanticDocument, validateSemanticDocument, semanticDocumentHasText, matchesPublicationScope, publicationScopes, suggestedKnowledgeType, type PublicationScope } from "@arden/domain";
 import type { AuthProvider, AuthSessionTokens } from "./auth/provider.js";
 import { SignInThrottle } from "./auth/sign-in-throttle.js";
 import { ReviewerGrantConflictError, ReviewerGrantSelfError, type ArdenDataRepository, type DraftCursor, type DraftPatch,
@@ -1089,6 +1089,7 @@ export function buildApp(dependencies: AppDependencies) {
         idempotencyKey: request.headers["idempotency-key"] as string,
         expectedSource: source,
         copiedContent: copied,
+        suggestedType: isPdf ? null : suggestedKnowledgeType(semanticBody),
         requestId: request.id,
       });
       if (result.kind === "unavailable" || result.kind === "idempotency-conflict") {
