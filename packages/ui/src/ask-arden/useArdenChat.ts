@@ -48,6 +48,7 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
   const canAsk = Boolean(organizationId) && source.kind !== "private-empty";
   const [draft, setDraft] = useState("");
   const [messages, setMessages] = useState<AskArdenMessage[]>([]);
+  const [revealingAnswerId, setRevealingAnswerId] = useState<string | null>(null);
   const [hydratedDocuments, setHydratedDocuments] = useState<Record<string, HydratedDocumentSummary>>({});
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -68,12 +69,20 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
   const requestGeneration = useRef(0);
 
   useEffect(() => {
+    if (!revealingAnswerId) return;
+    // Leave time for the CSS reveal, then let reopened chat surfaces render it immediately.
+    const timer = window.setTimeout(() => setRevealingAnswerId(null), 520);
+    return () => window.clearTimeout(timer);
+  }, [revealingAnswerId]);
+
+  useEffect(() => {
     requestGeneration.current++;
     earlierRequest.current = null;
     conversation.current = { id: crypto.randomUUID(), revision: 0 };
     retryRequest.current = null;
     pendingQuestion.current = null;
     setMessages([]); setHydratedDocuments({}); setDraft(""); setError(null); setQuestionFailure(null); setPending(false);
+    setRevealingAnswerId(null);
     setHistoryOpen(false); setHistoryLoading(false); setHistory([]); setHistoryError(null); setOpeningId(null);
     setSources(null); setSavedTitle(null); setEarlier(null);
     return () => { requestGeneration.current++; earlierRequest.current = null; };
@@ -87,6 +96,7 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
     setSavedTitle(saved.title);
     setSources(null);
     setHydratedDocuments(parseHydratedDocuments(saved.hydratedDocuments));
+    setRevealingAnswerId(null);
     setMessages(savedMessages(saved));
   };
 
@@ -239,6 +249,7 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
         setHydratedDocuments((current) => mergeHydratedDocuments(current, answer.hydratedDocuments));
       }
       setMessages((current) => [...current, answerMessage(answer, answerId)]);
+      setRevealingAnswerId(answerId);
     } catch (cause) {
       if (generation === requestGeneration.current) {
         const status = cause instanceof ApiError ? cause.status : 0;
@@ -266,6 +277,7 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
     setHistoryLoading(false);
     setDraft("");
     setMessages([]);
+    setRevealingAnswerId(null);
     setHydratedDocuments({});
     setError(null);
     setQuestionFailure(null);
@@ -288,7 +300,7 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
   };
 
   return {
-    draft, setDraft, messages, hydratedDocuments, pending, error, history, historyOpen, historyLoading,
+    draft, setDraft, messages, revealingAnswerId, hydratedDocuments, pending, error, history, historyOpen, historyLoading,
     historyError, openingId, sourcePanel, earlier, loadEarlier, questionFailure,
     empty: messages.length === 0,
     currentId: messages.length ? conversation.current.id : null,

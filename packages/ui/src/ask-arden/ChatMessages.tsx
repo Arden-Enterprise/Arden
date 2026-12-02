@@ -11,7 +11,7 @@ export function ChatMessages({ chat, sourcesId, onSurfaceAction, onPrefillPrompt
   onSurfaceAction?: SurfaceActionHandler;
   onPrefillPrompt?: (prompt: string) => void;
 }) {
-  return <section className="ask-conversation" aria-label="Conversation">
+  return <section className={`ask-conversation${chat.privateNote ? " is-private" : ""}`} aria-label="Conversation">
     {chat.error && <div className="ask-thread-notice" role="alert"><Icon name="warning" size={14} /><span>{chat.error}</span></div>}
     {chat.earlier && <div className="ask-history-page">
       <button type="button" className="island-link-button"
@@ -22,7 +22,8 @@ export function ChatMessages({ chat, sourcesId, onSurfaceAction, onPrefillPrompt
         <Icon name="warning" size={14} /><span>{chat.earlier.error}</span>
       </div>}
     </div>}
-    {chat.messages.map((message) => <article key={message.id} className={`ask-message is-${message.role}`}>
+    {chat.messages.map((message) => <article key={message.id}
+      className={`ask-message is-${message.role}${message.id === chat.revealingAnswerId ? " is-revealing" : ""}`}>
       <div className="ask-message-meta"><span>{message.role === "member" ? "You" : "Arden"}</span>{message.unavailable && <small>Unavailable</small>}</div>
       {message.role === "assistant" && message.noteCoverage === "PARTIAL" && <div className="ask-thread-notice">
         <Icon name="warning" size={14} /><span>Based on selected passages. Other parts of this note were not reviewed.</span>
