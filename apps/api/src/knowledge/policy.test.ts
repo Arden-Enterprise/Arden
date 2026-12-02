@@ -24,10 +24,30 @@ describe("submission and review policy", () => {
     expect(canSubmitReaderSnapshot({ ...submissionInput, actor: { ...actor, status: "SUSPENDED" } })).toBe(false);
   });
 
-  it("requires the author's current primary department", () => {
+  it("requires the author's current primary department on unpublished drafts and allows Owner Department members on published docs (decision 0044)", () => {
     expect(canSubmitReaderSnapshot({ ...submissionInput, responsibleDepartmentId: "other-dept" })).toBe(false);
     expect(canSubmitReaderSnapshot({ ...submissionInput, authorPrimaryDepartmentId: "moved-dept" })).toBe(false);
     expect(canSubmitReaderSnapshot({ ...submissionInput, responsibleDepartmentId: null, authorPrimaryDepartmentId: null })).toBe(false);
+    // Unpublished initial drafts stay Original-author-only even if a teammate is in the department.
+    const teammate: MembershipActor = { membershipId: "teammate", organizationId: "org", status: "ACTIVE" };
+    expect(canSubmitReaderSnapshot({
+      ...submissionInput, actor: teammate, hasPublishedVersion: false, actorInOwnerDepartment: true,
+    })).toBe(false);
+    // Active Owner Department member (primary or secondary) may submit updates on a published document.
+    expect(canSubmitReaderSnapshot({
+      ...submissionInput, actor: teammate, authorPrimaryDepartmentId: "other-dept",
+      hasPublishedVersion: true, actorInOwnerDepartment: true,
+    })).toBe(true);
+    // Non-member of Owner Department cannot submit.
+    expect(canSubmitReaderSnapshot({
+      ...submissionInput, actor: teammate, authorPrimaryDepartmentId: "other-dept",
+      hasPublishedVersion: true, actorInOwnerDepartment: false,
+    })).toBe(false);
+    // Root can submit on a published document with an active Owner Department.
+    expect(canSubmitReaderSnapshot({
+      ...submissionInput, actor: { ...teammate, isRoot: true }, authorPrimaryDepartmentId: null,
+      hasPublishedVersion: true, actorIsRoot: true,
+    })).toBe(true);
   });
 
   it("derives the responsible department from the author and rejects any other department (decision 0014)", () => {

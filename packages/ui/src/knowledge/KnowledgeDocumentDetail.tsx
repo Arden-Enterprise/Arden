@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { knowledgeTypeLabel } from "@arden/domain";
+import { knowledgeTypeLabel, type DocumentContributor } from "@arden/domain";
 import { Icon } from "../shared/Icon";
+import type { ActiveEditorState } from "../shared/api-client";
 import type { KnowledgeCitationReference } from "./knowledgeCitation";
 import { clearHighlight, paintHighlight, quoteRanges } from "./citationHighlight";
 import { useReaderSummary, type ReaderSummaryOptions } from "./useReaderSummary";
@@ -18,6 +19,8 @@ export type ReaderDocumentVersion = {
   label: string;
   status: ReaderDocumentStatus | "PUBLISHED" | "EARLIER";
   publishedAt?: string;
+  /** Author of this published version (ADR 0044); null renders as "—". */
+  authorDisplayName?: string | null;
   /** Whole days until the expiration date, for EXPIRING. */
   expiresInDays?: number;
 };
@@ -36,6 +39,11 @@ export type ReaderDocumentMetadata = {
   activeVersionId: string;
   versions: ReaderDocumentVersion[];
   sensitiveLabel?: "CONFIDENTIAL" | "RESTRICTED";
+  /** ADR 0044 provenance metadata (never includes reviewer identities). */
+  showProvenance?: boolean;
+  originalAuthorDisplayName?: string | null;
+  contributors?: readonly DocumentContributor[];
+  activeEditor?: ActiveEditorState | null;
 };
 
 const informationCollapsedKey = "arden.reader.informationCollapsed";
@@ -235,8 +243,19 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
             : <dd>{dateLabel(metadata.expirationDate)}</dd>}</div>}
           {metadata.readers && <div><dt>Readers</dt><dd>{metadata.readers}</dd></div>}
           <div><dt>Owner department</dt><dd>{metadata.ownerDepartment}</dd></div>
+          {(metadata.showProvenance || metadata.originalAuthorDisplayName !== undefined) && (
+            <div><dt>Original author</dt><dd>{metadata.originalAuthorDisplayName ?? "—"}</dd></div>
+          )}
+          {metadata.contributors && metadata.contributors.length > 0 && (
+            <div><dt>Updated by</dt><dd>{metadata.contributors.map((entry) => entry.displayName ?? "—").join(", ")}</dd></div>
+          )}
           {metadata.publishedDate && <div><dt>Published</dt><dd>{dateLabel(metadata.publishedDate)}</dd></div>}
         </dl>
+        {!earlier && metadata.activeEditor && (
+          <p className="island-note" role="status">
+            Currently being edited by {metadata.activeEditor.isSelf ? "you" : (metadata.activeEditor.displayName ?? "a teammate")}.
+          </p>
+        )}
         {metadata.summary && <section className="knowledge-reader-summary" aria-labelledby="document-summary-title">
           <h3 id="document-summary-title">Summary</h3>
           <p>{metadata.summary}</p>
@@ -255,7 +274,11 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
               aria-label="Show document information" data-tooltip="Show document information" onClick={() => toggleInformation(false)}><Icon name="sidebar" size={14} /></button>}
             {canChooseVersion ? <label className="knowledge-reader-title-version"><span className="sr-only">Document version</span><select
               value={activeVersion.id} disabled={versionBusy} onChange={event => onVersionChange?.(event.target.value)}>
-              {metadata.versions.map(version => <option key={version.id} value={version.id}>{version.label || "Not recorded"}{version.publishedAt ? ` · ${dateLabel(version.publishedAt)}` : ""}</option>)}
+              {metadata.versions.map(version => <option key={version.id} value={version.id}>
+                {version.label || "Not recorded"}
+                {version.publishedAt ? ` · ${dateLabel(version.publishedAt)}` : ""}
+                {version.authorDisplayName !== undefined ? ` · ${version.authorDisplayName ?? "—"}` : ""}
+              </option>)}
             </select></label> : activeVersion.label && <small>v{activeVersion.label}</small>}
             {(surfaceActions || summaryOptions) && <div className="knowledge-reader-surface-actions">
               {summaryOptions && <button ref={aiButton} type="button" className="reader-ai-trigger"

@@ -909,6 +909,26 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
     showRoute(route);
   };
 
+  const openDraftRoute = (documentId: string) => {
+    const route: WorkspaceRoute = { view: "knowledge", at: { kind: "draft", id: documentId } };
+    if (invitationBatchSending && activeView === "organization-access") {
+      setIslandToast({ message: "Wait for invitations to finish before leaving Administration.", onDismiss: () => setIslandToast(null) });
+      return;
+    }
+    if (organizationDirty && activeView === "organization-access") {
+      routeAfterDiscard.current = { route, history: "push" };
+      setPendingAction("knowledge");
+      return;
+    }
+    historyTarget.current = null;
+    setNavOpen(false);
+    setRequestedReviewId(null);
+    setKnowledgeCitationTarget(null);
+    setOrganizationDirty(false);
+    setActiveView("knowledge");
+    requestRouteLocation(route, "push");
+  };
+
   const openNotificationTarget = (target: NotificationTarget) => {
     if (target.view === "review-queue") {
       setRequestedReviewId(target.id);
@@ -919,8 +939,12 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
       setKnowledgeRouteRequest({ location: { kind: "shared", id: target.itemId }, navigationId: crypto.randomUUID() });
       navigate("knowledge");
     } else if (target.view === "contribution") {
-      setRequestedReviewId(null);
-      navigate("knowledge", "submissions", target.documentId);
+      if (target.openDraft) {
+        openDraftRoute(target.documentId);
+      } else {
+        setRequestedReviewId(null);
+        navigate("knowledge", "submissions", target.documentId);
+      }
     } else if (target.view === "reported-case" || target.view === "maintenance-case") {
       showRoute(target.view === "reported-case"
         ? { view: "knowledge", at: { kind: "report", caseId: target.caseId } }
@@ -1260,6 +1284,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
                 organizationId={serverOrganizationId}
                 organizationName={activeMembership?.organization.name}
                 onOpenDocument={openDocument}
+                onUpdateDocument={(doc) => openDraftRoute(doc.documentId)}
                 pinnedDocumentIds={basket.documentIds}
                 onPinDocument={(doc) => {
                   if (basket.documentIds.has(doc.documentId)) basket.removeDocument(doc.documentId);

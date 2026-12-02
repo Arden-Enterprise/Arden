@@ -76,6 +76,16 @@ export interface MaintenanceTx {
   listDocumentVersions(documentId: string, pinnedVersionId: string): Promise<Array<Omit<MaintenanceVersionItem, "versionLabel" | "expirationDate"> & { versionLabel?: string | null; expirationDate?: string | null }>>;
   readPublicationProof(documentId: string, publishedVersionId: string): Promise<PublicationProof>;
   readPublicationSubmission(submissionId: string): Promise<PublicationSubmission | null>;
+  listPublicationRequests?(caseId: string): Promise<Array<{
+    submissionId: string;
+    requestType: "CONTENT" | "WITHDRAWAL";
+    status: "PENDING_REVIEW" | "APPROVED" | "REJECTED";
+    publicationState: string;
+    versionLabel: string | null;
+    title: string;
+    submittedAt: string;
+  }>>;
+  notifyOwnerDepartmentHandoff?(caseId: string, key: string, message: string): Promise<number>;
   autoLinkSimilarCases?(caseId: string): Promise<void>;
   saveLink(caseId: string, relatedCaseId: string, actorMembershipId?: string): Promise<void>;
   confirmLink?(caseId: string, relatedCaseId: string, actorMembershipId: string): Promise<void>;
@@ -497,6 +507,63 @@ export class MaintenanceCaseService {
         await this.append(tx, row, actor.membershipId, "MESSAGE", "REVIEWER",
           publishedVersionId ? `Linked publication ${publishedVersionId}.` : `Linked publication request ${submissionId}.`, new Date().toISOString());
       });
+  }
+
+  listPublicationRequests(userId: string, organizationId: string, caseId: string): Promise<{
+    items: Array<{
+      submissionId: string;
+      requestType: "CONTENT" | "WITHDRAWAL";
+      status: "PENDING_REVIEW" | "APPROVED" | "REJECTED";
+      publicationState: string;
+      versionLabel: string | null;
+      title: string;
+      submittedAt: string;
+    }>;
+  }> {
+    assertUuid(organizationId);
+    assertUuid(caseId);
+    return this.port.transaction(userId, organizationId, async (tx) => {
+      const actor = await this.requireActor(tx, organizationId);
+      const row = await this.readCaseRow(tx, caseId);
+      if (!row) throw new MaintenanceError("DENIED");
+      const access = await this.accessFor(tx, row);
+      const view = projectCase(row, actor, access);
+      if (!view || view.kind === "minimal" || view.kind === "reporter"
+        || (!actorCanReviewCase(row, actor, access) && !access.isAdmin)) {
+        throw new MaintenanceError("DENIED");
+      }
+      const items = tx.listPublicationRequests ? await tx.listPublicationRequests(caseId) : [];
+      return { items };
+    });
+  }
+
+  handoffToOwnerDepartment(userId: string, organizationId: string, caseId: string, expectedRevision: number,
+    note: string, commandKey: string): Promise<CaseProjection & { handoffNotifiedCount?: number }> {
+    const cleanNote = note.trim();
+    if (cleanNote.length < 1 || cleanNote.length > 2000) throw new MaintenanceError("INVALID");
+    let notifiedCount: number | undefined;
+    return this.withCommand(userId, organizationId, caseId, commandKey,
+      ["handoff", String(expectedRevision), cleanNote], async (tx, actor, row) => {
+        if (row.assigneeMembershipId !== actor.membershipId || !(await this.canActorReview(tx, actor, row))) {
+          throw new MaintenanceError("DENIED");
+        }
+        if (row.revision !== expectedRevision || row.reporterStatus === "Resolved") {
+          throw new MaintenanceError("CONFLICT");
+        }
+        row.revision += 1;
+        await tx.saveCase(row);
+        await this.append(tx, row, actor.membershipId, "MESSAGE", "REVIEWER",
+          `Requested Owner Department update: ${cleanNote}`, new Date().toISOString());
+        if (tx.notifyOwnerDepartmentHandoff) {
+          notifiedCount = await tx.notifyOwnerDepartmentHandoff(
+            row.caseId,
+            `${row.caseId}:r${row.revision}`,
+            formatOwnerDepartmentHandoffMessage(cleanNote),
+          );
+        }
+      }).then((projection) => notifiedCount === undefined
+      ? projection
+      : { ...projection, handoffNotifiedCount: notifiedCount });
   }
 
   confirmPublication(userId: string, organizationId: string, caseId: string, expectedRevision: number,
@@ -1399,6 +1466,14 @@ export class MaintenanceCaseService {
       recipientMembershipId: recipient, logicalKey, message,
     });
   }
+}
+
+function formatOwnerDepartmentHandoffMessage(note: string): string {
+  const compact = note.replace(/\s+/g, " ").trim();
+  const prefix = "Update requested: ";
+  const maxBody = 200 - prefix.length;
+  if (compact.length <= maxBody) return `${prefix}${compact}`;
+  return `${prefix}${compact.slice(0, maxBody - 1).trimEnd()}…`;
 }
 
 function encodeCaseCursor(row: Pick<CaseRecord, "createdAt" | "caseId">): string {

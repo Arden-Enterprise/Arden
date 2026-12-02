@@ -241,6 +241,29 @@ export function cancelMaintenanceAnalysis(platform: Platform, organizationId: st
   });
 }
 
+export type MaintenancePublicationRequest = {
+  submissionId: string;
+  requestType: "CONTENT" | "WITHDRAWAL";
+  status: "PENDING_REVIEW" | "APPROVED" | "REJECTED";
+  publicationState: string;
+  versionLabel: string | null;
+  title: string;
+  submittedAt: string;
+};
+
+export function listMaintenancePublicationRequests(platform: Platform, organizationId: string, caseId: string): Promise<{
+  items: MaintenancePublicationRequest[];
+}> {
+  return apiRequest(platform, `${base(organizationId)}/cases/${caseId}/publication-requests`);
+}
+
+export function handoffMaintenanceToOwnerDepartment(platform: Platform, organizationId: string, caseId: string,
+  input: { expectedRevision: number; note: string }, idempotencyKey: string): Promise<MaintenanceCase & { handoffNotifiedCount?: number }> {
+  return apiRequest(platform, `${base(organizationId)}/cases/${caseId}/handoff`, {
+    method: "POST", headers: { "Idempotency-Key": idempotencyKey }, body: JSON.stringify(input),
+  });
+}
+
 export function compareMaintenanceCase(platform: Platform, organizationId: string, caseId: string,
   fromPublishedVersionId: string, toPublishedVersionId: string): Promise<MaintenanceComparison> {
   return apiRequest(platform, `${base(organizationId)}/cases/${caseId}/compare`, {

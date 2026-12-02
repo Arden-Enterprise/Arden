@@ -678,6 +678,12 @@
       "filename": "0113_organization_deletion_notices.sql",
       "sha256": "463574c7e235c4d0c51e899ea1efb3006eda0291a320ed2493a440d1b2ba3643",
       "rollout": "operator"
+    },
+    {
+      "id": "0114",
+      "filename": "0114_department_maintained_documents_and_provenance.sql",
+      "sha256": "30d86462923dad37a8c9bdeda6b53120b9318ea9544de9a7768e4c8a30ce6636",
+      "rollout": "operator"
     }
   ]
 }

@@ -4,6 +4,7 @@ import { rememberReturnPath } from "../app/workspaceRoute";
 import type {
   AnswerScopeFilter,
   BoundUiSurface,
+  DocumentContributor,
   DocumentRelationshipType,
   GraphRelationshipEdge,
   HydratedDocumentSummary,
@@ -19,8 +20,8 @@ import type {
 export type TargetReaders = { mode: "ORGANIZATION" | "DEPARTMENT" | "SELECTED_MEMBERS";
   departmentId: string | null; memberIds: string[] };
 export type NotificationTarget = { view: "review-queue"; id: string } | { view: "knowledge"; publicationId?: string }
-  /** Decision 0032: My Documents with this document selected (e.g. to decide an on-behalf renewal). */
-  | { view: "contribution"; documentId: string }
+  /** Decision 0032/0044: Submissions or direct draft editor when `openDraft` is set (Owner Dept handoff). */
+  | { view: "contribution"; documentId: string; openDraft?: boolean }
   /** Decision 0034: a private item shared directly with this member. */
   | { view: "shared-item"; itemId: string }
   | { view: "reported-case"; caseId: string }
@@ -96,9 +97,19 @@ export type KnowledgeOptions = {
   audiences: Array<{ id: string; name: string; departmentId: string | null;
     kind: "ORGANIZATION_ALL" | "DEPARTMENT_ALL" | "GROUP" }>;
 };
+export type ActiveEditorState = {
+  isSelf: boolean;
+  displayName: string | null;
+  updatedAt: string;
+  stale: boolean;
+};
 export type KnowledgeDraftRecord = {
   management?: KnowledgeMetadata | null;
   hasPublishedVersion?: boolean;
+  isOriginalAuthor?: boolean;
+  originalAuthorDisplayName?: string | null;
+  activeEditor?: ActiveEditorState | null;
+  canDiscardUpdate?: boolean;
   targetReaders?: TargetReaders | null;
   id: string;
   organizationId: string;
@@ -123,6 +134,10 @@ export type KnowledgeDraftVersionSummary = {
 export type KnowledgeDraftVersionRecord = KnowledgeDraftVersionSummary & { body: string; pdfBase64?: string };
 export type KnowledgeDraftSummary = {
   canDelete?: boolean;
+  isOriginalAuthor?: boolean;
+  originalAuthorDisplayName?: string | null;
+  activeEditor?: ActiveEditorState | null;
+  canDiscardUpdate?: boolean;
   management?: KnowledgeMetadata | null;
   hasPublishedVersion?: boolean;
   targetReaders?: TargetReaders | null;
@@ -235,6 +250,12 @@ export type PublishedKnowledge = {
   validUntil: string | null;
   /** Home AUTHOR column: the active author's display name; null shows "—" (decision 0032). */
   authorName?: string | null;
+  /** ADR 0044 provenance metadata (never includes reviewer identities). */
+  originalAuthorId?: string | null;
+  originalAuthorDisplayName?: string | null;
+  contributors?: DocumentContributor[];
+  canUpdate?: boolean;
+  activeEditor?: ActiveEditorState | null;
   canEditRelationships?: boolean;
   body?: string;
   mimeType?: "text/plain" | "application/pdf";
@@ -382,8 +403,9 @@ async function loadPublishingList<T extends { id: string }>(platform: Platform, 
   const seen = new Set<string>();
   let cursor: string | undefined;
   do {
+    const separator = path.includes("?") ? "&" : "?";
     const page: { items: T[]; nextCursor?: string } = await request(platform,
-      cursor ? `${path}?${new URLSearchParams({ cursor })}` : path);
+      cursor ? `${path}${separator}${new URLSearchParams({ cursor })}` : path);
     for (const item of page.items) if (!items.has(item.id)) items.set(item.id, item);
     cursor = page.nextCursor;
     if (cursor) {
@@ -394,8 +416,23 @@ async function loadPublishingList<T extends { id: string }>(platform: Platform, 
   return [...items.values()];
 }
 
-export function listKnowledgeDrafts(platform: Platform, organizationId: string): Promise<KnowledgeDraftSummary[]> {
-  return loadPublishingList(platform, `${knowledgePath(organizationId)}/drafts`);
+export function listKnowledgeDrafts(platform: Platform, organizationId: string, scope: "MY" | "DEPARTMENT" = "MY"): Promise<KnowledgeDraftSummary[]> {
+  const suffix = scope === "DEPARTMENT" ? "?scope=DEPARTMENT" : "";
+  return loadPublishingList(platform, `${knowledgePath(organizationId)}/drafts${suffix}`);
+}
+
+export function discardUpdateDraft(platform: Platform, organizationId: string,
+  draftId: string, version: number): Promise<{ discarded: true }> {
+  return request(platform, `${knowledgePath(organizationId)}/drafts/${draftId}/discard-update`, {
+    method: "POST", headers: { "If-Match": `"${version}"` },
+  });
+}
+
+export function transferDocumentOwnerDepartment(platform: Platform, organizationId: string,
+  documentId: string, targetDepartmentId: string, reason: string): Promise<{ transferred: true }> {
+  return request(platform, `${knowledgePath(organizationId)}/documents/${documentId}/transfer-department`, {
+    method: "POST", body: JSON.stringify({ targetDepartmentId, reason }),
+  });
 }
 
 export function deleteKnowledgeDraft(platform: Platform, organizationId: string,
@@ -714,6 +751,7 @@ export function getKnowledgeGraph(
     if (query.view) params.set("view", query.view);
     if (query.q && query.q.trim()) params.set("q", query.q.trim().slice(0, 120));
     if (query.ownerDepartmentId) params.set("ownerDepartmentId", query.ownerDepartmentId);
+    if (query.contributorId) params.set("contributorId", query.contributorId);
     if (query.typeCode) params.set("typeCode", query.typeCode);
     if (query.collectionId) params.set("collectionId", query.collectionId);
     if (query.readerScope) params.set("readerScope", query.readerScope);
@@ -1285,7 +1323,14 @@ function requireDesktopBridge() {
   return window.ardenDesktop;
 }
 
-export type PublishedVersionChoice = { publishedVersionId: string; label: string | null; publishedAt: string; current: boolean };
+export type PublishedVersionChoice = {
+  publishedVersionId: string;
+  label: string | null;
+  publishedAt: string;
+  current: boolean;
+  authorId?: string | null;
+  authorDisplayName?: string | null;
+};
 export async function listPublishedVersions(platform: Platform, organizationId: string, documentId: string): Promise<{ items: PublishedVersionChoice[] }> {
   return parsePublishedVersions(await request<unknown>(platform, `${knowledgePath(organizationId)}/documents/${documentId}/versions`));
 }

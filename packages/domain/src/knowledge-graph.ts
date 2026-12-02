@@ -97,6 +97,14 @@ export interface AnswerScopeFilter {
   documentIds: readonly string[];
 }
 
+export interface DocumentContributor {
+  /** Active membership UUID, strictly null whenever the member is inactive/departed or displayName is null. */
+  memberId: string | null;
+  /** Active display name ("Root" for Root), or null when departed/inactive ("—" in UI). */
+  displayName: string | null;
+  latestPublishedAt: string;
+}
+
 export interface KnowledgeGraphQuery {
   view?: GraphViewMode;
   q?: string;
@@ -105,6 +113,7 @@ export interface KnowledgeGraphQuery {
   collectionId?: string;
   readerScope?: GraphReaderScope;
   validity?: GraphValidityFilter;
+  contributorId?: string;
   includeLinks?: boolean;
   relationshipTypes?: string;
   monitor?: boolean;
@@ -123,7 +132,16 @@ export interface GraphDocumentNode {
   version: string;
   ownerDepartmentId: string;
   ownerDepartmentName: string;
+  /** Current published version's author display name (backward-compatible with Ask Arden & registers). */
   authorDisplayName: string | null;
+  /** Immutable Original author active membership UUID (strictly null when departed/inactive). */
+  originalAuthorId: string | null;
+  /** Immutable Original author active display name ("Root" for Root, null when departed -> "—"). */
+  originalAuthorDisplayName: string | null;
+  /** Ordered distinct subsequent version authors (never includes reviewer/approver identities). */
+  contributors: DocumentContributor[];
+  /** True when caller satisfies ADR 0044 Decision #2 (Owner Department + Target Readers, or Root). */
+  canUpdate: boolean;
   publishedAt: string;
   validUntil: string | null;
   validityStatus: ValidityStatus;

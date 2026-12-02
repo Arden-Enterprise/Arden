@@ -1195,4 +1195,79 @@ describe("Flow 4 T-21 hybrid similar Maintenance case linking", () => {
     await expect(revokingSvc.listRelatedSuggestions(reviewer.userId, org, c1.caseId))
       .rejects.toMatchObject({ code: "DENIED" });
   });
+
+  it("lists document publication requests for reviewers and executes F4-05b Owner Department handoff", async () => {
+    const memory = new MemoryMaintenance();
+    memory.anchors.set(`${documentId}:${versionId}`, {
+      organizationId: org, documentId, publishedVersionId: versionId, contentHash: "ab".repeat(32),
+      title: "IT Support Guide", classification: "INTERNAL", departmentId: "dept",
+      authorMembershipId: author.membershipId, isExpired: false,
+    });
+    memory.grants.add(reviewer.membershipId);
+    const handoffCalls: Array<{ caseId: string; key: string; message: string }> = [];
+    const reqId = randomUUID();
+    const port: MaintenancePort = {
+      transaction: (userId, organizationId, work) => {
+        const actor = userId === reporter.userId ? reporter : reviewer;
+        return memory.transaction(userId, organizationId, (tx) => work({
+          ...tx,
+          listPublicationRequests: async () => [{
+            submissionId: reqId,
+            requestType: "CONTENT",
+            status: "PENDING_REVIEW",
+            publicationState: "NONE",
+            versionLabel: "2.0",
+            title: "IT Support Guide fix",
+            submittedAt: "2026-12-01T00:00:00Z",
+          }],
+          notifyOwnerDepartmentHandoff: async (caseId, key, message) => {
+            handoffCalls.push({ caseId, key, message });
+            return 2;
+          },
+        }), actor);
+      },
+    };
+    const svc = new MaintenanceCaseService(port);
+    const created = await svc.createCase(reporter.userId, org, {
+      origin: "READER_REPORT", documentId, publishedVersionId: versionId, description: "Section 2 outdated.",
+    }, randomUUID());
+    const claimed = await svc.claimCase(reviewer.userId, org, created.caseId, 1, randomUUID());
+    expect(claimed.kind).toBe("assigned");
+
+    const listed = await svc.listPublicationRequests(reviewer.userId, org, created.caseId);
+    expect(listed.items).toHaveLength(1);
+    expect(listed.items[0]?.submissionId).toBe(reqId);
+    await expect(svc.listPublicationRequests(reporter.userId, org, created.caseId)).rejects.toThrow("DENIED");
+
+    const updated = await svc.handoffToOwnerDepartment(reviewer.userId, org, created.caseId, 2, "Please revise step 2.", randomUUID());
+    expect(updated.kind).toBe("assigned");
+    expect(updated.handoffNotifiedCount).toBe(2);
+    expect(handoffCalls).toHaveLength(1);
+    expect(handoffCalls[0]?.caseId).toBe(created.caseId);
+    expect(handoffCalls[0]?.message).toBe("Update requested: Please revise step 2.");
+    expect(memory.events.some((e) => e.caseId === created.caseId && e.message.includes("Requested Owner Department update: Please revise step 2."))).toBe(true);
+
+    // Long notes truncate cleanly to <= 200 characters without leaking case IDs, and zero-recipient outcomes are reported.
+    const longNote = "Update\n  step 3 " + "x".repeat(240);
+    let returnZero = true;
+    const zeroPort: MaintenancePort = {
+      transaction: (userId, organizationId, work) => {
+        const actor = userId === reporter.userId ? reporter : reviewer;
+        return memory.transaction(userId, organizationId, (tx) => work({
+          ...tx,
+          notifyOwnerDepartmentHandoff: async (caseId, key, message) => {
+            handoffCalls.push({ caseId, key, message });
+            return returnZero ? 0 : 1;
+          },
+        }), actor);
+      },
+    };
+    const zeroSvc = new MaintenanceCaseService(zeroPort);
+    const zeroResult = await zeroSvc.handoffToOwnerDepartment(reviewer.userId, org, created.caseId, 3, longNote, randomUUID());
+    expect(zeroResult.handoffNotifiedCount).toBe(0);
+    expect(handoffCalls[1]?.message.startsWith("Update requested: Update step 3 ")).toBe(true);
+    expect(handoffCalls[1]?.message.length).toBeLessThanOrEqual(200);
+    expect(handoffCalls[1]?.message).not.toContain(created.caseId);
+    returnZero = false;
+  });
 });

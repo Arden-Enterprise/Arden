@@ -694,6 +694,36 @@ class PgMaintenanceTx implements MaintenanceTx {
     }));
   }
 
+  async listPublicationRequests(caseId: string) {
+    const result = await this.client.query<{
+      submission_id: string;
+      request_type: "CONTENT" | "WITHDRAWAL";
+      status: "PENDING_REVIEW" | "APPROVED" | "REJECTED";
+      publication_state: string;
+      version_label: string | null;
+      title: string;
+      submitted_at: Date;
+    }>(`SELECT submission_id, request_type, status, publication_state, version_label, title, submitted_at
+        FROM list_maintenance_publication_requests($1::uuid)`, [caseId]);
+    return result.rows.map((row) => ({
+      submissionId: row.submission_id,
+      requestType: row.request_type,
+      status: row.status,
+      publicationState: row.publication_state,
+      versionLabel: row.version_label,
+      title: row.title,
+      submittedAt: row.submitted_at.toISOString(),
+    }));
+  }
+
+  async notifyOwnerDepartmentHandoff(caseId: string, key: string, message: string): Promise<number> {
+    const result = await this.client.query<{ notified: number }>(
+      `SELECT notify_owner_department_handoff($1::uuid, $2::text, $3::text) AS notified`,
+      [caseId, key, message],
+    );
+    return result.rows[0]?.notified ?? 0;
+  }
+
   async markRead(membershipId: string, caseId: string): Promise<void> {
     await this.client.query(`UPDATE notification SET read_at = now()
       WHERE organization_id = $1 AND resource_id = $2 AND recipient_id = $3

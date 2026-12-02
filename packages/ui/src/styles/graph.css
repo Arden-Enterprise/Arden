@@ -1002,6 +1002,32 @@
   }
 }
 
+/* ---------- People / Provenance Overlay (ADR 0044) ---------- */
+.graph-card-person {
+  border-style: dashed;
+  border-color: var(--arden-accent-border);
+  background: var(--arden-surface-raised);
+}
+
+.graph-edge-provenance path {
+  stroke: var(--arden-accent-border);
+  stroke-dasharray: 4 3;
+}
+
+.graph-toolbar-provenance {
+  display: block;
+  margin-top: 2px;
+  color: var(--arden-text-muted);
+  font-size: 11px;
+}
+
+.graph-outline-provenance {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: 6px;
+}
+
 /* ---------- Accessibility Media Queries ---------- */
 @media (prefers-reduced-motion: reduce) {
   .graph-floating-toolbar {

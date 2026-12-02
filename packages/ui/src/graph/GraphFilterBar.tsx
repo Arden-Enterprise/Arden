@@ -19,6 +19,7 @@ export interface GraphFilterBarProps {
   displayMode: GraphDisplayMode;
   departments: ReadonlyArray<{ id: string; name: string }>;
   collections: ReadonlyArray<{ id: string; name: string }>;
+  contributors?: ReadonlyArray<{ id: string; name: string }>;
   capabilities: KnowledgeGraphPayload["capabilities"];
   matchedCount: number;
   totalCount: number;
@@ -55,6 +56,7 @@ export function GraphFilterBar({
   displayMode,
   departments,
   collections,
+  contributors = [],
   capabilities,
   matchedCount,
   totalCount,
@@ -157,6 +159,20 @@ export function GraphFilterBar({
           ))}
         </select>
 
+        {contributors.length > 0 && (
+          <select
+            className="graph-select"
+            aria-label="Author or contributor"
+            value={state.contributorId}
+            onChange={(event) => onChange({ contributorId: event.target.value })}
+          >
+            <option value="">All authors &amp; contributors</option>
+            {contributors.map((person) => (
+              <option key={person.id} value={person.id}>{person.name}</option>
+            ))}
+          </select>
+        )}
+
         <select
           className="graph-select"
           aria-label="Document type"
@@ -232,6 +248,16 @@ export function GraphFilterBar({
         >
           <Icon name="branch" size={13} />
           Cross-links
+        </button>
+
+        <button
+          type="button"
+          className={`graph-chip-toggle graph-instant-toggle${state.showPeople ? " is-active" : ""}`}
+          aria-pressed={state.showPeople}
+          onClick={() => onChange({ showPeople: !state.showPeople })}
+        >
+          <Icon name="people" size={13} />
+          People
         </button>
 
         {state.includeLinks && (
