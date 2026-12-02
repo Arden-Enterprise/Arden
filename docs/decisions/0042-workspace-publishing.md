@@ -1,6 +1,6 @@
 # 0042 My Workspace and Publishing
 
-Accepted by the requesting maintainer on 2 December 2026. The maintainer approved implementing the revised workspace and consolidating new uploads into it. Baseline staging commit `b3bb4db`. This revises the member navigation and share entry points in [ADR 0034](0034-share-button-direct-share-and-private-pdf.md).
+Accepted by the requesting maintainer on 2 December 2026. The maintainer approved implementing the revised workspace and consolidating new uploads into it. Baseline staging commit `b3bb4db`. This revises the member navigation and share entry points in [ADR 0034](0034-share-button-direct-share-and-private-pdf.md). Extended on 2 December 2026 by [ADR 0044](0044-department-maintained-documents-and-provenance.md) (`Publishing → Department` active update drafts) and [ADR 0046](0046-document-summary-and-navigation-consolidation.md) (merging `Master List` into `Home` and consolidating `Ask Arden` into the Topbar; both not yet implemented).
 
 ## Member workflow
 

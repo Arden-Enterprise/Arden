@@ -1,6 +1,6 @@
 # 0022: Home start page and reader validity
 
-Status: accepted; the published-version history deferral is superseded by [0040](0040-published-version-history-and-update-review-diff.md)
+Status: accepted; the published-version history deferral is superseded by [0040](0040-published-version-history-and-update-review-diff.md); separate Master List / Ask Arden sidebar duplication is superseded by [0046](0046-document-summary-and-navigation-consolidation.md) (accepted 2026-12-02, not yet implemented)
 Date: 2026-11-15
 Decision owner/approval: project team leader (Ngô Quang Khôi), in the project conversation on 2026-11-15, after reviewing the Home and reader mockups
 Record author: Claude, from the team leader's explicit choices in that conversation

@@ -12,6 +12,35 @@
 
 **Runtime checkpoint, 2026-11-19** — The sequence below is unchanged. On disposable PostgreSQL, a reader pins the current published version without reading the author-only draft. An administrator reassignment sets the existing admin flag inside the maintenance transaction. Removing the current publication pointer, not a validity date, is what hides the reporter's detail and history. Signed-in screens remain unverified.
 
+## 2026-12-02 revision — Root/IAM alignment, expiry checks, hybrid case linking & department handoff ([ADR 0045](../../decisions/0045-flow4-governance-alignment-and-hybrid-case-linking.md))
+
+Accepted on 2026-12-02 (implementation not started; supersedes conflicting intake, routing, and handoff steps below once implemented):
+
+```mermaid
+flowchart TD
+    R["Flow 3 · Open current published version"] --> A["F4-01a · Report an issue (scoped reviewers see mode switch inside dialog)"]
+    A --> V{"Active member, readable & unexpired version (UTC day)?"}
+    V -->|"Expired"| E1["Refuse intake; steer to Flow 2 renewal or withdrawal"]
+    V -->|"Denied or stale"| X["Safe 404 / 409 error; preserve form where allowed"]
+    V -->|"Valid"| C["F4-01d · Persist version-pinned case + anchor page/passage"]
+    C --> L["Reviewed SECURITY DEFINER sync Postgres match (same doc, dept, reader_mode, classification)"]
+    L -->|"High similarity & pair not DISMISSED"| SL["Attach SYSTEM_SUGGESTED case_link (reviewer/admin only)"]
+    C --> D{"Eligible reviewer grant, IAM_DOCUMENT_GOVERNANCE triage, or Root?"}
+    D -->|"Matching grant / triage exception"| N["Notify eligible reviewers; fallback to IAM_DOCUMENT_GOVERNANCE, then Root only if none exist"]
+    SL --> N
+    N --> Q["Claim in Reviews → Maintenance (Member or Root Workspace; Root content opens trigger ADR 0041 B4)"]
+    Q --> CMP["F4-03 · Compare versions (public labels VH-08, Core PDF text diff 200k cap + originals)"]
+    Q --> SIM["On-demand suggestions (Core + opt-in services/ai/ /v1/maintenance-similarities, scope pre-filtered)"]
+    SIM -->|"1-click Confirm"| CM["Update pair to MANUAL + ACTIVE"]
+    SIM -->|"1-click Dismiss"| DM["Update pair to DISMISSED across all reviewers (log LINK_UPDATED)"]
+    CMP --> HO{"Decision?"}
+    HO -->|"Needs update"| H2["F4-05b · Request update from Owner Department (ADR 0044 -> Publishing draft)"]
+    H2 --> P{"F4-06a · Verify unexpired replacement (UTC-inclusive) or applied withdrawal; bar remedy-author self-close"}
+    HO -->|"No change needed"| P2["Confirm NO_CHANGE_NEEDED (refused if expired & unrenewed; requires renewal or WITHDRAWN)"]
+    P -->|"Confirmed"| DONE["F4-07 · Close case, audit (selfApproved: true when ADR 0043 applies), notify reporter"]
+    P2 --> DONE
+```
+
 ```mermaid
 flowchart LR
     UI["Shared React · Web and Electron"] -->|"F4-01 to F4-07 · Authenticated requests"| C["Arden Core · Cases and policy"]

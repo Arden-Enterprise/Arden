@@ -40,6 +40,67 @@ After T-14's exact-source path, prove durable analysis, exact citations, cancell
 
 After T-11–T-17, capture signed-in browser and Electron acceptance with synthetic data. Track the separately authorized live provider result as its own release gate. Return evidence for AC-01–AC-10 through V-01–V-11. [Runtime Task 8](../../superpowers/plans/2026-11-19-flow-4-runtime-integration.md#task-8--run-the-signed-in-journey-and-return-evidence)
 
+---
+
+## 2026-12-02 Revision Slices (ADR 0044, ADR 0045 & ADR 0046)
+
+Execution sequencing, target file lists, migration inventories, and verification commands live in [PLAN.md](PLAN.md). All slices below preserve the 55-table baseline (**0 new tables**, **0 new PostgreSQL extensions**), target migration slot `0110+` after in-flight migration `0109` / ADR `0043` (`feat/admin-self-approval-permission`, PR `#157`) lands on `staging`, and build on [ADR 0042](../../decisions/0042-workspace-publishing.md) (`staging` `a5fce7d`).
+
+## T-19 — Flow 4 Root/IAM governance, real expiry, RLS hardening & pagination
+
+- **Blocked by:** In-flight ADR `0043` / migration `0109` landing on `staging` (for final migration numbering and `IAM_SELF_APPROVAL` SQL helpers).
+- **What it delivers:** Full Root Flow 4 Maintenance authority in `Root Workspace → Reviews → Maintenance` (ADR 0041 B4 author notice on any other author's content opening, `maintenance-case` & `reported-case` direct case-detail routing), `IAM_DOCUMENT_GOVERNANCE` triage/reassignment-only enforcement + Root escalation only when no reviewer or governance admin exists, ADR `0043`-aligned self-decision split (`audit_event` `selfApproved: true`, zero UI label, remedy-author `UPDATED` block, `canReview` = `IAM_DOCUMENT_GOVERNANCE || IAM_SELF_APPROVAL || activeReviewerGrant`), UTC-inclusive expiry refusal on intake + `maintenance_publication_proof` + mid-case expiry preserving reporter access + `decideNoChange()` guard on `NO_CHANGE_NEEDED`, disambiguated open-case counts (`'Submitted'`/`'In Progress'` across both origins), tightened RLS (`maintenance_case_update` claim-steal fix, `case_event` pre-claim isolation, `case_analysis` active-grant recheck, `case_link`), batched/cursor-paginated `listCases` (`cursor`/`limit` allowlisted in Electron), `anchor_page`/`anchor_passage` projection, and retirement of no-op `POST /maintenance/imports`.
+- **Covers:** `AC-11`, `AC-12`, `AC-15` (governance/RLS/pagination/import portion), `RW-AC12`.
+- **Verify:** Real PostgreSQL 17 integration suite (post-ownership handoff under `arden_runtime`), API unit/HTTP tests, Desktop `apiRequestPolicy.ts` tests, and Root + Member UI tests.
+
+## T-20 — Flow 4 public version labels, Core PDF diff & ADR 0037 AI `/v3` contract
+
+- **Blocked by:** `T-19`.
+- **What it delivers:** Public author version labels + dates (`VH-08`, zero internal `Version N`), Core-local bounded PDF text diff (`200k` cap, zero AI calls) + side-by-side originals in `Version changes`, versioned `/v3/maintenance-analyses` (preserving `/v2` intact) registered in `services/ai/schemas/parity-manifest.json`, per-org AI opt-in enforcement, `usageEvents` telemetry, bounded `20k` evidence + problem/anchor/instructions + verified quote retention, in-process Core background worker polling, and Desktop `apiRequestPolicy.ts` updates (`compare` `24 MiB` + `45s`, Root-forwarded main-owned timeouts).
+- **Covers:** `AC-13`.
+- **Verify:** `services/ai` contract & parity tests, API analysis unit/HTTP tests, Desktop timeout/limit policy tests (Member & Root), and Web/Electron `Version changes` UI tests.
+
+## T-21 — Hybrid similar Maintenance case linking
+
+- **Blocked by:** `T-19` (opt-in `services/ai/` `/v1/maintenance-similarities` also follows `T-20` parity/telemetry seam).
+- **What it delivers:** In-place `case_link` columns (`link_origin`, `state`, `similarity_score`, `confirmed_by_id`/`confirmed_at`, `dismissed_by_id`/`dismissed_at`, `UPDATE` grant/writer, `state = 'ACTIVE'` filtering on existing reads), `case_event.event_type` `'LINK_UPDATED'`, `ai_usage.operation` `'MAINTENANCE_SIMILARITY'`, reviewed `SECURITY DEFINER` sync intake matcher (`to_tsvector` + token/anchor overlap on same `document_id`, `review_department_id`, `maintenance_version_reader_mode`, and `pv.classification`, registered in `security-definer-owner-repair.sql`), scope-pre-filtered on-demand suggestions (Core + opt-in `services/ai/`), 1-click Confirm / pair-level Dismiss + manual re-link `UPDATE` in Related Cases rail, Desktop route allowlist, and strict reporter invisibility.
+- **Covers:** `AC-14`.
+- **Verify:** Real PostgreSQL 17 cross-classification/cross-scope isolation & pair-dismissal/re-link tests, `services/ai` similarity contract tests, Desktop IPC tests, and Related Cases UI tests.
+
+### Checkpoint A (after T-19–T-21)
+- [ ] Flow 4 PostgreSQL 17 ownership-handoff suite, `services/ai` parity checks, Desktop IPC tests, Web & Electron builds, and live walkthrough of Root + Member Maintenance pass.
+
+## T-22 — Department-maintained published documents, provenance & F4-05b handoff
+
+- **Blocked by:** In-flight ADR `0043` / migration `0109` landing on `staging` (`F4-05b` handoff and searchable Flow 4 pickers also depend on `T-19`).
+- **What it delivers:** In-place `company_document` `active_editor_id`/`active_editor_updated_at` (`GRANT UPDATE`), Target-Readers-gated (`actor_in_reader_selection`) active Owner Department update drafting (`Update document` / `Publishing → Department`), Core `policy.ts` + `repository.ts` acting-member & secondary-department fixes, single-editor write guard + `discardUpdateDraft` reset (respecting `0093`/`0101`, 24h TTL / inactive / departed auto-release, `IAM_DOCUMENT_GOVERNANCE` discard-only), sticky `owner_department_id` + audited `transferOwnerDepartment` (blocked during `PENDING_REVIEW`, updates live views/routing, archived-department recovery), `RENEWAL`/`READER_CHANGE`/`WITHDRAWAL` alignment on current `published_version.author_id`, `protect_published_version_content` `author_id` lock, reviewed `SECURITY DEFINER` active-contributor lookup helper (`security-definer-owner-repair.sql`), Document Information & Version History provenance (`"Root"`, `"—"`, zero reviewer identities), Desktop allowlists, and F4-05b Owner Department handoff + searchable Flow 4 pickers.
+- **Covers:** `F07-AC11`, `F08-AC8`, `F09-AC7` (self-approval `submitted_by_id`), `AC-15` (handoff & pickers).
+- **Verify:** Real PostgreSQL 17 RLS/trigger integration tests (unpublished initial draft block, confidential `SELECTED_MEMBERS`/withdrawn block, `discardUpdateDraft` reset, sticky department transfer, Renewal/Reader-Change/Withdrawal parity), API/Desktop IPC tests, and Web/Electron UI tests.
+
+## T-23 — Knowledge Graph provenance, Author/Contributor filter & opt-in `People` overlay
+
+- **Blocked by:** `T-22` (Monitor open-case count alignment also depends on `T-19`).
+- **What it delivers:** Unified provenance DTO on `GraphDocumentNode` (`authorDisplayName`, `originalAuthorId`/`originalAuthorDisplayName`, `contributors`, `canUpdate`; departed IDs strictly `null`), rendering in Graph floating toolbar and Outline view, Author/Contributor filter (`contributorId` allowlisted in Electron for `> 500` server narrowing), bounded opt-in **`People`** overlay toggle (off by default, active members only, ELK `250`/`500` cap, Outline parity), and aligned Target-Readers-gated Monitor Mode counts.
+- **Covers:** `F12-KG-AC7`, `F12-KG-AC8` (Graph provenance/Monitor portion).
+- **Verify:** Graph PostgreSQL 17 integration tests, layout/Outline unit tests, Desktop IPC tests, and Web/Electron Graph visual + keyboard checks.
+
+## T-24 — AI-generated, user-editable Document summary & `Key takeaways` alignment
+
+- **Blocked by:** `T-22` (for department `canUpdate` / `Edit summary` wiring).
+- **What it delivers:** Optional `metadata.summary` (max 600 chars enforced in domain, Ajv, and DB), `POST .../drafts/:draftId/summary-draft` → `services/ai/` `/v1/draft-summaries` (registered in `parity-manifest.json`, per-org opt-in, `ai_usage.operation = 'DRAFT_SUMMARY'`, `NO_TEXT`/`TOO_LARGE` fallback, Electron `45s` allowlist), `RootPdfSubmissionForm` Cancel-discard & Change-PDF handling when auto-saving before AI extraction, freezing through Flow 2 review under ADR 0011, review summary diff, canonical Document summary display + `Edit summary` in Document Information, and renaming `Arden AI (Ctrl J)`'s Summary tab to **`Key takeaways`** (`Reader AI breakdown`).
+- **Covers:** `F07-AC12`, `F09-AC7` (summary diff), `F10-AC8`.
+- **Verify:** `services/ai` summary contract/telemetry tests, Flow 2 submission/immutability integration tests, Desktop IPC tests, and Web/Electron authoring + reader tests.
+
+## T-25 — Workspace button & navigation consolidation
+
+- **Blocked by:** `T-19` (for unified `Report an issue` dialog with reviewer mode switch); builds directly on [ADR 0042](../../decisions/0042-workspace-publishing.md).
+- **What it delivers:** Single **`Report an issue`** action everywhere (removing standalone `Start review`), single global **Ask Arden** entry via Topbar toggle (removing Sidebar `Ask Arden`), merged **`Home`** (`Browse` / `All documents` / `Shared with me` / `My reports`, removing separate `Master List` nav item), removal of fallback `Manage handbooks`, duplicate `Closed reports` in `Reviews → Publications`, and repetitive per-row `View in Graph` icon on register rows, plus backwards-compatible redirects for `/master-list`, `/ask`, and legacy Release routes.
+- **Covers:** `F10-AC9`, `AC-15` (UI cleanup), `F12-KG-AC8` (register row cleanup).
+- **Verify:** Workspace routing, navigation, keyboard accessibility, and Electron route-state tests (`workspaceRouting.test.tsx`, `workspaceNavigation.test.ts`, `knowledgeHome.test.tsx`, `GraphPage.test.tsx`).
+
+### Checkpoint B (after T-22–T-25)
+- [ ] Full workspace build, PostgreSQL 17 integration suite, `services/ai` parity & unit suite, Desktop `apiRequestPolicy` tests, Web + Electron walkthrough across all 5 branches, and `break-ui` / accessibility checks pass.
+
 ## Earlier local implementation pass
 
 The following entries describe the original slice intentions. Read [Status](STATUS.md) for what those slices actually proved.
