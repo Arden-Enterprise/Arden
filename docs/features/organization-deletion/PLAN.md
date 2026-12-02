@@ -1,10 +1,10 @@
 # Organization deletion — implementation plan
 
-- Plan revision/date: 1 / 2026-12-02; product approval recorded 2026-12-01.
+- Plan revision/date: 2 / 2026-12-02; product approval recorded 2026-12-01; retention, audit and AI-topology follow-up decided 2026-12-02.
 - Product contract: [SPEC.md](SPEC.md), F02-DEL-AC1–AC16; [ADR 0042](../../decisions/0042-organization-deletion-and-retention.md).
 - Baseline: staging `41b5a79e0fadabbe3bb8f1e1b8f9196250999377`; main `fdaba40c25eb889c8c1da29f7bb4786810d0135a`, identical trees. No existing suspend/archive/restore implementation is assumed.
 - This deliverable: documentation only. Every implementation checkbox below is intentionally unchecked. Product acceptance does not establish an implementation, a passing test or deployment authorization.
-- Tracking: reconcile with ARD-89; no Linear tools are available in this session. Keep one coherent outcome and checklist unless independently owned slices need separate tracking. Do not create an issue per endpoint/test/PR.
+- Tracking: the maintainer decided no Linear tracking is needed for this work. Keep one coherent outcome and checklist unless independently owned slices need separate tracking. Do not create an issue per endpoint/test/PR.
 
 ## Delivery strategy and constraints
 
@@ -38,10 +38,10 @@ flowchart TD
 **Owner:** requesting maintainer with Core/AI/operator contributors. **Covers:** AC10, AC12, AC15, AC16.
 
 - [ ] Read refreshed main/staging, this spec, ADRs 0001/0011/0012/0035/0037/0041/0042, private-files, security/data, operations, engineering and verification rules. Check for newer lifecycle decisions or overlapping work before allocating migrations.
-- [ ] Read/reuse ARD-89 through an available Linear connector, reconcile its scope and assignee, and link this spec. Do not mark the broader suspend/archive/restore issue Done for deletion alone.
-- [ ] Record accountable decisions for audit/receipt retention, backup/replica expiry and how a newer deletion ledger survives backup restore. Keep actual private storage locations out of public docs. Do not invent default periods.
+- [x] Retention decided 2026-12-02: the org's audit history is erased with the org; the receipt is kept 6 months; backups and replicas expire within 6 months.
+- [ ] Design how a newer deletion ledger survives backup restore, and how the deployment advertises that 6-month backup expiry and receipt cleanup are configured. Keep actual private storage locations out of public docs.
 - [ ] Inventory all current SQL tables, foreign keys, deferred/cyclic constraints, RLS routines, org-sensitive views, object-reference columns and global/shared objects after the real migration baseline. Classify each as tenant-owned, global or surviving reference; cover candidate/failed/retired AI generations and private PDF/text objects.
-- [ ] Design the AI admission/drain/write-fence handshake, including timed-out calls, service restart, retries and every supported replica. Choose a durable mechanism without AI PostgreSQL credentials and record it in the spec before implementation. An in-memory lock or Core activation guard alone does not satisfy physical-erasure completion.
+- [ ] Design the AI admission/drain/write-fence handshake, including timed-out calls, service restart and retries, for the single supported AI replica (other topologies refuse scheduling). Persist the fence on the AI volume and read it at startup. Choose a durable mechanism without AI PostgreSQL credentials and record it in the spec before implementation. An in-memory lock or Core activation guard alone does not satisfy physical-erasure completion.
 - [ ] Design lifecycle email delivery against existing `notification`/`notification_outbox` constraints. Show bounded durable fan-out, stale-event reconciliation and least-privilege delivery without treating today's Realtime dispatcher as an email queue. Update its owning ERD for any proposed fields; justify any unavoidable table under schema minimality before adding it.
 - [ ] Confirm proposed API/schema names and verification seams against actual source. Routine engineering refinement is recorded here; a changed accepted product rule needs the repository's informed-decision procedure.
 
@@ -106,7 +106,8 @@ flowchart TD
 - [ ] Erase tenant notifications/outbox, usage/settings/history and memberships only in dependency-safe order; preserve pending lifecycle mail handling according to its transition validity and bounded retention. Do not retain private content in audit or the deletion receipt.
 - [ ] Commit the minimal completion receipt in `arden_system.administration_event` atomically with final org removal. Ensure the worker's reviewed routine can write this allowlisted receipt without general access to Root auth data. Keep `target_id` an administrator FK and put operation/org IDs in allowlisted details.
 - [ ] Inject failure/crash at every stage, before/after each external acknowledgement and before receipt commit. Retry/reclaim resumes the same operation; safe error codes and measurable progress survive restart. Backoff is bounded and operator-visible.
-- [ ] Verify actual absence across canonical rows, all file variants and Chroma, plus preserved accounts/global roles/other-org access. Receipt text distinguishes operational completion from outstanding backup retention.
+- [ ] Verify actual absence across canonical rows, all file variants and Chroma, plus preserved accounts/global roles/other-org access. Receipt text distinguishes operational completion from the backup expiry date (completion + 6 months).
+- [ ] Add bounded cleanup that removes deletion receipts 6 months after completion, with a clock-controlled test.
 
 ## 6. Build shared UI and desktop transport
 
@@ -127,7 +128,7 @@ flowchart TD
 - [ ] Run full-path scenarios with two orgs sharing one account, another unrelated account, private PDFs with separate contribution copies, retired/orphan generations, pending reviews, a disabled membership, expired grants, trash and a Root-authored document.
 - [ ] Verify schedule/cancel from each original status, 30-day boundary using controlled clocks, cancellation vs worker claim, concurrent writes, dropped network response, worker crash and restart, Root password recovery, SMTP/Chroma/storage outage, last-org deletion and exact receipt semantics.
 - [ ] Rehearse full migration ownership handoff and runtime/worker workflows, not only owner-role DDL or a synthetic schema probe. Check direct unauthorized SQL and non-bypass worker capabilities.
-- [ ] Restore an older backup to an isolated target; reconcile a newer deletion ledger before opening traffic/workers/AI and prove deleted orgs cannot be served or reindexed. Record missing backup/audit policy as a blocker, not a passed case.
+- [ ] Restore an older backup to an isolated target; reconcile a newer deletion ledger before opening traffic/workers/AI and prove deleted orgs cannot be served or reindexed. Record unconfigured 6-month backup expiry as a blocker, not a passed case.
 - [ ] Run applicable checks below after implementation; inspect full results and record skipped gates. Map F02-DEL-AC1–AC16 to exact commits/tests/screenshots/rehearsal results. Do not close a parent issue for a partial slice.
 - [ ] Update spec evidence, ADR delivery status, Flow 1/other affected ERDs, product/design/security/operations/technology guides and implementation inventory together. Do not replace planned with deployed merely because CI passes.
 
@@ -167,8 +168,9 @@ This section records the **documentation task**, independently of future applica
 
 - Source inspection: fetched main/staging at the immutable SHAs above; the original clean branch was preserved. Root routes/store/UI, system auth, indexing/Chroma, private-trash retention and current SQL/ERD references were inspected. No live service or database was accessed.
 - Skills: used upstream `using-agent-skills`, `context-engineering`, `to-spec` and `documentation-and-adrs` guidance; repo conventions and the user's explicit scope govern. These skills are not installed in the local catalog. Contributor download status was not changed or fabricated.
-- Tracking: no Linear connector is available; ARD-89 remains an unverified related reference with a pending update. Repository documents remain the shared specification destination; no Page/Space write is requested.
+- Tracking: no Linear tracking (maintainer decision, 2026-12-02). Repository documents remain the shared specification destination; no Page/Space write is requested.
 - Documentation verification (2026-12-02): `git diff --check` passed; a Python standard-library check covered all 19 task-owned Markdown/Mermaid files (3 new), 47 added relative links, 3 heading links, balanced fenced blocks (24 markers), the 21-entity ERD structure/proposed-field labels, UTF-8/whitespace, acceptance IDs AC1–AC16 and absence of checked implementation tasks; no errors remained. Added-text screening and manual diff review found no private connection details or credentials. This was structural validation, not a Mermaid parser/render or application test.
 - Source facts corrected during verification: migration `0092` names the installation event payload `details`, not `details_json`; `0103` adds `uploaded_pdf` and the current schema-recovery verifier expects 55 tables. No table is added by this task. Remote main/staging heads were rechecked and remained at the inspected SHAs.
+- Revision 2 (2026-12-02): recorded the maintainer's retention/audit decisions and the single-replica AI default across the spec, ADR and owning guides; removed Linear reconciliation steps. Checked with `git diff --check` and a relative-link check of the changed files. The one checked box above records a decision, not implementation.
 - Application tests, real PostgreSQL, Python tests, UI walkthroughs, migrations and restore rehearsal: **not run**, because this task changes documentation only.
 - Implemented: specification/ADR/plan and owning-guide links locally. Feature implementation: not started. Published/merged/deployed: no.

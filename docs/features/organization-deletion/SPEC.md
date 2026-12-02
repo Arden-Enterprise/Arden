@@ -1,14 +1,14 @@
 # F02-DEL: Organization deletion
 
-- Spec revision/date: 1 / 2026-12-02; product approval recorded 2026-12-01.
-- Decision state: **accepted product workflow; proposed engineering design**. Unresolved retention and protocol details below are not accepted guarantees.
+- Spec revision/date: 2 / 2026-12-02; product approval recorded 2026-12-01; retention, audit and AI-topology follow-up decided 2026-12-02.
+- Decision state: **accepted product workflow; proposed engineering design**. Proposed protocol details below are not accepted guarantees; the retention values are decided.
 - Originator: requesting maintainer asked for an organization-deletion flow based on current staging and comparable knowledge systems; the coding agent proposed the workflow.
 - Decision owner: requesting maintainer; personal identity is not inferred from Git configuration.
-- Record author: Codex coding agent.
+- Record author: coding agent.
 - Approval: on 2026-12-01, after reviewing the Root-only, 30-day deletion proposal and its private-data, account and backup consequences, the requester accepted it and requested a specification and implementation plan. This authorizes documentation, not implementation, publication or operation of deletion.
 - Intended audience: public-safe product and engineering contract; no customer data or private operational settings.
 - Source baseline: Arden staging `41b5a79e0fadabbe3bb8f1e1b8f9196250999377`; fetched main `fdaba40c25eb889c8c1da29f7bb4786810d0135a` has the same source tree. Migrations `0001`–`0108`; the 54-table contraction baseline is historical and `0103` additionally creates `uploaded_pdf`. The current schema-recovery verifier expects 55 tables across `arden`/`arden_system`. Inventory the actual current schema before implementing purge rather than assuming the old count; no new table is proposed here.
-- Related work: ARD-89 is named by the [Root workspace spec](../root-workspace/SPEC.md) for organization lifecycle work. Its current description, owner and status could not be inspected: no Linear connector is available. Reconcile this slice with that issue before implementation; no issue was created or updated.
+- Related work: ARD-89 is named by the [Root workspace spec](../root-workspace/SPEC.md) for the deferred suspend/archive/restore commands. The maintainer decided on 2026-12-02 that this deletion work needs no Linear tracking.
 - Governing decision: [ADR 0042](../../decisions/0042-organization-deletion-and-retention.md), extending [ADR 0041](../../decisions/0041-root-and-iam-administration.md).
 - Owning group: [F02 organizations and membership](../../product/identity-and-access.md#f02-organizations-and-membership). This is its detailed deletion specification, not a second membership contract. Delivery tasks: [PLAN.md](PLAN.md).
 
@@ -33,7 +33,7 @@ At the source baseline:
 | Lifecycle commands deferred in Root workspace G9 | Root may schedule/cancel organization deletion | Adds a separately specified lifecycle capability; does not ship suspend/archive/restore commands |
 | Three organization statuses; no deletion path | Pending deletion, irreversible purge, terminal deletion receipt | Requires forward migrations, all-path access checks and new Root lifecycle endpoints |
 | Private originals remain owner-private | Entire-org deletion includes originals in that org | Deletion grants no private-content read/export capability |
-| Backup/retention policy unresolved | Thirty-day operational recovery window | Backup and audit retention remain separate decisions and release prerequisites |
+| Backup/retention policy unresolved | Thirty-day operational recovery window; org audit erased with the org; receipt and backups kept 6 months | Operators must configure backup/replica expiry and receipt cleanup before scheduling is enabled |
 
 The maintainer's approval follows the comparison and consequences described in the preceding design discussion. Original Root-workspace decision owner: requesting maintainer, as recorded in that spec. Team consultation on this addition is not recorded; no teammate agreement is inferred. Suspend/archive/restore remains deferred under G9.
 
@@ -110,7 +110,7 @@ The transaction persists the operation, previous state and deadline, records the
 
 ### Notices and unavailable workspaces
 
-Notify active ordinary members at scheduling, including IAM admins, through email or another implemented channel that remains usable after lockout. The hidden Root membership is not an email destination. Root sees progress in the lifecycle view. Email carries only necessary organization identity, action, date/deadline and an ordinary sign-in URL; no document metadata, private counts, confirmation secrets or bearer authority.
+Notify active ordinary members at scheduling, including IAM admins, through email or another implemented channel that remains usable after lockout. The hidden Root membership is not an email destination. People with only a pending invitation are not notified; their tokens are revoked. If no external mail transport is configured, the preview reports scheduling as unavailable rather than scheduling without notices. Root sees progress in the lifecycle view. Email carries only necessary organization identity, action, date/deadline and an ordinary sign-in URL; no document metadata, private counts, confirmation secrets or bearer authority.
 
 Durable queue creation is part of the state transaction. Mail transport failure after commit does not undo the lock or claim that mail was delivered. Record pending/accepted-by-transport/failed delivery honestly and retry with a deduplication key per operation, transition and recipient. Inbox/Realtime alone is insufficient because member access is closed. SMTP acceptance is not mailbox receipt; do not promise exactly-once email delivery. Stale queued notices must check the current operation before sending, so cancellation cannot be followed by a misleading “scheduled” notice without its cancellation context.
 
@@ -142,10 +142,11 @@ Dialogs have labelled controls, contained keyboard focus, inline announced error
 | Private workspace, folders, notes/PDF versions, uploaded originals and separate contribution copies | Erase org-owned records and their stored objects, including trash/archive; deletion does not grant Root a read/export path |
 | Search, graph relationships, chunks, embeddings, candidate/failed/retired generations, summaries, conversations, turns, citations and typed surfaces | Deny access immediately; remove all org derivatives, not only currently active generations |
 | Departments, memberships (including hidden Root), role assignments, org-owned roles/scopes, reviewer/reader/direct-share grants and invitations | Remove org-owned relationships and tokens; preserve global system role/permission definitions |
-| Notification envelopes/outbox, per-org usage/settings and audit history | Remove tenant data in dependency order; only the allowlisted installation lifecycle receipt survives under its separate retention policy |
+| Notification envelopes/outbox, per-org usage/settings and audit history (`arden.audit_event`) | Remove tenant data in dependency order, including the org's audit history; only the allowlisted installation lifecycle receipt survives, for 6 months |
 | Shared account/Supabase identity and installation Root, auth sessions, throttle and configuration | Preserve; deleting membership does not delete identity, global credentials or unrelated organizations |
 | Reused storage objects | Delete only when the complete reference check proves no surviving tenant or copy uses the object; never erase a volume or a broad directory |
-| Backups, replicas, operator snapshots, prior downloads and external provider retention | Report policy and limits separately; no instant backup erasure, downstream recall or external-source deletion promise |
+| Backups, replicas and operator snapshots | Expire within 6 months; the org's data leaves the last backup no later than 6 months after completion. No instant backup erasure |
+| Prior downloads and external provider retention | Outside Arden's control; no downstream recall or external-source deletion promise |
 
 No hidden transfer of private items to Root or another organization. Private items are organization-scoped under the current product; standalone preservation would need its own accepted contract.
 
@@ -154,7 +155,7 @@ No hidden transfer of private items to Root or another organization. Private ite
 1. **One access predicate.** Core/RLS require an available organization for member and Root content access. Apply it to reads/writes, uploads/downloads, exports, search/graph counts, AI context/results/history, invitations, review, activation and delayed work. New lifecycle endpoints are narrowly authorized exceptions, never content bypasses.
 2. **Commit boundary.** Work that began earlier rechecks before protected response emission and canonical mutation/activation. Serialize conflicting canonical writes with scheduling so they finish before the lock transition or are refused afterward. Already delivered bytes cannot be recalled; connected clients clear scoped UI/cache on learning the revocation. Offline/cache limits stay explicit.
 3. **Reversible window.** Do not destructively purge org data while pending. Fence/pause ordinary work, including private-trash retention, without losing its original deadlines or immutable review history. Non-lifecycle notices cannot continue disclosing content while locked.
-4. **No late resurrection.** Before purging derivatives, stop new dispatch and establish an acknowledged drain/write fence for every writer, including AI candidate writes that timed out at Core. A lease timeout, one empty Chroma query or final Core activation denial alone is insufficient proof of physical erasure. The fence must survive AI/Core restart and cover every deployed replica. Keep the operation incomplete until that protocol is proven and acknowledged. Proposed protocol work is a release dependency in the plan, not an existing AI capability.
+4. **No late resurrection.** Before purging derivatives, stop new dispatch and establish an acknowledged drain/write fence for every writer, including AI candidate writes that timed out at Core. A lease timeout, one empty Chroma query or final Core activation denial alone is insufficient proof of physical erasure. The fence must survive AI/Core restart. Version 1 supports exactly one AI service replica; any other topology keeps scheduling disabled. Keep the operation incomplete until that protocol is proven and acknowledged. Proposed protocol work is a release dependency in the plan, not an existing AI capability.
 5. **Durable cleanup.** Persist operation, lease, stage, bounded cursor and pending object references before removing the rows needed to find them. Remove objects in validated bounded batches; missing objects are idempotent success, inaccessible objects are failures. Do not lose the ability to retry after a process dies between object removal and SQL commit. Storage reference checks include any retained copy outside the deleted scope.
 6. **Ownership-safe SQL.** Discover actual post-`0108` dependencies and cyclic constraints, delete in verified order, and protect global identities/system roles. Use a dedicated non-bypass worker login with EXECUTE on reviewed lifecycle routines, not arbitrary table reads/deletes. Keep FORCE RLS and trusted SECURITY DEFINER owners; test after the full DDL ownership handoff.
 7. **Finalization.** Verify database/file/index completion and commit the minimal completion receipt in the transaction that removes the org. If receipt persistence fails, finalization fails and resumes from durable progress. Query terminal status through installation identity, not a deleted membership.
@@ -199,20 +200,24 @@ The [Flow 1 ERD](../../product/flows/erd/flow-1-identity-access.mmd) marks propo
 
 ### AI and storage interfaces
 
-Core owns access denial, operation state, eligibility, scheduling and finalization. Python owns Chroma erasure. Propose a versioned authenticated internal fence/drain/purge/verify contract bound to environment, org ID and deletion operation, with idempotent acknowledgement and a startup/restart rule. It must erase orphan candidates too and cannot make an inference/provider call merely to delete vectors. Existing generation APIs stay compatible during rollout. No client may call it, and AI gets no Core database credential. Mechanism selection and multi-replica proof remain engineering work before enabling scheduling.
+Core owns access denial, operation state, eligibility, scheduling and finalization. Python owns Chroma erasure. Propose a versioned authenticated internal fence/drain/purge/verify contract bound to environment, org ID and deletion operation, with idempotent acknowledgement and a startup/restart rule. It must erase orphan candidates too and cannot make an inference/provider call merely to delete vectors. Existing generation APIs stay compatible during rollout. No client may call it, and AI gets no Core database credential. Version 1 persists the fenced org/operation list on the single AI replica's volume, reads it at startup and checks it before every Chroma write. The exact storage format remains engineering work before enabling scheduling.
 
-## Audit, retention and recovery decisions still needed
+## Audit, retention and recovery
+
+Decided by the maintainer on 2026-12-02:
 
 - The accepted 30 days is the **operational recovery window**, not a backup expiry or audit retention period.
-- Before destructive rollout, the accountable maintainer/operator must record the installation's audit/receipt retention and backup/replica retention/restoration policy. No number is inferred or silently set to forever. Scheduling remains disabled until the required policies and complete purge capabilities are configured and verified.
+- **Org audit history** (`arden.audit_event`) is erased with the org during purge. No per-org audit survives deletion.
+- **Deletion receipt:** kept in `arden_system.administration_event` for **6 months** after completion, then removed by a bounded cleanup.
+- **Backups and replicas:** must expire within **6 months**. The operator configures this; scheduling stays disabled until the deployment advertises that backup expiry and receipt cleanup are configured and the purge capabilities are verified.
 - The deletion reason is bounded and content-free by guidance, remains restricted operational data while the org exists, and is excluded from retained completion receipts. Passwords, titles, bodies, email recipient lists, storage keys and raw prompts never enter lifecycle audit.
-- Backups may still contain org data until their documented expiry. A completion receipt says operational deletion complete and states the separate backup policy/known expiry or honest unknown status. It does not say every historical copy is erased.
+- Backups may still contain org data until their documented expiry. A completion receipt says operational deletion complete and states the date by which the last backup containing the org expires (completion + 6 months). It does not say every historical copy is erased.
 - Restore into an isolated target, reconcile against a deletion ledger newer than the backup, and deny/reapply deletion for affected orgs before any API, worker or AI service serves them. Losing that ledger or having an unknown AI write outcome blocks reopening; it does not reactivate tenants.
 - Existing downloaded/exported data and provider retention cannot be revoked by deleting the org. This feature does not add external provider erasure promises.
 
 ## Acceptance and evidence
 
-All feature implementation/evidence below is **not started / not run** at revision 1. Documentation checks are recorded in the plan; they are not application evidence. Implementation owner is to be assigned through ARD-89 by the requesting maintainer.
+All feature implementation/evidence below is **not started / not run** at revision 2. Documentation checks are recorded in the plan; they are not application evidence. Implementation owner is to be assigned by the requesting maintainer.
 
 | ID | Observable acceptance case | Verification seam / remaining owner |
 | --- | --- | --- |
@@ -224,26 +229,27 @@ All feature implementation/evidence below is **not started / not run** at revisi
 | F02-DEL-AC6 | Review, activation, retention, notification and AI work racing with scheduling cannot mutate/reveal locked content; pending objects are not erased during the recovery window | Worker/API integration with controlled concurrency; Core/AI owners |
 | F02-DEL-AC7 | Before deadline, cancellation restores each original status without widening pre-existing grants; revoked invitation tokens stay invalid and expired work is revalidated | Clock-controlled API + PostgreSQL; Core owner |
 | F02-DEL-AC8 | Exact deadline, simultaneous cancel/claim, delayed worker and retry cannot bypass the window or restore a purging org | Clock-controlled concurrent PostgreSQL; Core owner |
-| F02-DEL-AC9 | Scheduling/cancel notices reach the durable external-channel queue, exclude hidden Root, deduplicate retries, handle stale delivery and truthfully report mail failures | Outbox/email contract + gated synthetic SMTP; Core owner |
+| F02-DEL-AC9 | Scheduling/cancel notices reach the durable external-channel queue, exclude hidden Root and pending invitees, deduplicate retries, handle stale delivery and truthfully report mail failures; missing mail transport makes scheduling unavailable | Outbox/email contract + gated synthetic SMTP; Core owner |
 | F02-DEL-AC10 | All canonical/derived/private/trash/history objects in scope are erased; identities, system roles, other orgs and referenced surviving files remain | Two-org real PostgreSQL + isolated filesystem + disposable Chroma; Core/AI owners |
 | F02-DEL-AC11 | Every cleanup-stage failure, timeout, duplicate worker claim and crash before/after external removal resumes safely, never loses pending refs or falsely completes | Worker integration with injected crash points; Core owner |
-| F02-DEL-AC12 | Late/timed-out AI writes, restarts and every supported replica remain fenced; all candidate/retired/orphan vectors are removed and verified | Python/Core protocol + disposable Chroma; AI/Core owners |
+| F02-DEL-AC12 | Late/timed-out AI writes and restarts of the single supported AI replica remain fenced; other topologies refuse scheduling; all candidate/retired/orphan vectors are removed and verified | Python/Core protocol + disposable Chroma; AI/Core owners |
 | F02-DEL-AC13 | Finalization and minimal receipt are atomic; status survives org deletion; last-org deletion preserves Root/setup and accounts see other/no workspaces | PostgreSQL + Root/member shell tests; Core/UI owners |
 | F02-DEL-AC14 | Loading/error/denied/uncertain/due/failed/completed states, repeated/long names, keyboard/focus, zoom, reduced motion and supported sizes behave consistently | Shared UI tests and actual web/Windows walkthrough; UI owner |
 | F02-DEL-AC15 | Full ownership handoff, old-client behavior, additive migrations and mixed Core/AI version refusal preserve access isolation and disable unavailable scheduling | Disposable migration/role rehearsal + contract compatibility; Core/AI/operator owners |
-| F02-DEL-AC16 | Backup/receipt policies are recorded; restoration with a newer deletion ledger cannot serve or reindex the deleted org; unknown policy disables scheduling | Isolated restore rehearsal; accountable maintainer/operator |
+| F02-DEL-AC16 | Org audit history is erased; receipts are removed after 6 months; backups are configured to expire within 6 months; restoration with a newer deletion ledger cannot serve or reindex the deleted org; unconfigured expiry disables scheduling | Isolated restore rehearsal; accountable maintainer/operator |
 
 ## Delivery, decisions and history
 
 - 2026-12-02, revision 1: records the product proposal accepted on 2026-12-01, source comparison, proposed engineering design, acceptance and [implementation plan](PLAN.md). No feature code, migration or deployment is delivered.
 - Rejected product alternatives: immediate cascade-delete (no recovery or cross-store completion); archive-only (retains data rather than deleting); IAM deletion (widens ADR 0041); support-only deletion (unnecessary mandatory dependency for self-hosted Root).
-- Open engineering prerequisites: durable AI fence/drain across restart/replicas; typed durable external notices using existing storage; complete foreign-key/file-reference inventory. Open operator/product prerequisites: audit/receipt and backup retention/restoration policy. No implementation may hide these behind a completed checkbox.
+- 2026-12-02, revision 2: the maintainer decided that the org's audit history is erased with the org, the receipt and backups are kept 6 months, and no Linear tracking is needed. Coding-agent defaults recorded for confirmation in review: v1 supports a single AI replica; pending invitees are not notified; missing mail transport disables scheduling; the 30-day window is never shortened, including on staging (tests use controlled clocks).
+- Open engineering prerequisites: restart-safe AI fence/drain on the single replica; typed durable external notices using existing storage; complete foreign-key/file-reference inventory; operator configuration of 6-month backup expiry. No implementation may hide these behind a completed checkbox.
 - Implementation, verification, publication, merge and deployment are separate. No PR, merge or deployment is authorized by the documentation request.
 
 ### Resume checkpoint
 
-- Task owner: requesting maintainer; implementation assignees unknown. Tracker reconciliation: ARD-89 pending connector access.
+- Task owner: requesting maintainer; implementation assignees unknown. No Linear tracking required.
 - Original checkout `feat/root-notices-and-recovery` / `09dbfdbb8831b1fb233a6b50d634b25514069042` was clean and is preserved. Documentation branch `docs/organization-deletion-spec` starts at inspected staging `41b5a79e`; fetched main SHA is recorded above.
 - Current authorization: write/verify specs, ADR, ERD and plan locally. No implementation, deletion, commit/push, PR, review request, merge or deployment authorization yet.
 - Progress/evidence: see [plan documentation verification](PLAN.md#documentation-verification-and-handoff). All F02-DEL application acceptance cases remain unimplemented/unverified.
-- Next: reconcile ARD-89 and review engineering/retention prerequisites before implementation. Preserve unrelated work and refresh main/staging if their baseline changes. This checkpoint does not grant authority.
+- Next: review the engineering prerequisites before implementation. Preserve unrelated work and refresh main/staging if their baseline changes. This checkpoint does not grant authority.

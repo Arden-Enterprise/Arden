@@ -6,7 +6,7 @@ Record prepared: 2026-12-02
 Decision owner/approval: requesting maintainer, who accepted the proposed deletion workflow and requested its specification and plan on this date after the consequences were explained. This is documentation authorization, not permission to delete an organization or deploy the feature.
 Brainstorm originator / record author: the maintainer requested a flow grounded in current staging and external knowledge systems; the coding agent proposed it and authored this record. No Git identity or teammate agreement is inferred.
 Source revision: staging `41b5a79e0fadabbe3bb8f1e1b8f9196250999377`; inspected main `fdaba40c25eb889c8c1da29f7bb4786810d0135a` has the same tree.
-Implementation: not started; [specification](../features/organization-deletion/SPEC.md), [plan](../features/organization-deletion/PLAN.md). ARD-89 is referenced by the Root workspace spec; live tracker ownership/scope could not be checked.
+Implementation: not started; [specification](../features/organization-deletion/SPEC.md), [plan](../features/organization-deletion/PLAN.md). Retention follow-up decided by the maintainer on 2026-12-02 (point 7). No Linear tracking is required for this work.
 Supersedes / superseded by: extends F02 and ADR 0041. Refines only the deletion part of Root workspace G9's lifecycle deferral; suspend/archive/restore commands remain deferred. No accepted privacy, Target Readers, review or AI-runtime boundary is removed.
 
 ## Context and requirement
@@ -32,8 +32,8 @@ An organization contains owner-private originals as well as shared publications.
 4. Root may cancel before the deadline. Restore the exact prior active/suspended/archived state; do not resurrect revoked tokens/authority or replay unvalidated work.
 5. At the deadline, a narrow Core worker may claim irreversible, resumable purge. Cleanup covers canonical data, private and shared files, all AI generations/derivatives/history and tenant relationships. Failure keeps access closed and completion pending.
 6. Preserve global account/provider identities, the installation Root, system definitions and other organizations. No private-item transfer/export privilege is created. Deleting the last org is valid and leaves Root able to create another.
-7. Complete only after all operational stores are verified and a minimal installation receipt is durable. Keep receipt/audit and backup retention separate; their periods are unresolved and must be recorded before destructive rollout. Do not infer indefinite retention or instant backup erasure.
-8. Core remains the sole policy/state authority. Python owns AI derivative erasure with a proven drain/write-fence protocol, receives no Core database credentials and adds no competing RAG implementation.
+7. Complete only after all operational stores are verified and a minimal installation receipt is durable. Retention (decided 2026-12-02): the org's audit history (`arden.audit_event`) is erased with the org, like other tenant data; the deletion receipt is kept for **6 months** after completion and then removed; backups and replicas must expire within **6 months**, so the deleted org's data leaves the last backup no later than 6 months after completion. Do not promise instant backup erasure.
+8. Core remains the sole policy/state authority. Python owns AI derivative erasure with a proven drain/write-fence protocol, receives no Core database credentials and adds no competing RAG implementation. Version 1 supports one AI service replica: the fence is persisted on that service's volume and read at startup. Any other topology keeps scheduling disabled.
 
 The detailed paths, exceptions, acceptance IDs and proposed API/schema design have one home in the [specification](../features/organization-deletion/SPEC.md). They must not be silently replaced by this summary or an ERD.
 
@@ -43,8 +43,8 @@ The detailed paths, exceptions, acceptance IDs and proposed API/schema design ha
 - **Sessions and clients:** revoke tenant access rather than global Supabase login. Recheck in-flight writes and response emission, clear connected UI state, and keep offline/already-delivered-content limits truthful.
 - **Database:** proposed extension of `organization` and existing installation administration events; no new PostgreSQL table is planned. Use real dependency/reference inventories and reviewed narrow worker routines. Preserve RLS and SECURITY DEFINER execution ownership.
 - **Services:** stop late publication/index/AI work before claiming erasure. A timed-out lease or empty vector query alone is insufficient. Durable external notices need an implementation design; the current Realtime outbox is not assumed to deliver email.
-- **Retention/recovery:** 30 days describes operational cancellation only. Backups, replicas, provider retention and downloaded copies have separate limits. Restore must reconcile a newer deletion ledger before serving or reindexing old tenant data.
-- **Delivery:** migration numbers, durable AI fencing mechanism, outbox extensions and operator retention values are not invented by this record. Missing prerequisites disable scheduling. Application behavior remains unchanged until implemented and separately released.
+- **Retention/recovery:** 30 days describes operational cancellation only. Receipts and backups follow the 6-month limit in point 7; provider retention and downloaded copies are outside Arden's control. Restore must reconcile a newer deletion ledger before serving or reindexing old tenant data.
+- **Delivery:** migration numbers, the exact AI fence storage format and outbox extensions are not invented by this record. Missing prerequisites disable scheduling. Application behavior remains unchanged until implemented and separately released.
 
 ## Verification and rollout
 
