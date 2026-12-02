@@ -14,7 +14,7 @@ afterEach(() => { cleanup(); restoreDialogs(); vi.restoreAllMocks(); });
 
 function renderHome() {
   render(createElement(ServerKnowledgeFeaturePage, { platform: "web", organizationId: "org", organizationName: "Test",
-    active: true, view: "knowledge", createdDraftId: null, contextOpen: false, onToggleContext: vi.fn() }));
+    active: true, view: "knowledge", contextOpen: false, onToggleContext: vi.fn() }));
 }
 
 describe("Home header actions", () => {
@@ -33,7 +33,7 @@ describe("Home header actions", () => {
     }
     const types = within(screen.getByRole("region", { name: "Browse by type" })).getAllByRole("button");
     expect(types.map(button => button.querySelector("strong")?.textContent))
-      .toEqual(["Policy & Standard", "Procedure", "Guide", "Reference", "Lessons Learned"]);
+      .toEqual(["Policy", "Procedure", "Guide", "Reference", "Case Study"]);
     expect(types.every(button => !/\d/.test(button.textContent ?? ""))).toBe(true);
     expect(screen.queryByRole("heading", { name: "Collections" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Newly published" })).toBeNull();

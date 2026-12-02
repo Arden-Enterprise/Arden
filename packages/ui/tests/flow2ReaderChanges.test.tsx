@@ -26,8 +26,8 @@ function commonApi() {
 
 function render_(view: "knowledge" | "review-queue", openMyContributions = false) {
   render(createElement(ServerKnowledgeFeaturePage, { platform: "web", organizationId: "org", organizationName: "Test",
-    active: true, view, createdDraftId: null, contextOpen: false, onToggleContext: vi.fn(),
-    routeRequest: openMyContributions ? { location: { kind: "my-contributions" }, navigationId: "contributions" } : null }));
+    active: true, view, contextOpen: false, onToggleContext: vi.fn(),
+    routeRequest: openMyContributions ? { location: { kind: "submissions" }, navigationId: "contributions" } : null }));
 }
 
 describe("T2.2 reviewer approves fewer readers", () => {

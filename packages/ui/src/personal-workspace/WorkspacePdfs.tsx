@@ -1,27 +1,34 @@
-import { useRef, useState } from "react";
-import { ApiError, deleteUploadedPdf, loadUploadedPdf, renameUploadedPdf, uploadPdf,
+import { useRef, useState, type ReactNode } from "react";
+import { ApiError, deleteUploadedPdf, loadUploadedPdf, renameUploadedPdf,
   type UploadedPdf, type UploadedPdfContent } from "../shared/api-client";
 import { Icon } from "../shared/Icon";
 import { IslandCell, IslandRow, IslandTable } from "../shared/IslandTable";
 import type { Platform } from "../shared/types";
-import { SharePeoplePanel } from "../personal-workspace/SharePeoplePanel";
-import { KnowledgeDialog } from "./KnowledgeDialog";
-import { KnowledgeLoading } from "./KnowledgeLoading";
-import { libraryDateLabel } from "./libraryDisplay";
-import { validatePdfFile } from "./knowledgeStatus";
-import { downloadPdf, pdfBytesLabel, pdfFileName, pdfSizeLabel } from "./PdfDocument";
-import { PdfReader } from "./PdfReader";
+import { SharePeoplePanel } from "./SharePeoplePanel";
+import { KnowledgeDialog } from "../knowledge/KnowledgeDialog";
+import { KnowledgeLoading } from "../knowledge/KnowledgeLoading";
+import { libraryDateLabel } from "../knowledge/libraryDisplay";
+import { downloadPdf, pdfBytesLabel, pdfFileName, pdfSizeLabel } from "../knowledge/PdfDocument";
+import { PdfReader } from "../knowledge/PdfReader";
 import { UploadedPdfActions } from "./UploadedPdfActions";
+import { useUploadedPdfs } from "../knowledge/useKnowledgeScreenData";
+import { uploadedDraftSourceKey } from "../knowledge/PublishingDraftPicker";
+import type { PrivateNotesController } from "./usePrivateNotes";
+import { ItemActionsMenu } from "./ItemActionsMenu";
+import { itemActions } from "./PrivateNotesTree";
+import { noteItem } from "./privateNotesModel";
 
-type Action = { kind: "upload"; file: File | null } | { kind: "rename" | "share" | "delete"; file: UploadedPdf };
+type Action = { kind: "rename" | "share" | "delete"; file: UploadedPdf };
 
-export function UploadedPdfLibrary({ platform, organizationId, authorEmail, query, state, onMessage }: {
-  platform: Platform; organizationId: string; authorEmail: string; query: string;
-  state: { data?: UploadedPdf[]; loading: boolean; refreshing: boolean; error: unknown; refresh: () => Promise<void> };
+export function WorkspacePdfs({ platform, organizationId, authorEmail, sections, controller, onUpload, onCreateReviewDraft, onMessage }: {
+  platform: Platform; organizationId: string; authorEmail: string;
+  sections: ReactNode;
+  controller?: PrivateNotesController;
+  onUpload?: () => void;
+  onCreateReviewDraft: (sourceKey: string) => void;
   onMessage: (message: string) => void;
 }) {
-  const fileInput = useRef<HTMLInputElement>(null);
-  const uploadAttempt = useRef<{ name: string; key: string; id?: string } | null>(null);
+  const state = useUploadedPdfs(platform, organizationId, Boolean(organizationId));
   const working = useRef(false);
   const [action, setAction] = useState<Action | null>(null);
   const [preview, setPreview] = useState<UploadedPdfContent | null>(null);
@@ -29,16 +36,9 @@ export function UploadedPdfLibrary({ platform, organizationId, authorEmail, quer
   const [busy, setBusy] = useState(false);
   const [opening, setOpening] = useState<"preview" | "download" | null>(null);
   const [error, setError] = useState("");
-  const visible = (state.data ?? []).filter(item => item.name.toLocaleLowerCase().includes(query));
-  const close = () => { setAction(null); setPreview(null); setError(""); uploadAttempt.current = null; };
-
-  function choose(file: File) {
-    const invalid = validatePdfFile(file);
-    setError(invalid);
-    setName(invalid ? "" : file.name.replace(/\.pdf$/i, "").slice(0, 160));
-    uploadAttempt.current = null;
-    setAction({ kind: "upload", file: invalid ? null : file });
-  }
+  const originals = state.data ?? [];
+  const workspaceFiles = controller?.state.notes.filter(note => note.kind === "pdf") ?? [];
+  const close = () => { setAction(null); setPreview(null); setError(""); };
 
   async function run(work: () => Promise<void>, fallback: string) {
     if (working.current) return;
@@ -61,21 +61,15 @@ export function UploadedPdfLibrary({ platform, organizationId, authorEmail, quer
   }
 
   function saveName() {
-    if (action?.kind !== "upload" && action?.kind !== "rename") return;
+    if (action?.kind !== "rename") return;
     const title = name.trim();
     if (!title) { setError("Enter a name."); return; }
     void run(async () => {
-      if (action.kind === "upload") {
-        if (!action.file) return;
-        // Replay the same upload after an uncertain response, then apply any name edit.
-        const attempt = uploadAttempt.current ??= { name: title, key: crypto.randomUUID() };
-        attempt.id ??= (await uploadPdf(platform, organizationId, action.file, attempt.name, attempt.key)).id;
-        if (attempt.name !== title) await renameUploadedPdf(platform, organizationId, attempt.id, title);
-      } else await renameUploadedPdf(platform, organizationId, action.file.id, title);
-      onMessage(action.kind === "upload" ? "PDF uploaded" : "PDF renamed");
+      await renameUploadedPdf(platform, organizationId, action.file.id, title);
+      onMessage("PDF renamed");
       close();
       void state.refresh();
-    }, action.kind === "upload" ? "Couldn’t upload this PDF. Try again." : "Couldn’t rename this PDF. Try again.");
+    }, "Couldn’t rename this PDF. Try again.");
   }
 
   function remove(file: UploadedPdf) {
@@ -87,28 +81,47 @@ export function UploadedPdfLibrary({ platform, organizationId, authorEmail, quer
     }, "Couldn’t delete this PDF. Try again.");
   }
 
-  return <section aria-labelledby="my-documents-heading">
-    <header className="draft-details-header my-documents-header">
-      <h1 id="my-documents-heading">My Documents</h1>
-      <div className="draft-actions">
-        <button type="button" className="island-icon-button" aria-label="Refresh my documents" data-tooltip="Refresh"
-          disabled={busy || state.loading || state.refreshing} onClick={() => void state.refresh()}><Icon name="refresh" size={16} /></button>
-        <button type="button" className="primary-button" aria-haspopup="dialog" disabled={busy} onClick={() => {
-          setError(""); setName(""); setAction({ kind: "upload", file: null });
-        }}>
+  return <div className="workspace-pdfs">
+    <div className="workspace-overview-toolbar">
+      {sections}
+      <div className="draft-actions workspace-pdf-actions">
+        <button type="button" className="island-icon-button" aria-label="Refresh PDFs" data-tooltip="Refresh"
+          disabled={busy || state.loading || state.refreshing || controller?.loading}
+          onClick={() => { void state.refresh(); void controller?.refresh(); }}><Icon name="refresh" size={16} /></button>
+        {onUpload && <button type="button" className="primary-button" aria-haspopup="dialog" disabled={busy} onClick={onUpload}>
           <Icon name="plus" size={16} />Upload PDF
-        </button>
+        </button>}
       </div>
-    </header>
+    </div>
     {!action && !preview && error && <p className="field-error" role="alert">{error}</p>}
     {opening && <KnowledgeLoading label={opening === "preview" ? "Opening PDF…" : "Preparing download…"} className="knowledge-loading-notice" />}
     {state.refreshing && !state.loading && <KnowledgeLoading label="Refreshing PDFs…" className="knowledge-loading-notice" />}
-    {state.loading ? <KnowledgeLoading label="Loading PDFs…" className="island knowledge-loading-surface" />
-      : state.error ? <div className="island island-empty"><p role="alert">Couldn’t load your PDFs.</p>
-        <button type="button" className="secondary-button" onClick={() => void state.refresh()}>Retry</button></div>
-      : visible.length ? <IslandTable label="My Documents" className="release-document-register knowledge-flow-enter"
-        minWidth={460} columns="minmax(160px, 1fr) 104px 124px 32px" headers={["NAME", "SIZE", "Uploaded At", <span className="sr-only">Actions</span>]}>
-        {visible.map(file => <IslandRow key={file.id} className="library-row">
+    {state.loading && <KnowledgeLoading label="Loading PDFs…" className="island knowledge-loading-surface" />}
+    {Boolean(state.error) && <div className="island island-empty"><p role="alert">Couldn’t load your original PDFs.</p>
+      <button type="button" className="secondary-button" onClick={() => void state.refresh()}>Retry</button></div>}
+    {originals.length + workspaceFiles.length > 0 && <IslandTable label="PDFs" className="release-document-register knowledge-flow-enter"
+        minWidth={355} columns="minmax(150px, 1fr) minmax(104px, .35fr) 40px" headers={["Name", "Uploaded at", <span className="sr-only">Actions</span>]}>
+        {controller && workspaceFiles.map(note => {
+          const item = noteItem(note, controller.collections);
+          const folder = controller.collections.find(entry => entry.id === note.collectionId);
+          return <IslandRow key={`workspace:${note.id}`} className="library-row">
+            <IslandCell className="island-row-cell is-name">
+              <button type="button" className="island-row-name library-row-name" onClick={() => controller.openNote(note.id)}
+                aria-label={`Open ${note.title}`} data-tooltip={note.title}>
+                <span className="library-row-icon" aria-hidden="true"><Icon name="pdf" size={16} /></span>
+                <span className="library-row-main"><strong className="library-row-title">{note.title}</strong>
+                  {folder && <small>{folder.title}</small>}</span>
+              </button>
+            </IslandCell>
+            <IslandCell className="island-row-cell library-row-date">{note.createdAt
+              ? <time dateTime={note.createdAt}>{libraryDateLabel(note.createdAt)}</time> : "—"}</IslandCell>
+            <IslandCell className="island-row-cell release-document-actions">
+              <ItemActionsMenu placement="below" triggerClassName="island-icon-button" label={`Actions for ${note.title}`}
+                actions={itemActions(controller, item, () => { controller.openNote(note.id); controller.startRename(item, "page"); })} />
+            </IslandCell>
+          </IslandRow>;
+        })}
+        {originals.map(file => <IslandRow key={`original:${file.id}`} className="library-row">
           <IslandCell className="island-row-cell is-name">
             <button type="button" className="island-row-name library-row-name" disabled={busy} onClick={() => open(file)}
               aria-label={`Open ${file.name}`} data-tooltip={file.name}>
@@ -116,10 +129,10 @@ export function UploadedPdfLibrary({ platform, organizationId, authorEmail, quer
               <strong className="library-row-title">{file.name}</strong>
             </button>
           </IslandCell>
-          <IslandCell className="island-row-cell library-row-secondary">{file.sizeBytes === null ? "—" : pdfBytesLabel(file.sizeBytes)}</IslandCell>
           <IslandCell className="island-row-cell library-row-date"><time dateTime={file.createdAt}>{libraryDateLabel(file.createdAt)}</time></IslandCell>
           <IslandCell className="island-row-cell release-document-actions">
             <UploadedPdfActions name={file.name} disabled={busy} onAction={kind => {
+              if (kind === "create-draft") { onCreateReviewDraft(uploadedDraftSourceKey(file.id)); return; }
               if (kind === "download") { open(file, true); return; }
               setError("");
               if (kind === "rename") setName(file.name);
@@ -127,36 +140,9 @@ export function UploadedPdfLibrary({ platform, organizationId, authorEmail, quer
             }} />
           </IslandCell>
         </IslandRow>)}
-      </IslandTable> : <div className="island island-empty"><h3>{state.data?.length ? "No matching PDFs" : "No PDFs yet"}</h3></div>}
-
-    {action?.kind === "upload" && <KnowledgeDialog compact icon="pdf" dismissible={!busy} onClose={close} title="Upload PDF">
-      <form aria-busy={busy} onSubmit={event => { event.preventDefault(); saveName(); }}>
-        <div className="reason-dialog-body">
-          <div className="uploaded-pdf-picker">
-            <div aria-live="polite">
-              <strong>{action.file?.name ?? "PDF file"}</strong>
-              <small>{action.file ? pdfBytesLabel(action.file.size) : "Up to 5 MB"}</small>
-            </div>
-            <input ref={fileInput} className="knowledge-hidden-file-input" type="file" accept=".pdf,application/pdf" tabIndex={-1}
-              aria-label="Choose PDF to upload" disabled={busy} onChange={event => {
-                const file = event.target.files?.[0];
-                if (file) choose(file);
-                event.target.value = "";
-              }} />
-            <button type="button" className="secondary-button" data-autofocus disabled={busy} onClick={() => fileInput.current?.click()}>
-              {action.file ? "Change file" : "Choose file"}
-            </button>
-          </div>
-          <label className="island-field">Name<input value={name} maxLength={160} placeholder="Document name"
-            onChange={event => setName(event.target.value)} disabled={!action.file || busy} /></label>
-          {error && <p className="field-error" role="alert">{error}</p>}
-        </div>
-        <div className="reason-dialog-footer">
-          <button type="button" className="secondary-button" disabled={busy} onClick={close}>Cancel</button>
-          <button type="submit" className="primary-button" disabled={busy || !action.file || !name.trim()}>{busy ? "Uploading…" : "Upload"}</button>
-        </div>
-      </form>
-    </KnowledgeDialog>}
+      </IslandTable>}
+    {!state.loading && !state.error && !controller?.loading && !originals.length && !workspaceFiles.length &&
+      <div className="island island-empty"><h3>No PDFs yet</h3></div>}
     {action?.kind === "rename" && <KnowledgeDialog compact dismissible={!busy} onClose={close} title="Rename PDF">
       <form aria-busy={busy} onSubmit={event => { event.preventDefault(); saveName(); }}>
         <div className="reason-dialog-body">
@@ -201,5 +187,5 @@ export function UploadedPdfLibrary({ platform, organizationId, authorEmail, quer
         </aside>
       </div>
     </KnowledgeDialog>}
-  </section>;
+  </div>;
 }

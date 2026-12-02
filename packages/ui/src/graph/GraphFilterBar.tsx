@@ -1,6 +1,8 @@
 import type { RefObject } from "react";
 import {
   documentRelationshipTypes,
+  graphTypeCodes,
+  graphTypeLabel,
   type DocumentRelationshipType,
   type GraphReaderScope,
   type GraphTypeCode,
@@ -29,14 +31,7 @@ export interface GraphFilterBarProps {
   searchInputRef?: RefObject<HTMLInputElement | null>;
 }
 
-const TYPE_OPTIONS: ReadonlyArray<{ code: GraphTypeCode; label: string }> = [
-  { code: "POLICY_AND_STANDARD", label: "Policy & Standard" },
-  { code: "PROCEDURE", label: "Procedure" },
-  { code: "GUIDE", label: "Guide" },
-  { code: "REFERENCE", label: "Reference" },
-  { code: "LESSONS_LEARNED", label: "Lessons Learned" },
-  { code: "UNCATEGORIZED", label: "Uncategorized" },
-];
+const TYPE_OPTIONS = graphTypeCodes.map(code => ({ code, label: graphTypeLabel(code) }));
 
 const SCOPE_OPTIONS: ReadonlyArray<{ value: GraphReaderScope; label: string }> = [
   { value: "ORGANIZATION", label: "Whole organization" },

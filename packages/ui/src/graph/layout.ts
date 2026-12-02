@@ -1,6 +1,7 @@
 import { hierarchy, tree } from "d3-hierarchy";
 import {
   graphTypeCodes,
+  graphTypeLabel,
   knowledgeTypeToCode,
   type DocumentRelationshipType,
   type GraphDocumentNode,
@@ -28,15 +29,6 @@ export const DIMMED_OPACITY = 0.28;
 
 const HORIZONTAL_STEP = 316;
 const VERTICAL_STEP = 140;
-
-const TYPE_DISPLAY_LABELS: Record<GraphTypeCode, string> = {
-  POLICY_AND_STANDARD: "Policy & Standard",
-  PROCEDURE: "Procedure",
-  GUIDE: "Guide",
-  REFERENCE: "Reference",
-  LESSONS_LEARNED: "Lessons Learned",
-  UNCATEGORIZED: "Uncategorized",
-};
 
 export type GraphNodeKind =
   | "org"
@@ -198,7 +190,7 @@ function matchesClientFilters(
 ): boolean {
   const q = filters.q?.trim().toLocaleLowerCase();
   if (q) {
-    const typeLabel = TYPE_DISPLAY_LABELS[knowledgeTypeToCode(doc.type)];
+    const typeLabel = graphTypeLabel(knowledgeTypeToCode(doc.type));
     const collectionName = doc.collectionId ? (collectionNames.get(doc.collectionId) ?? "") : "";
     const haystack = [
       doc.title,
@@ -308,7 +300,7 @@ function buildAccountabilityTree(
         id: `type:${dept.id}:${code}`,
         nodeType: "branchNode",
         kind: "type",
-        label: TYPE_DISPLAY_LABELS[code],
+        label: graphTypeLabel(code),
         branchKind: "type",
         branchId: code,
         children: docNodes,

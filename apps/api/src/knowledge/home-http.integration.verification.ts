@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { createKnowledgeNoteBody } from "@arden/domain";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
@@ -181,6 +182,29 @@ export function registerHomeHttpVerification(context: () => Context) {
         await rm(contentRoot, { recursive: true, force: true });
       }
     });
+
+    it("suggests the template type only for an authorized copy and replays one draft on retry", async () => {
+      const { owner, member } = context();
+      const body = createKnowledgeNoteBody("runbook");
+      const note = await request(owner, `${base()}/private-workspace/drafts`, 201, "POST", { title: "Workspace runbook", body });
+      const privateId = string(note.body, "id");
+      const source = { sourcePrivateVersionId: string(record(note.body.currentVersion), "id") };
+      await request(member, `${knowledge()}/drafts`, 404, "POST", source, { "idempotency-key": randomUUID() });
+      const headers = { "idempotency-key": randomUUID() };
+      const copied = await request(owner, `${knowledge()}/drafts`, 201, "POST", source, headers);
+      const replay = await request(owner, `${knowledge()}/drafts`, 200, "POST", source, headers);
+      const draftId = string(copied.body, "id");
+      expect(replay.body.id).toBe(draftId);
+      expect(copied.body.management).toMatchObject({ type: "Procedure", version: "" });
+      const loaded = await request(owner, `${knowledge()}/drafts/${draftId}`);
+      expect(loaded.body.management).toMatchObject({ type: "Procedure" });
+      await request(owner, `${knowledge()}/drafts/${draftId}`, 200, "PATCH", {
+        management: { type: "Guide", version: "1.0", expirationDate: null, changeNote: "" },
+      }, { "if-match": loaded.headers.get("etag")! });
+      const edited = await request(owner, `${knowledge()}/drafts/${draftId}`);
+      expect(edited.body.management).toMatchObject({ type: "Guide" });
+      expect((await request(owner, `${base()}/private-workspace/drafts/${privateId}`)).body.body).toBe(body);
+    }, 30_000);
 
     it("copies private knowledge, freezes review, activates atomically and curates only after publication", async () => {
       const { owner, member } = context();

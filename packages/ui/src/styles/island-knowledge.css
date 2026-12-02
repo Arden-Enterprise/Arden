@@ -199,8 +199,18 @@
 .new-submission { display: grid; gap: 12px; }
 .new-submission-header { padding: 0; }
 .new-submission-header h1 { margin: 0; }
-.my-documents-header { padding: 0; margin-bottom: 12px; justify-content: space-between; }
-.my-documents-header h1 { margin: 0; }
+.publishing-history-header { padding: 0; margin-bottom: 12px; justify-content: space-between; }
+.publishing-history-header h1, .publishing-header h1, .publishing-source h1 { margin: 0; }
+.publishing-header, .publishing-source { display: grid; gap: 18px; }
+.publishing-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.publishing-source { width: min(100%, 620px); margin-inline: auto; }
+.publishing-source > .knowledge-back-button { justify-self: start; }
+.publishing-source-form { display: grid; gap: 16px; justify-items: start; padding: 20px; }
+.publishing-source-form .island-field { width: 100%; }
+.publishing-source-form p { margin: 0; }
+.workspace-section-tabs { justify-self: start; }
+.workspace-pdfs { display: grid; gap: 12px; min-width: 0; }
+.workspace-pdf-actions { margin-inline-start: auto; }
 .contribution-drafts { margin-block-start: 24px; }
 .contribution-drafts h2 { margin: 0 0 8px; font-size: 1rem; }
 .new-submission-state { margin: 0; }

@@ -19,7 +19,7 @@ const assigned: maintenance.MaintenanceCase = { kind: "assigned", caseId, report
   description: "Step 3 is wrong.", revision: 2, canDecide: true, canReassign: false, assigneeMembershipId: "reviewer",
   documentId: "doc", publishedVersionId: "v1" };
 const props = { platform: "web" as const, organizationId: "org", organizationName: "Test", active: true,
-  createdDraftId: null, contextOpen: false, onToggleContext: vi.fn() };
+  contextOpen: false, onToggleContext: vi.fn() };
 const published: api.PublishedKnowledge = { id: "v1", draftId: "doc", title: "Synthetic policy", classification: "INTERNAL",
   targetReaders: { mode: "ORGANIZATION", departmentId: null }, responsibleDepartmentId: "hr", responsibleDepartmentName: "HR",
   contentHash: "hash", body: "Exact document content", mimeType: "text/plain", publishedAt: "2026-11-19T00:00:00Z",

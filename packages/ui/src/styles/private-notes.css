@@ -133,6 +133,8 @@
 .arden-app-shell .pn-header-button { width: 32px; height: 32px; border-radius: 8px; }
 .arden-app-shell .pn-star.is-on { color: var(--arden-warning); }
 .arden-app-shell .pn-page-body, .arden-app-shell .pn-trash, .arden-app-shell .pn-archive { width: 100%; max-width: 760px; margin: 0 auto; padding: 36px 32px 96px; }
+.arden-app-shell .workspace-overview { display: grid; gap: 12px; max-width: 1120px; }
+.workspace-overview-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .arden-app-shell .pn-trash, .arden-app-shell .pn-archive { padding-top: 112px; }
 .arden-app-shell .pn-page-heading { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; min-width: 0; }
 .arden-app-shell .pn-page-heading :is(h1, h2) { margin: 0; font-size: 30px; line-height: 1.2; overflow-wrap: anywhere; }
