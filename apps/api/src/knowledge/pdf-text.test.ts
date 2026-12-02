@@ -2,13 +2,17 @@ import { describe, expect, it } from "vitest";
 import { extractPdfComparisonText } from "./pdf-text.js";
 import { comparisonPdf } from "./pdf-text.test-support.js";
 
+// The first parse loads pdfjs, which can take longer than the default 5 s on a busy Windows CI runner. A parse that
+// times out keeps its admission slot, so a short timeout here also breaks the later saturation test.
+const parserTimeout = 20_000;
+
 describe("Core PDF comparison preparation", () => {
   it("extracts real PDF text with deterministic page boundaries", async () => {
     expect(await extractPdfComparisonText(comparisonPdf("Approved readers only"))).toEqual({ text: "Page 1\nApproved readers only" });
-  });
+  }, parserTimeout);
   it.each([Buffer.alloc(0), Buffer.from("%PDF-1.4\ninvalid\n%%EOF"), comparisonPdf("")])("reports no text for empty, corrupt or scanned originals", async bytes => {
     expect(await extractPdfComparisonText(bytes)).toEqual({ reason: "NO_TEXT" });
-  });
+  }, parserTimeout);
   it("bounds source size before starting the parser", async () => {
     expect(await extractPdfComparisonText(Buffer.alloc(5 * 1024 * 1024 + 1))).toEqual({ reason: "TOO_LARGE" });
   });
@@ -17,8 +21,8 @@ describe("Core PDF comparison preparation", () => {
     expect(results.slice(0, 6)).toEqual(Array.from({ length: 6 }, () => ({ text: "Page 1\nBounded parsing" })));
     expect(results.slice(6)).toEqual(Array.from({ length: 6 }, () => ({ reason: "TOO_LARGE" })));
     expect(await extractPdfComparisonText(comparisonPdf("After saturation"))).toEqual({ text: "Page 1\nAfter saturation" });
-  }, 20_000);
+  }, parserTimeout);
   it("bounds extracted text", async () => {
     expect(await extractPdfComparisonText(comparisonPdf("A".repeat(200001)))).toEqual({ reason: "TOO_LARGE" });
-  });
+  }, parserTimeout);
 });
