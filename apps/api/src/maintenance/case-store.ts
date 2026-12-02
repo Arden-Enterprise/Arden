@@ -198,11 +198,20 @@ class PgMaintenanceTx implements MaintenanceTx {
     [this.organizationId, membershipId, requestKey]);
   }
 
+  private async lockCaseEvent(caseId: string): Promise<void> {
+    await this.client.query(`SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+      concat_ws(':', 'maintenance-event', $1::uuid::text, $2::uuid::text), 0))`,
+    [this.organizationId, caseId.toLowerCase()]);
+  }
+
   async lockCasePair(caseId: string, relatedCaseId: string): Promise<void> {
     const [left, right] = [caseId.toLowerCase(), relatedCaseId.toLowerCase()].sort();
     await this.client.query(`SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
       concat_ws(':', 'maintenance-link', $1::uuid::text, $2::uuid::text, $3::uuid::text), 0))`,
     [this.organizationId, left, right]);
+    // Lock both cases' event sequences in deterministic order so overlapping pair links cannot collide or deadlock.
+    await this.lockCaseEvent(left!);
+    if (right && right !== left) await this.lockCaseEvent(right);
   }
 
   async lockDocument(documentId: string): Promise<boolean> {
@@ -336,6 +345,7 @@ class PgMaintenanceTx implements MaintenanceTx {
   }
 
   async nextSequence(caseId: string): Promise<number> {
+    await this.lockCaseEvent(caseId);
     const result = await this.client.query<{ sequence: string }>(
       `SELECT maintenance_next_event_sequence($1) AS sequence`, [caseId]);
     return Number(result.rows[0]?.sequence ?? 1);

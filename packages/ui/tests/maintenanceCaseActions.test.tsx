@@ -278,10 +278,14 @@ describe("maintenance case actions", () => {
   it("shows System-suggested links with Confirm/Dismiss, on-demand similar suggestions, and searchable case picker (T-21)", async () => {
     const { openCase } = openReviews();
     const autoId = "33333333-3333-4333-8333-333333333333";
+    const manualId = "34444444-4444-4444-8444-444444444444";
     const sugId = "44444444-4444-4444-8444-444444444444";
     const pickId = "55555555-5555-4555-8555-555555555555";
     vi.spyOn(maintenance, "listMaintenanceLinks").mockResolvedValue({
-      items: [{ caseId: autoId, reporterStatus: "Submitted", title: "Duplicate VPN issue", linkOrigin: "SYSTEM_SUGGESTED", similarityScore: 0.82 }],
+      items: [
+        { caseId: autoId, reporterStatus: "Submitted", title: "Duplicate VPN issue", linkOrigin: "SYSTEM_SUGGESTED", similarityScore: 0.82 },
+        { caseId: manualId, reporterStatus: "In Progress", title: "Manual linked policy", linkOrigin: "MANUAL", similarityScore: null },
+      ],
     });
     vi.spyOn(maintenance, "listMaintenanceLinkSuggestions").mockResolvedValue({
       suggestions: [{
@@ -305,6 +309,9 @@ describe("maintenance case actions", () => {
 
     fireEvent.click(screen.getAllByRole("button", { name: "Dismiss" })[0]!);
     await waitFor(() => expect(dismissSpy).toHaveBeenCalledWith("web", "org", caseId, autoId, expect.any(String)));
+
+    fireEvent.click(screen.getByRole("button", { name: "Unlink Manual linked policy" }));
+    await waitFor(() => expect(dismissSpy).toHaveBeenCalledWith("web", "org", caseId, manualId, expect.any(String)));
 
     fireEvent.click(screen.getByRole("button", { name: "Link" }));
     await waitFor(() => expect(linkSpy).toHaveBeenCalledWith("web", "org", caseId, sugId, expect.any(String)));

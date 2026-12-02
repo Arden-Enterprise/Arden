@@ -370,15 +370,29 @@ def create_api(
             allowed = {candidate.case_id for candidate in request.candidates}
             seen: set[object] = set()
             valid = []
+            rejected = False
             for item in result.suggestions:
                 if (
                     item.case_id not in allowed
                     or item.case_id in seen
                     or not item.reason.strip()
                 ):
-                    raise ValueError("Invalid similarity suggestion candidate")
+                    rejected = True
+                    break
                 seen.add(item.case_id)
                 valid.append(item)
+            if rejected:
+                logger.warning(
+                    json.dumps(
+                        {
+                            "event": "maintenance_similarity_rejected_output",
+                            "operationId": str(request.request_id),
+                            "caseId": str(request.source_case.case_id),
+                            "durationMs": round((time.monotonic() - started) * 1_000),
+                        }
+                    )
+                )
+                valid = []
             valid.sort(key=lambda item: item.score, reverse=True)
             return MaintenanceSimilarityResponse.model_validate({
                 "contractVersion": 1,

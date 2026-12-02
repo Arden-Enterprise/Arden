@@ -58,7 +58,7 @@ def test_maintenance_similarity_v1_validates_fixture_auth_and_candidate_ids() ->
     assert self_bad.status_code == 422
     assert "retired token portal" not in self_bad.text
 
-    # Rejects invented candidate ID from provider with 502.
+    # Rejects invented candidate ID from provider fail-closed while preserving usageEvents.
     returned_suggestions = [
         {
             "caseId": "77777777-7777-4777-8777-777777777777",
@@ -67,4 +67,6 @@ def test_maintenance_similarity_v1_validates_fixture_auth_and_candidate_ids() ->
         }
     ]
     invented = enabled.post(path, json=fixture["request"], headers=headers)
-    assert invented.status_code == 502
+    assert invented.status_code == 200
+    assert invented.json()["suggestions"] == []
+    assert invented.json()["usageEvents"] == fixture["response"]["usageEvents"]

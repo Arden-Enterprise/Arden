@@ -1174,5 +1174,25 @@ describe("Flow 4 T-21 hybrid similar Maintenance case linking", () => {
     await revSvc.linkRelated(reviewer.userId, org, c1.caseId, c2.caseId, randomUUID());
     expect(await revSvc.listRelated(reviewer.userId, org, c1.caseId))
       .toEqual([expect.objectContaining({ caseId: c2.caseId, linkOrigin: "MANUAL" })]);
+
+    // 6. Post-AI revocation fails closed even when AI already returned suggestions, and failed AI calls still record incomplete usage.
+    const failingAiSvc = new MaintenanceCaseService(portFor(reviewer, false), null, undefined, {
+      reviewerAiOrganizations: new Set([org]),
+      similarityAdapter: async () => { throw new Error("provider 502"); },
+    });
+    const beforeFailedCount = recordedUsage.length;
+    const fallbackResult = await failingAiSvc.listRelatedSuggestions(reviewer.userId, org, c1.caseId);
+    expect(recordedUsage.length).toBe(beforeFailedCount + 1);
+    expect(fallbackResult.suggestions.some((s) => s.caseId === cCross.caseId)).toBe(true);
+
+    const revokingSvc = new MaintenanceCaseService(portFor(reviewer, false), null, undefined, {
+      reviewerAiOrganizations: new Set([org]),
+      similarityAdapter: async (req) => {
+        memory.grants.delete(reviewer.membershipId);
+        return similarityAdapter(req);
+      },
+    });
+    await expect(revokingSvc.listRelatedSuggestions(reviewer.userId, org, c1.caseId))
+      .rejects.toMatchObject({ code: "DENIED" });
   });
 });

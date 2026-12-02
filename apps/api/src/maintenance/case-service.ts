@@ -7,7 +7,7 @@ import {
 } from "./contracts.js";
 import { AnalysisRejectedError, maintenanceSourceTextLimit, type AnalysisAdapter, type AnalysisFinding, type AnalysisRun } from "./analysis.js";
 import { scoreDeterministicSimilarity, type SimilarityAdapter, type SimilarityCaseInput } from "./similarity.js";
-import type { ProviderUsageEvent } from "../answers/usage-contracts.js";
+import { incompleteUsageMarker, type ProviderUsageEvent } from "../answers/usage-contracts.js";
 import { compareLines, type DiffRow } from "./diff.js";
 import { type PublicationProof } from "./publication-proof.js";
 import { actorCanReviewCase, projectCase, type CaseAccess } from "./policy.js";
@@ -1000,22 +1000,21 @@ export class MaintenanceCaseService {
       prepared.deterministic.map((item) => [item.caseId, item]),
     );
     const similarityAdapter = this.options.similarityAdapter;
-    if (similarityAdapter && prepared.sourceCanReview && prepared.aiCandidates.length > 0
-      && (!this.options.reviewerAiOrganizations || this.options.reviewerAiOrganizations.has(organizationId.toLowerCase()))) {
-      const requestId = randomUUID();
+    const ranAi = Boolean(
+      similarityAdapter && prepared.sourceCanReview && prepared.aiCandidates.length > 0
+      && (!this.options.reviewerAiOrganizations || this.options.reviewerAiOrganizations.has(organizationId.toLowerCase())),
+    );
+    let aiRequestId: string | null = null;
+    let aiUsageEvents: ProviderUsageEvent[] = [];
+    if (ranAi && similarityAdapter) {
+      aiRequestId = randomUUID();
       try {
         const aiResult = await similarityAdapter({
-          requestId,
+          requestId: aiRequestId,
           sourceCase: prepared.sourceInput,
           candidates: prepared.aiCandidates.map((item) => item.input),
         });
-        if (aiResult.usageEvents.length > 0) {
-          await this.port.transaction(userId, organizationId, async (tx) => {
-            if (tx.recordAiUsageEvents && !await tx.recordAiUsageEvents(requestId, aiResult.usageEvents)) {
-              this.onUsageFailure?.(new Error("Maintenance similarity usage was not recorded"));
-            }
-          }).catch((error) => this.onUsageFailure?.(error));
-        }
+        aiUsageEvents = aiResult.usageEvents;
         const byId = new Map(prepared.aiCandidates.map((item) => [item.input.caseId.toLowerCase(), item.meta]));
         for (const suggestion of aiResult.suggestions) {
           const meta = byId.get(suggestion.caseId.toLowerCase());
@@ -1035,14 +1034,109 @@ export class MaintenanceCaseService {
           }
         }
       } catch {
-        // Fail open cleanly to deterministic suggestions when opt-in AI is unavailable.
+        // Record incomplete usage so failed/rejected provider calls are never dropped from usage accounting.
+        aiUsageEvents = [incompleteUsageMarker(aiRequestId, "MAINTENANCE_SIMILARITY")];
       }
     }
 
-    const suggestions = [...merged.values()]
-      .sort((a, b) => b.score - a.score || Number(b.sameDocument) - Number(a.sameDocument))
-      .slice(0, 10);
-    return { suggestions, linkableCases: prepared.linkableCases };
+    if (!ranAi) {
+      const suggestions = [...merged.values()]
+        .sort((a, b) => b.score - a.score || Number(b.sameDocument) - Number(a.sameDocument))
+        .slice(0, 10);
+      return { suggestions, linkableCases: prepared.linkableCases };
+    }
+
+    // Record AI usage independently so a usage-store failure cannot abort authorization re-checks
+    // and an access revocation cannot roll back provider cost accounting.
+    if (aiRequestId && aiUsageEvents.length > 0) {
+      const usageScopeId = aiRequestId;
+      await this.port.transaction(userId, organizationId, async (tx) => {
+        if (tx.recordAiUsageEvents && !await tx.recordAiUsageEvents(usageScopeId, aiUsageEvents)) {
+          this.onUsageFailure?.(new Error("Maintenance similarity usage was not recorded"));
+        }
+      }).catch((error) => this.onUsageFailure?.(error));
+    }
+
+    // Re-authorize the caller, source case, and every returned candidate after the AI wait (fail closed on revocation).
+    return this.port.transaction(userId, organizationId, async (tx) => {
+      const actor = await this.requireActor(tx, organizationId);
+      const source = await this.readCaseRow(tx, caseId);
+      if (!source) throw new MaintenanceError("DENIED");
+      const sourceAccess = await this.accessFor(tx, source);
+      if (!this.canTriageOrReview(source, actor, sourceAccess)) throw new MaintenanceError("DENIED");
+      const existingRecords: CaseLinkRecord[] = tx.listLinkRecords
+        ? await tx.listLinkRecords(caseId)
+        : (await tx.listLinks(caseId)).map((relatedCaseId) => ({
+          relatedCaseId, linkOrigin: "MANUAL" as const, state: "ACTIVE" as const, similarityScore: null,
+        }));
+      const activeIds = new Set(existingRecords.filter((item) => item.state === "ACTIVE").map((item) => item.relatedCaseId));
+      const suppressedIds = new Set(existingRecords.map((item) => item.relatedCaseId));
+      const candidateIds = [...new Set([
+        ...merged.keys(),
+        ...prepared.linkableCases.map((item) => item.caseId),
+      ])];
+      const rows = candidateIds.length === 0 ? []
+        : tx.listCasesByIds ? await tx.listCasesByIds(candidateIds) : await tx.listCases();
+      const rowById = new Map(rows.map((item) => [item.caseId, item]));
+      const presentRows = candidateIds.map((id) => rowById.get(id)).filter((item): item is CaseRecord => Boolean(item));
+      const signals = tx.batchCaseSignals ? await tx.batchCaseSignals(presentRows, actor.membershipId) : null;
+      const authorizedViews = new Map<string, {
+        row: CaseRecord;
+        reporterStatus: CaseRecord["reporterStatus"];
+        title: string | null;
+        documentId: string | null;
+        sameDocument: boolean;
+      }>();
+      for (const candidate of presentRows) {
+        if (candidate.caseId === source.caseId) continue;
+        const candAccess: CaseAccess = signals
+          ? {
+            hasGrant: signals.reviewableVersions.has(candidate.publishedVersionId),
+            isAdmin: sourceAccess.isAdmin,
+            isRoot: sourceAccess.isRoot,
+            canSelfApprove: sourceAccess.canSelfApprove,
+            canReadDocument: signals.readableDocs.has(candidate.documentId),
+          }
+          : await this.accessFor(tx, candidate);
+        if (!this.canTriageOrReview(candidate, actor, candAccess)) continue;
+        const view = projectCase(candidate, actor, candAccess);
+        if (!view || view.kind === "reporter" || view.kind === "minimal") continue;
+        authorizedViews.set(candidate.caseId, {
+          row: candidate,
+          reporterStatus: view.reporterStatus,
+          title: view.title,
+          documentId: view.kind === "assigned" ? view.documentId : (view.documentId ?? null),
+          sameDocument: candidate.documentId === source.documentId,
+        });
+      }
+      const suggestions: SuggestedCaseItem[] = [];
+      for (const item of merged.values()) {
+        if (suppressedIds.has(item.caseId)) continue;
+        const current = authorizedViews.get(item.caseId);
+        if (!current || current.row.reporterStatus === "Resolved") continue;
+        suggestions.push({
+          ...item,
+          reporterStatus: current.reporterStatus,
+          title: current.title,
+          documentId: current.documentId,
+          sameDocument: current.sameDocument,
+        });
+      }
+      suggestions.sort((a, b) => b.score - a.score || Number(b.sameDocument) - Number(a.sameDocument));
+      const linkableCases: LinkableCaseItem[] = [];
+      for (const item of prepared.linkableCases) {
+        if (activeIds.has(item.caseId)) continue;
+        const current = authorizedViews.get(item.caseId);
+        if (!current) continue;
+        linkableCases.push({
+          caseId: item.caseId,
+          reporterStatus: current.reporterStatus,
+          title: current.title,
+          sameDocument: current.sameDocument,
+        });
+      }
+      return { suggestions: suggestions.slice(0, 10), linkableCases };
+    });
   }
 
   compareCase(userId: string, organizationId: string, caseId: string, fromVersionId: string, toVersionId: string): Promise<

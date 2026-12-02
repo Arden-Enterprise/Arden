@@ -102,12 +102,16 @@ function RelatedCases({
           <span data-tooltip={related.title || undefined}>{related.title || "Related case"}</span>
           <MaintenanceStatus status={related.reporterStatus} />
         </button>
-        {related.linkOrigin === "SYSTEM_SUGGESTED" && <div className="maintenance-related-meta">
+        {related.linkOrigin === "SYSTEM_SUGGESTED" ? <div className="maintenance-related-meta">
           <span className="island-chip has-dot tone-info">System-suggested</span>
           {onConfirmRelatedLink && <button type="button" className="maintenance-text-button" disabled={busy}
             onClick={() => onConfirmRelatedLink(related.caseId)}>Confirm</button>}
           {onDismissRelatedLink && <button type="button" className="maintenance-text-button" disabled={busy}
             onClick={() => onDismissRelatedLink(related.caseId)}>Dismiss</button>}
+        </div> : onDismissRelatedLink && <div className="maintenance-related-meta">
+          <button type="button" className="maintenance-text-button" disabled={busy}
+            aria-label={`Unlink ${related.title || "related case"}`}
+            onClick={() => onDismissRelatedLink(related.caseId)}>Unlink</button>
         </div>}
       </li>)}
     </ul>}
