@@ -13,6 +13,7 @@ export type SurfaceActionHandler = (action: SurfaceAction, opener: HTMLElement,
 type DocumentResultActions = {
   onSummarizeDocument?: (doc: HydratedDocumentSummary) => void;
   onAskAboutDocument?: (doc: HydratedDocumentSummary) => void;
+  onFillForm?: (doc: HydratedDocumentSummary, opener: HTMLButtonElement) => void;
   documentActionsBusy?: boolean;
   summarizingVersionId?: string;
 };

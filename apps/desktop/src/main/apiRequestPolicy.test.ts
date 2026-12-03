@@ -8,6 +8,25 @@ const idempotencyKey = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const sharedDraftPath = `/api/v1/organizations/${organizationId}/knowledge/drafts`;
 
 describe("desktop API request allowlist", () => {
+  it("allows only bounded guided form actions against an exact conversation result", () => {
+    const prefix = `/api/v1/organizations/${organizationId}/ai/forms`;
+    const target = { conversationId: idempotencyKey, sourceRequestId: idempotencyKey,
+      documentId: sourcePrivateVersionId, publishedVersionId: sourcePrivateVersionId };
+    const values = { fullName: "Nguyễn Ánh" };
+    const confirmation = "1795992000000." + "a".repeat(64);
+    const allowed = (step: string, body: object) => validateDesktopApiRequest({
+      path: `${prefix}/${step}`, method: "POST", body: JSON.stringify(body),
+    });
+    assert.equal(allowed("prepare", target), true);
+    assert.equal(allowed("review", { ...target, values }), true);
+    assert.equal(allowed("generate", { ...target, values, confirmation }), true);
+    assert.equal(allowed("prepare", { ...target, values }), false);
+    assert.equal(allowed("generate", { ...target, values }), false);
+    assert.equal(allowed("generate?download=true", { ...target, values, confirmation }), false);
+    assert.equal(allowed("review", { ...target, values: { fullName: "a".repeat(161) } }), false);
+    assert.equal(allowed("prepare", { ...target, sourceRequestId: "other-conversation" }), false);
+  });
+
   it("allows Publishing cursors only on read requests for drafts and submissions", () => {
     for (const path of [sharedDraftPath, sharedDraftPath.replace("/drafts", "/submissions")]) {
       assert.equal(validateDesktopApiRequest({ path: `${path}?cursor=opaque&limit=100`, method: "GET" }), true);

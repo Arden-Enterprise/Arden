@@ -210,8 +210,31 @@ their return destination.
 | 2 · Ask Arden orchestration | Shared decision flow for Company page and sidebar, Private Note sidebar and published Reader Q&A. Each surface keeps its authorized source boundary. | All three surfaces pass the same intent and evidence matrix on their respective sources. Test interrupted or expired clarification, access revocation, retry, citations and latency. Release these surfaces together after acceptance. |
 | 3 · Organize note | Preview a structured version of a rough Note. Remove Explain from Workspace Note and Publishing text-draft writing menus. [F22](writing-actions.md#workspace-note-writing-update) | Preview leaves the Note untouched. Apply preserves structure and supports undo. Changes made after the preview trigger regeneration. |
 | 4 · Rewrite | Instruction-guided editing of a selected passage, using the [F22 inline preview and apply safeguards](writing-actions.md#phase-4--rewrite-a-selection). | Verify selected ranges, formatting retention, stale responses, clipboard and keyboard operation. |
-| 5 · Guided form completion | Find an authorized form in chat, launch the structured form from its document block, collect missing fields together, and generate a copy after confirmation. Guided form completion (approved design checkpoint) | 5A template and discovery, 5B prefill and review, 5C generate and download. The proposed pilot uses a fillable PDF under Reference. |
+| 5 · Guided form completion | [F13-FORM](#f13-form-guided-form-completion) | 5A template and discovery, 5B prefill and review, 5C generate and download. Pilot uses the supplied Leave Request Form under Reference. |
+| 6 · Staging demo dataset | [Proposed NorthStar Studio dataset](phase-6-staging-demo-dataset.md) | Maintainer confirms data and reset scope after Phase 5 staging verification. |
 | Follow-on proposal | Draft with AI for blank Notes from user-provided facts. | Requires separate scope approval. |
+
+### F13-FORM Guided form completion
+
+**Accepted, 3 December 2026.** The requesting maintainer approved the flow and supplied the Phase 5 NorthStar Studio PDFs. Record author: Codex. Baseline: staging `b62131e4`, inspected main `fdaba40c`. Implementation branch: `feat/guided-form-completion`. The initial published Type is **Reference**.
+
+1. In Company Ask Arden, ask to find the Leave Request Form. The authorized document results show **Fill form** on the supported version beside the existing document actions. Opening the original continues through the governed Reader.
+2. Open **Fill form**. Arden shows the application fields together and highlights already supplied values separately. Explicit, unambiguous `Field label: value` lines in the original search can prefill recognized fields. These lines are omitted from provider-bound lookup and follow-up context. Users can edit prefilled values. Values entered in the structured form stay out of conversation history and provider calls.
+3. Choose **Review details** to validate and display the exact values to be printed. Confirm them and click **Create file**. Backtracking or changing a value requires a fresh review.
+4. Download the filled PDF from the same chat. Arden retains the original publication, page size, layout and approval/signature areas. The copy is returned to the requester in the current session. It is neither a new publication nor a submitted HR request.
+
+**Pilot layout.** The supplied PDFs are static. The reviewed field positions and types bind to the exact SHA-256 of the supplied one-page Leave Request Form. It fills applicant name, ID, position, department, phone, date range, day count, leave type and reason, request date, and optional coverage details. HR leave balance and all approval or signature cells stay as supplied. A new hash needs its own reviewed layout before showing **Fill form**. Salary Adjustment Decision is a discovery-only pilot control. The API ships an OFL-licensed Noto Serif Regular subset covering Latin and Vietnamese. [Font source, pinned revision](https://github.com/google/fonts/tree/49af86b54514f1390e126f3139ced33824f5d72e/ofl/notoserif)
+
+**Core and security.** Core hydrates eligibility from the verified publication hash and Type. The three additive form actions bind organization, actor, conversation owner, originating result, document ID, exact current version, and verified indexed hash. Core rechecks read access before preparing or reviewing and around PDF generation. The review issues a short-lived HMAC bound to the normalized values. A mismatched, missing or expired review cannot generate a file. Unknown fields, unsupported layouts, stale versions and revoked access fail safely. The feature adds no migration, no AI-service contract, no generated-file persistence and no approval power. Retries only produce a copy for the same reviewed input.
+
+| Acceptance ID | Local check |
+| --- | --- |
+| F13-FORM-01 | Upload just two supplied PDFs to isolated PostgreSQL/storage through Core, approve as another actor, activate with exact hashes, and find them through Ask Arden. Only Leave Request Form offers Fill form. |
+| F13-FORM-02 | Recognized lookup values prefill without entering provider-bound input. Remaining fields are collected in one block. Missing, invalid and altered values are rejected. |
+| F13-FORM-03 | Creating a file requires review and explicit confirmation. Download on Desktop Web and Electron, and check A4 layout, Unicode values and source integrity. |
+| F13-FORM-04 | Reject crossed conversations, mismatched versions, unsupported PDFs and access revocation after review. |
+
+**Local checkpoint, 3 December 2026.** All four checks ran with two supplied PDFs, real Core, disposable PostgreSQL 17 and local object storage. A deterministic search adapter used excerpts extracted from those PDFs and the existing authorized generation IDs. Desktop Web and Electron both downloaded a byte-identical one-page A4 result with Vietnamese text. The original publication hash and signature/approval area matched the source. External-provider retrieval and staging acceptance remain pending.
 
 ### Ask Arden orchestration behavior
 

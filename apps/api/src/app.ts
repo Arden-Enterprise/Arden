@@ -170,7 +170,8 @@ export function buildApp(dependencies: AppDependencies) {
   const readerSummary = registerReaderSummaryRoutes(
     app, dependencies.repository, dependencies.storage, dependencies.readerAi ?? null, requestActor, uuidPattern);
   registerAnswerRoutes(app, dependencies.repository, dependencies.askArden ?? null, requestActor, uuidPattern,
-    { useUiSurfaceV3: dependencies.useUiSurfaceV3, jevRerank: dependencies.jevRerank, readerSummary });
+    { useUiSurfaceV3: dependencies.useUiSurfaceV3, jevRerank: dependencies.jevRerank, readerSummary,
+      guidedForms: { storage: dependencies.storage, secret: sessionKey } });
   registerReaderQuestionRoutes(app, dependencies.repository, dependencies.storage, dependencies.askArden ?? null,
     requestActor, uuidPattern, dependencies.jevRerank);
   // Decision 0010 (2026-11-27): System Admin routes accept only the isolated System Admin

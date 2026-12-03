@@ -29,6 +29,7 @@ import { iamPermissionHeldSql, iamPermissionRoleCodes } from "../iam/permissions
 import { computeCanRenewByDocument } from "../knowledge/renewal-eligibility.js";
 import { canRead, type ReaderActor, type ReaderMode, type ReaderSelection } from "../target-readers/policy.js";
 import type { PublicCitation, SourceCatalogEntry } from "./governed-contracts.js";
+import { getGuidedPdfTemplate } from "./form-templates.js";
 
 const AUTHOR_NAME_BATCH_SIZE = 1_000;
 const MAX_LINEAGE_EDGES = 8;
@@ -719,6 +720,7 @@ type PgHydratedDocRow = {
   published_version_id: string;
   document_id: string;
   title: string;
+  content_hash: string;
   management: KnowledgeMetadata | null;
   owner_department_id: string | null;
   owner_department_name: string | null;
@@ -948,6 +950,7 @@ export class PgSurfaceHydrator implements UiSurfaceHydrator {
       SELECT pv.id AS published_version_id,
              pv.document_id AS document_id,
              pv.title,
+             pv.content_hash,
              pv.metadata AS management,
              pv.owner_department_id AS owner_department_id,
              owner_department.name AS owner_department_name,
@@ -1130,6 +1133,7 @@ export class PgSurfaceHydrator implements UiSurfaceHydrator {
           isOrgAdmin: actor.isOrgAdmin,
         }),
         canReportIssue: !isExpired,
+        ...(!isExpired && type === "Reference" && getGuidedPdfTemplate(row.content_hash) ? { canFillForm: true as const } : {}),
         canOpenMaintenance,
         // F05-AC9: reviewer or admin eligibility does not let Root renew another author's document while blocked.
         canRenew: canRenewByDocument.get(row.document_id) === true && !(actor.rootRenewalBlocked && !row.is_author),

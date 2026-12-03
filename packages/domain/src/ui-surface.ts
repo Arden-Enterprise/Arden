@@ -88,6 +88,8 @@ export interface HydratedDocumentSummary {
   canReportIssue: boolean;
   canOpenMaintenance: boolean;
   canRenew: boolean;
+  /** Core verified the exact readable version matches a supported PDF layout. */
+  canFillForm?: true;
 }
 
 export interface MetricTile {

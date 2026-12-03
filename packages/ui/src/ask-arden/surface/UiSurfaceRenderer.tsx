@@ -97,6 +97,7 @@ export function UiSurfaceRenderer({
   onPrefillPrompt,
   onSummarizeDocument,
   onAskAboutDocument,
+  onFillForm,
   documentActionsBusy,
   summarizingVersionId,
 }: UiSurfaceRendererProps) {
@@ -133,6 +134,7 @@ export function UiSurfaceRenderer({
     onPrefillPrompt,
     onSummarizeDocument,
     onAskAboutDocument,
+    onFillForm,
     documentActionsBusy,
     summarizingVersionId,
     renderNode: (nodeId, visited) => renderValidatedNode(nodeId, visited, ctx),

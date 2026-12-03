@@ -24,6 +24,7 @@ import type {
 import { isEvidenceAnswer, measureQuestionStage, noMatchAnswer, routeQuestion, routingAnswer,
   type QuestionRoute, type QuestionStage, type QuestionStageObserver } from "./question-routing.js";
 import { citationPage } from "./citation-page.js";
+import { stripFormIntakeLines } from "./form-templates.js";
 import { recordUsageBestEffort, type ProviderUsageEvent, type UsageTelemetryFailure } from "./usage-contracts.js";
 import {
   evidenceMatchesManifest,
@@ -105,8 +106,9 @@ export interface GovernedAnsweringOptions {
 
 const unavailable = () => new GovernedAnswerError("ACCESS_CHANGED");
 const documentLookup = (question: string) =>
-  /^(?:please\s+)?(?:find|locate|search for|show me)\s+[^?!.]*\b(?:documents?|polic(?:y|ies)|guides?|procedures?|forms?)\b/iu.test(question.trim())
-  || /^(?:tìm(?: giúp mình)?|cho mình xem)\s+(?:(?:các|một)\s+)?(?:tài liệu|chính sách|quy định|quy trình|hướng dẫn|biểu mẫu)(?:\s|$)/iu.test(question.trim());
+  /^(?:please\s+)?(?:find|locate|search for|show me)\s+[^?!.\r\n]*\b(?:documents?|polic(?:y|ies)|guides?|procedures?|forms?|templates?)\b/iu.test(question.trim())
+  || /^(?:tìm(?: giúp mình)?|cho mình xem)\s+(?:(?:các|một)\s+)?(?:tài liệu|chính sách|quy định|quy trình|hướng dẫn|biểu mẫu|mẫu đơn)(?:\s|$)/iu.test(question.trim());
+const questionForRetrieval = (question: string) => documentLookup(question) ? stripFormIntakeLines(question) : question;
 
 function documentSummaryAnswer(summary: ReaderSummaryResult): StoredAnswer {
   const citations: PublicCitation[] = [];
@@ -430,7 +432,7 @@ export class GovernedAnswering {
       if (!available.has(turn.id)) continue;
       const combined = uniqueReferences([...references, ...turn.evidence]);
       if (characters + turn.question.length + turn.answer.length > 24_000 || combined.length > 48) continue;
-      history.unshift({ question: turn.question, answer: turn.answer });
+      history.unshift({ question: questionForRetrieval(turn.question), answer: turn.answer });
       references.splice(0, references.length, ...combined);
       characters += turn.question.length + turn.answer.length;
     }
@@ -478,13 +480,26 @@ export class GovernedAnswering {
     const source = (await this.sources(user, organization, references))
       .find((entry) => entry.draftId === target.documentId && entry.publishedVersionId === target.publishedVersionId);
     if (!source) throw unavailable();
-    return { source, references };
+    return { source, references, question: original.question };
+  }
+
+  async resolveGuidedFormResult(user: string, organization: string, target: SummarySource & { conversationId: string }) {
+    const conversation = await this.store.load(user, organization, target.conversationId);
+    if (!conversation) return null;
+    try {
+      const { source, question } = await this.resolveDocumentResult(user, organization, conversation, target);
+      return { contentHash: source.snapshotContentHash, question };
+    } catch (error) {
+      if (error instanceof GovernedAnswerError && error.code === "ACCESS_CHANGED") return null;
+      throw error;
+    }
   }
 
   async answer(user: string, organization: string, input: AnswerInput): Promise<AnswerResult> {
     const ai = this.ai;
     const signal = input.signal;
     signal?.throwIfAborted();
+    const routedQuestion = questionForRetrieval(input.query);
     const scopeDocumentIds = input.scopeFilter
       ? [...new Set(input.scopeFilter.documentIds)].sort()
       : undefined;
@@ -495,7 +510,7 @@ export class GovernedAnswering {
     const focusRequestHash = focus
       ? createHash("sha256").update(JSON.stringify(["follow-up", sourceHash, companyHash])).digest("hex") : null;
     const requestScopeHash = focusRequestHash ?? sourceHash ?? companyHash;
-    if (!target && !focus) await this.store.ensure(user, organization, input.conversationId, input.query);
+    if (!target && !focus) await this.store.ensure(user, organization, input.conversationId, routedQuestion);
     const conversation = await this.store.load(user, organization, input.conversationId);
     if (!conversation) throw new GovernedAnswerError("NOT_FOUND");
     const replay = conversation.turns.find((turn) => turn.requestId === input.requestId)
@@ -536,6 +551,7 @@ export class GovernedAnswering {
     }
     if (conversation.revision !== input.expectedRevision) throw new GovernedAnswerError("CONFLICT");
     const previous = conversation.turns.at(-1);
+    const previousRoutedQuestion = previous && questionForRetrieval(previous.question);
     const observe = this.options?.onQuestionStage;
     const stopMessage = focus ? endFocusedTopic(input.query) : null;
     let focused: Awaited<ReturnType<GovernedAnswering["resolveDocumentResult"]>> | undefined;
@@ -547,11 +563,11 @@ export class GovernedAnswering {
       focusedHistory = await this.context(user, organization, conversation, new Set([focus.publishedVersionId]));
       const lastQuestion = previous?.scopeFilterHash === sourceHash && previous.status === "CLARIFICATION_REQUIRED"
         && Date.now() - Date.parse(conversation.updatedAt) <= CLARIFICATION_LIFETIME_MS
-        ? { question: previous.question, clarification: previous.answer }
+        ? { question: questionForRetrieval(previous.question), clarification: previous.answer }
         : focusedHistory.history.at(-1) ? { question: focusedHistory.history.at(-1)!.question } : undefined;
       const sourceTitle = Array.from(focused.source.title).slice(0, 800).join("");
       routedFocus = await measureQuestionStage(observe, "ROUTING", () => routeQuestion(ai, {
-        requestId: input.requestId, scope: "READER", query: input.query, context: lastQuestion, sourceTitle,
+        requestId: input.requestId, scope: "READER", query: routedQuestion, context: lastQuestion, sourceTitle,
       }));
       if (routedFocus.kind === "OUT_OF_SCOPE") {
         focusCleared = true;
@@ -582,14 +598,14 @@ export class GovernedAnswering {
       && Date.now() - Date.parse(conversation.updatedAt) <= CLARIFICATION_LIFETIME_MS
       && await this.turnAvailable(user, organization, previous);
     const previousQuestion = canResumeClarification
-      ? { question: previous.question, clarification: previous.answer }
-      : sameScope && previous?.status === "ANSWERED" && context.history.at(-1)?.question === previous.question
-        ? { question: previous.question }
+      ? { question: questionForRetrieval(previous.question), clarification: previous.answer }
+      : sameScope && previous?.status === "ANSWERED" && previousRoutedQuestion && context.history.at(-1)?.question === previousRoutedQuestion
+        ? { question: previousRoutedQuestion }
         : undefined;
     const route: QuestionRoute | null = target ? null
       : stopMessage ? { kind: "NEEDS_QUESTION", message: stopMessage }
       : routedFocus ?? await measureQuestionStage(observe, "ROUTING", () => routeQuestion(ai, {
-        requestId: input.requestId, scope: "COMPANY", query: input.query, context: previousQuestion,
+        requestId: input.requestId, scope: "COMPANY", query: routedQuestion, context: previousQuestion,
       }));
 
     let answer: StoredAnswer;

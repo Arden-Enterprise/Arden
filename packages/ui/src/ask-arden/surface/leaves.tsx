@@ -134,6 +134,11 @@ export function DocumentItemBlock({
         </div>
       </div>
       {isResult && <div className="ask-document-actions">
+        {doc.canFillForm === true && ctx.onFillForm && <button type="button" className="secondary-button"
+          aria-label={"Fill form · " + doc.title} disabled={ctx.documentActionsBusy}
+          onClick={(event) => ctx.onFillForm?.(doc, event.currentTarget)}>
+          <Icon name="rectangle-list" size={13} /> Fill form
+        </button>}
         {ctx.onAction && <button type="button" className="secondary-button" aria-label={"Open document · " + doc.title}
           onClick={(event) => ctx.onAction?.({ kind: "open_reader", label: "Open document",
             documentId: doc.documentId, publishedVersionId: doc.publishedVersionId }, event.currentTarget)}>
