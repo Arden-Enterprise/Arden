@@ -1108,7 +1108,7 @@ export const iamPermissionOptions: ReadonlyArray<{ id: IamPermission; label: str
   { id: "DOCUMENT_GOVERNANCE", label: "Document governance", description: "Catalog, audited inspection, direct withdrawal" },
   { id: "SHARING", label: "Sharing configuration", description: "Direct-share settings" },
   { id: "SELF_APPROVAL", label: "Self-approval", description: "Approve or reject their own submissions without a reviewer grant" },
-  { id: "REVIEW_ALL", label: "Review all submissions", description: "See, approve and reject other members' submissions in every department without a reviewer grant" },
+  { id: "REVIEW_ALL", label: "Review all submissions", description: "Act as a reviewer for every department without a reviewer grant (never for their own submissions)" },
 ];
 /** Decisions 0043 and 0048: a new IAM admin receives every permission except Self-approval and Review all submissions. */
 export const defaultIamPermissions: readonly IamPermission[] = iamPermissionOptions

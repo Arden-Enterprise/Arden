@@ -79,8 +79,8 @@ export function IamMatrix({ platform, organization }: Props) {
   const candidates = members.filter((member) => !adminIds.has(member.id));
 
   return <section className="root-iam" aria-label="IAM admins">
-    <p className="root-lead">Members with the permissions you enable. They decide other people’s submissions with a
-      matching reviewer grant or Review all submissions, and their own only with Self-approval. Changes take effect on the admin’s next request.</p>
+    <p className="root-lead">Members with the permissions you enable. They review other people’s work with a matching
+      reviewer grant or, in every department, with Review all submissions; their own only with Self-approval. Changes take effect on the admin’s next request.</p>
     {error && <p role="alert" className="system-console-error">{error}</p>}
     {message && <p role="status" className="root-iam-message">{message}</p>}
     {admins === null ? <p role="status" className="system-console-loading">Loading IAM admins…</p> : <>

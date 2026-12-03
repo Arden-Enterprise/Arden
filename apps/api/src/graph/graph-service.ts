@@ -484,6 +484,7 @@ export class PgGraphStore implements GraphStore {
     organizationId: string,
     membershipId: string,
   ): Promise<boolean> {
+    // Decision 0048: Review all submissions acts as every reviewer grant.
     const grantCheck = await client.query<{ has_grant: boolean }>(`
       SELECT EXISTS (
         SELECT 1
@@ -493,7 +494,7 @@ export class PgGraphStore implements GraphStore {
            AND g.status = 'ACTIVE'
            AND g.valid_from <= now()
            AND (g.valid_until IS NULL OR g.valid_until > now())
-      ) AS has_grant`, [organizationId, membershipId]);
+      ) OR iam_review_all_held($2, $1) AS has_grant`, [organizationId, membershipId]);
     return grantCheck.rows[0]?.has_grant === true;
   }
 

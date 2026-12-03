@@ -1740,6 +1740,38 @@ describe.skipIf(!databaseUrl)("Target Readers with real PostgreSQL (migration 00
       }
     });
 
+    it("treats Review all submissions as every reviewer grant for published documents, and only for an IAM admin (decision 0048)", async () => {
+      if (!repository) throw new Error("Test database is unavailable");
+      const { versionId } = await publish("Sales members-only policy", null);
+      const covers = (membershipId: string) => asSuperuser(async (client) => {
+        await client.query("SELECT set_config('arden.organization_id', $1, true)", [ids.orgA]);
+        return (await client.query<{ responsible: boolean; maintenance: boolean; held: boolean }>(`SELECT
+            governance_is_responsible_reviewer($1, $2, $3, 'DEPARTMENT') AS responsible,
+            maintenance_reviewer_covers($1, $4) AS maintenance,
+            iam_review_all_held($1, $2) AS held`, [membershipId, ids.orgA, ids.engineering, versionId])).rows[0];
+      });
+      const reviewAll = (membershipId: string, status: "ACTIVE" | "REVOKED") => asSuperuser((client) => status === "ACTIVE"
+        ? client.query(`INSERT INTO role_assignment (membership_id, role_id, access_scope_id)
+            SELECT $1, id, $2 FROM role WHERE is_system AND organization_id IS NULL AND code = 'IAM_REVIEW_ALL'`,
+        [membershipId, ids.scopeA])
+        : client.query(`UPDATE role_assignment SET status = 'REVOKED' WHERE membership_id = $1 AND status = 'ACTIVE'
+            AND role_id = (SELECT id FROM role WHERE organization_id IS NULL AND code = 'IAM_REVIEW_ALL')`, [membershipId]));
+      try {
+        // Neither the IAM admin nor the member holds a grant for Engineering or Sales here.
+        await expect(covers(ids.authorM)).resolves.toEqual({ responsible: false, maintenance: false, held: false });
+        await expect(covers(ids.outsiderM)).resolves.toEqual({ responsible: false, maintenance: false, held: false });
+        await reviewAll(ids.authorM, "ACTIVE");
+        await reviewAll(ids.outsiderM, "ACTIVE");
+        // The IAM admin now covers every department's published documents (responsible view, renewal, Flow 4).
+        await expect(covers(ids.authorM)).resolves.toEqual({ responsible: true, maintenance: true, held: true });
+        // The role means nothing without the IAM admin marker.
+        await expect(covers(ids.outsiderM)).resolves.toEqual({ responsible: false, maintenance: false, held: false });
+      } finally {
+        await reviewAll(ids.authorM, "REVOKED");
+        await reviewAll(ids.outsiderM, "REVOKED");
+      }
+    });
+
     it("writes each 30/7-day reminder once and never for a document with no expiry", async () => {
       if (!repository) throw new Error("Test database is unavailable");
       await departmentGrant();
