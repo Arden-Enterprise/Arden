@@ -1,6 +1,7 @@
-import { useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { ApiError, createRootOrganization, type RootOrganization } from "../shared/api-client";
 import type { Platform } from "../shared/types";
+import { Icon } from "../shared/Icon";
 import { DeleteOrganizationDialog, DeletionStatusDialog, deletionStatuses, OrganizationActions } from "./OrganizationDeletion";
 
 type Filter = "all" | "needs-root" | "no-iam-admin" | "suspended" | "archived" | "deletion";
@@ -118,6 +119,7 @@ function OrganizationCard({ organization, onOpen, onDelete, onViewDeletion }: { 
           "department", "departments")}</small></div>
       <span className={`root-status-tag tone-${status.tone}`}>{status.label}</span>
     </div>
+    <OrganizationId id={organization.id} />
     <dl className="root-org-stats">
       <div><dd className={organization.pendingReviewCount > 0 ? "is-warn" : ""}>{organization.pendingReviewCount}</dd><dt>Pending reviews</dt></div>
       <div><dd>{organization.unreadNoticeCount}</dd><dt>Unread notices</dt></div>
@@ -128,6 +130,30 @@ function OrganizationCard({ organization, onOpen, onDelete, onViewDeletion }: { 
       <button type="button" className="root-org-open" disabled={!openable} onClick={() => onOpen(organization)}>Open</button>
     </div>
   </li>;
+}
+
+/** The organization ID in full, for support and audit lookups, with a one-click copy. */
+function OrganizationId({ id }: { id: string }) {
+  const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const copyId = async () => {
+    let result: "copied" | "failed" = "copied";
+    // Clipboard access can be missing (insecure context) or refused; say so and leave the ID selectable.
+    try { await navigator.clipboard.writeText(id); } catch { result = "failed"; }
+    setCopy(result);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setCopy("idle"), result === "copied" ? 1600 : 4000);
+  };
+  const label = { idle: "Copy organization ID", copied: "Organization ID copied",
+    failed: "Couldn’t copy. Select the ID to copy it manually" }[copy];
+  return <div className="root-org-id">
+    <span aria-hidden="true">ID</span>
+    <code title={id}>{id}</code>
+    <button type="button" aria-label={label} title={label} className={`is-${copy}`} onClick={() => void copyId()}>
+      <Icon name={copy === "copied" ? "check" : copy === "failed" ? "warning" : "copy"} size={14} />
+    </button>
+  </div>;
 }
 
 function CreateOrganizationDialog({ platform, onClose, onCreated }: { platform: Platform; onClose: () => void;
