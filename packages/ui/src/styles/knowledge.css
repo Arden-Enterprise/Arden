@@ -88,6 +88,17 @@
 .arden-app-shell .writing-action-panel[data-placement="above"] { --writing-menu-offset: 3px; }
 @media (prefers-reduced-motion: reduce) { .arden-app-shell .writing-action-panel { animation: none; } }
 .arden-app-shell .writing-action-panel.is-expanded { width: min(300px, calc(100vw - 16px)); padding: 8px; }
+.arden-app-shell .writing-action-panel.is-note-dock { width: min(278px, calc(100vw - 16px)); padding: 6px; }
+.arden-app-shell .writing-action-panel.is-note-dock.is-expanded { width: min(330px, calc(100vw - 16px)); padding: 10px; }
+.writing-dock-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 7px 9px; }
+.writing-dock-heading strong { font-size: 13px; font-weight: 650; }
+.writing-dock-heading span { color: var(--arden-text-muted); font-size: 11px; }
+.arden-app-shell .writing-action-panel.is-note-dock .writing-action-options button { min-height: 43px; padding: 5px 9px; gap: 10px; }
+.writing-action-panel.is-note-dock .writing-action-options button > span { display: grid; gap: 3px; }
+.writing-action-panel.is-note-dock .writing-action-options small { color: var(--arden-text-muted); font-size: 11px; }
+.writing-action-panel.is-note-dock .writing-action-options .arden-icon { flex: none; color: var(--arden-accent); }
+.arden-app-shell .writing-action-panel .writing-action-hint { margin: 0; padding: 5px 9px 7px; font-size: 12px; }
+.writing-action-progress { display: flex; align-items: center; gap: 8px; }
 .arden-app-shell .writing-action-head, .arden-app-shell .writing-action-result-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .arden-app-shell .writing-action-head button { min-width: 28px; min-height: 28px; border: 0; color: var(--arden-text-secondary); background: transparent; font-size: 18px; }
 .arden-app-shell .writing-action-format { display: flex; gap: 2px; padding: 1px; }

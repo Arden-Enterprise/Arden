@@ -4,6 +4,7 @@ import { ApiError } from "./api-client";
 import type { EditorActionAnchor } from "./editor-action-anchor";
 import type { EditorClipboardAction } from "./editor-clipboard";
 import type { Platform } from "./types";
+import { Icon } from "./Icon";
 
 const clipboardActions = [{ action: "cut", label: "Cut" }, { action: "copy", label: "Copy" },
   { action: "paste", label: "Paste" }] as const;
@@ -33,9 +34,10 @@ function AiIcon({ action }: { action: keyof typeof aiIcons }) {
 export function WritingActionPanel({
   platform, organizationId, text, scope, onApply, onClose, canApply = true,
   anchor, source, focusOnOpen, clipboard, formatting, aiEnabled = true, emptyMessage, onOrganize, onRewrite,
+  dock = false, structuredImprove,
 }: {
   platform: Platform; organizationId: string; text: string; scope: "SELECTION" | "PAGE";
-  onApply: (replacement: string, action: WritingAction) => void; onClose: (restoreFocus: boolean) => void;
+  onApply: (replacement: string, action: WritingAction) => boolean | void; onClose: (restoreFocus: boolean) => void;
   canApply?: boolean | ((action: WritingAction) => boolean);
   anchor: EditorActionAnchor;
   source: HTMLElement;
@@ -47,9 +49,11 @@ export function WritingActionPanel({
   emptyMessage?: string;
   onOrganize?: () => void;
   onRewrite?: () => void;
+  dock?: boolean;
+  structuredImprove?: { input: string; preview: (result: string) => string | null };
 }) {
   const [pending, setPending] = useState<WritingAction | null>(null);
-  const [result, setResult] = useState<(WritingResult & { action: WritingAction }) | null>(null);
+  const [result, setResult] = useState<(WritingResult & { action: WritingAction; preview?: string }) | null>(null);
   const [error, setError] = useState("");
   const [clipboardPending, setClipboardPending] = useState(false);
   const editable = (action: WritingAction) => typeof canApply === "function" ? canApply(action) : canApply;
@@ -57,6 +61,9 @@ export function WritingActionPanel({
   const panel = useRef<HTMLElement>(null);
   const expanded = Boolean(pending || result || error);
   const canWrite = aiEnabled && Boolean(text.trim()) && text.length <= 12_000;
+  const showImprove = canWrite && (!dock || editable("IMPROVE"));
+  const showReformat = canWrite && (!dock || editable("REFORMAT"));
+  const showRewrite = canWrite && onRewrite;
   const close = (restoreFocus: boolean) => {
     controller.current?.abort();
     onClose(restoreFocus);
@@ -76,7 +83,8 @@ export function WritingActionPanel({
       element.dataset.placement = openAbove ? "above" : "below";
       element.style.maxHeight = `${Math.min(openAbove ? above : below, 440)}px`;
       const rightLimit = window.innerWidth - margin - element.offsetWidth;
-      element.style.left = `${Math.max(margin, Math.min(anchor.left, rightLimit))}px`;
+      const left = dock ? (anchor.left + source.getBoundingClientRect().right - element.offsetWidth) / 2 : anchor.left;
+      element.style.left = `${Math.max(margin, Math.min(left, rightLimit))}px`;
       element.style.top = `${Math.max(margin, openAbove
         ? anchor.top - gap - element.offsetHeight : anchor.bottom + gap)}px`;
     };
@@ -84,11 +92,13 @@ export function WritingActionPanel({
     const observer = new ResizeObserver(place);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [anchor, expanded, pending, result, error]);
+  }, [anchor, dock, source, expanded, pending, result, error]);
 
   useLayoutEffect(() => {
-    if (focusOnOpen) (panel.current?.querySelector<HTMLButtonElement>("button:not(:disabled)") ?? panel.current)?.focus({ preventScroll: true });
-  }, [focusOnOpen]);
+    if (!focusOnOpen) return;
+    (panel.current?.querySelector<HTMLButtonElement>("[data-writing-result]:not(:disabled)")
+      ?? panel.current?.querySelector<HTMLButtonElement>("button:not(:disabled)") ?? panel.current)?.focus({ preventScroll: true });
+  }, [focusOnOpen, pending, result]);
 
   useEffect(() => () => controller.current?.abort(), []);
   useEffect(() => {
@@ -121,8 +131,17 @@ export function WritingActionPanel({
     controller.current = next;
     setPending(action); setResult(null); setError("");
     try {
-      const output = await runWritingAction(platform, organizationId, action, text, scope, next.signal);
-      if (!next.signal.aborted) setResult({ ...output, action });
+      const structured = action === "IMPROVE" ? structuredImprove : undefined;
+      const output = await runWritingAction(platform, organizationId, action, structured?.input ?? text, scope, next.signal);
+      if (next.signal.aborted) return;
+      if (structured && output.status === "CHANGED") {
+        const preview = structured.preview(output.text);
+        if (preview === null) {
+          setError("The suggestion changed the structure of your selection. Try again.");
+          return;
+        }
+        setResult({ ...output, action, preview });
+      } else setResult({ ...output, action });
     } catch (cause) {
       if (!next.signal.aborted) setError(cause instanceof ApiError && cause.code === "WRITING_AI_DISABLED"
         ? "AI writing is not enabled for this organization."
@@ -148,9 +167,22 @@ export function WritingActionPanel({
   };
 
   return <section ref={panel} popover={typeof source.showPopover === "function" ? "manual" : undefined}
-    className={`writing-action-panel${expanded ? " is-expanded" : ""}`}
+    className={`writing-action-panel${dock ? " is-note-dock" : ""}${expanded ? " is-expanded" : ""}`}
     aria-label="Writing assistant" tabIndex={focusOnOpen ? -1 : undefined}
-    onMouseDown={event => { if ((event.target as Element).closest("button")) event.preventDefault(); }}>
+    onMouseDown={event => { if ((event.target as Element).closest("button")) event.preventDefault(); }}
+    onKeyDown={event => {
+      if (!dock || !["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+      const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>(".writing-action-ai button:not(:disabled)"));
+      if (!buttons.length) return;
+      event.preventDefault();
+      const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
+        : index < 0 ? (event.key === "ArrowUp" ? buttons.length - 1 : 0)
+          : (index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
+      buttons[next]?.focus();
+    }}>
+    {dock && !expanded && <div className="writing-dock-heading"><strong>More with AI</strong>
+      {canWrite && <span>{scope === "SELECTION" ? "Selected text" : "Current note"}</span>}</div>}
     {expanded && <div className="writing-action-head"><strong>Writing assistant</strong><button type="button" aria-label="Close writing assistant"
       onClick={() => close(true)}>×</button></div>}
     {clipboard && <div className="writing-action-options writing-action-clipboard" role="group" aria-label="Clipboard">
@@ -164,29 +196,34 @@ export function WritingActionPanel({
         aria-label={label} aria-pressed={formatting.active[format]} data-tooltip={`${label} (${shortcut})`}
         disabled={Boolean(pending) || clipboardPending} onClick={() => formatting.onToggle(format)}>{glyph}</button>)}
     </div>}
-    {emptyMessage && !text.trim() && <p>{emptyMessage}</p>}
-    {(canWrite || onOrganize) && <div className="writing-action-options writing-action-ai" role="group" aria-label="Writing actions">
-      {!expanded && <span className="writing-action-label" aria-hidden="true">Arden AI</span>}
-      {onOrganize && <button type="button" disabled={Boolean(pending) || clipboardPending} onClick={onOrganize}>
-        <AiIcon action="REFORMAT" />Organize note
+    {emptyMessage && (!text.trim() || dock && !showImprove && !showReformat && !showRewrite) && <p className="writing-action-hint">{emptyMessage}</p>}
+    {(showImprove || showReformat || showRewrite || onOrganize) && !pending && !result && <div className="writing-action-options writing-action-ai" role="group" aria-label="Writing actions">
+      {!expanded && !dock && <span className="writing-action-label" aria-hidden="true">Arden AI</span>}
+      {onOrganize && <button type="button" aria-label="Organize note" disabled={clipboardPending} onClick={onOrganize}>
+        {dock ? <Icon name="layers" size={16} /> : <AiIcon action="REFORMAT" />}
+        <span>Organize note{dock && <small>Group the note into clearer sections</small>}</span>
       </button>}
-      {canWrite && <>
-        <button type="button" disabled={Boolean(pending) || clipboardPending || !editable("IMPROVE")} onClick={() => void run("IMPROVE")}><AiIcon action="IMPROVE" />Improve Writing</button>
-        {onRewrite && <button type="button" disabled={Boolean(pending) || clipboardPending}
-          onClick={onRewrite}><AiIcon action="IMPROVE" />Rewrite…</button>}
-        <button type="button" disabled={Boolean(pending) || clipboardPending || !editable("REFORMAT")} onClick={() => void run("REFORMAT")}><AiIcon action="REFORMAT" />Reformat</button>
-      </>}
+      {showImprove && <button type="button" aria-label="Improve Writing" disabled={clipboardPending || !editable("IMPROVE")} onClick={() => void run("IMPROVE")}>
+        <AiIcon action="IMPROVE" /><span>Improve Writing{dock && <small>Polish wording and grammar</small>}</span></button>}
+      {showRewrite && <button type="button" aria-label="Rewrite…" disabled={clipboardPending} onClick={onRewrite}>
+        {dock ? <Icon name="edit" size={16} /> : <AiIcon action="IMPROVE" />}
+        <span>Rewrite…{dock && <small>Give Arden a writing instruction</small>}</span></button>}
+      {showReformat && <button type="button" aria-label="Reformat" disabled={clipboardPending || !editable("REFORMAT")} onClick={() => void run("REFORMAT")}>
+        <AiIcon action="REFORMAT" /><span>Reformat{dock && <small>Adjust layout and keep the wording</small>}</span></button>}
     </div>}
-    {canWrite && scope === "PAGE" && !editable("IMPROVE") && !editable("REFORMAT")
-      && <p role="status">To edit with AI, select text in one paragraph with a single style and no links.</p>}
+    {!dock && canWrite && scope === "PAGE" && !editable("IMPROVE") && !editable("REFORMAT")
+      && <p role="status">Select the passage you want to improve.</p>}
     {aiEnabled && text.length > 12_000 && <p role="status">Select up to 12,000 characters to use AI writing.</p>}
-    {pending && <p role="status">Preparing suggestion…</p>}
+    {pending && <p className="writing-action-progress" role="status"><span className="knowledge-loading-spinner" aria-hidden="true" />Preparing suggestion…</p>}
     {error && <p role="alert">{error}</p>}
-    {result?.status === "UNCHANGED" && <p role="status">{result.text}</p>}
+    {result?.status === "UNCHANGED" && <><p role="status">{result.text}</p>
+      <button type="button" data-writing-result className="secondary-button" onClick={() => setResult(null)}>Back</button></>}
     {result?.status === "CHANGED" && <div className="writing-action-suggestion"><span>Suggested text</span>
-      <pre>{result.text}</pre><div className="writing-action-result-actions">
-        <button type="button" className="primary-button" disabled={!editable(result.action)}
-          onClick={() => onApply(result.text, result.action)}>Replace {scope === "SELECTION" ? "selection" : "page"}</button>
+      <pre>{result.preview ?? result.text}</pre><div className="writing-action-result-actions">
+        <button type="button" data-writing-result className="primary-button" disabled={!editable(result.action)}
+          onClick={() => {
+            if (onApply(result.text, result.action) === false) setError("The suggestion couldn’t be applied to this document.");
+          }}>Replace {scope === "SELECTION" ? "selection" : "page"}</button>
         <button type="button" className="secondary-button" onClick={() => setResult(null)}>Dismiss</button>
       </div>{!editable(result.action)
         && <p role="status">This selection cannot be replaced safely. Select text in one paragraph with a single style and no links, then try again.</p>}</div>}
