@@ -41,7 +41,7 @@ Reviews background refresh, including window focus after Alt+Tab, shows its spin
 
 ### F07 Workspace Note starter actions
 
-**Accepted 3 December 2026.** The project maintainer requested a compact action row beneath the Note editor and confirmed that **New note** opens a blank Note directly. The **Templates** picker appears while the Note body is empty. It applies an existing Note Template to the current Note. The catalog and its editable Document Type suggestion at review-draft creation follow [ADR 0042](../decisions/0042-workspace-publishing.md). Templates use the predefined sections and are available independently of AI opt-in.
+**Accepted 3 December 2026, refined 4 December 2026.** The project maintainer requested a compact action row beneath the Note editor and confirmed that **New note** opens a blank Note directly. **Templates** appears while the Note body is empty. It previews each template's starter content and suggested Type, then **Use template** applies it to the current Note. The seven templates use prompts tailored to their purpose, including a timeline for Incident review, branching checks for Troubleshooting, and rollback instructions for Runbook. The catalog and its editable Document Type suggestion at review-draft creation follow [ADR 0042](../decisions/0042-workspace-publishing.md). Templates are available independently of AI opt-in.
 
 - The top-right Ask Arden icon and the compact **Ask Arden** button below the Note open the same exact-Note sidebar. Use the existing sidebar and Note access rules.
 - Put **AI Writing** in the ellipsis menu. **More with AI** is the short tooltip on hover and focus. Keep supported selection actions accessible from the editor, with consistent keyboard and focus behavior.

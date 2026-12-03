@@ -261,10 +261,13 @@ describe("Private tree in demo mode", () => {
     expect(controllerRef.draft.body).toBe("");
     const templates = await screen.findByRole("button", { name: "Templates" });
     fireEvent.click(templates);
-    const picker = screen.getByRole("dialog", { name: "Templates" });
+    const picker = screen.getByRole("dialog", { name: "Note templates" });
     expect(within(picker).getByRole("button", { name: "FAQ" })).toBeTruthy();
     const createdId = controllerRef.selectedNote?.id;
     fireEvent.click(within(picker).getByRole("button", { name: "Incident review" }));
+    expect(controllerRef.draft.body).toBe("");
+    expect(within(picker).getByText("Suggested type · Lessons Learned")).toBeTruthy();
+    fireEvent.click(within(picker).getByRole("button", { name: "Use template" }));
     expect(controllerRef.selectedNote?.id).toBe(createdId);
     expect(controllerRef.draft.body).toContain("Follow-up actions");
     expect(suggestedKnowledgeType(controllerRef.draft.body)).toBe("Lessons Learned");
