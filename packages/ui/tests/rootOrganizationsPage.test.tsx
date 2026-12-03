@@ -54,6 +54,15 @@ describe("Root workspace organizations (RW-AC1)", () => {
     expect(await within(card).findByRole("button", { name: "Organization ID copied" })).toBeTruthy();
   });
 
+  it("says when the organization ID could not be copied", async () => {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn(async () => { throw new Error("denied"); }) },
+      configurable: true });
+    renderPage();
+    const card = screen.getByRole("listitem", { name: "NorthStar Corp" });
+    fireEvent.click(within(card).getByRole("button", { name: "Copy organization ID" }));
+    expect(await within(card).findByRole("button", { name: "Couldn’t copy. Select the ID to copy it manually" })).toBeTruthy();
+  });
+
   it("filters by what needs Root and hides archived organizations until asked (G3)", () => {
     renderPage();
     expect(cardNames()).toEqual(["NorthStar Corp", "Lumen Ventures", "Meridian Bio", "Old Atlas"]);

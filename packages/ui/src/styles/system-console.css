@@ -364,7 +364,9 @@
 .root-org-id code { flex: 1; min-width: 0; overflow: hidden; color: var(--arden-text-secondary); font: 500 11.5px/1.4 ui-monospace, "Cascadia Mono", Consolas, monospace; text-overflow: ellipsis; white-space: nowrap; user-select: all; }
 .root-org-id button { display: grid; flex: none; width: 26px; height: 26px; place-items: center; padding: 0; border: 0; border-radius: var(--arden-radius-xs); color: var(--arden-text-muted); background: transparent; cursor: pointer; }
 .root-org-id button:hover { color: var(--arden-text-primary); background: var(--arden-surface-hover); }
-.root-org-id button[aria-label="Organization ID copied"] { color: var(--arden-success); }
+.root-org-id button.is-copied { color: var(--arden-success); }
+.root-org-id button.is-failed { color: var(--arden-danger); }
+.system-console-error .system-console-link { margin-left: 10px; }
 /* Inside the Root workspace the date range is one quiet row above the dashboard, not a card. */
 .system-console.is-embedded .system-console-filters { gap: 10px 14px; margin-bottom: 14px; padding: 0; border: 0; background: none; }
 .system-console.is-embedded .system-console-filters label { display: flex; gap: 10px; align-items: center; font-size: 12px; }

@@ -134,21 +134,24 @@ function OrganizationCard({ organization, onOpen, onDelete, onViewDeletion }: { 
 
 /** The organization ID in full, for support and audit lookups, with a one-click copy. */
 function OrganizationId({ id }: { id: string }) {
-  const [copied, setCopied] = useState(false);
+  const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
-  const copy = async () => {
-    try { await navigator.clipboard.writeText(id); } catch { return; }
-    setCopied(true);
+  const copyId = async () => {
+    let result: "copied" | "failed" = "copied";
+    // Clipboard access can be missing (insecure context) or refused; say so and leave the ID selectable.
+    try { await navigator.clipboard.writeText(id); } catch { result = "failed"; }
+    setCopy(result);
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setCopied(false), 1600);
+    timer.current = window.setTimeout(() => setCopy("idle"), result === "copied" ? 1600 : 4000);
   };
+  const label = { idle: "Copy organization ID", copied: "Organization ID copied",
+    failed: "Couldn’t copy. Select the ID to copy it manually" }[copy];
   return <div className="root-org-id">
     <span aria-hidden="true">ID</span>
     <code title={id}>{id}</code>
-    <button type="button" aria-label={copied ? "Organization ID copied" : "Copy organization ID"}
-      title={copied ? "Copied" : "Copy ID"} onClick={() => void copy()}>
-      <Icon name={copied ? "check" : "copy"} size={14} />
+    <button type="button" aria-label={label} title={label} className={`is-${copy}`} onClick={() => void copyId()}>
+      <Icon name={copy === "copied" ? "check" : copy === "failed" ? "warning" : "copy"} size={14} />
     </button>
   </div>;
 }

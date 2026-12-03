@@ -109,7 +109,10 @@ export function SystemConsolePage({ platform, onSignOut, embedded }: Props) {
   const [refreshCount, setRefreshCount] = useState(0);
   const [checkedAt, setCheckedAt] = useState<Date | null>(null);
   const query = useMemo(() => {
-    const range = formatDateRange(fromDay, toDay);
+    // Service health is a live check: it never depends on the report date range, which it hides.
+    const range = section === "health"
+      ? formatDateRange(isoDay(new Date(Date.now() - 29 * 24 * 60 * 60 * 1000)), isoDay(new Date()))
+      : formatDateRange(fromDay, toDay);
     if (!range) return null;
     return { ...range,
     ...(section === "organizations" ? { search, status } : {}),
@@ -196,7 +199,9 @@ export function SystemConsolePage({ platform, onSignOut, embedded }: Props) {
           <option value={25}>25</option><option value={50}>50</option>
         </select></label>
       </section>}
-      {error && <div role="alert" className="system-console-error">{error}</div>}
+      {error && <div role="alert" className="system-console-error">{error}
+        {section === "health" && <button type="button" className="system-console-link" disabled={loading}
+          onClick={() => setRefreshCount(value => value + 1)}>Retry</button>}</div>}
       {loading && !(section === "health" && report) && <p role="status" className="system-console-loading">Loading report…</p>}
       {section === "health" && !error && report && <HealthDashboard report={report} checkedAt={checkedAt}
         refreshing={loading} onRefresh={() => setRefreshCount(value => value + 1)} />}
