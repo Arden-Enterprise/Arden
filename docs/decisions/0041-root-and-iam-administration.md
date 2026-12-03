@@ -1,7 +1,7 @@
 # 0041: One installation Root and permission-scoped IAM admins
 
 Status: accepted
-Superseded in part by: [0043](0043-self-approval-permission.md) (2026-12-02): rule B1 and the "Decide own submission" row. Root decides its own submissions, an IAM admin decides theirs only with the Root-toggled Self-approval permission, and ordinary reviewers never decide their own.
+Superseded in part by: [0043](0043-self-approval-permission.md) (2026-12-02): rule B1 and the "Decide own submission" row. Root decides its own submissions, an IAM admin decides theirs only with the Root-toggled Self-approval permission, and ordinary reviewers never decide their own. Refined by [0048](0048-iam-review-all-submissions.md) (2026-12-04): an IAM admin with the Root-toggled Review all submissions permission decides other people's submissions in every department without a grant.
 Date: 2026-11-30
 Decision owner/approval: requesting project maintainer. In a design session held 2026-11-28 to 2026-11-30 the maintainer compared the current model (System Admin, Org Admin, admin self-approval) with the Root + IAM model in a side-by-side table, then settled every open point listed under Decision. The agreed rules were written into a team brief dated 2026-11-29 and closed on 2026-11-30 ("Đã chốt ngày 30/11/2026"). Team consultation: the brief was shared with the team as a Markdown copy; team responses are not recorded.
 Brainstorm originator / record author: the project maintainer raised the two complaints and the two-tier model; teammate Kiệt researched market practice (Slab, Guru, Tettra, Confluence admin key, Notion content search, AWS root/IAM). Record drafted by the coding agent from the agreed brief.
@@ -45,7 +45,7 @@ Arden is stricter than the researched products in one place: because approval pu
 | Contribute, private notes | Yes; picks the responsible department from **all** departments when creating a draft | Yes, by own department | Yes, by own department |
 | Library | **Every** published document of the selected organization, all or filtered by department | By Target Readers | By Target Readers |
 | Ask Arden | Answers from **every** published document of the selected organization | By Target Readers | By Target Readers |
-| Decide submissions | Other people's submissions in every department, without a grant | Only with a matching reviewer grant | Only with a matching reviewer grant |
+| Decide submissions | Other people's submissions in every department, without a grant | Only with a matching reviewer grant (refined by [0048](0048-iam-review-all-submissions.md): every department without a grant while Root has enabled Review all submissions) | Only with a matching reviewer grant |
 | Decide own submission | No (superseded by [0043](0043-self-approval-permission.md): Yes) | No (superseded by 0043: only with the Self-approval permission, without a grant) | Yes with a matching grant (0033; superseded by 0043: never) |
 | Read outside own scope | Not needed | Audited inspection with reason; author notified | No |
 | Governance catalog (metadata) | Yes; author not notified | If enabled; author not notified | No |
@@ -61,6 +61,7 @@ Arden is stricter than the researched products in one place: because approval pu
    - **Document governance:** catalog, inspection, direct withdrawal (0023, 0024).
    - **Sharing configuration:** direct-share limits ([0034](0034-share-button-direct-share-and-private-pdf.md)).
    - **Self-approval** (added by [0043](0043-self-approval-permission.md)): decide one's own submissions without a reviewer grant; off by default.
+   - **Review all submissions** (added by [0048](0048-iam-review-all-submissions.md)): decide other people's submissions in every department without a reviewer grant; off by default.
 4. **Reading scope.** Root's "every document" covers shared publications only. Other people's private notes and private items, and other people's unsubmitted drafts, stay owner-private; Root reaches a draft only as a reviewer of its submission. An IAM admin reads by Target Readers, like any member.
 5. **Members and ordinary reviewers** are unchanged. *Superseded in part by [0043](0043-self-approval-permission.md):* reviewer self-approval under 0033 §1 is removed, so an ordinary reviewer never decides their own submission.
 

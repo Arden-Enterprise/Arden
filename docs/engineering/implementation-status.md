@@ -89,6 +89,7 @@ Admin description in the historical inventory below.
 | F: one Root, setup into existing organizations, recovery command | PR #145, merged (`b75215a`) | `0105` | Mutation-checked real-database tests; the built command was run on a disposable database |
 | Root workspace screens ([spec](../features/root-workspace/SPEC.md)) | PR #150, in review | `0108` | Component tests for RW-AC1 to RW-AC11 and G1 to G15; real PostgreSQL in CI for the organization summary, renewal guard and hint, Root names, department options, version history, review queue and Ask Arden recheck |
 | [ADR 0043](../decisions/0043-self-approval-permission.md): Root and Self-approval IAM admins decide their own submissions; reviewers never do; sidebar hint | Branch `feat/admin-self-approval-permission`, not merged | `0109` | Unit tests; real PostgreSQL 17 after full ownership handoff (CI rehearsal run locally); not rehearsed on a shared target or deployed |
+| [ADR 0048](../decisions/0048-iam-review-all-submissions.md): Root-toggled Review all submissions lets an IAM admin decide every department's submissions without a grant | Branch `feat/iam-review-all-submissions`, not merged | `0116` | Unit tests; real PostgreSQL 17 locally (full chain as superuser, no ownership handoff); not rehearsed on a shared target or deployed |
 
 Root keeps the isolated `arden_system` sign-in. Its hidden, department-less membership in each organization holds the
 `ROOT`, `ORG_ADMIN` and five IAM roles and is provisioned only by `arden_system` routines that `arden_system_auth` alone
