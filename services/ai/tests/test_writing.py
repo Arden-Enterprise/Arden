@@ -15,7 +15,7 @@ from arden_ai.application.writing import (
     Writer,
     WritingTextOutput,
 )
-from arden_ai.contracts.writing import WritingRequest, WritingResponse
+from arden_ai.contracts.writing import OrganizeNoteRequest, WritingRequest, WritingResponse
 from arden_ai.infrastructure.settings import Settings
 from arden_ai.infrastructure.writing import OpenAIWritingProvider
 from arden_ai.presentation.api import create_api
@@ -29,6 +29,42 @@ class Provider:
     async def generate(self, request: WritingRequest) -> object:
         self.calls += 1
         return {"source_quote": "", **self.output}
+
+
+class OrganizationProvider(Provider):
+    def __init__(self, sections: object) -> None:
+        super().__init__({})
+        self.sections = sections
+
+    async def organize(self, request: OrganizeNoteRequest) -> object:
+        self.calls += 1
+        return {"sections": self.sections}
+
+
+def test_organize_note_contract_on_the_writing_route() -> None:
+    fixture = json.loads(
+        (Path(__file__).parent / "fixtures/organize-note-v1.json").read_text(encoding="utf-8")
+    )
+    provider = OrganizationProvider(fixture["response"]["sections"])
+    client = TestClient(create_api(service_token=SecretStr("secret"), writer=Writer(provider)))
+    response = client.post(
+        "/v1/writing-actions", json=fixture["request"], headers={"Authorization": "Bearer secret"}
+    )
+    assert response.status_code == 200
+    assert response.json() == fixture["response"]
+
+
+@pytest.mark.parametrize("source_ids", [["S1"], ["S1", "S1"], ["S1", "S3"]])
+def test_organize_plan_requires_exact_source_coverage(source_ids: list[str]) -> None:
+    input_note = OrganizeNoteRequest.model_validate({
+        "requestId": str(uuid4()),
+        "action": "ORGANIZE",
+        "sources": [{"id": "S1", "text": "One point."}, {"id": "S2", "text": "Second point."}],
+    })
+    sections = [{"heading": "Note", "layout": "KEEP", "sourceIds": source_ids}]
+    provider = OrganizationProvider(sections)
+    with pytest.raises(InvalidWritingOutput):
+        asyncio.run(Writer(provider).organize(input_note))
 
 
 def request(action: str, text: str = "A long sentence.") -> WritingRequest:

@@ -5,7 +5,13 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from arden_ai.contracts.writing import WritingRequest, WritingResponse
+from arden_ai.contracts.writing import (
+    NoteOrganizationPlan,
+    OrganizeNoteRequest,
+    OrganizeNoteResponse,
+    WritingRequest,
+    WritingResponse,
+)
 
 PROMPTS = {
     "IMPROVE": (
@@ -49,6 +55,7 @@ class WritingOutput(WritingTextOutput):
 
 class WritingProvider(Protocol):
     async def generate(self, request: WritingRequest) -> object: ...
+    async def organize(self, request: OrganizeNoteRequest) -> object: ...
 
 
 class InvalidWritingOutput(ValueError):
@@ -71,6 +78,25 @@ def _reformat_text(text: str) -> str:
 class Writer:
     def __init__(self, provider: WritingProvider) -> None:
         self._provider = provider
+
+    async def organize(self, request: OrganizeNoteRequest) -> OrganizeNoteResponse:
+        raw = await self._provider.organize(request)
+        try:
+            plan = NoteOrganizationPlan.model_validate(raw)
+        except ValueError as error:
+            raise InvalidWritingOutput("invalid organization plan") from error
+        if plan.sections:
+            remaining = {source.id for source in request.sources}
+            for section in plan.sections:
+                for source_id in section.source_ids:
+                    if source_id not in remaining:
+                        raise InvalidWritingOutput("unknown or duplicate organization source")
+                    remaining.remove(source_id)
+            if remaining:
+                raise InvalidWritingOutput("organization plan omitted source content")
+        return OrganizeNoteResponse.model_validate({
+            "requestId": request.request_id, "action": "ORGANIZE", "sections": plan.sections,
+        })
 
     async def run(self, request: WritingRequest) -> WritingResponse:
         raw = await self._provider.generate(request)

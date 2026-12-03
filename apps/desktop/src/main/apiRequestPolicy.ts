@@ -287,16 +287,40 @@ function feedbackBody(body: string | undefined, privateAnswer: boolean): boolean
   } catch { return false; }
 }
 
+function organizationSources(value: unknown): boolean {
+  // Match the Core writing contract at the desktop request boundary.
+  if (!Array.isArray(value) || value.length === 0 || value.length > 160) return false;
+  const ids = new Set<string>();
+  let length = 0;
+  let hasContent = false;
+  for (const source of value as unknown[]) {
+    if (!source || typeof source !== "object" || Array.isArray(source)
+      || Object.keys(source).sort().join() !== "id,text") return false;
+    const { id, text } = source as Record<string, unknown>;
+    if (typeof id !== "string" || !/^S[1-9][0-9]{0,2}$/.test(id) || ids.has(id)
+      || typeof text !== "string") return false;
+    ids.add(id);
+    length += text.length;
+    if (length > 12_000) return false;
+    hasContent ||= Boolean(text.trim());
+  }
+  return hasContent;
+}
+
 function writingBody(body: string | undefined): boolean {
-  if (!body || body.length > 25_000) return false;
+  if (!body || body.length > 90_000) return false;
   try {
     const value: unknown = JSON.parse(body);
     if (!value || typeof value !== "object" || Array.isArray(value)) return false;
     const data = value as Record<string, unknown>;
-    return Object.keys(data).sort().join() === "action,requestId,scope,text"
-      && typeof data.requestId === "string" && uuidPattern.test(data.requestId)
-      && ["IMPROVE", "REFORMAT", "EXPLAIN"].includes(String(data.action))
-      && ["SELECTION", "PAGE"].includes(String(data.scope))
+    const keys = Object.keys(data).sort().join();
+    if (typeof data.requestId !== "string" || !uuidPattern.test(data.requestId)) return false;
+    if (data.action === "ORGANIZE") {
+      return keys === "action,requestId,sources" && organizationSources(data.sources);
+    }
+    return body.length <= 25_000 && keys === "action,requestId,scope,text"
+      && (data.action === "IMPROVE" || data.action === "REFORMAT" || data.action === "EXPLAIN")
+      && (data.scope === "SELECTION" || data.scope === "PAGE")
       && typeof data.text === "string" && Boolean(data.text.trim()) && data.text.length <= 12_000;
   } catch { return false; }
 }

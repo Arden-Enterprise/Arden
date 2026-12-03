@@ -93,6 +93,24 @@ describe("desktop API request allowlist", () => {
       assert.equal(validateDesktopApiRequest({ ...request, ...change }), false);
     }
   });
+  it("allows Organize note through the bounded writing action bridge", () => {
+    const path = `/api/v1/organizations/${organizationId}/ai/writing-actions`;
+    const payload = { requestId: idempotencyKey, action: "ORGANIZE",
+      sources: [{ id: "S1", text: "Ngày đăng ký." }, { id: "S2", text: "Bài thực hành." }] };
+    const request = { path, method: "POST" as const, body: JSON.stringify(payload) };
+    assert.equal(validateDesktopApiRequest(request), true);
+    assert.equal(desktopApiTimeout(request), 90_000);
+    for (const invalid of [
+      { ...payload, scope: "PAGE" },
+      { ...payload, sources: [{ ...payload.sources[0], link: "https://example.com" }] },
+      { ...payload, sources: [payload.sources[0], payload.sources[0]] },
+      { ...payload, sources: [{ id: "S0", text: "A sentence." }] },
+      { ...payload, sources: [{ id: "S1", text: " " }] },
+      { ...payload, sources: [{ id: "S1", text: "x".repeat(12_000) }, payload.sources[1]] },
+    ]) {
+      assert.equal(validateDesktopApiRequest({ ...request, body: JSON.stringify(invalid) }), false);
+    }
+  });
   it("allows only versioned placement reads and mutations", () => {
     const path = `/api/v1/organizations/${organizationId}/knowledge/catalog/placements/${sourcePrivateVersionId}`;
     assert.equal(validateDesktopApiRequest({ path, method: "GET" }), true);

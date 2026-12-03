@@ -9,7 +9,7 @@
 - Affected repositories: Arden; consumes Arden-AI's merged writing-action contract
 - Related Linear issue: none found in available task context; tracking remains to be assigned
 
-## Scope and paths
+## Revision 5 scope and paths
 
 Members editing an owner-private note or a shared text draft can select text to open Improve Writing, Reformat and Explain in a compact menu beside the selection. Right-click or Shift+F10 opens a context menu with Cut, Copy and Paste in addition to available AI actions. Cut and Copy require a selection. Paste replaces the selected range or inserts at the caret. Web paste uses the browser clipboard permission and pastes plain text. The desktop menu invokes the native paste command for the focused editor. When the browser blocks clipboard access, the menu shows the keyboard alternative.
 
@@ -29,6 +29,60 @@ Improve Writing preserves meaning, formatting, links, code and inline structures
 | F22-AC4 | Unauthenticated, nonmember, unapproved organization, malformed (including non-string status), stale-access and invalid-output paths do not release content | Focused Core, UI API parser and desktop allowlist tests | Live provider and deployment configuration check |
 | F22-AC5 | Empty/unchanged, loading, retry, Escape and stale selection are understandable and safe; changing or discarding the page draft clears its previous writing result | UI state and cancellation implementation; focused no-change, stale-response, discarded-body and Escape tests | Keyboard, small-screen and native walkthrough |
 | F22-AC6 | Private notes edit in the rich editor: Bold, Italic, Strikethrough and Inline code from the toolbar, shortcuts or selection menu show as formatting (no visible markers); the selection menu keeps the text selected and shows the active state; legacy Markdown notes open formatted without an automatic save; AI reads note text, not the stored encoding | Domain Markdown-conversion and text tests, API rich-note question tests, UI note editor/PDF import tests with a stubbed editor, panel tests; synthetic browser preview of the real editor | Signed-in web and desktop walkthrough; BlockNote behavior is not unit-tested in jsdom |
+
+## Workspace Note writing update
+
+**Phase 3 decision, 3 December 2026.** The requesting maintainer approved
+Organize note for Workspace and approved splitting a paragraph at validated
+sentence boundaries when its sentences belong in different groups. Codex
+proposed the split and recorded the decision. The requesting maintainer owns
+the decision. Phase 3 is implemented locally on `feat/workspace-organize-note`
+against Arden staging `21629260` and main `fdaba40c`. Phase 3 removes Explain
+from the Workspace Note and Publishing text-draft writing menus. Existing
+clients can still call the Explain API. Phase 4 owns instruction-guided Rewrite.
+
+1. The Note owner chooses **Organize note** from **More with AI**. The editor
+   captures the current Note content, including pending local edits, and its
+   body fingerprint. Core applies the existing membership and organization
+   AI opt-in checks.
+2. The editor prepares source block references. For a paragraph with multiple
+   sentences, the editor identifies safe sentence boundaries and offers
+   references to exact slices of that paragraph. Arden-AI returns a structured
+   plan using those references. The model can group, order and label sections
+   or present leaf paragraphs as bullets. Arden reconstructs each content
+   segment from the captured original blocks. Each request supports up to
+   160 references and 12,000 UTF-16 code units of source text. A plan can
+   contain up to 24 sections.
+3. Validate the plan before rendering a preview. Each original block or its
+   complete set of slices must appear exactly once. Unknown, duplicate,
+   overlapping or incomplete references invalidate the plan. Keep a paragraph
+   intact if its structure, inline marks or links cannot survive a split.
+   Keep other rich blocks intact when offering them as references.
+4. Show suggestions directly in the Note canvas, following the maintainer's
+   Google Docs editing reference from the local Phase 3 walkthrough. Mark
+   removed text in red with strikethrough and proposed text in green with a
+   subtle underline. Unchanged content keeps its usual styling and document
+   spacing. Reordered content can appear at both its original and proposed positions.
+5. **Apply** checks the body fingerprint again and commits only the proposed
+   layout in one undoable editor transaction. **Cancel** or **Escape** from the
+   preview leaves the Note body untouched. A changed body invalidates the plan
+   and requires a new preview. **Undo organization** restores the original
+   Note, and the existing autosave persists the resulting body.
+
+| ID | Observable requirement | Evidence |
+| --- | --- | --- |
+| F22-ORG-AC1 | A Note with three sentences in one paragraph about training, registration and practice shows the old paragraph struck through and marks the three suggestions directly in the document text. The applied Note contains each original sentence exactly once. Unchanged blocks appear once with normal styling. | Desktop Web and Electron with a Vietnamese QA fixture and simulated inference. |
+| F22-ORG-AC2 | The preview and applied Note preserve inline formatting and link destinations. A sentence boundary inside a link or another structure that cannot be safely split leaves the paragraph intact. Invalid provider references leave the editor unchanged. | Domain, Core, and Arden-AI tests. Link and formatting checked on desktop Web and Electron. |
+| F22-ORG-AC3 | Cancel and Escape leave the editor unchanged. Apply commits one edit and Undo restores the original Note. Editing after preview invalidates Apply until a new preview is ready. | Cancel, Escape, Apply, Undo and autosave verified in the desktop Web and Electron editors with a local API fixture. Stale preview covered by a UI test. |
+| F22-ORG-AC4 | Workspace exposes Organize note in More with AI. Workspace Note and Publishing text-draft writing menus omit Explain. | Menu verified on both entry points in the local web editor and in UI tests. |
+
+The desktop Web walkthrough also covered a Vietnamese handover Note with 16
+sentences spread across four paragraphs. The local API fixture proposed four
+sections. Apply preserved every sentence, the bold deployment time and the
+checklist link. Undo restored the original four paragraphs and autosave persisted
+the restored body.
+
+Live inference remains to be verified.
 
 ## Delivery
 

@@ -152,6 +152,9 @@ importers:
       '@supabase/realtime-js':
         specifier: 2.117.2
         version: 2.117.2
+      '@tiptap/pm':
+        specifier: 3.31.4
+        version: 3.31.4
       '@xyflow/react':
         specifier: ^13.0.3
         version: 13.0.3(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(use-sync-external-store@1.7.0(react@19.3.0))

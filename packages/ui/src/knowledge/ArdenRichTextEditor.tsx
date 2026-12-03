@@ -1,7 +1,10 @@
-import type { BlockNoteEditor } from "@blocknote/core";
+import { createExtension, type BlockNoteEditor } from "@blocknote/core";
 import { en } from "@blocknote/core/locales";
 import { BlockNoteView } from "@blocknote/ariakit";
 import { useCreateBlockNote } from "@blocknote/react";
+import { closeHistory } from "@tiptap/pm/history";
+import { Plugin } from "@tiptap/pm/state";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { markdownToSemanticDocument, semanticBodyText, serializeSemanticDocument } from "@arden/domain";
 import { parseArdenDocument, serializeArdenDocument } from "./ardenDocumentModel";
@@ -13,6 +16,9 @@ import { runEditorClipboard, type EditorClipboardAction } from "../shared/editor
 import { Icon } from "../shared/Icon";
 import { NoteToolsDock } from "../personal-workspace/NoteToolsDock";
 import { uniformSelectionMarks } from "./writingSelectionMarks";
+import { OrganizeNotePreview } from "./OrganizeNotePreview";
+import { noteLayoutDiff } from "./noteLayoutDiff";
+import type { ArdenPartialDocumentBlock } from "./ardenDocumentSchema";
 
 type ArdenEditor = BlockNoteEditor<
   typeof ardenDocumentSchema.blockSchema,
@@ -41,6 +47,7 @@ type Props = {
 const selectionFormats: InlineFormat[] = ["bold", "italic", "strike", "code"];
 
 const writingLimit = 12_000;
+const characterLength = (value: string) => value.length;
 
 type TextSize = "paragraph" | "heading-3" | "heading-2";
 type BlockKind = "bulletListItem" | "numberedListItem" | "quote";
@@ -281,7 +288,7 @@ function writingTarget(editor: ArdenEditor, pageWriting: boolean): WritingSelect
 }
 
 export function ArdenRichTextEditor({ body, instanceKey, disabled = false, maxLength = 131_072, onChange, platform, organizationId,
-  measure = (value) => value.length, pageWriting = false, selectionFormatting = false, noteActions }: Props) {
+  measure = characterLength, pageWriting = false, selectionFormatting = false, noteActions }: Props) {
   const { editor, initialDocument } = useArdenEditor(body, instanceKey);
   const acceptedBody = useRef(body);
   const reverting = useRef(false);
@@ -289,6 +296,9 @@ export function ArdenRichTextEditor({ body, instanceKey, disabled = false, maxLe
   const [limitReached, setLimitReached] = useState(false);
   const [selectionTooLong, setSelectionTooLong] = useState(false);
   const [writingSelection, setWritingSelection] = useState<WritingSelection | null>(null);
+  const [organizeOpen, setOrganizeOpen] = useState(false);
+  const [organizedBody, setOrganizedBody] = useState<string | null>(null);
+  const moreAi = useRef<HTMLButtonElement>(null);
   const [popup, setPopup] = useState<{
     source: HTMLElement; anchor: EditorActionAnchor; keyboard?: boolean;
     clipboard?: { hasSelection: boolean; run: (action: EditorClipboardAction, signal: AbortSignal) => Promise<void> };
@@ -314,6 +324,7 @@ export function ArdenRichTextEditor({ body, instanceKey, disabled = false, maxLe
       return;
     }
     acceptedBody.current = encoded;
+    if (organizedBody && organizedBody !== encoded) setOrganizedBody(null);
     setLimitReached(false);
     setSelectionRevision((value) => value + 1);
     // A format toggled from the selection menu keeps the selection and its menu open.
@@ -349,6 +360,25 @@ export function ArdenRichTextEditor({ body, instanceKey, disabled = false, maxLe
   };
 
   return <div className={`arden-rich-text-shell${disabled ? " is-disabled" : ""}`}>
+    {organizeOpen && platform && organizationId && !disabled && <OrganizeNotePreview
+      platform={platform} organizationId={organizationId} body={serializeArdenDocument(editor.document)}
+      maxLength={maxLength} measure={measure}
+      onClose={() => { setOrganizeOpen(false); requestAnimationFrame(() => moreAi.current?.focus()); }}
+      renderDiff={(before, after) => <ArdenNoteLayoutDiff key={after} before={before} after={after} />}
+      onApply={(source, preview) => {
+        if (disabled || source !== serializeArdenDocument(editor.document) || measure(preview) > maxLength) return false;
+        const parsed = parseArdenDocument(preview);
+        if (parsed.status !== "ok") return false;
+        editor.transact(transaction => {
+          closeHistory(transaction);
+          editor.replaceBlocks(editor.document, parsed.blocks);
+        });
+        editor.transact(closeHistory);
+        setOrganizedBody(serializeArdenDocument(editor.document));
+        setOrganizeOpen(false);
+        requestAnimationFrame(() => editor.focus());
+        return true;
+      }} />}
     <ArdenFormattingToolbar editor={editor} disabled={disabled} revision={selectionRevision}
       writingEnabled={!noteActions && Boolean(platform && organizationId)} pageWriting={pageWriting} onWriting={(source, keyboard) => {
         const captured = writingTarget(editor, pageWriting);
@@ -385,10 +415,10 @@ export function ArdenRichTextEditor({ body, instanceKey, disabled = false, maxLe
       {...disabledBlockNoteUi} /></div>
     {limitReached && <p className="arden-document-limit" role="status">Edit not applied. Document limit: {maxLength.toLocaleString()} characters, including formatting.</p>}
     {selectionTooLong && <p className="arden-document-limit" role="status">Select up to 12,000 characters to use AI writing.</p>}
-    {noteActions && <NoteToolsDock interactionOpen={noteActions.dialogOpen || popup?.source instanceof HTMLButtonElement}>
+    {noteActions && <NoteToolsDock interactionOpen={noteActions.dialogOpen || organizeOpen || popup?.source instanceof HTMLButtonElement}>
       {noteActions.content}
-      <button type="button" className="secondary-button note-more-ai" aria-label="More with AI" data-tooltip="More with AI"
-        aria-expanded={Boolean(popup?.source instanceof HTMLButtonElement)} disabled={disabled || !platform || !organizationId}
+      <button ref={moreAi} type="button" className="secondary-button note-more-ai" aria-label="More with AI" data-tooltip="More with AI"
+        aria-expanded={Boolean(popup?.source instanceof HTMLButtonElement)} disabled={disabled || organizeOpen || !platform || !organizationId}
         onMouseDown={event => event.preventDefault()}
         onClick={event => {
           const source = event.currentTarget;
@@ -397,11 +427,20 @@ export function ArdenRichTextEditor({ body, instanceKey, disabled = false, maxLe
           setWritingSelection(writingTarget(editor, pageWriting));
           setPopup({ source, anchor: source.getBoundingClientRect(), keyboard: true });
         }}><Icon name="more" size={17} /></button>
+      {organizedBody && <button type="button" className="secondary-button" onClick={() => {
+        if (serializeArdenDocument(editor.document) === organizedBody) editor.undo();
+        setOrganizedBody(null);
+        editor.focus();
+      }}>Undo organization</button>}
     </NoteToolsDock>}
     {platform && organizationId && !disabled && popup && <WritingActionPanel
       key={`${popup.clipboard ? "context" : "selection"}:${writingSelection?.from}:${writingSelection?.to}`}
       platform={platform} organizationId={organizationId} text={writingSelection?.text ?? ""} scope={writingSelection?.page ? "PAGE" : "SELECTION"}
       anchor={popup.anchor} source={popup.source} focusOnOpen={popup.keyboard} clipboard={popup.clipboard}
+      onOrganize={noteActions && popup.source === moreAi.current ? () => {
+        closePopup(false);
+        setOrganizeOpen(true);
+      } : undefined}
       emptyMessage={noteActions && popup.source instanceof HTMLButtonElement
         ? (semanticBodyText(acceptedBody.current)?.trim() ? "Select up to 12,000 characters to use AI Writing." : "Add text to use AI Writing.")
         : undefined}
@@ -437,6 +476,52 @@ export function ArdenRichTextEditor({ body, instanceKey, disabled = false, maxLe
         setPopup(null); setWritingSelection(null); editor.focus();
       }} />}
   </div>;
+}
+
+function ArdenNoteLayoutDiff({ before, after }: { before: string; after: string }) {
+  const [options] = useState(() => {
+    const rows = noteLayoutDiff(parseArdenDocument(before).blocks, parseArdenDocument(after).blocks);
+    const changes = new Map<string, "added" | "removed">();
+    const listNumbers = new Map<string, number>();
+    let nextId = 0;
+    // A moved block can appear twice in the diff. Give the preview its own IDs.
+    const copyBlock = (block: ArdenPartialDocumentBlock): ArdenPartialDocumentBlock => ({
+      ...block, id: `diff-${++nextId}`, children: block.children?.map(copyBlock),
+    });
+    const initialContent = rows.map(({ block, kind, listNumber }) => {
+      const copy = copyBlock(block);
+      if (kind !== "context") changes.set(copy.id!, kind);
+      if (listNumber !== undefined) listNumbers.set(copy.id!, listNumber);
+      return copy;
+    });
+    const marks = createExtension({
+      key: "noteLayoutDiff",
+      prosemirrorPlugins: [new Plugin({
+        props: { decorations: ({ doc }) => {
+          const decorations: Decoration[] = [];
+          doc.descendants((node, pos) => {
+            if (node.type.name !== "blockContainer") return;
+            const kind = changes.get(node.attrs.id);
+            if (kind) decorations.push(Decoration.node(pos, pos + node.nodeSize, {
+              "data-note-change": kind, role: "group", "aria-label": kind === "added" ? "Added" : "Removed",
+            }));
+            const listNumber = listNumbers.get(node.attrs.id);
+            if (listNumber !== undefined && node.firstChild) {
+              decorations.push(Decoration.node(pos + 1, pos + 1 + node.firstChild.nodeSize,
+                { "data-note-list-number": String(listNumber) }));
+            }
+            return false;
+          });
+          return DecorationSet.create(doc, decorations);
+        } },
+      })],
+    });
+    return { schema: ardenDocumentSchema, initialContent, extensions: [marks],
+      domAttributes: { editor: { "aria-label": "Note differences", spellcheck: "false" } } };
+  });
+  const editor = useCreateBlockNote(options);
+  return <BlockNoteView editor={editor} theme="dark" editable={false} className="arden-blocknote-document"
+    {...disabledBlockNoteUi} />;
 }
 
 export function ArdenDocumentView({ body, instanceKey }: Pick<Props, "body" | "instanceKey">) {

@@ -1,4 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { NOTE_ORGANIZATION_LIMITS, NOTE_ORGANIZATION_SOURCE_PATTERN, noteOrganizationWithinBudget,
+  parseNoteOrganizationResult, type NoteOrganizationRequest } from "@arden/domain";
 import { ArdenAiAnswerError, type AskArdenClient } from "../answers/ai-client.js";
 import type { ArdenDataRepository } from "../db/repository.js";
 import { ReaderAdmission } from "../reader-ai/admission.js";
@@ -40,16 +42,26 @@ export function registerWritingRoutes(app: FastifyInstance,
   uuidPattern: string, enabledOrganizations: ReadonlySet<string>) {
   const admission = new ReaderAdmission(Date.now, 10_000);
   const uuid = { type: "string", pattern: uuidPattern };
-  app.post<{ Params: { organizationId: string }; Body: Body }>("/api/v1/organizations/:organizationId/ai/writing-actions", {
+  app.post<{ Params: { organizationId: string }; Body: Body | NoteOrganizationRequest }>("/api/v1/organizations/:organizationId/ai/writing-actions", {
     onRequest: async (_request, reply) => { reply.header("Cache-Control", "no-store"); },
     schema: {
       params: { type: "object", required: ["organizationId"], additionalProperties: false, properties: { organizationId: uuid } },
       querystring: { type: "object", additionalProperties: false, properties: {} },
-      body: { type: "object", additionalProperties: false, required: ["requestId", "action", "scope", "text"], properties: {
-        requestId: uuid, action: { type: "string", enum: ["IMPROVE", "REFORMAT", "EXPLAIN"] },
-        scope: { type: "string", enum: ["SELECTION", "PAGE"] },
-        text: { type: "string", minLength: 1, maxLength: 12_000, pattern: "\\S" },
-      } },
+      body: { type: "object", oneOf: [
+        { type: "object", additionalProperties: false, required: ["requestId", "action", "scope", "text"], properties: {
+          requestId: uuid, action: { type: "string", enum: ["IMPROVE", "REFORMAT", "EXPLAIN"] },
+          scope: { type: "string", enum: ["SELECTION", "PAGE"] },
+          text: { type: "string", minLength: 1, maxLength: 12_000, pattern: "\\S" },
+        } },
+        { type: "object", additionalProperties: false, required: ["requestId", "action", "sources"], properties: {
+          requestId: uuid, action: { type: "string", const: "ORGANIZE" },
+          sources: { type: "array", minItems: 1, maxItems: NOTE_ORGANIZATION_LIMITS.sources,
+            items: { type: "object", additionalProperties: false, required: ["id", "text"], properties: {
+              id: { type: "string", pattern: NOTE_ORGANIZATION_SOURCE_PATTERN },
+              text: { type: "string", maxLength: NOTE_ORGANIZATION_LIMITS.text },
+            } } },
+        } },
+      ] },
     },
   }, async (request, reply) => {
     const context = await actor(request, reply);
@@ -67,14 +79,23 @@ export function registerWritingRoutes(app: FastifyInstance,
         return fail(503, "WRITING_AI_DISABLED", "AI writing is not enabled for this organization.");
       }
       if (!ai?.writing) return fail(503, "WRITING_UNAVAILABLE", "Writing assistant is unavailable.");
+      const input = request.body;
+      if (input.action === "ORGANIZE" && !noteOrganizationWithinBudget(input.sources)) {
+        return fail(422, "WRITING_UNSUPPORTED", "This note cannot be organized within the writing limits.");
+      }
       const lease = admission.reserve(context.userId, organizationId, "writing");
       try {
         lease.dispatch();
-        const result = await ai.writing({ contractVersion: 1, ...request.body });
+        const result = await ai.writing({ contractVersion: 1, ...input });
         if (!await repository.requireActiveMembership(context.userId, organizationId)) {
           return fail(409, "ACCESS_CHANGED", "Your access changed. Try again.");
         }
-        if (!validResult(result, request.body)) throw new Error("InvalidWritingResponse");
+        if (input.action === "ORGANIZE") {
+          const sections = parseNoteOrganizationResult(result, input);
+          if (!sections) throw new Error("InvalidWritingResponse");
+          return { contractVersion: 1, requestId: input.requestId, action: input.action, sections };
+        }
+        if (!validResult(result, input)) throw new Error("InvalidWritingResponse");
         return result;
       } finally { lease.release(); }
     } catch (error) {

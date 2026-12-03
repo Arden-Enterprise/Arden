@@ -1,4 +1,5 @@
 export * from "./semantic-document.js";
+export * from "./note-organization.js";
 export * from "./knowledge-metadata.js";
 export * from "./knowledge-note-templates.js";
 export * from "./account-password.js";

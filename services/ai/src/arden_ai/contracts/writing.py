@@ -8,6 +8,44 @@ from pydantic import Field, model_validator
 from arden_ai.contracts.indexing import ContractModel
 
 WritingAction = Literal["IMPROVE", "REFORMAT", "EXPLAIN"]
+OrganizationSourceId = Annotated[str, Field(pattern=r"^S[1-9][0-9]{0,2}$")]
+
+
+class OrganizationSource(ContractModel):
+    id: OrganizationSourceId
+    text: Annotated[str, Field(max_length=12_000)]
+
+
+class OrganizeNoteRequest(ContractModel):
+    contract_version: Literal[1] = 1
+    request_id: UUID
+    action: Literal["ORGANIZE"]
+    sources: Annotated[list[OrganizationSource], Field(min_length=1, max_length=160)]
+
+    @model_validator(mode="after")
+    def validate_sources(self) -> "OrganizeNoteRequest":
+        text_units = sum(len(source.text.encode("utf-16-le")) // 2 for source in self.sources)
+        if text_units > 12_000 or not any(source.text.strip() for source in self.sources):
+            raise ValueError("organization sources must contain text within the writing limits")
+        if len({source.id for source in self.sources}) != len(self.sources):
+            raise ValueError("organization source IDs must be unique")
+        return self
+
+
+class OrganizationSection(ContractModel):
+    heading: Annotated[str, Field(min_length=1, max_length=80)] | None
+    layout: Literal["KEEP", "BULLETS"]
+    source_ids: Annotated[list[OrganizationSourceId], Field(min_length=1, max_length=160)]
+
+
+class NoteOrganizationPlan(ContractModel):
+    sections: Annotated[list[OrganizationSection], Field(max_length=24)]
+
+
+class OrganizeNoteResponse(NoteOrganizationPlan):
+    contract_version: Literal[1] = 1
+    request_id: UUID
+    action: Literal["ORGANIZE"]
 
 
 class WritingRequest(ContractModel):

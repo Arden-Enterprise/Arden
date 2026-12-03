@@ -1,8 +1,21 @@
+import { parseNoteOrganizationResult, type NoteOrganizationRequest, type NoteOrganizationSection,
+  type NoteOrganizationSource } from "@arden/domain";
 import { ApiError, apiRequest } from "./api-client";
 import type { Platform } from "./types";
 
 export type WritingAction = "IMPROVE" | "REFORMAT" | "EXPLAIN";
 export type WritingResult = { status: "CHANGED" | "UNCHANGED" | "EXPLAINED"; text: string; sourceQuote: string };
+
+export async function runNoteOrganization(platform: Platform, organizationId: string,
+  sources: NoteOrganizationSource[], signal: AbortSignal): Promise<NoteOrganizationSection[]> {
+  const input: NoteOrganizationRequest = { action: "ORGANIZE", requestId: crypto.randomUUID(), sources };
+  const result = await apiRequest<unknown>(platform, `/api/v1/organizations/${organizationId}/ai/writing-actions`, {
+    method: "POST", body: JSON.stringify(input), signal,
+  });
+  const sections = parseNoteOrganizationResult(result, input);
+  if (!sections) throw new ApiError(502, "Writing assistant returned an invalid result.");
+  return sections;
+}
 
 export async function runWritingAction(platform: Platform, organizationId: string, action: WritingAction, text: string,
   scope: "SELECTION" | "PAGE", signal: AbortSignal): Promise<WritingResult> {
