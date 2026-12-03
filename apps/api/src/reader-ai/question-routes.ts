@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ArdenDataRepository } from "../db/repository.js";
 import type { PrivateContentStorage } from "../private-notes/content-storage.js";
-import { ArdenAiAnswerError, type AskArdenClient } from "../answers/ai-client.js";
+import { ArdenAiAnswerError, watchRequestDisconnect, type AskArdenClient } from "../answers/ai-client.js";
 import { isEvidenceAnswer, questionContextSchema, type QuestionContext } from "../answers/question-routing.js";
 import { ReaderSourcePreparation } from "./source-preparation.js";
 import { ReaderSourceError } from "./contracts.js";
@@ -9,7 +9,6 @@ import { ReaderSummaryError } from "./summary-contracts.js";
 import { recordUsageBestEffort } from "../answers/usage-contracts.js";
 import { ReaderQuestion } from "./question.js";
 import type { JevRerankConfig } from "../answers/jev-rerank.js";
-import { watchRequestDisconnect } from "../answers/request-disconnect.js";
 
 export function registerReaderQuestionRoutes(app: FastifyInstance,
   repository: Pick<ArdenDataRepository, "getTargetReaderActor" | "getPublishedKnowledge" | "readerSources" | "recordAiAnswerResult" | "recordAiUsageEvents">,
@@ -35,7 +34,7 @@ export function registerReaderQuestionRoutes(app: FastifyInstance,
       const context = await actor(request, reply);
       if (!context) return;
       const startedAt = Date.now();
-      const transport = watchRequestDisconnect(reply);
+      const transport = watchRequestDisconnect(reply.raw);
       try {
         if (!engine) throw new ReaderSummaryError("UNAVAILABLE");
         const answer = await engine.answer(context.userId, request.params.organizationId, request.params.publishedVersionId,

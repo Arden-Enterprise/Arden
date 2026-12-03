@@ -1,3 +1,4 @@
+import type { ServerResponse } from "node:http";
 import type { ReaderSourceRequest, ReaderSourceResponse } from "../reader-ai/contracts.js";
 import { parseGenerationResponse, parseGenerationV3Response, parseRetrievalResponse, type GenerationRequest,
   type GenerationResponse, type GenerationV3Request, type GenerationV3Response, type RetrievalRequest,
@@ -8,6 +9,17 @@ import type { QuestionRouteInput, QuestionRouter } from "./question-routing.js";
 
 const maxResponseBytes = 2 * 1024 * 1024;
 const generationV3TimeoutMs = 120_000;
+
+/** Cancel downstream AI work when the caller closes the response early. */
+export function watchRequestDisconnect(response: ServerResponse) {
+  const controller = new AbortController();
+  const closed = () => {
+    if (!response.writableEnded) controller.abort();
+  };
+  response.once("close", closed);
+  if (response.destroyed) closed();
+  return { signal: controller.signal, dispose: () => response.removeListener("close", closed) };
+}
 
 /** Governed answering v2/v3 only (decision 0021 / ADR 0036): there is no one-call v1 answer fallback. */
 export interface AskArdenClient extends QuestionRouter {

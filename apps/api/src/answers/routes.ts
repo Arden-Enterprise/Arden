@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { CONTEXT_BASKET_MAX_DOCUMENTS, type AnswerScopeFilter } from "@arden/domain";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ArdenDataRepository } from "../db/repository.js";
-import type { AskArdenClient } from "./ai-client.js";
+import { watchRequestDisconnect, type AskArdenClient } from "./ai-client.js";
 import type { AnswerFeedback } from "./conversation-store.js";
 import { GovernedAnswering, type SummarySource } from "./governed-answering.js";
 import type { ReaderSummary } from "../reader-ai/summary.js";
@@ -10,7 +10,6 @@ import { ReaderSourceError } from "../reader-ai/contracts.js";
 import { ReaderSummaryError } from "../reader-ai/summary-contracts.js";
 import { GovernedAnswerError } from "./governed-contracts.js";
 import type { JevRerankConfig } from "./jev-rerank.js";
-import { watchRequestDisconnect } from "./request-disconnect.js";
 
 type Actor = (request: FastifyRequest, reply: FastifyReply) => Promise<{ userId: string } | null>;
 type Params = { organizationId: string; conversationId: string };
@@ -85,7 +84,7 @@ export function registerAnswerRoutes(app: FastifyInstance, repository: ArdenData
       return reply.code(400).send({ error: { code: "INVALID_REQUEST", message: "Enter a question and current conversation revision.", requestId: request.id } });
     }
     const started = performance.now();
-    const transport = watchRequestDisconnect(reply);
+    const transport = watchRequestDisconnect(reply.raw);
     try {
       const requestId = request.body.requestId ?? randomUUID();
       const answer = await engine.answer(context.userId, request.params.organizationId, { query,
