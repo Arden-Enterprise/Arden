@@ -202,10 +202,13 @@ their own on-behalf renewals. Another matching reviewer or Root decides those. A
 #### Review all submissions migration 0116
 
 Migration `0116_iam_review_all_submissions.sql` ([ADR 0048](../decisions/0048-iam-review-all-submissions.md)) is
-operator-class. It seeds the `IAM_REVIEW_ALL` system role and its permission, and replaces two routines with
-`CREATE OR REPLACE`, which keeps their owners and grants:
+operator-class. It seeds the `IAM_REVIEW_ALL` system role and its permission, adds the invoker helper
+`iam_review_all_held` (execute for `arden_runtime`), and replaces routines with `CREATE OR REPLACE`, which keeps their
+owners and grants:
 
 - `actor_has_review_scope` (invoker) also passes for an active IAM admin holding the role.
+- `governance_is_responsible_reviewer`, `maintenance_reviewer_covers`, `list_maintenance_eligible_reviewers`,
+  `organization_has_active_reviewer_grant` and `list_graph_monitor_documents` treat the role as every reviewer grant.
 - `arden_system.set_iam_admin_permissions` accepts the new role.
 
 No table, no new SECURITY DEFINER routine and no owner change. Nobody receives the new role, so no IAM admin's review

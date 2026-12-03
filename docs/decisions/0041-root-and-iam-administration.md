@@ -1,7 +1,7 @@
 # 0041: One installation Root and permission-scoped IAM admins
 
 Status: accepted
-Superseded in part by: [0043](0043-self-approval-permission.md) (2026-12-02): rule B1 and the "Decide own submission" row. Root decides its own submissions, an IAM admin decides theirs only with the Root-toggled Self-approval permission, and ordinary reviewers never decide their own. Refined by [0048](0048-iam-review-all-submissions.md) (2026-12-04): an IAM admin with the Root-toggled Review all submissions permission decides other people's submissions in every department without a grant.
+Superseded in part by: [0043](0043-self-approval-permission.md) (2026-12-02): rule B1 and the "Decide own submission" row. Root decides its own submissions, an IAM admin decides theirs only with the Root-toggled Self-approval permission, and ordinary reviewers never decide their own. Refined by [0048](0048-iam-review-all-submissions.md) (2026-12-04): an IAM admin with the Root-toggled Review all submissions permission acts as a reviewer for every department without a grant.
 Date: 2026-11-30
 Decision owner/approval: requesting project maintainer. In a design session held 2026-11-28 to 2026-11-30 the maintainer compared the current model (System Admin, Org Admin, admin self-approval) with the Root + IAM model in a side-by-side table, then settled every open point listed under Decision. The agreed rules were written into a team brief dated 2026-11-29 and closed on 2026-11-30 ("Đã chốt ngày 30/11/2026"). Team consultation: the brief was shared with the team as a Markdown copy; team responses are not recorded.
 Brainstorm originator / record author: the project maintainer raised the two complaints and the two-tier model; teammate Kiệt researched market practice (Slab, Guru, Tettra, Confluence admin key, Notion content search, AWS root/IAM). Record drafted by the coding agent from the agreed brief.
@@ -61,7 +61,7 @@ Arden is stricter than the researched products in one place: because approval pu
    - **Document governance:** catalog, inspection, direct withdrawal (0023, 0024).
    - **Sharing configuration:** direct-share limits ([0034](0034-share-button-direct-share-and-private-pdf.md)).
    - **Self-approval** (added by [0043](0043-self-approval-permission.md)): decide one's own submissions without a reviewer grant; off by default.
-   - **Review all submissions** (added by [0048](0048-iam-review-all-submissions.md)): decide other people's submissions in every department without a reviewer grant; off by default.
+   - **Review all submissions** (added by [0048](0048-iam-review-all-submissions.md)): act as every reviewer grant, deciding other people's submissions in every department; off by default.
 4. **Reading scope.** Root's "every document" covers shared publications only. Other people's private notes and private items, and other people's unsubmitted drafts, stay owner-private; Root reaches a draft only as a reviewer of its submission. An IAM admin reads by Target Readers, like any member.
 5. **Members and ordinary reviewers** are unchanged. *Superseded in part by [0043](0043-self-approval-permission.md):* reviewer self-approval under 0033 §1 is removed, so an ordinary reviewer never decides their own submission.
 
