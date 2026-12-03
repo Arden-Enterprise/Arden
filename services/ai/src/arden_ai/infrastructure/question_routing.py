@@ -31,6 +31,10 @@ _QUESTION_ROUTING_PROMPT = (
     "unrelated request or a request explicitly outside the current scope, and state what the "
     "user can ask here without confirming the existence of restricted information. If a topic "
     "could be in the current scope, use SEARCH and let authorized retrieval establish support. "
+    "With READER and a supplied sourceTitle, use the title and recent question to recognize "
+    "a clear shift to an unrelated topic as OUT_OF_SCOPE. If the new topic is ambiguous, "
+    "ask a focused clarification instead of treating it as unrelated. Short continuations "
+    "such as 'what about exceptions?' normally refer to the current document. "
     "Use the language of the latest question or of the prior question when the reply is only a "
     "short clarification in the same conversation. For SEARCH, set query to null when the "
     "original is already standalone. Use query only for a rewritten standalone question. "
@@ -57,7 +61,7 @@ class OpenAIQuestionRouter:
 
     async def route(self, request: QuestionRoutingRequest) -> QuestionRoutingDecision:
         payload = request.model_dump(
-            include={"scope", "query", "context"}, exclude_none=True, by_alias=True
+            include={"scope", "query", "context", "source_title"}, exclude_none=True, by_alias=True
         )
         async with asyncio.timeout(QUESTION_ROUTING_TIMEOUT_SECONDS):
             result = await self._router.ainvoke(

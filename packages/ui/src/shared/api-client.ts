@@ -274,6 +274,7 @@ export type ReviewerGrant = {
   status: "ACTIVE" | "INACTIVE";
 };
 export type AnswerFeedback = "GOOD" | "BAD" | null;
+export type AskArdenSummarySource = { sourceRequestId: string; documentId: string; publishedVersionId: string };
 export type AskArdenAnswer = {
   requestId?: string;
   conversationId?: string;
@@ -282,6 +283,7 @@ export type AskArdenAnswer = {
   feedback?: AnswerFeedback;
   feedbackToken?: string;
   noteCoverage?: "FULL" | "PARTIAL";
+  documentFocusCleared?: boolean;
   status: AnswerStatus;
   answer: string;
   citations: Array<{
@@ -828,6 +830,8 @@ export function removeDocumentRelationship(
 
 export function askArden(platform: Platform, organizationId: string, query: string, conversation?: {
   conversationId: string; requestId: string; expectedRevision: number; scopeFilter?: AnswerScopeFilter;
+  summarySource?: AskArdenSummarySource;
+  focusSource?: AskArdenSummarySource;
 }): Promise<AskArdenAnswer> {
   // Answers can take up to the AI service's 120-second limit plus Core's own work; desktop's main process owns its deadline.
   return request(platform, `/api/v1/organizations/${organizationId}/ai/answers`, {

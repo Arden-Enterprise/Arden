@@ -17,6 +17,7 @@ import type { SystemAdministrationServices } from "./system-auth/services.js";
 import type { SystemHealthProbe } from "./system-console/routes.js";
 import type { AskArdenClient } from "./answers/ai-client.js";
 import { registerAnswerRoutes } from "./answers/routes.js";
+import type { JevRerankConfig } from "./answers/jev-rerank.js";
 import { registerReaderSummaryRoutes } from "./reader-ai/routes.js";
 import { registerReaderQuestionRoutes } from "./reader-ai/question-routes.js";
 import { registerPrivateNoteQuestion } from "./private-notes/question.js";
@@ -95,6 +96,7 @@ type AppDependencies = {
   publicApiOrigin?: string | null;
   invitationDeliveryMode?: "email" | "local-test-no-email";
   askArden?: AskArdenClient | null;
+  jevRerank?: JevRerankConfig;
   useUiSurfaceV3?: boolean;
   privateNoteAiOrganizations?: ReadonlySet<string>;
   reviewerAiOrganizations?: ReadonlySet<string>;
@@ -165,10 +167,12 @@ export function buildApp(dependencies: AppDependencies) {
       const readers = (await dependencies.repository.getAssignedReview(userId, organizationId, reviewId))?.submission.proposedTargetReaders;
       return readers?.mode === "DEPARTMENT" ? readers.departmentId : null;
     });
+  const readerSummary = registerReaderSummaryRoutes(
+    app, dependencies.repository, dependencies.storage, dependencies.readerAi ?? null, requestActor, uuidPattern);
   registerAnswerRoutes(app, dependencies.repository, dependencies.askArden ?? null, requestActor, uuidPattern,
-    { useUiSurfaceV3: dependencies.useUiSurfaceV3 });
-  registerReaderSummaryRoutes(app, dependencies.repository, dependencies.storage, dependencies.readerAi ?? null, requestActor, uuidPattern);
-  registerReaderQuestionRoutes(app, dependencies.repository, dependencies.storage, dependencies.askArden ?? null, requestActor, uuidPattern);
+    { useUiSurfaceV3: dependencies.useUiSurfaceV3, jevRerank: dependencies.jevRerank, readerSummary });
+  registerReaderQuestionRoutes(app, dependencies.repository, dependencies.storage, dependencies.askArden ?? null,
+    requestActor, uuidPattern, dependencies.jevRerank);
   // Decision 0010 (2026-11-27): System Admin routes accept only the isolated System Admin
   // session; an ordinary member session never reaches them.
   const systemServices = dependencies.systemAdministration ?? null;

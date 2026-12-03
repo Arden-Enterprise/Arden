@@ -9,6 +9,7 @@ import * as summaryApi from "../src/shared/reader-summary-api";
 import { ApiError } from "../src/shared/api-client";
 import { deferred, readerContext, readerId, readerSummaryFixture } from "./readerSummary.test-support";
 import { chooseReaderTask } from "./readerAi.test-support";
+import { installTestDialogs } from "./dialogTestSupport";
 
 function answer(): api.ReaderAnswer {
   return { requestId: readerId(7), documentId: readerContext.documentId, versionId: readerContext.versionId,
@@ -34,6 +35,26 @@ beforeEach(() => { localStorage.clear(); vi.stubGlobal("matchMedia", () => ({ ma
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); delete window.ardenDesktop; });
 
 describe("Ask this document reader", () => {
+  it("opens the Reader help inline with the current version and preserves the Q&A session", async () => {
+    const restore = installTestDialogs();
+    try {
+      const h = fixture();
+      h.submit();
+      await screen.findByText("Approved readers only.");
+      fireEvent.change(screen.getByRole("textbox", { name: "Your question" }), {
+        target: { value: "How do I use Ask Arden?" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Send question" }));
+      expect(screen.getByRole("dialog", { name: "How to use Ask Arden" })).toBeTruthy();
+      expect(screen.getByText(/uses the version of the document you have open/)).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Close dialog" }));
+      expect(screen.getByText("Approved readers only.")).toBeTruthy();
+      expect(h.ask).toHaveBeenCalledOnce();
+    } finally {
+      restore();
+    }
+  });
+
   it("shares one hidden-tab return check across both retained panels", async () => {
     const h = fixture(); h.submit(); await screen.findByText("Approved readers only.");
     const summary = vi.spyOn(summaryApi, "generateReaderSummary").mockImplementation(async (_p, context, id) => readerSummaryFixture(id, context));

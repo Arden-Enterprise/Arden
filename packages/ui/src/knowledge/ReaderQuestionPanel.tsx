@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { CitedAnswer } from "../ask-arden/CitedAnswer";
+import { AskArdenHelp } from "../ask-arden/AskArdenHelp";
+import { isAskArdenHelpQuestion } from "../ask-arden/askArdenModel";
 import { ApiError, submitAiAnswerFeedback } from "../shared/api-client";
 import { askReaderQuestion, type ReaderAnswer } from "../shared/reader-question-api";
 import { nextQuestionContext, isControlAnswer, type QuestionContext } from "../shared/question-context";
@@ -16,6 +18,7 @@ export function ReaderQuestionPanel({ id, labelledBy, options, access }: { id: s
   // Feedback belongs to one rated answer in one access scope; a late result for another answer is ignored.
   const [rating, setRating] = useState<{ key: string; value: "POSITIVE" | "NEGATIVE" | "SAVING" | null; error: boolean } | null>(null);
   const [session, setSession] = useState<QuestionContext | null>(null);
+  const [helpOpen, setHelpOpen] = useState(false);
   const questionRequest = useRef<QuestionRequest | null>(null);
   const operation = useReaderOperation<ReaderAnswer, QuestionRequest>(options, access, {
     label: "Document Q&A", busyRetrySeconds: 10,
@@ -53,8 +56,13 @@ export function ReaderQuestionPanel({ id, labelledBy, options, access }: { id: s
   };
   if (options.visible === false) return null;
   const submit = () => {
-    if (!query.trim() || waiting) return;
-    const request = { query: query.trim(), requestId: crypto.randomUUID(), session };
+    const question = query.trim();
+    if (!question || waiting) return;
+    if (isAskArdenHelpQuestion(question)) {
+      setHelpOpen(true);
+      return;
+    }
+    const request = { query: question, requestId: crypto.randomUUID(), session };
     questionRequest.current = request;
     options.onCitation(null); setSubmitted(request.query); setRating(null); void operation.open(request);
   };
@@ -100,5 +108,6 @@ export function ReaderQuestionPanel({ id, labelledBy, options, access }: { id: s
         </button>
       </div>
     </form>
+    {helpOpen && <AskArdenHelp scope="reader" onClose={() => setHelpOpen(false)} />}
   </section>;
 }

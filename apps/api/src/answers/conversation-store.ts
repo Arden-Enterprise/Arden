@@ -6,6 +6,7 @@ export type ConversationSummary = { id: string; title: string; revision: number;
 export type AnswerFeedback = "GOOD" | "BAD" | null;
 export type SurfaceBinding = { documentId: string; publishedVersionId: string };
 export type ConversationLoadOptions = { limit?: number; beforeSequence?: number };
+export type DocumentFocusReceipt = { requestScopeHash: string; cleared: boolean };
 export type ConversationTurn = StoredAnswer & {
   id: string;
   requestId: string;
@@ -16,6 +17,7 @@ export type ConversationTurn = StoredAnswer & {
   uiSurface?: BoundUiSurface | null;
   surfaceBindings?: SurfaceBinding[];
   scopeFilterHash?: string | null;
+  documentFocus?: DocumentFocusReceipt;
 };
 export type Conversation = ConversationSummary & { turns: ConversationTurn[]; hasMore?: boolean };
 export interface ConversationStore {
@@ -44,6 +46,27 @@ type TurnRow = {
 type EvidenceRow = { turn_id: string; generation_id: string; published_version_id: string;
   snapshot_version_id: string; snapshot_content_hash: string; chunk_id: string };
 type SurfaceBindingRow = { turn_id: string; document_id: string; published_version_id: string };
+function turnSurface(turn: Omit<ConversationTurn, "sequence">): unknown {
+  if (!turn.documentFocus) return turn.uiSurface ?? null;
+  const surface = turn.uiSurface ?? {
+    schemaVersion: 1, rootId: "root",
+    nodes: { root: { kind: "stack", childIds: ["prose"] }, prose: { kind: "prose", markdown: "Document focus" } },
+    bindings: { documents: [], citationIndexes: [] },
+  };
+  return { ...surface, documentFocus: turn.documentFocus, hasRenderedSurface: Boolean(turn.uiSurface) };
+}
+
+function readTurnSurface(value: unknown): Pick<ConversationTurn, "uiSurface" | "documentFocus"> {
+  if (!value || typeof value !== "object") return { uiSurface: null };
+  const { documentFocus, hasRenderedSurface, ...surface } =
+    value as BoundUiSurface & { documentFocus?: DocumentFocusReceipt; hasRenderedSurface?: boolean };
+  if (!documentFocus || typeof documentFocus !== "object" || typeof documentFocus.requestScopeHash !== "string"
+    || !/^[a-f0-9]{64}$/.test(documentFocus.requestScopeHash) || typeof documentFocus.cleared !== "boolean") {
+    return { uiSurface: surface };
+  }
+  return { uiSurface: hasRenderedSurface ? surface : null, documentFocus };
+}
+
 const DEFAULT_LOAD_LIMIT = 20;
 const MAX_LOAD_LIMIT = 50;
 const summary = (row: ConversationRow): ConversationSummary => ({ id: row.conversation_id, title: row.title,
@@ -72,7 +95,7 @@ function mapTurn(
     status: row.status,
     citations: parsePublicCitations(row.citations),
     feedback: row.feedback,
-    uiSurface: row.ui_surface === undefined || row.ui_surface === null ? null : (row.ui_surface as BoundUiSurface),
+    ...readTurnSurface(row.ui_surface),
     scopeFilterHash: row.scope_filter_hash ?? null,
     evidence: references
       .filter((reference) => reference.turn_id === row.turn_id)
@@ -215,11 +238,12 @@ export class PgConversationStore implements ConversationStore {
         if (!current.rowCount) throw new GovernedAnswerError("ACCESS_CHANGED");
       }
       const sequence = expectedRevision + 1;
+      const surface = turnSurface(turn);
       await client.query(`INSERT INTO conversation_turn(id, conversation_id, organization_id, sequence,
         request_id, question, answer, status, citations, surface, scope_filter_hash)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11)`,
       [turn.id, id, organization, sequence, turn.requestId, turn.question, turn.answer, turn.status,
-        JSON.stringify(turn.citations), turn.uiSurface ? JSON.stringify(turn.uiSurface) : null,
+        JSON.stringify(turn.citations), surface === null ? null : JSON.stringify(surface),
         turn.scopeFilterHash ?? null]);
       for (const reference of turn.evidence) {
         await client.query(`INSERT INTO turn_evidence(turn_id, organization_id, generation_id, published_version_id,

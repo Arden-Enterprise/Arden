@@ -132,7 +132,11 @@ Hosted backend commands now exist: `pnpm dev:remote`, `pnpm remote:preview`, and
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | Unset | Configure all six together for organization invitation email; runtime secrets stay API-side |
 | `ARDEN_PRIVATE_STORAGE_ROOT` | `.private/note-content` default | Required in production; must resolve to a protected persistent mount outside the image/static web root |
 | `ARDEN_CORE_URL` | `http://127.0.0.1:3001` for local desktop | Public HTTPS Core origin for the Windows desktop process; loopback HTTP is allowed only for local development |
-| `ARDEN_AI_URL` | Unset | Private HTTP(S) origin of Arden-AI, with no path or credentials; configure together with the service token |
+| `ARDEN_AI_URL` | Unset | Private HTTP(S) origin of Arden-AI, with no path or credentials. Configure together with the service token. |
+| `ARDEN_AI_JEV_RERANK_ORGANIZATION_IDS` | Empty | Core API only. Comma-separated approved organization UUIDs. Use `*` for all organizations on Arden staging. Empty disables the cloud rerank stage. |
+| `ARDEN_AI_JEV_RERANK_TIMEOUT_MS` | 1500 | Core API only. Deadline in ms per attempt, range 100–10000. Core owns a maximum of two attempts. |
+| `ARDEN_AI_OPENROUTER_API_KEY` | Unset | Arden-AI only. Secret runtime credential for Jev System One. |
+| `ARDEN_AI_JEV_MODEL` | `typesafe/jev-1.14` | Arden-AI only. Optional Jev model ID. Requests target `typesafe/zdr`. |
 | `ARDEN_AI_UI_SURFACE_V3` | Enabled | Core-only flag for Company Ask Arden. Set to `false` to use `/v2/generations` and Core's deterministic answer surface during a paired rollout or rollback. |
 | `ARDEN_AI_SERVICE_TOKEN` | Unset | Server-only shared credential for Core/worker to call Arden-AI; never expose it to web/desktop clients |
 | `ARDEN_PRIVATE_NOTE_AI_ORGANIZATIONS` | Unset | Comma-separated organization UUIDs that have opted in to the configured provider handling Private questions, note excerpts and client-supplied AI writing text; writing actions for shared drafts are also gated because Core cannot verify text provenance |
@@ -147,6 +151,19 @@ Hosted backend commands now exist: `pnpm dev:remote`, `pnpm remote:preview`, and
 - Vite client env values are build-time public values. Future runtime public config must remain distinct from server secrets and support the same immutable artifact in staging/production.
 - Production startup must fail closed on missing/invalid critical configuration. No dev password, default administrator, disabled auth/TLS, or cloud fallback may become an implicit production setting.
 - Supabase Auth URL/publishable key, exact cookie origins, protected storage root, desktop Core URL, migration connection, and gated PostgreSQL/Supabase test connections are implemented for the first slice. Realtime notification configuration is all-or-none: if any of its endpoint, signing key, namespace or optional gateway API key is set, the required Realtime settings must be valid together. When no separate gateway API key is configured, Core mints a narrow transport-only HS256 socket token with `ARDEN_NOTIFICATION_JWT_SECRET`. Keep actual values in private API runtime configuration, not `VITE_*`, Electron renderer env, build arguments, URLs or logs.
+
+### Enable Jev reranking in Coolify
+
+Set the OpenRouter key as a runtime secret on the Arden-AI service. Use an
+OpenRouter workspace or guardrail with ZDR only and input/output logging disabled.
+Apply the matching Arden-AI release before enabling the tenant list in the Core
+API. On `https://staging.ardenai.tech`, use `*` when demoing across organizations. The exact public Web origin is checked at Core startup. An empty list keeps the normal RRF path. If a resource uses Compose, expose
+the variables to its container via the matching `environment` entries before
+redeploying the affected resource. Keep the existing private `ARDEN_AI_URL`
+and `ARDEN_AI_SERVICE_TOKEN` wiring. No database or reindex step is required
+for Jev. Clear the Core allow-list and restart Core to disable it. Check
+`RERANK` timings and `SCORED`/`FAILED` attempts on approved test data.
+[OpenRouter ZDR controls](https://openrouter.ai/docs/guides/features/zdr)
 
 ### In-app notifications and Supabase Realtime
 

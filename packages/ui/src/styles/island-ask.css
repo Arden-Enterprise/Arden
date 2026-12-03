@@ -39,6 +39,20 @@
 }
 .ask-empty-state > :not(.ask-brand-watermark) { position: relative; z-index: 1; }
 .ask-examples { display: grid; gap: 7px; }
+.ask-document-results-title { margin: 0 0 10px; font-weight: 600; }
+.arden-surface-doc.is-search-result { padding: 14px; border: 1px solid var(--arden-border); border-radius: 10px; background: var(--arden-surface-raised); }
+.ask-document-focus { display: flex; min-width: 0; padding: 3px 4px; }
+.ask-document-focus .ask-context-chip { max-width: 100%; }
+.ask-document-focus .ask-context-chip-label { max-width: 320px; }
+.ask-document-focus .ask-context-chip > svg { flex: 0 0 auto; color: var(--arden-text-secondary); }
+.ask-document-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.ask-document-actions > button { display: inline-flex; align-items: center; gap: 6px; }
+.knowledge-dialog.ask-arden-help { width: min(520px, calc(100% - 32px)); }
+.ask-arden-help-steps { display: grid; gap: 16px; margin-bottom: 0; padding-inline-start: 22px; }
+.ask-arden-help-steps li { padding-inline-start: 4px; }
+.ask-arden-help-steps li::marker { color: var(--arden-text-secondary); }
+.ask-arden-help-steps strong { display: block; margin-bottom: 4px; font-size: 14px; }
+.ask-arden-help-steps p { font-size: 13px; line-height: 1.5; }
 .ask-examples-heading { display: flex; align-items: center; justify-content: space-between; color: var(--arden-text-muted); font-size: 11px; }
 .ask-examples-heading button {
   display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px;

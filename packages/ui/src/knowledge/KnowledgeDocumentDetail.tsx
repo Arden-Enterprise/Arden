@@ -207,7 +207,7 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
   if (!activeVersion) return null;
 
   return <div ref={readerRef} className="knowledge-reader-page" onKeyDown={event => {
-    if (event.key !== "Escape") return;
+    if (event.key !== "Escape" || (event.target instanceof Element && event.target.closest("dialog[open]"))) return;
     if (informationOverlays && !informationHidden) { event.stopPropagation(); toggleInformation(true); }
     else if (aiOpen) { event.stopPropagation(); closeAi(); }
   }}>

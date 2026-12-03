@@ -273,6 +273,7 @@ export interface SurfaceDocumentHandle {
 }
 
 export interface BoundUiSurface {
+  display?: "DOCUMENT_RESULTS";
   schemaVersion: typeof UI_SURFACE_SCHEMA_VERSION;
   rootId: NodeId;
   nodes: Record<NodeId, BoundUiNode>;
@@ -1917,6 +1918,7 @@ function finalizeSurface(
   parsedMap: ReadonlyMap<NodeId, ParsedNodeEntry>,
   documents: SurfaceDocumentHandle[],
   citationIndexes: number[],
+  display?: BoundUiSurface["display"],
 ): SurfaceValidationResult {
   if (documents.length > UI_SURFACE_MAX_DOCUMENTS) {
     return fail(
@@ -1949,6 +1951,7 @@ function finalizeSurface(
   );
 
   const surface: BoundUiSurface = {
+    ...(display ? { display } : {}),
     schemaVersion: UI_SURFACE_SCHEMA_VERSION,
     rootId,
     nodes,
@@ -2053,11 +2056,15 @@ export function validateStoredBoundSurface(
   if (citationCount !== undefined && (!Number.isSafeInteger(citationCount) || citationCount < 0)) {
     return fail("INVALID_FIELD_VALUE", "options.citationCount must be a non-negative safe integer.");
   }
-  if (!isPlainObject(stored) || !hasOnlyOwnKeys(stored, ["schemaVersion", "rootId", "nodes", "bindings"])) {
+  if (!isPlainObject(stored) || !hasOnlyOwnKeys(stored, ["schemaVersion", "rootId", "nodes", "bindings", "display"])) {
     return fail("INVALID_SHAPE", "BoundUiSurface must be a plain object with schemaVersion, rootId, nodes, and bindings.");
   }
   if (ownProp(stored, "schemaVersion") !== UI_SURFACE_SCHEMA_VERSION) {
     return fail("INVALID_SCHEMA_VERSION", "BoundUiSurface.schemaVersion must be 1.", undefined, "schemaVersion");
+  }
+  const display = ownProp(stored, "display");
+  if (display !== undefined && display !== "DOCUMENT_RESULTS") {
+    return fail("INVALID_FIELD_VALUE", "BoundUiSurface.display is unsupported.", undefined, "display");
   }
   const rootId = ownProp(stored, "rootId");
   if (!isValidNodeId(rootId)) {
@@ -2190,5 +2197,9 @@ export function validateStoredBoundSurface(
   }
 
   const sortedCitations = [...boundCitationSet].sort((a, b) => a - b);
-  return finalizeSurface(rootId, tree.value.orderedNodeIds, parsedMap, boundDocs, sortedCitations);
+  if (display === "DOCUMENT_RESULTS" && (!boundDocs.length || sortedCitations.length
+    || [...parsedMap.values()].some(({ node }) => node.kind !== "stack" && node.kind !== "document_item"))) {
+    return fail("INVALID_SHAPE", "Document results contain only document items.");
+  }
+  return finalizeSurface(rootId, tree.value.orderedNodeIds, parsedMap, boundDocs, sortedCitations, display);
 }

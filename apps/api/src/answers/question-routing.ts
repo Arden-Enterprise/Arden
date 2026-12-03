@@ -1,5 +1,5 @@
 export const questionControlKinds = ["CLARIFICATION_REQUIRED", "NEEDS_QUESTION", "OUT_OF_SCOPE"] as const;
-export type QuestionStage = "ROUTING" | "RETRIEVAL" | "REFORMULATED_RETRIEVAL" | "GENERATION";
+export type QuestionStage = "ROUTING" | "RETRIEVAL" | "REFORMULATED_RETRIEVAL" | "RERANK" | "GENERATION";
 export type QuestionStageObserver = (stage: QuestionStage, elapsedMs: number) => void;
 
 export async function measureQuestionStage<T>(
@@ -13,7 +13,8 @@ export async function measureQuestionStage<T>(
 type QuestionControlKind = typeof questionControlKinds[number];
 export type QuestionScope = "COMPANY" | "PRIVATE_NOTE" | "READER";
 export type QuestionContext = { question: string; clarification?: string };
-export type QuestionRouteInput = { requestId: string; scope: QuestionScope; query: string; context?: QuestionContext };
+export type QuestionRouteInput = { requestId: string; scope: QuestionScope; query: string; context?: QuestionContext;
+  sourceTitle?: string };
 export type QuestionRoute =
   | { kind: "SEARCH"; query: string; alternateQuery: string | null; resolved?: boolean }
   | { kind: QuestionControlKind; message: string };

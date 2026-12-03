@@ -8,13 +8,16 @@ import { ReaderSourceError } from "./contracts.js";
 import { ReaderSummaryError } from "./summary-contracts.js";
 import { recordUsageBestEffort } from "../answers/usage-contracts.js";
 import { ReaderQuestion } from "./question.js";
+import type { JevRerankConfig } from "../answers/jev-rerank.js";
+import { watchRequestDisconnect } from "../answers/request-disconnect.js";
 
 export function registerReaderQuestionRoutes(app: FastifyInstance,
   repository: Pick<ArdenDataRepository, "getTargetReaderActor" | "getPublishedKnowledge" | "readerSources" | "recordAiAnswerResult" | "recordAiUsageEvents">,
   storage: Pick<PrivateContentStorage, "read" | "readPdf">, ai: AskArdenClient | null,
-  actor: (request: FastifyRequest, reply: FastifyReply) => Promise<{ userId: string } | null>, uuidPattern: string) {
+  actor: (request: FastifyRequest, reply: FastifyReply) => Promise<{ userId: string } | null>, uuidPattern: string,
+  jevRerank?: JevRerankConfig) {
   const sources = repository.readerSources ? new ReaderSourcePreparation(repository, repository.readerSources, storage, null) : null;
-  const engine = ai && sources ? new ReaderQuestion(sources, ai) : null;
+  const engine = ai && sources ? new ReaderQuestion(sources, ai, undefined, jevRerank) : null;
   app.post<{ Params: { organizationId: string; publishedVersionId: string };
     Body: { requestId: string; query: string; context?: QuestionContext } }>(
     "/api/v1/organizations/:organizationId/knowledge/published/:publishedVersionId/questions", {
@@ -32,12 +35,16 @@ export function registerReaderQuestionRoutes(app: FastifyInstance,
       const context = await actor(request, reply);
       if (!context) return;
       const startedAt = Date.now();
+      const transport = watchRequestDisconnect(reply);
       try {
         if (!engine) throw new ReaderSummaryError("UNAVAILABLE");
         const answer = await engine.answer(context.userId, request.params.organizationId, request.params.publishedVersionId,
           request.body.requestId, request.body.query, request.body.context, (stage, elapsedMs) => {
             request.log.info({ scope: "READER", stage, elapsedMs }, "Ask Arden question stage");
+          }, transport.signal, (outcome, attempt) => {
+            request.log.info({ scope: "READER", outcome, attempt }, "Ask Arden rerank attempt");
           });
+        if (transport.signal.aborted) return reply.hijack();
         request.log.info({ requestId: request.id, scope: "READER", outcome: answer.status,
           latencyMs: Date.now() - startedAt }, "Ask Arden question completed");
         // Telemetry is best-effort: a failed write is logged and never fails the delivered answer.
@@ -55,6 +62,7 @@ export function registerReaderQuestionRoutes(app: FastifyInstance,
         const { usageEvents: _usageEvents, ...publicAnswer } = answer;
         return publicAnswer;
       } catch (error) {
+        if (transport.signal.aborted) return reply.hijack();
         const missing = error instanceof ReaderSourceError && error.code === "NOT_FOUND";
         const unsupported = error instanceof ArdenAiAnswerError && error.code === "AI_SERVICE_HTTP_422";
         const busy = error instanceof ReaderSummaryError && error.code === "BUSY";
@@ -69,6 +77,6 @@ export function registerReaderQuestionRoutes(app: FastifyInstance,
           message: missing ? "This document is unavailable." : unsupported ? "This question cannot be answered here."
             : busy ? "Please wait before trying again." : "Document Q&A is unavailable.", requestId: request.id,
         } });
-      }
+      } finally { transport.dispose(); }
     });
 }

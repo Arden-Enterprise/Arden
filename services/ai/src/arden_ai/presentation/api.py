@@ -3,9 +3,11 @@ import hmac
 import json
 import logging
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import asynccontextmanager
 from typing import Annotated
 
+import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
@@ -38,6 +40,7 @@ from arden_ai.contracts.draft_summary import (
     DraftSummaryResponse,
 )
 from arden_ai.contracts.governed import (
+    CandidateRetrievalResponse,
     GenerationRequest,
     GenerationResponse,
     RetrievalRequest,
@@ -60,6 +63,7 @@ from arden_ai.contracts.maintenance_similarity import (
     MaintenanceSimilarityResponse,
     MaintenanceSimilaritySuggestions,
 )
+from arden_ai.contracts.passage_reranking import PassageRerankRequest, PassageRerankResponse
 from arden_ai.contracts.question_routing import (
     QuestionRoutingDecision,
     QuestionRoutingRequest,
@@ -87,6 +91,31 @@ MaintenanceSimilarityMatch = Callable[
 ]
 DraftSummarize = Callable[[DraftSummaryRequest], Awaitable[tuple[object, UsageEvent]]]
 RouteQuestion = Callable[[QuestionRoutingRequest], Awaitable[QuestionRoutingDecision]]
+ScorePassages = Callable[[PassageRerankRequest], Awaitable[PassageRerankResponse]]
+
+
+async def wait_for_disconnect(request: Request) -> None:
+    while (await request.receive())["type"] != "http.disconnect":
+        pass
+
+
+async def score_until_disconnect(
+    request: Request, work: Callable[[], Awaitable[PassageRerankResponse]]
+) -> PassageRerankResponse:
+    async def score() -> PassageRerankResponse:
+        return await work()
+
+    scoring = asyncio.create_task(score())
+    disconnected = asyncio.create_task(wait_for_disconnect(request))
+    try:
+        done, _ = await asyncio.wait((scoring, disconnected), return_when=asyncio.FIRST_COMPLETED)
+        if disconnected in done:
+            raise HTTPException(status_code=499, detail="Rerank request was cancelled")
+        return scoring.result()
+    finally:
+        for task in (scoring, disconnected):
+            task.cancel()
+        await asyncio.gather(scoring, disconnected, return_exceptions=True)
 
 
 def create_api(
@@ -111,11 +140,28 @@ def create_api(
     maintenance_v3_factory: Callable[[], MaintenanceAnalyzeV3] | None = None,
     maintenance_similarity_factory: Callable[[], MaintenanceSimilarityMatch] | None = None,
     draft_summary_factory: Callable[[], DraftSummarize] | None = None,
+    passage_reranker_factory: Callable[[httpx.AsyncClient], ScorePassages] | None = None,
 ) -> FastAPI:
+    score_passages: ScorePassages | None = None
+
+    @asynccontextmanager
+    async def lifespan(_application: FastAPI) -> AsyncIterator[None]:
+        nonlocal score_passages
+        if passage_reranker_factory is None:
+            yield
+            return
+        async with httpx.AsyncClient(trust_env=False) as client:
+            score_passages = passage_reranker_factory(client)
+            try:
+                yield
+            finally:
+                score_passages = None
+
     application = FastAPI(
         title="Arden AI",
         summary="Internal permission-aware retrieval and generation service",
         version=__version__,
+        lifespan=lifespan,
     )
     application.state.generation_indexer = indexer
     application.state.permission_aware_answerer = answerer
@@ -201,6 +247,8 @@ def create_api(
             return JSONResponse(
                 status_code=422, content={"detail": "Invalid draft summary request"}
             )
+        if request.url.path == "/v2/passage-reranks":
+            return JSONResponse(status_code=422, content={"detail": "Invalid rerank request"})
         if request.url.path == "/v2/question-routing":
             return JSONResponse(
                 status_code=422, content={"detail": "Invalid question routing request"}
@@ -748,6 +796,47 @@ def create_api(
                 extra={"request_id": str(request.request_id), "error_type": type(error).__name__},
             )
             raise HTTPException(status_code=502, detail="Authorized retrieval failed") from error
+
+    @application.post(
+        "/v2/retrieval-candidates",
+        response_model=CandidateRetrievalResponse,
+        dependencies=[Depends(authorize_service)],
+        tags=["answers-v2"],
+    )
+    async def retrieve_candidates(
+        request: RetrievalRequest, service: Annotated[GovernedAnswerer, Depends(runtime_governed)]
+    ) -> CandidateRetrievalResponse:
+        try:
+            async with asyncio.timeout(60 if request.purpose == "READER_QUESTION" else None):
+                return await service.retrieve_candidates(request)
+        except Exception as error:
+            logger.warning(
+                "Governed candidate retrieval failed",
+                extra={"request_id": str(request.request_id), "error_type": type(error).__name__},
+            )
+            raise HTTPException(status_code=502, detail="Authorized retrieval failed") from None
+
+    @application.post(
+        "/v2/passage-reranks",
+        response_model=PassageRerankResponse,
+        dependencies=[Depends(authorize_service)],
+        tags=["answers-v2"],
+    )
+    async def rerank_passages(
+        request: PassageRerankRequest, transport: Request
+    ) -> PassageRerankResponse:
+        scorer = score_passages
+        if scorer is None:
+            raise HTTPException(status_code=503, detail="Passage reranking is unavailable")
+        try:
+            return await score_until_disconnect(transport, lambda: scorer(request))
+        except HTTPException:
+            raise
+        except (TimeoutError, httpx.TimeoutException):
+            raise HTTPException(status_code=504, detail="Passage reranking timed out") from None
+        except (httpx.HTTPError, ValueError) as error:
+            logger.warning("Passage rerank failed", extra={"error_type": type(error).__name__})
+            raise HTTPException(status_code=502, detail="Passage reranking failed") from None
 
     @application.post(
         "/v2/generations",

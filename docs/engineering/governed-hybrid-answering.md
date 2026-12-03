@@ -21,6 +21,36 @@ AI v2 retrieve/generate contracts stay unchanged: they already use Core's explic
 generation allow-list. No paired AI source change or reindex is required.
 This is local implementation, not a staging migration/release claim.
 
+## Phase 2 optional Jev reranking
+
+Accepted on 3 December 2026 by the requesting maintainer. Company and Reader
+use Jev for organizations enabled in Core runtime configuration. The maintainer also approved enabling all organizations on Arden staging for demos. Core accepts `*` only when its public Web origin is `https://staging.ardenai.tech`. The
+additive internal `POST /v2/retrieval-candidates` returns the original RRF
+selection plus up to 16 distinct RRF seeds from the same retrieval call.
+For at least two candidates, Core verifies the original scope, exact published
+snapshot, canonical manifest and current access before sending the resolved
+question and those passages to the authenticated Arden-AI
+`POST /v2/passage-reranks` endpoint. Reader remains restricted to the open
+publication. Private Note uses its own exact-source pipeline.
+
+Arden-AI sends one OpenRouter System One request per attempt using
+`typesafe/jev-1.14` and one `noul` question per candidate. The request uses
+transient passage IDs and fits serialized UTF-8 within 32,000 bytes. It preserves
+the question and shortens excerpts only when needed. Full passages remain in
+Core for generation and citation validation. Core accepts only a complete
+0–1 score map, sorts descending with RRF ties and selects up to eight within
+the existing generation budget. Scores determine rank only. Existing evidence
+and citation rules still determine whether the answer is supported.
+
+Core owns a single retry after a timeout, network/provider error or invalid
+batch. It rechecks permissions before the retry, then restores the original
+baseline after two failed attempts. A client disconnect aborts the in-flight
+transport through Arden-AI and does not trigger a retry or an answer append.
+Latency and outcomes are logged without passage content or raw scores.
+No database or index change is required. See [Coolify settings](operations.md#enable-jev-reranking-in-coolify),
+[the evaluation plan](ask-arden-jev-rerank-evaluation.md) and
+[OpenRouter System One](https://openrouter.ai/docs/client-sdks/python/sdks/systemone/README.md).
+
 ## Original contract and acceptance (temporal clauses superseded)
 
 - GA1: lexical BM25 and dense Chroma retrieval rank only Core-allowed generations

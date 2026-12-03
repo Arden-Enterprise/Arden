@@ -240,11 +240,103 @@ and model abstentions. Routing, unavailable scope and retrieval misses are
 observable as separate outcomes. Question content is omitted from stage and
 outcome logs.
 
+**Phase 2 Jev reranking, approved 3 December 2026.** For enabled organizations, Company and Reader run the Jev relevance stage after hybrid RRF. Core checks
+live access and exact passage identities before each attempt. Arden-AI batch
+scores up to 16 passages with `noul`. Successful scores order up to eight
+passages for grounded generation, preserving RRF order on ties. A provider or
+network failure, invalid score batch or deadline triggers one retry. Two failures
+restore the original RRF evidence batch. Caller disconnect cancels the attempt
+without retrying or saving a partial Company turn. Private Note continues to use
+its exact-saved-note path. Arden staging supports enabling all organizations for demos. [Engineering contract and rollout](../engineering/governed-hybrid-answering.md#phase-2-optional-jev-reranking)
+
 **Delivery evidence.** Local Core tests cover scope changes, expiration,
 idempotent replay, access revocation and search retry. Desktop Web and Electron
 exercise the three surfaces with synthetic responses. The 5–7 second target
 for clear answerable questions is a live-provider benchmark. Release acceptance
 includes measuring its p50/p95 alongside the first clarification latency.
+
+### F13 Ask Arden starters and product help
+
+**Accepted, 3 December 2026.** The requesting maintainer selected the three
+Company starters below, a built-in guide, and a brief for document actions.
+Record author: Codex. Implementation branch: `feat/workspace-note-starter`.
+Inspected main: `fdaba40c`. The starters and guide are implemented locally.
+
+| Starter | What happens |
+| --- | --- |
+| **How do I use Ask Arden?** | Open the built-in guide from the Company page or sidebar. |
+| **Find a document** | Fill the composer with “Find a document about ” and focus it for editing. |
+| **What is the process for…?** | Fill the composer with “What is the process for ” and focus it for editing. |
+
+Both composer starters use fixed English UI copy and wait for the user to
+send. Product help runs locally in the application. Direct help requests that
+match supported English or Vietnamese phrases open the same guide from Company,
+a saved Private Note, or Reader Q&A. The guide describes the current source
+scope. Opening or closing it leaves the draft, chat history, and clarification
+session intact. Ambiguous and document-related requests continue through the
+normal question router. This update requires no new API or database migration.
+
+| Acceptance | Evidence |
+| --- | --- |
+| F13 starter prefill | Company page and sidebar show the same three options. The two composer starters only fill and focus the input. |
+| F13 product help | The help card and a direct typed product help question open the guide without making an answer request. Reader help keeps the current document Q&A result visible after dismissal. |
+
+### F13 Actions on documents found in chat
+
+**Accepted, 3 December 2026.** The requesting maintainer approved **Open document**,
+**Summarize**, and an explicit **Ask about this document** action on each document
+result card. Cited answers keep **View sources**. Record author: Codex.
+The local implementation uses the existing
+[typed chat surface](../features/graph-and-agent-ui/SPEC-typed-chat-ui-blocks.md)
+and Core's verified document bindings.
+
+| Action | Behavior |
+| --- | --- |
+| **Open document** | Open the exact version cited or returned by search using the governed Reader path. Jump to a passage when a verified anchor exists. Use the existing typed `open_reader` action. |
+| **Summarize** | On an eligible document card, start a follow-up in the same chat. Bind it to the selected document and exact published version. Return the summary with source references. Reuse exact-source summary preparation and citation validation where compatible. |
+| **Ask about this document** | Pin the exact version next to the composer, keep any text already typed, and focus the input. Send a request when the user submits a question. |
+
+Explicit document lookup in Company returns up to five distinct cards from
+authorized retrieval results. A card exposes its actions after live metadata
+hydration. Each action targets its own card. The summary request carries the
+originating request ID and document version, which Core resolves against the
+stored result turn's verified bindings. Ordinary answers keep their existing
+citations and View sources interaction. Core rechecks membership, read access, and
+version identity on click and before delivery. A version change or revoked
+access produces an unavailable state for that action. The renderer derives
+the buttons from Core's document-results surface. Evidence covers the same
+conversation, exact-version selection, replay, a mismatched version, and
+revoked access. The UI preview uses synthetic documents.
+
+During summary generation, show progress on the selected card and suppress
+duplicate clicks for the same in-flight version. On a recoverable failure, retry
+the same target and use the existing conversation request ID and revision rules
+to avoid duplicate turns. Empty results and clarification turns have no
+document actions. **Summarize** stays off the Company starter row.
+
+### F13 Explicit document focus
+
+**Accepted, 3 December 2026.** The requesting maintainer made document focus
+opt-in via **Ask about this document**. The chip shows the document title and
+version next to the composer and can be removed. **Summarize** returns a
+one-off summary and leaves the current composer scope as it was. Record author: Codex.
+Implementation branch: `feat/workspace-note-starter`. This adds no DB migration.
+
+| Interaction | Expected behavior |
+| --- | --- |
+| Ask a question after selecting a document | Start directly from the result card and keep the same published version across successive turns. Resolve short follow-ups from recent questions for this source. |
+| Clearly change topics | Clear the temporary document focus and route the new question in Company using the user's active context selection. |
+| Ask an ambiguous follow-up | Ask one focused clarification and keep the chip. The clarification uses the existing 15-minute window. |
+| Remove the chip or change the Context Basket | Clear the focus and start the next request in the resulting Company scope. |
+| Say “đủ rồi” or “thanks” | Acknowledge and clear the chip without starting another retrieval. |
+| Lose read access or the exact version | Return an unavailable result and clear the affected chip. |
+
+Core binds each focused request to an earlier authorized document result in the
+same conversation. It uses the stored exact version and current read policy.
+Only the verified title and previous question context are sent to the router.
+The chip belongs to the current UI session. Reopening a saved conversation
+starts without a temporary chip. Existing conversation storage preserves the
+effective scope, replay identity and the decision to clear focus.
 
 ### F13-RESIZE Resizable Ask Arden side panel
 

@@ -5,11 +5,12 @@ import { UiSurfaceRenderer } from "./surface/UiSurfaceRenderer";
 import type { SurfaceActionHandler } from "./surface/types";
 import type { ArdenChat } from "./useArdenChat";
 
-export function ChatMessages({ chat, sourcesId, onSurfaceAction, onPrefillPrompt }: {
+export function ChatMessages({ chat, sourcesId, onSurfaceAction, onPrefillPrompt, onFocusComposer }: {
   chat: ArdenChat;
   sourcesId: string;
   onSurfaceAction?: SurfaceActionHandler;
   onPrefillPrompt?: (prompt: string) => void;
+  onFocusComposer: () => void;
 }) {
   return <section className={`ask-conversation${chat.privateNote ? " is-private" : ""}`} aria-label="Conversation">
     {chat.error && <div className="ask-thread-notice" role="alert"><Icon name="warning" size={14} /><span>{chat.error}</span></div>}
@@ -37,6 +38,13 @@ export function ChatMessages({ chat, sourcesId, onSurfaceAction, onPrefillPrompt
             citations={message.citations ?? []}
             fallbackAnswer={message.body}
             onAction={onSurfaceAction}
+            onSummarizeDocument={!chat.privateNote && message.requestId && message.uiSurface.display === "DOCUMENT_RESULTS"
+              ? (doc) => { void chat.summarizeDocument(message.requestId!, doc); } : undefined}
+            onAskAboutDocument={!chat.privateNote && message.requestId && message.uiSurface.display === "DOCUMENT_RESULTS"
+              ? (doc) => { if (chat.focusDocument(message.requestId!, doc)) onFocusComposer(); } : undefined}
+            documentActionsBusy={chat.pending || chat.historyLoading}
+            summarizingVersionId={chat.activeSummary?.sourceRequestId === message.requestId
+              ? chat.activeSummary?.publishedVersionId : undefined}
             onOpenCitation={(citation, opener) => chat.showSources(message.id, opener, citation)}
             onPrefillPrompt={onPrefillPrompt}
           />

@@ -1,15 +1,17 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PublishedKnowledge } from "../db/repository.js";
 import type { IndexGenerationManifest } from "../indexing/contracts.js";
-import type { Evidence, GenerationRequest, GenerationResponse, RetrievalResponse } from "../answers/governed-contracts.js";
+import type { Evidence, GenerationRequest, GenerationResponse, RetrievalRequest, RetrievalResponse } from "../answers/governed-contracts.js";
 import type { ReaderSourceRequest } from "./contracts.js";
 import { ReaderSourcePreparation } from "./source-preparation.js";
 import type { ReaderSourceRecord } from "./source-store.js";
 import { ReaderQuestion, insufficientDocumentEvidence } from "./question.js";
 import { registerReaderQuestionRoutes } from "./question-routes.js";
 import { ArdenAiAnswerError } from "../answers/ai-client.js";
+import type { PassageRerankRequest } from "../answers/jev-rerank.js";
 import type { QuestionRouteInput } from "../answers/question-routing.js";
 
 const id = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -54,6 +56,33 @@ function harness() {
 }
 
 describe("stateless exact-document questions", () => {
+  it.each([false, true])("validates exact source candidates before Jev (foreign=%s)", async (foreign) => {
+    const h = harness();
+    const text = "Reader section for a specific department.";
+    const other: Evidence = { ...h.evidence, chunkId: "b".repeat(64), content: text,
+      contentHash: createHash("sha256").update(text).digest("hex"), startOffset: 0, endOffset: text.length };
+    h.record.manifest.chunks.push({ ...h.record.manifest.chunks[0]!, ...other });
+    const ai = { ...h.ai,
+      retrieveCandidates: async (input: RetrievalRequest) => ({
+        ...await h.ai.retrieve(input), candidates: [h.evidence, foreign ? { ...other, generationId: id(99) } : other],
+      }),
+      rerankPassages: vi.fn(async (request: PassageRerankRequest) => ({
+        contractVersion: 2, requestId: request.requestId, scores: { p01: 0.21, p02: 0.9 },
+      })),
+    };
+    const organization = h.record.source.organizationId;
+    const reader = new ReaderQuestion(h.gate, ai, undefined, { organizationIds: new Set([organization]), timeoutMs: 1500 });
+    const result = reader.answer(id(12), organization, h.record.publishedVersionId, id(7), "Who can read?");
+    if (foreign) {
+      await expect(result).rejects.toMatchObject({ code: "INVALID_SOURCE" });
+      expect(ai.rerankPassages).not.toHaveBeenCalled();
+    } else {
+      await expect(result).resolves.toMatchObject({ status: "ANSWERED" });
+      expect(ai.rerankPassages).toHaveBeenCalledTimes(1);
+      expect(h.ai.generate.mock.calls[0]![0].evidence[0]!.chunkId).toBe(other.chunkId);
+    }
+  });
+
   it("restricts retrieval/generation to the requested immutable source without history/storage writes", async () => {
     const h = harness(), result = await h.run();
     expect(h.ai.retrieve).toHaveBeenCalledWith(expect.objectContaining({ purpose: "READER_QUESTION", history: [],
@@ -142,7 +171,7 @@ describe("stateless exact-document questions", () => {
       ]);
       expect(h.ai.generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
         query: "Who can read the published version?", history: [],
-      }));
+      }), expect.any(AbortSignal));
     } finally { await app.close(); }
   });
   it("rechecks access after routing and before retrying an empty retrieval", async () => {

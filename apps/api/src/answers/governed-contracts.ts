@@ -15,6 +15,7 @@ export type RetrievalResponse = { contractVersion: 2; requestId: string; standal
   retrievalMode: "HYBRID" | "SEMANTIC" | "LEXICAL"; evidence: Evidence[];
   /** Parsed output stays re-parseable: callers validate injected or local service ports again. */
   usageContractVersion: 1; usageEvents: ProviderUsageEvent[] };
+export type CandidateRetrievalResponse = RetrievalResponse & { candidates: Evidence[] };
 export type GenerationRequest = Omit<RetrievalRequest, "allowedGenerationIds" | "sourceHints"> & { evidence: Evidence[] };
 export type GenerationResponse = { contractVersion: 2; requestId: string; status: "ANSWERED" | "INSUFFICIENT_EVIDENCE";
   answer: string; citations: Array<{ chunkId: string; quote: string }>; usedEvidence: string[];
@@ -90,12 +91,8 @@ function integer(value: unknown): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) return invalid();
   return value;
 }
-export function parseRetrievalResponse(value: unknown, requestId: string,
-  purpose: RetrievalRequest["purpose"] = "PUBLISHED_CHAT"): RetrievalResponse {
-  const row = response(value, ["contractVersion", "requestId", "standaloneQuery", "retrievalMode", "evidence"]);
-  if (row.contractVersion !== 2 || row.requestId !== requestId
-    || (row.retrievalMode !== "HYBRID" && row.retrievalMode !== "SEMANTIC" && row.retrievalMode !== "LEXICAL")) return invalid();
-  const evidence = array(row.evidence, 8).map((value): Evidence => {
+function parseEvidenceList(value: unknown, limit: number): Evidence[] {
+  const evidence = array(value, limit).map((value): Evidence => {
     const chunk = record(value, ["generationId", "snapshotVersionId", "snapshotContentHash", "chunkId", "contentHash",
       "content", "startOffset", "endOffset", "sourceBlockIds", "parentSectionBlockId", "label"]);
     const content = text(chunk.content, 16_000);
@@ -110,8 +107,23 @@ export function parseRetrievalResponse(value: unknown, requestId: string,
       content, contentHash, startOffset, endOffset, sourceBlockIds,
       parentSectionBlockId: chunk.parentSectionBlockId === null ? null : text(chunk.parentSectionBlockId, 200), label: chunk.label };
   });
-  if (new Set(evidence.map((chunk) => chunk.chunkId)).size !== evidence.length
-    || evidence.reduce((sum, chunk) => sum + chunk.content.length, 0) > 64_000) return invalid();
+  if (new Set(evidence.map((chunk) => chunk.chunkId)).size !== evidence.length) return invalid();
+  return evidence;
+}
+
+export function parseCandidateRetrievalResponse(value: unknown, request: RetrievalRequest): CandidateRetrievalResponse {
+  const row = response(value, ["contractVersion", "requestId", "standaloneQuery", "retrievalMode", "evidence", "candidates"]);
+  const { candidates, ...baseline } = row;
+  return { ...parseRetrievalResponse(baseline, request.requestId, request.purpose), candidates: parseEvidenceList(candidates, 16) };
+}
+
+export function parseRetrievalResponse(value: unknown, requestId: string,
+  purpose: RetrievalRequest["purpose"] = "PUBLISHED_CHAT"): RetrievalResponse {
+  const row = response(value, ["contractVersion", "requestId", "standaloneQuery", "retrievalMode", "evidence"]);
+  if (row.contractVersion !== 2 || row.requestId !== requestId
+    || (row.retrievalMode !== "HYBRID" && row.retrievalMode !== "SEMANTIC" && row.retrievalMode !== "LEXICAL")) return invalid();
+  const evidence = parseEvidenceList(row.evidence, 8);
+  if (evidence.reduce((sum, chunk) => sum + chunk.content.length, 0) > 64_000) return invalid();
   // Lexical retrieval can make no provider call, so only a missing or malformed envelope is incomplete.
   const usageEvents = readUsageEnvelope(row, { scopeId: requestId, allowed: ["CHAT_RETRIEVAL", "READER_QUESTION_RETRIEVAL"],
     fallback: purpose === "READER_QUESTION" ? "READER_QUESTION_RETRIEVAL" : "CHAT_RETRIEVAL", providerCallRequired: false });

@@ -11,6 +11,7 @@ RoutingQuestion = Annotated[
 RoutingMessage = Annotated[
     str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=500)
 ]
+RoutingSourceTitle = Annotated[str, StringConstraints(strict=True, min_length=1, max_length=800)]
 RoutingScope = Literal["COMPANY", "PRIVATE_NOTE", "READER"]
 RoutingKind = Literal["SEARCH", "CLARIFICATION_REQUIRED", "NEEDS_QUESTION", "OUT_OF_SCOPE"]
 
@@ -26,6 +27,7 @@ class QuestionRoutingRequest(ContractModel):
     scope: RoutingScope
     query: RoutingQuestion
     context: QuestionRoutingContext | None = None
+    source_title: RoutingSourceTitle | None = None
 
     @field_validator("contract_version", mode="before")
     @classmethod

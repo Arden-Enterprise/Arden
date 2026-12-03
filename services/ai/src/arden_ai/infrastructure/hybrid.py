@@ -114,6 +114,12 @@ class HybridRetriever:
         self._search = search
 
     async def retrieve(self, request: RetrievalRequest, query: str) -> tuple[list[Evidence], str]:
+        evidence, mode, _ = await self.retrieve_candidates(request, query)
+        return evidence, mode
+
+    async def retrieve_candidates(
+        self, request: RetrievalRequest, query: str
+    ) -> tuple[list[Evidence], str, list[Evidence]]:
         started = time.monotonic()
         search_request = AnswerRequest.model_validate(
             {
@@ -179,4 +185,4 @@ class HybridRetriever:
                 "duration_ms": round((time.monotonic() - started) * 1000),
             },
         )
-        return selected, mode
+        return selected, mode, [by_id[chunk_id] for chunk_id in ranking[:16]]
