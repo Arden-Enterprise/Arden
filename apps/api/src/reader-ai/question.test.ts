@@ -10,6 +10,7 @@ import type { ReaderSourceRecord } from "./source-store.js";
 import { ReaderQuestion, insufficientDocumentEvidence } from "./question.js";
 import { registerReaderQuestionRoutes } from "./question-routes.js";
 import { ArdenAiAnswerError } from "../answers/ai-client.js";
+import type { QuestionRouteInput } from "../answers/question-routing.js";
 
 const id = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const usageContract = { usageContractVersion: 1 as const, usageEvents: [] };
@@ -44,7 +45,8 @@ function harness() {
     ...usageContract,
     requestId: input.requestId, status: "ANSWERED", answer: "Only approved readers may read this version.",
     usedEvidence: input.evidence.map(e => e.chunkId), citations: [{ chunkId: evidence.chunkId, quote: "Only approved readers may read this version" }] }));
-  const ai = { retrieve, generate, answer: vi.fn() };
+  const routeQuestion = vi.fn(async (_input: QuestionRouteInput): Promise<unknown> => null);
+  const ai = { retrieve, generate, routeQuestion, answer: vi.fn() };
   const engine = new ReaderQuestion(gate, ai);
   const organization = record.source.organizationId, publication = record.publishedVersionId;
   const run = () => engine.answer(id(12), organization, publication, id(7), "Who can read?");
@@ -92,14 +94,89 @@ describe("stateless exact-document questions", () => {
     if (["denied", "foreign-version", "foreign-org", "hash"].includes(mode)) expect(h.ai.retrieve).not.toHaveBeenCalled();
     if (["generation", "manifest", "revoked-after-retrieve", "changed-query", "foreign-evidence"].includes(mode)) expect(h.ai.generate).not.toHaveBeenCalled();
   });
-  it.each(["empty", "insufficient"])("uses fixed document-specific insufficient copy for %s evidence", async mode => {
+  it.each(["empty", "insufficient"])("responds without unsupported prose for %s evidence", async mode => {
     const h = harness();
     if (mode === "empty") h.ai.retrieve.mockImplementation(async input => ({ contractVersion: 2, ...usageContract, requestId: input.requestId,
       standaloneQuery: input.query, retrievalMode: "HYBRID", evidence: [] }));
     else h.ai.generate.mockImplementation(async input => ({ contractVersion: 2, ...usageContract, requestId: input.requestId,
       status: "INSUFFICIENT_EVIDENCE", answer: "Untrusted unsupported prose", citations: [], usedEvidence: input.evidence.map(e => e.chunkId) }));
-    const result = await h.run(); expect(result.answer).toBe(insufficientDocumentEvidence); expect(result.citations).toEqual([]);
-    if (mode === "empty") expect(h.ai.generate).not.toHaveBeenCalled();
+    const result = await h.run();
+    expect(result.citations).toEqual([]);
+    if (mode === "empty") {
+      expect(result.status).toBe("NO_MATCH");
+      expect(result.answer).toContain("Who can read?");
+      expect(h.ai.generate).not.toHaveBeenCalled();
+    } else {
+      expect(result.status).toBe("INSUFFICIENT_EVIDENCE");
+      expect(result.answer).toBe(insufficientDocumentEvidence);
+    }
+  });
+  it("asks for clarification without retrieval and immediately accepts the reply", async () => {
+    const h = harness(), app = Fastify({ ajv: { customOptions: { removeAdditional: false } } });
+    registerReaderQuestionRoutes(app, h.repo, h.storage, h.ai, async () => ({ userId: id(12) }), "^[0-9a-f-]{36}$");
+    h.ai.routeQuestion.mockResolvedValueOnce({ contractVersion: 2, requestId: id(7), kind: "CLARIFICATION_REQUIRED",
+      query: null, alternateQuery: null, message: "Which access rule do you mean?" });
+    h.ai.routeQuestion.mockResolvedValueOnce({ contractVersion: 2, requestId: id(9), kind: "SEARCH",
+      query: "Who can read the published version?", alternateQuery: "approved readers", message: null });
+    h.ai.retrieve.mockImplementationOnce(async input => ({ contractVersion: 2, ...usageContract,
+      requestId: input.requestId, standaloneQuery: input.query, retrievalMode: "HYBRID", evidence: [] }));
+    const url = `/api/v1/organizations/${h.record.source.organizationId}/knowledge/published/${h.record.publishedVersionId}/questions`;
+    try {
+      const first = await app.inject({ method: "POST", url, payload: { requestId: id(7), query: "What access?" } });
+      expect(first.json()).toMatchObject({ status: "CLARIFICATION_REQUIRED", citations: [] });
+      expect(h.ai.retrieve).not.toHaveBeenCalled();
+      expect(h.repo.recordAiAnswerResult).not.toHaveBeenCalled();
+
+      const second = await app.inject({ method: "POST", url, payload: {
+        requestId: id(9), query: "The published version", context: { question: "What access?" },
+      } });
+      expect(second.json()).toMatchObject({ status: "ANSWERED" });
+      expect(h.ai.routeQuestion).toHaveBeenLastCalledWith(expect.objectContaining({
+        query: "The published version", context: { question: "What access?" },
+      }));
+      expect(h.ai.retrieve.mock.calls.map(([input]) => input)).toEqual([
+        expect.objectContaining({ query: "Who can read the published version?", history: [],
+          allowedGenerationIds: [h.record.source.generationId] }),
+        expect.objectContaining({ query: "approved readers", history: [],
+          allowedGenerationIds: [h.record.source.generationId] }),
+      ]);
+      expect(h.ai.generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        query: "Who can read the published version?", history: [],
+      }));
+    } finally { await app.close(); }
+  });
+  it("rechecks access after routing and before retrying an empty retrieval", async () => {
+    const routed = harness();
+    routed.ai.routeQuestion.mockImplementationOnce(async () => {
+      routed.repo.getPublishedKnowledge.mockResolvedValue(null);
+      return { contractVersion: 2, requestId: id(7), kind: "OUT_OF_SCOPE",
+        query: null, alternateQuery: null, message: "Ask about this document." };
+    });
+    await expect(routed.run()).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(routed.ai.retrieve).not.toHaveBeenCalled();
+
+    const retry = harness();
+    retry.ai.routeQuestion.mockResolvedValueOnce({ contractVersion: 2, requestId: id(7), kind: "SEARCH",
+      query: "Who can read?", alternateQuery: "approved readers", message: null });
+    retry.ai.retrieve.mockImplementationOnce(async input => {
+      retry.repo.getPublishedKnowledge.mockResolvedValue(null);
+      return { contractVersion: 2, ...usageContract, requestId: input.requestId, standaloneQuery: input.query,
+        retrievalMode: "HYBRID", evidence: [] };
+    });
+    await expect(retry.run()).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(retry.ai.retrieve).toHaveBeenCalledOnce();
+    expect(retry.ai.generate).not.toHaveBeenCalled();
+  });
+  it("returns a bounded no-match after one empty alternate search", async () => {
+    const h = harness();
+    h.ai.routeQuestion.mockResolvedValueOnce({ contractVersion: 2, requestId: id(7), kind: "SEARCH",
+      query: "Can contractors read?", alternateQuery: "contractor readership", message: null });
+    h.ai.retrieve.mockImplementation(async input => ({ contractVersion: 2, ...usageContract, requestId: input.requestId,
+      standaloneQuery: input.query, retrievalMode: "HYBRID", evidence: [] }));
+    const result = await h.run();
+    expect(result).toMatchObject({ status: "NO_MATCH", citations: [], answer: expect.stringContaining("Can contractors read?") });
+    expect(h.ai.retrieve).toHaveBeenCalledTimes(2);
+    expect(h.ai.generate).not.toHaveBeenCalled();
   });
   it("rechecks empty retrieval and preserves denial during admission cooldown", async () => {
     const h = harness(); await h.run(); h.repo.getPublishedKnowledge.mockResolvedValue(null);

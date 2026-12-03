@@ -19,6 +19,8 @@ import type {
   ConversationTurn,
   SurfaceBinding,
 } from "./conversation-store.js";
+import { isEvidenceAnswer, measureQuestionStage, noMatchAnswer, routeQuestion, routingAnswer,
+  type QuestionStage, type QuestionStageObserver } from "./question-routing.js";
 import { citationPage } from "./citation-page.js";
 import { recordUsageBestEffort, type ProviderUsageEvent, type UsageTelemetryFailure } from "./usage-contracts.js";
 import {
@@ -87,9 +89,11 @@ export interface GovernedAnsweringOptions {
   onSurfaceFallback?: (reasonCode: string) => void;
   onUsageFailure?: UsageTelemetryFailure;
   onResultFailure?: UsageTelemetryFailure;
+  onQuestionStage?: QuestionStageObserver;
 }
 
 const unavailable = () => new GovernedAnswerError("ACCESS_CHANGED");
+const CLARIFICATION_LIFETIME_MS = 15 * 60_000;
 const MAX_EVIDENCE_LOCATIONS = 64;
 const CONVERSATION_RESPONSE_BYTES = 2 * 1024 * 1024;
 const identity = (reference: EvidenceReference) => `${reference.generationId}:${reference.chunkId}`;
@@ -189,8 +193,10 @@ export class GovernedAnswering {
   }
 
   private recordAnswer(user: string, organization: string, turn: ConversationTurn) {
+    const status = turn.status;
+    if (!isEvidenceAnswer(status)) return;
     return recordUsageBestEffort(() => this.repository.recordAiAnswerResult?.(
-      user, organization, turn.requestId, "CHAT", turn.status, turn.citations.length,
+      user, organization, turn.requestId, "CHAT", status, turn.citations.length,
     ) ?? Promise.resolve(), this.options?.onResultFailure);
   }
 
@@ -325,7 +331,7 @@ export class GovernedAnswering {
     for (const turn of conversation.turns) {
       if (!initiallyAvailable.has(turn.id)) continue;
       const validatedSurface = validateStoredOrNull(turn.uiSurface, turn.citations.length);
-      if (validatedSurface) {
+      if (validatedSurface && isEvidenceAnswer(turn.status)) {
         hydrationInputs.push({
           id: turn.id,
           status: turn.status,
@@ -378,6 +384,7 @@ export class GovernedAnswering {
     const history: DialogueTurn[] = [], references: EvidenceReference[] = [];
     let characters = 0;
     for (const turn of conversation.turns.slice(-4).reverse()) {
+      if (turn.status !== "ANSWERED") continue;
       if (allowedVersions && (turn.evidence.length === 0
         || turn.evidence.some((reference) => !allowedVersions.has(reference.publishedVersionId))
         || collectTurnBindingVersionIds(turn).some((versionId) => !allowedVersions.has(versionId)))) continue;
@@ -420,7 +427,6 @@ export class GovernedAnswering {
 
   async answer(user: string, organization: string, input: AnswerInput): Promise<AnswerResult> {
     const ai = this.ai;
-    if (!ai && !input.scopeFilter) throw new Error("AI provider is unavailable");
     const scopeDocumentIds = input.scopeFilter
       ? [...new Set(input.scopeFilter.documentIds)].sort()
       : undefined;
@@ -441,7 +447,7 @@ export class GovernedAnswering {
       if (!await this.turnAvailable(user, organization, replay)) throw unavailable();
       await this.recordAnswer(user, organization, replay);
       const validatedSurface = validateStoredOrNull(replay.uiSurface, replay.citations.length);
-      const hydrated = validatedSurface
+      const hydrated = validatedSurface && isEvidenceAnswer(replay.status)
         ? await this.hydrateSurfaces(user, organization, [{
           id: replay.id,
           status: replay.status,
@@ -471,31 +477,70 @@ export class GovernedAnswering {
       ? { history: [], references: [] }
       : await this.context(user, organization, conversation,
         scopeDocumentIds ? new Set(before.map((source) => source.publishedVersionId)) : undefined);
-    let answer: StoredAnswer = {
-      status: "INSUFFICIENT_EVIDENCE",
-      answer: scopeDocumentIds && before.length === 0
-        ? "None of the selected documents are currently eligible for Ask Arden in this scope."
-        : "I could not find enough authorized knowledge in this scope to answer that question.",
-      citations: [],
-    };
-    let boundSurface: BoundUiSurface = synthesizeFallbackSurface(answer.status, answer.answer, [], []);
-    let allReferences = context.references;
-    if (before.length) {
+    const previous = conversation.turns.at(-1);
+    const sameScope = (previous?.scopeFilterHash ?? null) === currentScopeHash;
+    const canResumeClarification = sameScope && previous?.status === "CLARIFICATION_REQUIRED"
+      && Date.now() - Date.parse(conversation.updatedAt) <= CLARIFICATION_LIFETIME_MS
+      && await this.turnAvailable(user, organization, previous);
+    const previousQuestion = canResumeClarification
+      ? { question: previous.question, clarification: previous.answer }
+      : sameScope && previous?.status === "ANSWERED" && context.history.at(-1)?.question === previous.question
+        ? { question: previous.question }
+        : undefined;
+    const observe = this.options?.onQuestionStage;
+    const route = await measureQuestionStage(observe, "ROUTING", () => routeQuestion(ai, {
+      requestId: input.requestId,
+      scope: "COMPANY",
+      query: input.query,
+      context: previousQuestion,
+    }));
+
+    let answer: StoredAnswer;
+    let boundSurface: BoundUiSurface | null = null;
+    let allReferences: EvidenceReference[] = canResumeClarification
+      ? previous.evidence
+      : previousQuestion ? context.references : [];
+    if (route.kind !== "SEARCH") {
+      answer = routingAnswer(route);
+    } else if (before.length === 0) {
+      answer = {
+        status: "NO_ELIGIBLE_SOURCE",
+        answer: scopeDocumentIds
+          ? "None of the selected documents are currently eligible for Ask Arden in this scope."
+          : "There are no company documents available to Ask Arden in this scope.",
+        citations: [],
+      };
+    } else {
       if (!ai) throw new Error("AI provider is unavailable");
-      // The adapter parses HTTP; parsing here also protects injected/local service ports.
-      const retrieval = parseRetrievalResponse(await ai.retrieve({
-        contractVersion: 2,
-        purpose: "PUBLISHED_CHAT",
-        requestId: input.requestId,
-        organizationId: organization,
-        query: input.query,
-        allowedGenerationIds: before.map((source) => source.generationId),
-        history: context.history,
-        sourceHints: before.map((source) => ({ generationId: source.generationId, label: sourceLabel(source) })),
-      }), input.requestId);
-      await this.recordUsage(user, organization, input.requestId, retrieval.usageEvents);
+      const retrieve = async (query: string, sources: AuthorizedAiSource[], history: DialogueTurn[],
+        stage: QuestionStage) => {
+        const requestId = input.requestId;
+        const result = parseRetrievalResponse(await measureQuestionStage(observe, stage, () => ai.retrieve({
+          contractVersion: 2,
+          purpose: "PUBLISHED_CHAT",
+          requestId,
+          organizationId: organization,
+          query,
+          allowedGenerationIds: sources.map((source) => source.generationId),
+          history,
+          sourceHints: sources.map((source) => ({ generationId: source.generationId, label: sourceLabel(source) })),
+        })), requestId);
+        await this.recordUsage(user, organization, requestId, result.usageEvents);
+        return result;
+      };
+      let retrieval = await retrieve(route.query, before, route.resolved ? [] : context.history, "RETRIEVAL");
+      const generationQuery = retrieval.standaloneQuery;
+      let retrievedFrom = before;
+      if (retrieval.evidence.length === 0 && route.alternateQuery) {
+        const generations = new Set(before.map((source) => source.generationId));
+        retrievedFrom = (await this.sources(user, organization, undefined, scopeDocumentIds))
+          .filter((source) => generations.has(source.generationId));
+        if (!retrievedFrom.length) throw unavailable();
+        retrieval = await retrieve(route.alternateQuery, retrievedFrom, [], "REFORMULATED_RETRIEVAL");
+      }
+      answer = noMatchAnswer(route.query, "COMPANY");
       const references: EvidenceReference[] = retrieval.evidence.map((chunk) => {
-        const source = before.find((entry) => entry.generationId === chunk.generationId);
+        const source = retrievedFrom.find((entry) => entry.generationId === chunk.generationId);
         if (!source) throw unavailable();
         if (source.snapshotVersionId !== chunk.snapshotVersionId
           || source.snapshotContentHash !== chunk.snapshotContentHash) throw new GovernedAnswerError("INVALID_EVIDENCE");
@@ -507,7 +552,7 @@ export class GovernedAnswering {
           chunkId: chunk.chunkId,
         };
       });
-      allReferences = uniqueReferences([...context.references, ...references]);
+      allReferences = uniqueReferences([...allReferences, ...context.references, ...references]);
       if (allReferences.length > 64 || !await this.referencesAvailable(user, organization, allReferences)) throw unavailable();
       const current = await this.sources(user, organization, references);
       const evidence = retrieval.evidence.map((chunk): Evidence => {
@@ -546,13 +591,14 @@ export class GovernedAnswering {
             purpose: "PUBLISHED_CHAT",
             requestId: input.requestId,
             organizationId: organization,
-            query: retrieval.standaloneQuery,
+            query: generationQuery,
             history: context.history,
             evidence,
             sourceCatalog,
             uiSurfaceMode: "AUTO",
           };
-          const generatedV3 = parseGenerationV3Response(await ai.generateV3!(v3Request), v3Request);
+          const generatedV3 = parseGenerationV3Response(await measureQuestionStage(observe, "GENERATION",
+            () => ai.generateV3!(v3Request)), v3Request);
           await this.recordUsage(user, organization, input.requestId, generatedV3.usageEvents);
           if (!await this.referencesAvailable(user, organization, allReferences)) throw unavailable();
           const citations = this.buildCitations(generatedV3.citations, evidence, current);
@@ -581,11 +627,12 @@ export class GovernedAnswering {
             purpose: "PUBLISHED_CHAT" as const,
             requestId: input.requestId,
             organizationId: organization,
-            query: retrieval.standaloneQuery,
+            query: generationQuery,
             history: context.history,
             evidence,
           };
-          const generated = parseGenerationResponse(await ai.generate(request), request);
+          const generated = parseGenerationResponse(await measureQuestionStage(observe, "GENERATION",
+            () => ai.generate(request)), request);
           await this.recordUsage(user, organization, input.requestId, generated.usageEvents);
           if (!await this.referencesAvailable(user, organization, allReferences)) throw unavailable();
           const citations = this.buildCitations(generated.citations, evidence, current);
@@ -595,7 +642,7 @@ export class GovernedAnswering {
       }
     }
 
-    const surfaceBindings: SurfaceBinding[] = boundSurface.bindings.documents.map((doc) => ({
+    const surfaceBindings: SurfaceBinding[] = (boundSurface?.bindings.documents ?? []).map((doc) => ({
       documentId: doc.documentId,
       publishedVersionId: doc.publishedVersionId,
     }));
@@ -618,13 +665,13 @@ export class GovernedAnswering {
     });
     await this.recordAnswer(user, organization, saved);
 
-    const hydrated = await this.hydrateSurfaces(user, organization, [{
+    const hydrated = await this.hydrateSurfaces(user, organization, boundSurface && isEvidenceAnswer(answer.status) ? [{
       id: saved.id,
       status: answer.status,
       answer: answer.answer,
       citations: answer.citations,
       surface: boundSurface,
-    }]);
+    }] : []);
     if (!await this.turnAvailable(user, organization, saved)) throw unavailable();
     const hydratedTurn = hydrated.turnsById.get(saved.id);
 

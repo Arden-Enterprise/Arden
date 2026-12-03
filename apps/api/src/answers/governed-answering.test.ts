@@ -20,6 +20,7 @@ import {
   type RetrievalRequest,
   type RetrievalResponse,
 } from "./governed-contracts.js";
+import { routeQuestion, type QuestionRouteInput, type QuestionRoute } from "./question-routing.js";
 import { registerAnswerRoutes } from "./routes.js";
 import { hydrateConversationSurfaces, type UiSurfaceHydrator } from "./ui-surface-hydrator.js";
 
@@ -190,7 +191,7 @@ describe("governed answering handoffs", () => {
 
   it("abstains without generation when there are no eligible sources", async () => {
     const f = fixture(); f.revoke();
-    expect(await f.engine.answer(f.user, f.org, f.input)).toMatchObject({ status: "INSUFFICIENT_EVIDENCE", citations: [], revision: 1 });
+    expect(await f.engine.answer(f.user, f.org, f.input)).toMatchObject({ status: "NO_ELIGIBLE_SOURCE", citations: [], revision: 1 });
     expect(f.retrieve).not.toHaveBeenCalled(); expect(f.generate).not.toHaveBeenCalled();
   });
 
@@ -200,6 +201,109 @@ describe("governed answering handoffs", () => {
       status: "ANSWERED", answer: "forged", usageContractVersion: 1, usageEvents: [],
       citations: [{ chunkId: f.evidence.chunkId, quote: "not a source quote" }], usedEvidence: [] }));
     await expect(f.engine.answer(f.user, f.org, f.input)).rejects.toMatchObject({ code: "INVALID_EVIDENCE" });
+  });
+});
+
+describe("question orchestration", () => {
+  const decision = (input: QuestionRouteInput, route: QuestionRoute) => ({
+    contractVersion: 2, requestId: input.requestId, kind: route.kind,
+    query: route.kind === "SEARCH" ? route.query : null,
+    alternateQuery: route.kind === "SEARCH" ? route.alternateQuery : null,
+    message: route.kind === "SEARCH" ? null : route.message,
+  });
+
+  it("accepts Arden-AI's shared routing requests and responses", async () => {
+    const file = new URL("./fixtures/question-routing-v2.json", import.meta.url);
+    const pairs = JSON.parse(readFileSync(file, "utf8")) as Record<string, {
+      request: QuestionRouteInput; response: { kind: string; query: string | null; message: string | null };
+    }>;
+    for (const { request, response } of Object.values(pairs)) {
+      const route = await routeQuestion({ routeQuestion: async () => response }, request);
+      expect(route).toMatchObject(response.kind === "SEARCH"
+        ? { kind: response.kind, query: response.query }
+        : { kind: response.kind, message: response.message });
+    }
+  });
+
+  it.each(["current", "changed scope", "expired"] as const)(
+    "persists a replayable clarification and resumes only in its original scope when %s", async (scenario) => {
+      const f = fixture();
+      const router = vi.fn(async (input: QuestionRouteInput) => decision(input, input.query === "How to use?"
+        ? { kind: "CLARIFICATION_REQUIRED", message: "What would you like to use?" }
+        : { kind: "SEARCH", query: input.context ? "How do I use MFA?" : input.query, alternateQuery: null }));
+      f.ai.routeQuestion = router;
+      const input = { ...f.input, query: "How to use?", scopeFilter: { documentIds: [f.source.draftId] } };
+      const reply = await f.engine.answer(f.user, f.org, input);
+      expect(reply).toMatchObject({ status: "CLARIFICATION_REQUIRED", revision: 1, citations: [], uiSurface: null });
+      expect(await f.engine.answer(f.user, f.org, input)).toMatchObject({ turnId: reply.turnId, status: reply.status });
+      expect((await f.engine.load(f.user, f.org, input.conversationId))?.turns[0])
+        .toMatchObject({ status: reply.status, answer: reply.answer, uiSurface: null });
+      expect(f.retrieve).not.toHaveBeenCalled();
+      expect(f.generate).not.toHaveBeenCalled();
+      expect(router).toHaveBeenCalledTimes(1);
+      if (scenario === "expired") f.store.records.get(input.conversationId)!.value.updatedAt = new Date(0).toISOString();
+      await f.engine.answer(f.user, f.org, {
+        ...input, requestId: randomUUID(), expectedRevision: 1, query: "MFA",
+        scopeFilter: scenario === "changed scope" ? undefined : input.scopeFilter,
+      });
+      expect(router.mock.calls[1]![0].context).toEqual(scenario === "current"
+        ? { question: input.query, clarification: reply.answer } : undefined);
+      expect(f.retrieve.mock.calls[0]![0]).toMatchObject({
+        query: scenario === "current" ? "How do I use MFA?" : "MFA", history: [],
+        allowedGenerationIds: [f.source.generationId],
+      });
+    },
+  );
+
+  it("searches one alternate within its original scope and preserves the main question for generation", async () => {
+    const f = fixture();
+    f.ai.routeQuestion = async input => decision(input, {
+      kind: "SEARCH", query: "Is MFA required?", alternateQuery: "multi-factor authentication mandatory",
+    });
+    f.retrieve.mockImplementationOnce(async value => ({ contractVersion: 2, requestId: value.requestId,
+      standaloneQuery: value.query, usageContractVersion: 1, usageEvents: [], retrievalMode: "HYBRID", evidence: [] }));
+    const result = await f.engine.answer(f.user, f.org, f.input);
+    expect(result.status).toBe("ANSWERED");
+    expect(f.retrieve.mock.calls.map(([input]) => [input.query, input.allowedGenerationIds])).toEqual([
+      ["Is MFA required?", [f.source.generationId]],
+      ["multi-factor authentication mandatory", [f.source.generationId]],
+    ]);
+    expect(f.generate.mock.calls[0]![0].query).toBe("Is MFA required?");
+  });
+
+  it("distinguishes punctuation, out-of-scope, clean misses, and provider errors", async () => {
+    const f = fixture();
+    const router = vi.fn(async (input: QuestionRouteInput) => decision(input, input.query === "Weather in Prague"
+      ? { kind: "OUT_OF_SCOPE", message: "Ask about your company documents." }
+      : { kind: "SEARCH", query: input.query, alternateQuery: "alternative wording" }));
+    f.ai.routeQuestion = router;
+    const reply = (query: string, expectedRevision: number) => f.engine.answer(f.user, f.org,
+      { ...f.input, query, expectedRevision, requestId: randomUUID() });
+    expect((await reply("?!", 0)).status).toBe("NEEDS_QUESTION");
+    expect(router).not.toHaveBeenCalled();
+    expect((await reply("Weather in Prague", 1)).status).toBe("OUT_OF_SCOPE");
+    expect(f.retrieve).not.toHaveBeenCalled();
+    f.retrieve.mockImplementation(async value => ({ contractVersion: 2, requestId: value.requestId,
+      standaloneQuery: value.query, usageContractVersion: 1, usageEvents: [], retrievalMode: "HYBRID", evidence: [] }));
+    expect(await reply("Travel receipts", 2)).toMatchObject({ status: "NO_MATCH", answer: expect.stringContaining("Travel receipts") });
+    expect(f.retrieve).toHaveBeenCalledTimes(2);
+    f.retrieve.mockRejectedValueOnce(new Error("Connection failed"));
+    await expect(reply("Travel policy", 3)).rejects.toThrow("Connection failed");
+    expect(f.retrieve).toHaveBeenCalledTimes(3);
+    expect(f.generate).not.toHaveBeenCalled();
+  });
+
+  it("reauthorizes before trying the alternate query", async () => {
+    const f = fixture();
+    f.ai.routeQuestion = async input => decision(input, { kind: "SEARCH", query: input.query, alternateQuery: "MFA" });
+    f.retrieve.mockImplementationOnce(async value => {
+      f.revoke();
+      return { contractVersion: 2, requestId: value.requestId, standaloneQuery: value.query,
+        usageContractVersion: 1, usageEvents: [], retrievalMode: "HYBRID", evidence: [] };
+    });
+    await expect(f.engine.answer(f.user, f.org, f.input)).rejects.toMatchObject({ code: "ACCESS_CHANGED" });
+    expect(f.retrieve).toHaveBeenCalledTimes(1);
+    expect(f.generate).not.toHaveBeenCalled();
   });
 });
 

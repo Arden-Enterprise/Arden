@@ -4,11 +4,11 @@ import { ApiError, askArden, listAiConversations, loadAiConversation, rateAiAnsw
   type AiConversationSummary } from "../shared/api-client";
 import type { Platform } from "../shared/types";
 import { askPrivateNote, ratePrivateAnswer } from "../shared/private-workspace-api";
+import { nextQuestionContext, type QuestionContext } from "../shared/question-context";
 import {
   answerMessage,
   mergeHydratedDocuments,
   parseHydratedDocuments,
-  parseTurnHydration,
   type AnswerCitation,
   type AskArdenMessage,
 } from "./askArdenModel";
@@ -22,17 +22,12 @@ export type ChatSource =
 
 function savedMessages(saved: AiConversation): AskArdenMessage[] {
   return saved.turns.flatMap((turn) => {
-    const unavailable = turn.status === "UNAVAILABLE";
-    const uiSurface = !unavailable && turn.uiSurface && typeof turn.uiSurface === "object" && !Array.isArray(turn.uiSurface)
-      ? turn.uiSurface : null;
-    const turnHydration = !unavailable ? parseTurnHydration(turn.turnHydration) : null;
+    const { status } = turn;
     return [
       { id: `${turn.id}-question`, role: "member", body: turn.question },
-      { id: turn.id, role: "assistant", body: turn.answer, citations: turn.citations,
-        ...(uiSurface ? { uiSurface } : {}),
-        ...(turnHydration ? { turnHydration } : {}),
-        savedTurn: { conversationId: saved.id, turnId: turn.id }, feedback: turn.feedback,
-        insufficientEvidence: turn.status === "INSUFFICIENT_EVIDENCE", unavailable },
+      status === "UNAVAILABLE"
+        ? { id: turn.id, role: "assistant", body: turn.answer, unavailable: true }
+        : answerMessage({ ...turn, status, conversationId: saved.id, turnId: turn.id }, turn.id),
     ];
   });
 }
@@ -64,7 +59,9 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
   const [sources, setSources] = useState<{ messageId: string; citation: AnswerCitation | null } | null>(null);
   const sourcesOpener = useRef<HTMLElement | null>(null);
   const conversation = useRef<{ id: string; revision: number }>({ id: crypto.randomUUID(), revision: 0 });
-  const retryRequest = useRef<{ query: string; id: string; conversationId: string; revision: number; documentIds: string[] } | null>(null);
+  const exactSession = useRef<QuestionContext | null>(null);
+  const retryRequest = useRef<{ query: string; id: string; conversationId: string; revision: number;
+    documentIds: string[]; exactSession: QuestionContext | null } | null>(null);
   const pendingQuestion = useRef<{ id: string; query: string } | null>(null);
   const requestGeneration = useRef(0);
 
@@ -80,6 +77,7 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
     earlierRequest.current = null;
     conversation.current = { id: crypto.randomUUID(), revision: 0 };
     retryRequest.current = null;
+    exactSession.current = null;
     pendingQuestion.current = null;
     setMessages([]); setHydratedDocuments({}); setDraft(""); setError(null); setQuestionFailure(null); setPending(false);
     setRevealingAnswerId(null);
@@ -220,12 +218,17 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
         && previous.documentIds.join(",") === documentIds.join(",") ? previous : null;
       const requestId = retry?.id ?? crypto.randomUUID();
       const expectedRevision = retry?.revision ?? conversation.current.revision;
-      retryRequest.current = { query, id: requestId, conversationId, revision: expectedRevision, documentIds };
+      const session = retry ? retry.exactSession : exactSession.current;
+      retryRequest.current = { query, id: requestId, conversationId, revision: expectedRevision, documentIds, exactSession: session };
       if (source.kind === "private-note") {
-        const answer = await askPrivateNote(platform, organizationId, source.id, source.version, query, requestId);
+        const answer = await askPrivateNote(platform, organizationId, source.id, source.version, query, requestId,
+          ...(session ? [session] : []));
         if (generation === requestGeneration.current) {
           retryRequest.current = null;
-          setMessages((current) => [...current, answerMessage(answer, crypto.randomUUID())]);
+          exactSession.current = nextQuestionContext(answer.status, query, answer.answer);
+          const answerId = crypto.randomUUID();
+          setMessages((current) => [...current, answerMessage(answer, answerId)]);
+          setRevealingAnswerId(answerId);
         }
         return;
       }
@@ -254,6 +257,10 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
       if (generation === requestGeneration.current) {
         const status = cause instanceof ApiError ? cause.status : 0;
         const privateDisabled = cause instanceof ApiError && cause.code === "PRIVATE_NOTE_AI_DISABLED";
+        if (source.kind === "private-note" && (privateDisabled || [401, 403, 404, 409, 422].includes(status))) {
+          exactSession.current = null;
+          retryRequest.current = null;
+        }
         const retryable = !privateDisabled && (status === 0 || status === 408 || status === 429 || status >= 500)
           && (!(cause instanceof ApiError) || cause.retryable !== false);
         const message = privateDisabled ? "Private AI is turned off for this organization."
@@ -285,6 +292,7 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
     setSavedTitle(null);
     setEarlier(null);
     pendingQuestion.current = null;
+    exactSession.current = null;
     conversation.current = { id: crypto.randomUUID(), revision: 0 }; retryRequest.current = null;
   };
 
@@ -292,6 +300,7 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
     // This dismisses the local wait, not the provider's already-started work or cost.
     const question = pendingQuestion.current;
     requestGeneration.current++; pendingQuestion.current = null;
+    if (source.kind === "private-note") retryRequest.current = null;
     setPending(false); setError(null); setQuestionFailure(null);
     if (question) {
       setMessages((current) => current.filter((message) => message.id !== question.id));

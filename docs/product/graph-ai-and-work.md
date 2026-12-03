@@ -168,7 +168,7 @@ when the note or its revision changes. PDF imports participate via the text alre
 saved in the note. Private questions require organization opt-in for the configured
 inference destination.
 
-Path: user asks with explicit permitted context → Core calculates allowed versions → retrieval → permitted evidence/context → generation → validated answer/citations with final access recheck. ARD-52 is the umbrella; later branch ADR 0012 changes its older architecture wording.
+Path: user asks with explicit permitted context → Core calculates allowed versions → routing → clarification or authorized retrieval → permitted evidence → generation → validated answer/citations with final access recheck. ARD-52 is the umbrella; later branch ADR 0012 changes its older architecture wording.
 
 | Acceptance ID | Complete path to verify | Evidence / remaining |
 | --- | --- | --- |
@@ -199,6 +199,52 @@ Open primary source when it has no passage anchor. Restricted publications
 open the exact readable version and return to Workspace, where Shared is a sidebar branch.
 Earlier Organization versions remain in the published reader with Home as
 their return destination.
+
+### Workspace and Ask Arden delivery phases
+
+**Decision checkpoint, 3 December 2026.** Originator and decision owner: requesting project maintainer. Record author: Codex. The maintainer confirmed opening a blank Note with Templates in the editor, removing Explain and delivering Organize note before Rewrite, and including **Company, Private Note and Reader** together in the first orchestration release. The maintainer also confirmed session-only clarification for Private Note and Reader and retiring Explain from both Workspace Notes and Publishing text drafts. Baseline inspected: Arden monorepo staging source `969601d4` and main `fdaba40c`. The order below is an implementation proposal. Phase 2 and Phase 3 can be developed independently after Phase 1. This checkpoint records design and acceptance work.
+
+| Phase | Deliverable | Exit check |
+| --- | --- | --- |
+| 1 · Note actions | A blank editor on New note. Existing Templates while the Note is empty, an Ask Arden badge and **More with AI** under the editor. [F07](knowledge-lifecycle.md#f07-workspace-note-starter-actions) | Desktop Web and Electron open the correct Note context. Template application preserves title, folder and Type suggestion. Selection actions still work. |
+| 2 · Ask Arden orchestration | Shared decision flow for Company page and sidebar, Private Note sidebar and published Reader Q&A. Each surface keeps its authorized source boundary. | All three surfaces pass the same intent and evidence matrix on their respective sources. Test interrupted or expired clarification, access revocation, retry, citations and latency. Release these surfaces together after acceptance. |
+| 3 · Organize note | Preview a structured version of a rough Note. Remove Explain from Workspace Note and Publishing text-draft writing menus. [F22](writing-actions.md#workspace-note-writing-update) | Preview leaves the Note untouched. Apply preserves structure and supports undo. Changes made after the preview trigger regeneration. |
+| 4 · Rewrite | Instruction-guided editing of a selected passage, using the F22 preview and apply safeguards. | Verify selected ranges, formatting retention, stale responses, clipboard and keyboard operation. |
+| 5 · Guided form completion | Find an authorized form in chat, launch the structured form from its document block, collect missing fields together, and generate a copy after confirmation. Guided form completion (approved design checkpoint) | 5A template and discovery, 5B prefill and review, 5C generate and download. The proposed pilot uses a fillable PDF under Reference. |
+| Follow-on proposal | Draft with AI for blank Notes from user-provided facts. | Requires separate scope approval. |
+
+### Ask Arden orchestration behavior
+
+Use the same bounded decision flow on the three included surfaces. Company queries use currently authorized eligible Company publications and any user-selected narrowing. Private Note uses the exact saved Note. Reader Q&A uses the exact readable published version. Existing Summary, action item and citation behavior follows the relevant surface. Core owns authorization, permitted scope and turn progression. Arden-AI can resolve language or propose a reformulated query within those bounds.
+
+| Input or result | Observable behavior |
+| --- | --- |
+| Meaningful request missing a subject, such as “How to use?” | Ask one focused question about what the user means, before retrieval. Offer likely choices only when the authorized context supports them. |
+| Follow-up with a clear reference, such as “What about interns?” after a leave-policy question | Resolve the follow-up to the known subject and proceed to evidence selection. |
+| Input with no recognizable request | Prompt the user briefly to ask a question appropriate for the current surface. Skip retrieval. |
+| Clear request outside the current source scope | Explain the surface's scope briefly. Skip retrieval and wait for the user to initiate a different search. |
+| Scope unavailable, or temporary retrieval/provider failure | Use the appropriate availability response. Retry a recoverable failure with the original question and context. |
+| Search succeeds without relevant evidence | Where the surface has a retriever, try one useful reformulation at most in the same authorized scope. If evidence is still missing, name the subject and say no supporting material was found in the accessible scope. |
+| Some parts are supported | Answer the supported parts with citations and identify the missing fact. Reject invalid evidence instead of asserting a conclusion from it. |
+
+**Clarification lifetime.** A Company clarification belongs to the current conversation and its source scope. Private Note and Reader keep the pending question and reply in the current client session, bound to the exact item and revision. A change of document or version, a fresh session or leaving the surface clears the pending context and drops late results. The first replayable Company clarification and the short-lived exact-document clarification must each resume in their original scope. They carry no citations before retrieval. Verify that a reply such as “time tracking” resumes “How to use?” in place, and that starting a different topic abandons the pending clarification.
+
+**Phase 2 implementation.** Core calls the authenticated, additive Arden-AI
+question-routing endpoint with the question, surface and optional continuation.
+Company stores the new outcomes on its existing conversation turns (migration
+0115). The pending Company clarification expires after 15 minutes and resumes
+only from the latest turn in the same conversation and source selection. Private
+Note and Reader pass bounded question context from their current exact-source
+session. Regular answer analytics and feedback still cover grounded answers
+and model abstentions. Routing, unavailable scope and retrieval misses are
+observable as separate outcomes. Question content is omitted from stage and
+outcome logs.
+
+**Delivery evidence.** Local Core tests cover scope changes, expiration,
+idempotent replay, access revocation and search retry. Desktop Web and Electron
+exercise the three surfaces with synthetic responses. The 5–7 second target
+for clear answerable questions is a live-provider benchmark. Release acceptance
+includes measuring its p50/p95 alongside the first clarification latency.
 
 ### F13-RESIZE Resizable Ask Arden side panel
 

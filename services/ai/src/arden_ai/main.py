@@ -17,6 +17,7 @@ from arden_ai.infrastructure.draft_summary import OpenAIDraftSummarizer
 from arden_ai.infrastructure.hybrid import HybridRetriever
 from arden_ai.infrastructure.maintenance_analysis import OpenAIMaintenanceAnalyzer
 from arden_ai.infrastructure.maintenance_similarity import OpenAIMaintenanceSimilarityMatcher
+from arden_ai.infrastructure.question_routing import OpenAIQuestionRouter
 from arden_ai.infrastructure.reader_summary import OpenAISummaryGenerator
 from arden_ai.infrastructure.submission_review import OpenAISubmissionReviewProvider
 from arden_ai.infrastructure.writing import OpenAIWritingProvider
@@ -67,6 +68,7 @@ def create_app(
             else None
         ),
         draft_summary_factory=lambda: OpenAIDraftSummarizer(service_settings).summarize,
+        question_router_factory=lambda: OpenAIQuestionRouter(service_settings).route,
         governed_factory=lambda: GovernedAnswerer(
             HybridRetriever(ChromaPermissionAwareRetriever(service_settings)),
             OpenAIGroundedAnswerGenerator(service_settings),

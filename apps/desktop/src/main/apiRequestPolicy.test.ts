@@ -114,13 +114,21 @@ describe("desktop API request allowlist", () => {
       body: JSON.stringify({ requestId: idempotencyKey, query: "What is required?" }), timeoutMs: 15_000 }), false);
     assert.equal(validateDesktopApiRequest({ path: `${reader}/summary/access`, method: "GET", timeoutMs: 15_000 }), false);
   });
-  it("permits only the stateless exact-document question request", () => {
+  it("permits only the bounded exact-document question request", () => {
     const path = `/api/v1/organizations/${organizationId}/knowledge/published/${sourcePrivateVersionId}/questions`;
     const request = { path, method: "POST" as const, body: JSON.stringify({ requestId: idempotencyKey, query: "Who may read?" }) };
     assert.equal(validateDesktopApiRequest(request), true);
     assert.equal(desktopApiTimeout(request), 240_000);
     for (const extra of [{ history: [] }, { generationId: sourcePrivateVersionId }, { text: "injected" }]) {
       assert.equal(validateDesktopApiRequest({ ...request, body: JSON.stringify({ requestId: idempotencyKey, query: "q", ...extra }) }), false);
+    }
+    for (const context of [{ question: "Who may read?" }, { question: "How do I apply?", clarification: "For the HR team" }]) {
+      assert.equal(validateDesktopApiRequest({ ...request, body: JSON.stringify({ requestId: idempotencyKey, query: "Who?", context }) }), true);
+    }
+    for (const context of [null, [], {}, { question: "" }, { question: "Q", clarification: " " },
+      { question: "x".repeat(4_001) }, { question: "Q", clarification: "x".repeat(501) },
+      { question: "Q", source: sourcePrivateVersionId }, { question: "Q", answer: "Previous result" }]) {
+      assert.equal(validateDesktopApiRequest({ ...request, body: JSON.stringify({ requestId: idempotencyKey, query: "Who?", context }) }), false);
     }
     for (const query of ["", " ", "x".repeat(4_001)]) assert.equal(validateDesktopApiRequest({ ...request,
       body: JSON.stringify({ requestId: idempotencyKey, query }) }), false);
@@ -153,6 +161,9 @@ describe("desktop API request allowlist", () => {
     const request = { path, method: "POST" as const, body: JSON.stringify(payload) };
     assert.equal(validateDesktopApiRequest(request), true);
     assert.equal(desktopApiTimeout(request), 240_000);
+    assert.equal(validateDesktopApiRequest({ ...request, body: JSON.stringify({
+      ...payload, context: { question: "How do I do it?" },
+    }) }), true);
     for (const expectedVersion of [undefined, "2", 0, -1, 1.5, 2_147_483_648]) {
       assert.equal(validateDesktopApiRequest({ ...request, body: JSON.stringify({ ...payload, expectedVersion }) }), false);
     }

@@ -3,11 +3,13 @@ import { parseGenerationResponse, parseGenerationV3Response, parseRetrievalRespo
   type GenerationResponse, type GenerationV3Request, type GenerationV3Response, type RetrievalRequest,
   type RetrievalResponse } from "./governed-contracts.js";
 
+import type { QuestionRouteInput, QuestionRouter } from "./question-routing.js";
+
 const maxResponseBytes = 2 * 1024 * 1024;
 const generationV3TimeoutMs = 120_000;
 
 /** Governed answering v2/v3 only (decision 0021 / ADR 0036): there is no one-call v1 answer fallback. */
-export interface AskArdenClient {
+export interface AskArdenClient extends QuestionRouter {
   retrieve(request: RetrievalRequest): Promise<RetrievalResponse>;
   generate(request: GenerationRequest): Promise<GenerationResponse>;
   generateV3?(request: GenerationV3Request): Promise<GenerationV3Response>;
@@ -31,6 +33,15 @@ export class HttpAskArdenClient implements AskArdenClient {
     }
     if (!serviceToken) throw new Error("ARDEN_AI_SERVICE_TOKEN is required");
     this.endpoint = new URL(parsed.origin);
+  }
+
+  async routeQuestion(request: QuestionRouteInput): Promise<unknown> {
+    try {
+      return await this.post("/v2/question-routing", { contractVersion: 2, ...request }, 20 * 1024, 7_000);
+    } catch (error) {
+      if (error instanceof ArdenAiAnswerError && error.code === "AI_SERVICE_HTTP_404") return null;
+      throw error;
+    }
   }
 
   async retrieve(request: RetrievalRequest): Promise<RetrievalResponse> {

@@ -60,7 +60,8 @@ describe("Ask this document reader", () => {
     const h = fixture(); expect(h.ask).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Send question" }).hasAttribute("disabled")).toBe(true);
     h.submit(); await screen.findByText("Approved readers only.");
-    expect(h.ask).toHaveBeenCalledWith("web", readerContext, "Who may read?", expect.any(AbortSignal));
+    expect(h.ask).toHaveBeenCalledWith("web", readerContext, "Who may read?", expect.any(AbortSignal),
+      { requestId: expect.any(String), context: undefined });
     expect(screen.getByText("Original document")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "View answer source 1" })); await act(async () => {});
     expect(h.access).toHaveBeenCalledOnce(); expect(h.options.onCitation).toHaveBeenLastCalledWith(expect.objectContaining({ versionId: readerContext.versionId }));
@@ -98,6 +99,7 @@ describe("Ask this document reader", () => {
       fireEvent.click(screen.getByRole("button", { name: "Retry" }));
       await screen.findByText("Approved readers only.");
       expect(h.ask.mock.calls[1]?.slice(0, 3)).toEqual(h.ask.mock.calls[0]?.slice(0, 3));
+      expect(h.ask.mock.calls[1]?.[4]).toEqual(h.ask.mock.calls[0]?.[4]);
       expect(input.value).toBe("A new question");
       expect(screen.getAllByText("Who may read?")).toHaveLength(1);
     }
@@ -108,12 +110,36 @@ describe("Ask this document reader", () => {
     await screen.findByText("This document is unavailable.");
     expect(screen.queryByText("Approved readers only.")).toBeNull(); expect(h.ask).toHaveBeenCalledOnce();
   });
-  it("renders answer as plain text and never imports a previous answer into a new question", async () => {
+  it("sends the prior question without importing its answer into the new question", async () => {
     const h = fixture(); h.ask.mockResolvedValue({ ...answer(), answer: "<img src=x onerror=alert(1)>" }); h.submit();
     await screen.findByText("<img src=x onerror=alert(1)>"); expect(h.view.container.querySelector("img[src=x]")).toBeNull();
     fireEvent.change(screen.getByRole("textbox", { name: "Your question" }), { target: { value: "And the previous secret?" } });
     fireEvent.click(screen.getByRole("button", { name: "Send question" })); await act(async () => {});
-    expect(h.ask.mock.calls[1][2]).toBe("And the previous secret?"); expect(h.ask.mock.calls[1]).toHaveLength(4);
+    expect(h.ask.mock.calls[1][2]).toBe("And the previous secret?");
+    expect(h.ask.mock.calls[1][4]?.context).toEqual({ question: "Who may read?" });
+  });
+  it("retries a clarification with the same context, then drops it on source changes", async () => {
+    const h = fixture();
+    h.ask.mockResolvedValueOnce({ ...answer(), status: "CLARIFICATION_REQUIRED", answer: "Which readers?", citations: [] })
+      .mockRejectedValueOnce(new ApiError(503, "Retry later"));
+    h.submit();
+    await screen.findByText("Which readers?");
+    expect(screen.queryByLabelText("Rate this answer")).toBeNull();
+    expect(screen.queryByRole("button", { name: /View answer source/ })).toBeNull();
+    const input = screen.getByRole("textbox", { name: "Your question" }) as HTMLTextAreaElement;
+    expect(input.value).toBe("");
+    fireEvent.change(input, { target: { value: "The HR team." } });
+    fireEvent.click(screen.getByRole("button", { name: "Send question" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    await screen.findByText("Approved readers only.");
+    const followup = h.ask.mock.calls[1][4];
+    expect(followup?.context).toEqual({ question: "Who may read?", clarification: "Which readers?" });
+    expect(h.ask.mock.calls[2][4]).toEqual(followup);
+    h.view.rerender(createElement(KnowledgeDocumentDetail, { ...h.props,
+      summaryOptions: { ...h.options, context: { ...readerContext, versionId: readerId(90) } } }));
+    chooseReaderTask("question");
+    h.submit();
+    expect(h.ask.mock.calls[3][4]?.context).toBeUndefined();
   });
   it("switches panels repeatedly without regenerating or rechecking the same visible reader", async () => {
     const h = fixture(); h.submit(); await screen.findByText("Approved readers only.");
@@ -194,7 +220,7 @@ describe("document question public transport", () => {
     await vi.advanceTimersByTimeAsync(240_000); await checked;
     expect(vi.getTimerCount()).toBe(0);
   });
-  it.each(["web", "desktop"] as const)("sends only query/request identity over %s", async platform => {
+  it.each(["web", "desktop"] as const)("sends the same bounded request shape over %s", async platform => {
     const query = "Who may read?";
     const response = async (body: string | undefined) => ({ ...answer(), requestId: (JSON.parse(body!) as { requestId: string }).requestId });
     const fetch = vi.fn(async (_url, init: RequestInit) => Response.json(await response(String(init.body)))); vi.stubGlobal("fetch", fetch);
@@ -205,9 +231,20 @@ describe("document question public transport", () => {
       expect(result.answer).toBe("Approved readers only.");
       const body = platform === "web" ? fetch.mock.calls[0][1].body : requestApi.mock.calls[0][0].body;
       expect(Object.keys(JSON.parse(String(body))).sort()).toEqual(["query", "requestId"]);
+      const request = { requestId: readerId(42), context: { question: query } };
+      await api.askReaderQuestion(platform, readerContext, "The HR team.", new AbortController().signal, request);
+      const followup = platform === "web" ? fetch.mock.calls[1][1].body : requestApi.mock.calls[1][0].body;
+      expect(JSON.parse(String(followup))).toEqual({ ...request, query: "The HR team." });
       expect(platform === "web" ? requestApi : fetch).not.toHaveBeenCalled();
     } finally { delete window.ardenDesktop; }
   });
+  it.each(["CLARIFICATION_REQUIRED", "NEEDS_QUESTION", "OUT_OF_SCOPE", "NO_ELIGIBLE_SOURCE", "NO_MATCH"] as const)(
+    "preserves %s text and rejects citations on the control outcome", status => {
+      const base = answer();
+      const control = { ...base, status, answer: "Arden's response", citations: [] };
+      expect(api.parseReaderAnswer(control, readerContext, base.requestId)).toEqual(control);
+      expect(() => api.parseReaderAnswer({ ...control, citations: base.citations }, readerContext, base.requestId)).toThrow();
+    });
   it.each(["foreign", "extra", "status", "citations", "range"])("rejects %s answer", mode => {
     const value = answer();
     const payload = mode === "extra" ? { ...value, history: [] } : mode === "status" ? { ...value, status: ["ANSWERED"] }

@@ -28,7 +28,7 @@ export function ChatMessages({ chat, sourcesId, onSurfaceAction, onPrefillPrompt
       {message.role === "assistant" && message.noteCoverage === "PARTIAL" && <div className="ask-thread-notice">
         <Icon name="warning" size={14} /><span>Based on selected passages. Other parts of this note were not reviewed.</span>
       </div>}
-      <div className="ask-message-body">{message.role === "assistant"
+      <div className="ask-message-body">{message.role === "assistant" && !message.control
         ? (!message.unavailable && message.uiSurface
           ? <UiSurfaceRenderer
             surface={message.uiSurface}
@@ -47,11 +47,11 @@ export function ChatMessages({ chat, sourcesId, onSurfaceAction, onPrefillPrompt
         {chat.questionFailure.retryable && <button type="button" className="island-link-button"
           onClick={() => void chat.retryQuestion()}>Retry</button>}
       </div>}
-      {message.role === "assistant" && !message.unavailable && <ResponseActions message={message}
+      {message.role === "assistant" && !message.unavailable && !message.control && <ResponseActions message={message}
         onRate={(chat.privateNote ? message.privateFeedbackToken : message.savedTurn) ? (feedback) => chat.rateAnswer(message, feedback) : undefined}
         onOpenSources={message.citations?.length ? (opener) => chat.showSources(message.id, opener) : undefined}
         sourcesId={sourcesId} sourcesOpen={chat.sourcePanel?.messageId === message.id} />}
     </article>)}
-    {chat.pending && <div className="ask-answer-pending" role="status"><span />{chat.privateNote ? "Reading this note…" : "Searching documents…"}</div>}
+    {chat.pending && <div className="ask-answer-pending" role="status"><span />Working on your question…</div>}
   </section>;
 }

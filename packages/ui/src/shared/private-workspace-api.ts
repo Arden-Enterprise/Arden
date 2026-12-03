@@ -1,5 +1,6 @@
 import { apiRequest, type AnswerFeedback, type AskArdenAnswer } from "./api-client";
 import type { Platform } from "./types";
+import type { QuestionContext } from "./question-context";
 
 /**
  * Typed client for the owner-only private workspace (ADR 0002, ADR 0029).
@@ -31,9 +32,9 @@ export type PrivateNoteRecord = PrivateNoteSummary & {
 export type PrivatePdfUpload = { title: string; pdfBase64: string; text: string };
 
 export function askPrivateNote(platform: Platform, organizationId: string, noteId: string,
-  expectedVersion: number, query: string, requestId: string): Promise<AskArdenAnswer> {
+  expectedVersion: number, query: string, requestId: string, context?: QuestionContext): Promise<AskArdenAnswer> {
   return apiRequest(platform, `/api/v1/organizations/${organizationId}/private-workspace/drafts/${noteId}/questions`, {
-    method: "POST", body: JSON.stringify({ expectedVersion, query, requestId }),
+    method: "POST", body: JSON.stringify({ expectedVersion, query, requestId, context }),
   });
 }
 

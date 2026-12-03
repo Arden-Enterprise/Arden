@@ -157,7 +157,7 @@ export class PgConversationStore implements ConversationStore {
   setFeedback(user: string, organization: string, conversationId: string, turnId: string, feedback: AnswerFeedback): Promise<boolean> {
     return this.transaction(user, organization, async (client) => {
       const result = await client.query(`UPDATE conversation_turn SET feedback = $4
-        WHERE organization_id = $1 AND conversation_id = $2 AND id = $3`,
+        WHERE organization_id = $1 AND conversation_id = $2 AND id = $3 AND status IN ('ANSWERED', 'INSUFFICIENT_EVIDENCE')`,
       [organization, conversationId, turnId, feedback]);
       return result.rowCount === 1;
     });

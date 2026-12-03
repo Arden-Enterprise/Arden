@@ -60,6 +60,11 @@ from arden_ai.contracts.maintenance_similarity import (
     MaintenanceSimilarityResponse,
     MaintenanceSimilaritySuggestions,
 )
+from arden_ai.contracts.question_routing import (
+    QuestionRoutingDecision,
+    QuestionRoutingRequest,
+    QuestionRoutingResponse,
+)
 from arden_ai.contracts.reader import ReaderSourceRequest, ReaderSourceResponse
 from arden_ai.contracts.reader_summary import ReaderSummaryResponse
 from arden_ai.contracts.submission_review import (
@@ -81,6 +86,7 @@ MaintenanceSimilarityMatch = Callable[
     [MaintenanceSimilarityRequest], Awaitable[tuple[object, UsageEvent]]
 ]
 DraftSummarize = Callable[[DraftSummaryRequest], Awaitable[tuple[object, UsageEvent]]]
+RouteQuestion = Callable[[QuestionRoutingRequest], Awaitable[QuestionRoutingDecision]]
 
 
 def create_api(
@@ -94,6 +100,7 @@ def create_api(
     governed_factory: Callable[[], GovernedAnswerer] | None = None,
     governed_v3: GovernedV3Answerer | None = None,
     governed_v3_factory: Callable[[], GovernedV3Answerer] | None = None,
+    question_router_factory: Callable[[], RouteQuestion] | None = None,
     summaries: ReaderSummarizer | None = None,
     summaries_factory: Callable[[], ReaderSummarizer] | None = None,
     writer: Writer | None = None,
@@ -114,6 +121,7 @@ def create_api(
     application.state.permission_aware_answerer = answerer
     application.state.governed_answerer = governed
     application.state.governed_v3_answerer = governed_v3
+    application.state.question_router = None
     application.state.reader_summarizer = summaries
     application.state.writer = writer
     application.state.submission_reviewer = submission_reviewer
@@ -192,6 +200,10 @@ def create_api(
         if request.url.path == "/v1/draft-summaries":
             return JSONResponse(
                 status_code=422, content={"detail": "Invalid draft summary request"}
+            )
+        if request.url.path == "/v2/question-routing":
+            return JSONResponse(
+                status_code=422, content={"detail": "Invalid question routing request"}
             )
         return await request_validation_exception_handler(request, error)
 
@@ -666,6 +678,55 @@ def create_api(
                 },
             )
             raise HTTPException(status_code=422, detail="Reader source unavailable") from error
+
+    def runtime_question_router() -> RouteQuestion:
+        route: RouteQuestion | None = application.state.question_router
+        if route is None:
+            if question_router_factory is None:
+                raise HTTPException(status_code=503, detail="Question routing is unavailable")
+            try:
+                route = question_router_factory()
+            except ValueError:
+                raise HTTPException(
+                    status_code=503, detail="Question routing is unavailable"
+                ) from None
+            application.state.question_router = route
+        return route
+
+    @application.post(
+        "/v2/question-routing",
+        response_model=QuestionRoutingResponse,
+        dependencies=[Depends(authorize_service)],
+        tags=["answers-v2"],
+    )
+    async def route_question(
+        request: QuestionRoutingRequest,
+        route: Annotated[RouteQuestion, Depends(runtime_question_router)],
+    ) -> QuestionRoutingResponse:
+        try:
+            decision = await route(request)
+            query = decision.query
+            alternate = decision.alternate_query
+            if decision.kind == "SEARCH":
+                query = query or request.query
+                if alternate is not None and alternate.casefold() == query.casefold():
+                    alternate = None
+            return QuestionRoutingResponse.model_validate(
+                {
+                    "contractVersion": request.contract_version,
+                    "requestId": request.request_id,
+                    "kind": decision.kind,
+                    "query": query,
+                    "alternateQuery": alternate,
+                    "message": decision.message,
+                }
+            )
+        except Exception as error:
+            logger.warning(
+                "Question routing failed",
+                extra={"request_id": str(request.request_id), "error_type": type(error).__name__},
+            )
+            raise HTTPException(status_code=502, detail="Question routing failed") from None
 
     @application.post(
         "/v2/retrievals",

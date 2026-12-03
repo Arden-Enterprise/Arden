@@ -5,6 +5,7 @@ import {
   type TurnHydration,
 } from "@arden/domain";
 import type { AnswerFeedback, AskArdenAnswer } from "../shared/api-client";
+import { isControlAnswer } from "../shared/question-context";
 
 export type AskArdenMessage = {
   id: string;
@@ -18,6 +19,7 @@ export type AskArdenMessage = {
   privateFeedbackToken?: string;
   noteCoverage?: "FULL" | "PARTIAL";
   insufficientEvidence?: boolean;
+  control?: boolean;
   unavailable?: boolean;
   requestId?: string;
   /** The request failed before an answer was saved; sending the same text retries it. */
@@ -73,6 +75,7 @@ export function parseTurnHydration(raw: unknown): TurnHydration | null {
 }
 
 export function answerMessage(answer: AskArdenAnswer, id: string): AskArdenMessage {
+  if (isControlAnswer(answer.status)) return { id, role: "assistant", body: answer.answer, control: true };
   const uiSurface = isPlainRecord(answer.uiSurface) ? (answer.uiSurface as unknown as BoundUiSurface) : null;
   const turnHydration = parseTurnHydration(answer.turnHydration);
   return {

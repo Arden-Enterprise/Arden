@@ -161,7 +161,7 @@ describe("API auth and private draft routes", () => {
       requestId: createKey, expectedRevision: 0 };
     const answer = await app.inject({ method: "POST", url: `${base}/answers`, headers, payload });
     expect(answer.statusCode).toBe(200);
-    expect(answer.json()).toMatchObject({ status: "INSUFFICIENT_EVIDENCE", conversationId: versionId, revision: 1 });
+    expect(answer.json()).toMatchObject({ status: "NO_ELIGIBLE_SOURCE", conversationId: versionId, revision: 1 });
     const listed = await app.inject({ method: "GET", url: `${base}/conversations`, headers });
     expect(listed.headers["cache-control"]).toBe("no-store");
     expect(listed.json().items).toHaveLength(1);
@@ -175,11 +175,7 @@ describe("API auth and private draft routes", () => {
       headers: { ...headers, cookie }, payload: { feedback } });
     expect((await rate("BAD", other)).statusCode).toBe(404);
     expect((await rate("INVALID")).statusCode).toBe(400);
-    expect((await rate("GOOD")).json()).toEqual({ feedback: "GOOD" });
-    expect((await rate("BAD")).json()).toEqual({ feedback: "BAD" });
-    const rated = await app.inject({ method: "GET", url: `${base}/conversations/${versionId}`, headers });
-    expect(rated.json()).toMatchObject({ revision: 1, turns: [{ feedback: "BAD" }] });
-    expect((await rate(null)).json()).toEqual({ feedback: null });
+    expect((await rate("GOOD")).statusCode).toBe(404);
     for (const versionScope of ["CURRENT", "UPCOMING", "COMPARE"]) {
       expect((await app.inject({ method: "POST", url: `${base}/answers`, headers,
         payload: { ...payload, versionScope } })).statusCode).toBe(400);
@@ -2525,7 +2521,7 @@ describe("API auth and private draft routes", () => {
       const answer = await app.inject({ method: "POST", url: `${root}/ai/answers`, headers,
         payload: { query: "What does the runbook say?" } });
       expect(answer.statusCode).toBe(200);
-      expect(answer.json()).toMatchObject({ status: "INSUFFICIENT_EVIDENCE", citations: [] });
+      expect(answer.json()).toMatchObject({ status: "NO_ELIGIBLE_SOURCE", citations: [] });
       expect(askArden.lastRequest).toBeNull();
     });
 

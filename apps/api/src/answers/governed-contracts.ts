@@ -57,7 +57,9 @@ export type PublicCitation = { documentId: string; versionId: string; blockId?: 
   excerpt: string; title: string; version: string; scope: string; classification: string;
   /** Decision 0021: always null. The key stays because installed clients still require it. */
   documentCode: null; startOffset: number; endOffset: number };
-export type StoredAnswer = { status: "ANSWERED" | "INSUFFICIENT_EVIDENCE"; answer: string; citations: PublicCitation[] };
+export type EvidenceAnswer = { status: "ANSWERED" | "INSUFFICIENT_EVIDENCE"; answer: string; citations: PublicCitation[] };
+export type StoredAnswer = { status: EvidenceAnswer["status"] | "CLARIFICATION_REQUIRED" | "NEEDS_QUESTION"
+  | "OUT_OF_SCOPE" | "NO_ELIGIBLE_SOURCE" | "NO_MATCH"; answer: string; citations: PublicCitation[] };
 
 export class GovernedAnswerError extends Error {
   constructor(readonly code: "INVALID_EVIDENCE" | "ACCESS_CHANGED" | "CONFLICT" | "NOT_FOUND") { super(code); }

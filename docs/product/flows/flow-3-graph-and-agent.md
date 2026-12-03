@@ -99,18 +99,29 @@ sequenceDiagram
         C->>DB: F3A-10a Recheck evidence and bindings immediately before delivering the replay
         C-->>UI: Hydrated replay or 409 KNOWLEDGE_ACCESS_CHANGED
     else Authorized new turn
-        alt Empty SQL intersection (0 authorized docs in scope)
-            C->>C: F3A-04 Build INSUFFICIENT_EVIDENCE turn (evidence=[], Core gap callout)
-        else Non-empty allowedGenerationIds
+        C->>AI: F3A-04 Resolve question in fixed Company scope with optional continuation
+        alt Clarification, missing question, or out-of-scope request
+            AI-->>C: Plain response without retrieval
+        else Empty authorized scope
+            C->>C: Build NO_ELIGIBLE_SOURCE turn
+        else Search with eligible sources
             C->>C: Scope sourceHints and context.history strictly to scopedBefore
             C->>AI: F3A-05 POST /v2/retrievals (allowedGenerationIds, scoped sourceHints, scoped history)
             AI-->>C: Ranked chunks with hashes (or timeout/503 -> safe error)
+            opt Search returned no evidence and routing supplied a different query
+                C->>DB: Reauthorize the original scope
+                C->>AI: Try the alternate once
+            end
+            alt Evidence available
             C->>DB: F3A-06 Verify exact manifests, hashes, and live permissions
             C->>AI: F3A-07 POST /v3/generations (verified evidence, opaque sourceCatalog D1..D8, uiSurfaceMode: AUTO)
             AI-->>C: Validated answer and citations with a surface when the draft is valid
             C->>C: F3A-08 Validate citations + normalize/validate UiSurface (handles->UUIDs, acyclic, depth<=4, nodes<=32, <=48KB, ancestor bans, no LLM surface on INSUFFICIENT_EVIDENCE)
             alt Invalid or omitted AiSurfaceDraft
                 C->>C: Log privacy-safe fallback reason and synthesize deterministic BoundUiSurface
+            end
+            else Search completed without evidence
+                C->>C: Build NO_MATCH turn with the resolved subject
             end
         end
         C->>DB: F3A-09 Lock conversation, recheck access and revision, then atomically insert the turn and bindings
@@ -216,8 +227,8 @@ sequenceDiagram
 | `F3A-02` | Client UI | Send Ask Arden request | `useArdenChat` | `POST /ai/answers` (Desktop 120-second timeout) | `requestId`, `expectedRevision`, optional `scopeFilter` | Active Company chat | Pending indicator with local Stop waiting control | Desktop `F3I-01`, otherwise `F3A-03` |
 | `F3A-03` | Arden Core | Validate the conversation revision and replay identity before selecting sources for a new turn | — | `GovernedAnswering` | `listAuthorizedAiSources(..., scopeDocumentIds)` before `LIMIT 501` | Active membership and unexpired current docs (`ADR 0030`/`0032`) | Authorized scoped sources, replay, or `409` | `F3A-03a`, `F3A-04` or `F3A-05` |
 | `F3A-03a` | Arden Core | Authorize a saved reply and hydrate the exact versions it used | — | `GovernedAnswering` and `UiSurfaceHydrator` | Replay evidence and bindings | Same request, scope and current access | Hydrated reply candidate or `409` | `F3A-10a` |
-| `F3A-04` | Arden Core | Build an insufficiency turn for an empty scope | — | `GovernedAnswering` | `evidence=[]`, Core gap callout | Zero authorized docs matched `scopeFilter` | Safe `INSUFFICIENT_EVIDENCE` turn candidate | `F3A-09` |
-| `F3A-05` | Arden Core → AI | Run hybrid retrieval on `scopedBefore` | — | `Arden-AI POST /v2/retrievals` | Scoped `allowedGenerationIds`, `sourceHints`, and `context.history` | Core allow-list strictly enforced | Candidate evidence chunks (or `503` safe error) | `F3A-06` |
+| `F3A-04` | Arden Core | Resolve the question before retrieval | — | `GovernedAnswering` and `Arden-AI POST /v2/question-routing` | Question and same-scope continuation | Core fixes source scope | Clarification or control turn, `NO_ELIGIBLE_SOURCE`, or a standalone query | `F3A-05` or `F3A-09` |
+| `F3A-05` | Arden Core → AI | Run hybrid retrieval and try one alternate on an empty result | — | `Arden-AI POST /v2/retrievals` | Standalone query, scoped `allowedGenerationIds` and `sourceHints` | Reauthorize within the original allow-list before an alternate | Evidence, `NO_MATCH` or `503` | `F3A-06` or `F3A-09` |
 | `F3A-06` | Arden Core | Verify chunk manifests, hashes, and current permissions | — | `GovernedAnswering` | `knowledge_index_generation` manifest check | Pre-generation access still valid | Verified `Evidence[]` + opaque `sourceCatalog` (`D1..D8`) | `F3A-07` or `409` |
 | `F3A-07` | Arden Core → AI | Generate and independently validate the answer and optional surface | — | `Arden-AI POST /v3/generations` | Strict array schema and opaque handles | `PUBLISHED_CHAT` | Valid answer and citations with a surface or a closed omission reason | `F3A-08` |
 | `F3A-08` | Arden Core | Validate citations + normalize/validate `UiSurface` or build fallback | — | `UiSurfaceValidator`, `UiSurfaceHydrator` | Handles→UUIDs, acyclic, `depth<=4`, `nodes<=32`, `<=48KB`, ancestor bans, row citations, Core-only `warning`/`gap` | Untrusted LLM output (OWASP LLM01/05/09) | Validated unhydrated `BoundUiSurface` | `F3A-09` |

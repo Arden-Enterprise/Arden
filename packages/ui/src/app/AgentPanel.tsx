@@ -41,7 +41,8 @@ export function AgentPanel(props: AgentPanelProps) {
 }
 
 function LocalAgentPanel(props: AgentPanelProps) {
-  const chat = useArdenChat({ platform: props.platform, organizationId: props.organizationId, source: props.source });
+  const chat = useArdenChat({ platform: props.platform, organizationId: props.organizationId, source: props.source,
+    sessionKey: props.source.kind === "private-note" ? String(props.open) : undefined });
   return <AgentPanelView {...props} chat={chat} />;
 }
 

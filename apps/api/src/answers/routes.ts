@@ -20,6 +20,7 @@ export function registerAnswerRoutes(app: FastifyInstance, repository: ArdenData
     useUiSurfaceV3: options.useUiSurfaceV3,
     onUsageFailure: usageFailure("CHAT_USAGE"),
     onResultFailure: usageFailure("CHAT_RESULT"),
+    onQuestionStage: (stage, elapsedMs) => app.log.info({ scope: "COMPANY", stage, elapsedMs }, "Ask Arden question stage"),
     onSurfaceFallback: (fallbackReason) => app.log.info({ fallbackReason }, "UiSurface degraded to fallback"),
   });
   const params = { type: "object", required: ["organizationId"], additionalProperties: false,
@@ -53,13 +54,19 @@ export function registerAnswerRoutes(app: FastifyInstance, repository: ArdenData
     if (!query || (request.body.conversationId && request.body.expectedRevision === undefined)) {
       return reply.code(400).send({ error: { code: "INVALID_REQUEST", message: "Enter a question and current conversation revision.", requestId: request.id } });
     }
+    const started = performance.now();
     try {
       const requestId = request.body.requestId ?? randomUUID();
       const answer = await engine.answer(context.userId, request.params.organizationId, { query,
         conversationId: request.body.conversationId ?? randomUUID(), requestId,
         expectedRevision: request.body.expectedRevision ?? 0, scopeFilter: request.body.scopeFilter });
+      request.log.info({ scope: "COMPANY", outcome: answer.status, elapsedMs: performance.now() - started }, "Ask Arden question outcome");
       return { ...answer, requestId };
-    } catch (error) { return fail(reply, error, request); }
+    } catch (error) {
+      request.log.info({ scope: "COMPANY", outcome: error instanceof GovernedAnswerError ? error.code : "SERVICE_FAILURE",
+        elapsedMs: performance.now() - started }, "Ask Arden question outcome");
+      return fail(reply, error, request);
+    }
   });
   app.post<{ Params: Params; Body: { requestId: string; rating: "POSITIVE" | "NEGATIVE" } }>(`${base}/feedback`, {
     schema: { params, body: { type: "object", additionalProperties: false, required: ["requestId", "rating"],

@@ -84,6 +84,14 @@ identifiers and exact quotations. Core rechecks every input, including uncited a
 conversational evidence, persists the private turn atomically and then returns it.
 The old `/v1/answers` remains for deployment compatibility; new Core never falls back.
 
+Before retrieval, Core can call the service-authenticated
+`POST /v2/question-routing` for Company Ask Arden, Private Note, or Reader. The
+router receives the scope, the question, and the optional preceding question and
+clarification. It returns a standalone query with at most one alternate, a
+focused clarification, a prompt for a question, or an out-of-scope message.
+Core uses its existing access policy for every retrieval. The provider call
+uses low reasoning, a five-second deadline, and zero retries.
+
 Company Ask Arden can use `POST /v3/generations` for `PUBLISHED_CHAT`. Core sends
 verified evidence and a bounded catalog with opaque document handles. The service
 returns a standalone answer, exact citations and an optional typed UI surface.

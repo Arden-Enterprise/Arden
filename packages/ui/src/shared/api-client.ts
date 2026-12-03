@@ -1,3 +1,4 @@
+import type { AnswerStatus } from "./question-context";
 import { parsePublishedVersions, parseReviewChanges } from "../knowledge/versionHistoryResponse";
 import type { Platform } from "./types";
 import { rememberReturnPath } from "../app/workspaceRoute";
@@ -281,7 +282,7 @@ export type AskArdenAnswer = {
   feedback?: AnswerFeedback;
   feedbackToken?: string;
   noteCoverage?: "FULL" | "PARTIAL";
-  status: "ANSWERED" | "INSUFFICIENT_EVIDENCE";
+  status: AnswerStatus;
   answer: string;
   citations: Array<{
     documentId: string;
@@ -306,7 +307,7 @@ export type AiConversation = AiConversationSummary & {
   hydratedDocuments?: Record<string, HydratedDocumentSummary>;
   turns: Array<{
     id: string; requestId: string; question: string; sequence: number; answer: string;
-    status: "ANSWERED" | "INSUFFICIENT_EVIDENCE" | "UNAVAILABLE";
+    status: AnswerStatus | "UNAVAILABLE";
     citations: AskArdenAnswer["citations"];
     feedback?: AnswerFeedback;
     uiSurface?: BoundUiSurface | null;
