@@ -7,6 +7,7 @@ export const managementSchema = { type: "object", additionalProperties: false,
     type: { enum: [...knowledgeTypes, null] },
     version: { type: "string", maxLength: 30 },
     expirationDate: { type: ["string", "null"], maxLength: 10 }, changeNote: { type: "string", maxLength: 1000 },
+    summary: { type: ["string", "null"], maxLength: 600 },
   } };
 
 export function registerKnowledgeCatalogRoutes(app: FastifyInstance, store: KnowledgeCatalogStore | undefined,

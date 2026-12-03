@@ -29,6 +29,7 @@ export interface GraphCanvasProps {
   onSelectNode: (nodeId: string | null) => void;
   onToggleBranch: (branchId: string, nextCollapsed: boolean) => void;
   onOpenDocument: (document: GraphDocumentNode) => void;
+  onUpdateDocument?: (document: GraphDocumentNode) => void;
   onManageLinks?: (document: GraphDocumentNode) => void;
   onPinDocument?: (document: GraphDocumentNode) => void;
   onPinBranch?: (branch: { kind: string; id: string; label: string; documentIds: string[] }) => void;
@@ -251,10 +252,35 @@ function DocumentCardNode({ data }: NodeProps<Node<GraphNodeData>>) {
   );
 }
 
+function PersonCardNode({ data }: NodeProps<Node<GraphNodeData>>) {
+  const { selectedNodeId } = useContext(GraphCanvasActionsContext);
+  const selected = selectedNodeId === data.id;
+  return (
+    <div
+      className={`graph-card graph-card-person${selected ? " is-selected" : ""}${data.dimmed ? " is-dimmed" : ""}`}
+      style={{ opacity: data.opacity }}
+    >
+      <Handle type="target" position={Position.Left} className="graph-handle" isConnectable={false} />
+      <div className="graph-card-head">
+        <span className="graph-card-icon" aria-hidden="true">
+          <Icon name="people" size={14} />
+        </span>
+        <span className="graph-card-title" data-tooltip={data.label}>{data.label}</span>
+      </div>
+      <div className="graph-card-foot">
+        <span className="graph-card-subtitle">{data.subtitle ?? "Contributor"}</span>
+        <span className="graph-count-pill">{data.totalCount}</span>
+      </div>
+      <Handle type="source" position={Position.Right} className="graph-handle" isConnectable={false} />
+    </div>
+  );
+}
+
 const NODE_TYPES: NodeTypes = {
   orgNode: OrgCardNode,
   branchNode: BranchCardNode,
   documentNode: DocumentCardNode,
+  personNode: PersonCardNode,
 };
 
 function GraphCanvasInner({
@@ -267,6 +293,7 @@ function GraphCanvasInner({
   onSelectNode,
   onToggleBranch,
   onOpenDocument,
+  onUpdateDocument,
   onManageLinks,
   onPinDocument,
   onPinBranch,
@@ -371,6 +398,7 @@ function GraphCanvasInner({
   const rfEdges = useMemo<Edge[]>(
     () => edges.map((edge) => {
       const isRel = edge.kind === "relationship";
+      const isProv = edge.kind === "provenance";
       return {
         id: edge.id,
         source: edge.source,
@@ -380,7 +408,9 @@ function GraphCanvasInner({
         animated: false,
         className: isRel
           ? `graph-edge-rel graph-edge-rel-${edge.relationshipType?.toLowerCase() ?? "related"}`
-          : "graph-edge-hierarchy",
+          : isProv
+            ? "graph-edge-provenance"
+            : "graph-edge-hierarchy",
         style: {
           opacity: edge.opacity,
         },
@@ -486,6 +516,12 @@ function GraphCanvasInner({
               <small>
                 {toolbarDocument.type ?? "Uncategorized"} · v{toolbarDocument.version} · {toolbarDocument.ownerDepartmentName}
               </small>
+              <small className="graph-toolbar-provenance">
+                Original author: {toolbarDocument.originalAuthorDisplayName ?? "—"}
+                {toolbarDocument.contributors.length > 0
+                  ? ` · Updated by: ${toolbarDocument.contributors.map((entry) => entry.displayName ?? "—").join(", ")}`
+                  : ""}
+              </small>
             </div>
             <div className="graph-floating-toolbar-actions">
               <button
@@ -497,6 +533,17 @@ function GraphCanvasInner({
                 <Icon name="open-external" size={13} />
                 {openTargetLabel(toolbarDocument)}
               </button>
+              {toolbarDocument.canUpdate && onUpdateDocument && (
+                <button
+                  type="button"
+                  className="secondary-button graph-toolbar-btn"
+                  disabled={toolbarExiting}
+                  onClick={() => onUpdateDocument(toolbarDocument)}
+                >
+                  <Icon name="document" size={13} />
+                  Update document
+                </button>
+              )}
               {toolbarDocument.canEditRelationships && onManageLinks && (
                 <button
                   type="button"

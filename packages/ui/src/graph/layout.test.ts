@@ -28,6 +28,10 @@ function makeDoc(overrides: Partial<GraphDocumentNode> & { documentId: string; t
     ownerDepartmentId: "dept-eng",
     ownerDepartmentName: "Engineering",
     authorDisplayName: "Lan Nguyen",
+    originalAuthorId: "member-lan",
+    originalAuthorDisplayName: "Lan Nguyen",
+    contributors: [],
+    canUpdate: false,
     publishedAt: "2026-11-20T10:00:00Z",
     validUntil: null,
     validityStatus: "Current",
@@ -485,5 +489,79 @@ describe("GraphLayoutEngine (computeGraphLayout)", () => {
     expect(expanded.nodes.find((n) => n.id === "type:dept-sec:POLICY_AND_STANDARD")?.data.collapsed).toBe(false);
     expect(expanded.nodes.find((n) => n.id === "doc:doc-1")).toBeDefined();
     expect(expanded.nodes.find((n) => n.id === "dept:dept-sec")?.data.documentIds).toEqual([]);
+  });
+
+  it("supports contributorId filtering, opt-in People overlay for active members only (never collapsing departed rows), and ELK cap fallback", async () => {
+    const payload = makePayload({
+      documents: [
+        makeDoc({
+          documentId: "doc-1",
+          title: "Runbook A",
+          originalAuthorId: "m-alice",
+          originalAuthorDisplayName: "Alice",
+          contributors: [
+            { memberId: "m-bob", displayName: "Bob", latestPublishedAt: "2026-12-01T00:00:00Z" },
+            { memberId: null, displayName: null, latestPublishedAt: "2026-11-30T00:00:00Z" },
+          ],
+        }),
+        makeDoc({
+          documentId: "doc-2",
+          title: "Runbook B",
+          originalAuthorId: null,
+          originalAuthorDisplayName: null,
+          contributors: [{ memberId: null, displayName: null, latestPublishedAt: "2026-11-29T00:00:00Z" }],
+        }),
+      ],
+    });
+
+    // Default (showPeople off): zero person nodes.
+    const defaultLayout = await computeGraphLayout(payload, {
+      viewMode: "accountability",
+      collapsedBranchIds: new Set(),
+      filters: { contributorId: "m-bob" },
+      isolateMatching: false,
+      crossLinksOn: false,
+      showPeople: false,
+    });
+    expect(defaultLayout.matchedDocumentIds).toEqual(["doc-1"]);
+    expect(defaultLayout.nodes.filter((n) => n.type === "personNode")).toHaveLength(0);
+
+    // Opt-in showPeople ON: only active members Alice and Bob become person nodes; departed null entries NEVER create or collapse a node.
+    const mockElk = vi.fn(async (graph: ElkInputGraph): Promise<ElkOutputGraph> => ({
+      id: graph.id,
+      children: (graph.children ?? []).map((child, idx) => ({ id: child.id, x: idx * 200, y: idx * 80 })),
+    }));
+    const peopleLayout = await computeGraphLayout(payload, {
+      viewMode: "accountability",
+      collapsedBranchIds: new Set(),
+      crossLinksOn: false,
+      showPeople: true,
+      elkLayoutFn: mockElk,
+    });
+    const personNodes = peopleLayout.nodes.filter((n) => n.type === "personNode");
+    expect(personNodes.map((n) => n.data.label)).toEqual(["Alice", "Bob"]);
+    expect(peopleLayout.edges.filter((e) => e.kind === "provenance")).toHaveLength(2);
+    expect(peopleLayout.layoutEngine).toBe("elk-layered");
+    expect(mockElk).toHaveBeenCalledTimes(1);
+
+    // Above ELK_MAX_NODES threshold with showPeople ON: falls back cleanly without invoking ELK.
+    const largeDocs = Array.from({ length: ELK_MAX_NODES + 5 }, (_, idx) => makeDoc({
+      documentId: `large-${idx}`,
+      title: `Large Doc ${idx}`,
+      originalAuthorId: "m-alice",
+      originalAuthorDisplayName: "Alice",
+      contributors: [],
+    }));
+    const mockElkSkipped = vi.fn();
+    const cappedLayout = await computeGraphLayout(makePayload({ documents: largeDocs }), {
+      viewMode: "accountability",
+      collapsedBranchIds: new Set(),
+      crossLinksOn: false,
+      showPeople: true,
+      elkLayoutFn: mockElkSkipped,
+    });
+    expect(cappedLayout.elkThresholdExceeded).toBe(true);
+    expect(cappedLayout.layoutEngine).toBe("d3-bezier-overlay");
+    expect(mockElkSkipped).not.toHaveBeenCalled();
   });
 });

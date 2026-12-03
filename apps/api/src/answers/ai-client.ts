@@ -13,10 +13,11 @@ export interface AskArdenClient {
   generateV3?(request: GenerationV3Request): Promise<GenerationV3Response>;
   writing?(request: unknown): Promise<unknown>;
   reviewSubmission?(request: unknown): Promise<unknown>;
+  summarizeDraft?(request: unknown): Promise<unknown>;
 }
 
 export class ArdenAiAnswerError extends Error {
-  constructor(readonly code: string) { super(code); }
+  constructor(readonly code: string, readonly usageEnvelope?: Record<string, unknown>) { super(code); }
 }
 
 export class HttpAskArdenClient implements AskArdenClient {
@@ -65,6 +66,10 @@ export class HttpAskArdenClient implements AskArdenClient {
     return this.post("/v1/submission-reviews", request, 64 * 1024, 65_000);
   }
 
+  async summarizeDraft(request: unknown): Promise<unknown> {
+    return this.post("/v1/draft-summaries", request, 64 * 1024, 45_000);
+  }
+
   private async post(path: string, payload: unknown, responseLimit = maxResponseBytes, timeoutMs = this.timeoutMs): Promise<unknown> {
     let response: Response;
     try {
@@ -79,6 +84,10 @@ export class HttpAskArdenClient implements AskArdenClient {
       if (path === "/v1/reader-summaries" && response.status === 502) {
         const code = await summaryFailureCode(response);
         if (code) throw new ArdenAiAnswerError(`AI_SUMMARY_${code}`);
+      }
+      if (path === "/v1/draft-summaries" && response.status === 502) {
+        const usageEnvelope = await readBoundedUsageEnvelope(response);
+        throw new ArdenAiAnswerError("AI_SERVICE_HTTP_502", usageEnvelope ?? undefined);
       }
       await response.body?.cancel().catch(() => undefined);
       throw new ArdenAiAnswerError(`AI_SERVICE_HTTP_${response.status}`);
@@ -117,6 +126,26 @@ async function summaryFailureCode(response: Response): Promise<string | null> {
       || typeof value.detail !== "object" || value.detail === null || !("code" in value.detail)) return null;
     const code = value.detail.code;
     return typeof code === "string" && ["TIMEOUT", "PROVIDER_BUSY", "PROVIDER_AUTH", "INVALID_OUTPUT", "UNAVAILABLE"].includes(code) ? code : null;
+  } catch { return null; }
+  finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
+}
+
+async function readBoundedUsageEnvelope(response: Response): Promise<Record<string, unknown> | null> {
+  const reader = response.body?.getReader();
+  if (!reader) return null;
+  const parts: Uint8Array[] = []; let size = 0;
+  try {
+    while (true) {
+      const part = await reader.read(); if (part.done) break;
+      size += part.value.byteLength; if (size > 16_384) return null;
+      parts.push(part.value);
+    }
+    const value: unknown = JSON.parse(Buffer.concat(parts).toString("utf8"));
+    if (typeof value === "object" && value !== null && !Array.isArray(value)
+      && "usageContractVersion" in value && "usageEvents" in value) {
+      return value as Record<string, unknown>;
+    }
+    return null;
   } catch { return null; }
   finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
 }

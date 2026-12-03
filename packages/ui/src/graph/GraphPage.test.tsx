@@ -87,6 +87,10 @@ function makeDoc(overrides: Partial<GraphDocumentNode> & { documentId: string; t
     ownerDepartmentId: "dept-eng",
     ownerDepartmentName: "Engineering",
     authorDisplayName: "Lan Nguyen",
+    originalAuthorId: "member-lan",
+    originalAuthorDisplayName: "Lan Nguyen",
+    contributors: [],
+    canUpdate: false,
     publishedAt: "2026-11-20T10:00:00Z",
     validUntil: null,
     validityStatus: "Current",
@@ -595,7 +599,7 @@ describe("GraphPage", () => {
     await waitFor(() => expect(removeRel).toHaveBeenCalledWith("web", "org-1", "doc-1", "rel-existing", expect.any(String)));
   });
 
-  it("dispatches focus_nodes from Home row and Reader Info Panel View in Graph buttons", () => {
+  it("removes per-row View in Graph buttons from Home register while keeping Reader Info Panel View in Graph", () => {
     const { bridge, dispatchGraphIntent } = createBridge();
     const published: apiClient.PublishedKnowledge = {
       id: "ver-9",
@@ -629,8 +633,7 @@ describe("GraphPage", () => {
       }),
     ));
 
-    fireEvent.click(screen.getByRole("button", { name: /View Incident Playbook in Graph/i }));
-    expect(dispatchGraphIntent).toHaveBeenCalledWith({ type: "focus_nodes", documentIds: ["doc-9"] });
+    expect(screen.queryByRole("button", { name: /View Incident Playbook in Graph/i })).toBeNull();
     cleanup();
 
     render(createElement(
@@ -654,7 +657,8 @@ describe("GraphPage", () => {
     ));
 
     fireEvent.click(screen.getByRole("button", { name: "View in Graph" }));
-    expect(dispatchGraphIntent).toHaveBeenCalledTimes(2);
+    expect(dispatchGraphIntent).toHaveBeenCalledTimes(1);
+    expect(dispatchGraphIntent).toHaveBeenCalledWith({ type: "focus_nodes", documentIds: ["doc-9"] });
   });
 
   it("loads the exact version in the responsible reviewer dialog and reports the route", async () => {
@@ -1095,4 +1099,67 @@ describe("GraphPage", () => {
     expect(screen.getByRole("button", { name: "Send for review" })).toBeTruthy();
   });
 
+  it("renders Author/Contributor dropdown from active members, opt-in People toggle (off by default), provenance in toolbar, and Update document action", async () => {
+    const onUpdateDocument = vi.fn();
+    vi.spyOn(apiClient, "getKnowledgeGraph").mockResolvedValue(makePayload({
+      documents: [
+        makeDoc({
+          documentId: "doc-1",
+          title: "Security Policy",
+          originalAuthorId: "m-alice",
+          originalAuthorDisplayName: "Alice Author",
+          contributors: [
+            { memberId: "m-bob", displayName: "Bob Maintainer", latestPublishedAt: "2026-12-01T00:00:00Z" },
+            { memberId: null, displayName: null, latestPublishedAt: "2026-11-30T00:00:00Z" },
+          ],
+          canUpdate: true,
+        }),
+        makeDoc({
+          documentId: "doc-2",
+          title: "Departed Guide",
+          originalAuthorId: null,
+          originalAuthorDisplayName: null,
+          contributors: [],
+          canUpdate: false,
+        }),
+      ],
+    }));
+
+    render(createElement(GraphPage, {
+      platform: "web",
+      organizationId: "org-1",
+      onUpdateDocument,
+      elkLayoutFn: async (graph) => ({
+        id: graph.id,
+        children: (graph.children ?? []).map((child, idx) => ({ id: child.id, x: idx * 200, y: idx * 80 })),
+      }),
+    }));
+
+    await waitFor(() => expect(screen.getByTestId("react-flow-canvas")).toBeTruthy());
+
+    const canvas = screen.getByTestId("react-flow-canvas");
+
+    // People toggle is OFF by default and no person nodes exist on the canvas.
+    const peopleBtn = screen.getByRole("button", { name: "People" });
+    expect(peopleBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(within(canvas).queryByText("Bob Maintainer")).toBeNull();
+
+    // Author/Contributor dropdown contains only active members (Alice Author, Bob Maintainer) — never departed null rows.
+    const authorSelect = screen.getByLabelText("Author or contributor");
+    const optionLabels = within(authorSelect).getAllByRole("option").map((o) => o.textContent);
+    expect(optionLabels).toEqual(["All authors & contributors", "Alice Author", "Bob Maintainer"]);
+
+    // Click document node -> toolbar displays provenance & Update document button.
+    fireEvent.click(within(canvas).getByText("Security Policy"));
+    await waitFor(() => expect(screen.getByText(/Original author: Alice Author/)).toBeTruthy());
+    expect(screen.getByText(/Updated by: Bob Maintainer, —/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Update document/i }));
+    expect(onUpdateDocument).toHaveBeenCalledWith(expect.objectContaining({ documentId: "doc-1" }));
+
+    // Toggle People ON -> active members materialize as person nodes on canvas.
+    fireEvent.click(peopleBtn);
+    await waitFor(() => expect(peopleBtn.getAttribute("aria-pressed")).toBe("true"));
+    await waitFor(() => expect(within(canvas).getByText("Alice Author")).toBeTruthy());
+    expect(within(canvas).getByText("Bob Maintainer")).toBeTruthy();
+  });
 });

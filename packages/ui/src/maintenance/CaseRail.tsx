@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { Icon } from "../shared/Icon";
-import type { EligibleReviewer, LinkableCase, MaintenanceCase, MaintenanceHistory, RelatedCase, SuggestedCase } from "./maintenance-client";
+import type { EligibleReviewer, LinkableCase, MaintenanceCase, MaintenanceHistory, MaintenancePublicationRequest, RelatedCase, SuggestedCase } from "./maintenance-client";
 import { CaseDecision } from "./CaseDecision";
 import { CaseHistory } from "./CaseHistory";
 import { NoteField } from "./CaseFields";
@@ -17,6 +17,7 @@ export type CaseRailProps = {
   relatedCases: RelatedCase[];
   suggestedCases?: SuggestedCase[];
   linkableCases?: LinkableCase[];
+  publicationRequests?: readonly MaintenancePublicationRequest[];
   /** Why the last action failed; shown inline so the case and any typed notes stay. */
   actionError?: string;
   onClaim: () => void;
@@ -25,6 +26,7 @@ export type CaseRailProps = {
   onMoreHistory: () => void;
   onRetry: () => void;
   onAsk?: (message: string) => void | Promise<void>;
+  onHandoffToOwnerDepartment?: (note: string) => void | Promise<void>;
   onConfirmPublication?: (explanation: string, rationale: string) => void;
   onLinkPublication?: () => void;
   onLinkPublicationRequest?: (submissionId: string) => void;
@@ -158,8 +160,8 @@ function RelatedCases({
   </section>;
 }
 
-export function CaseRail({ item, history, busy, reviewers, relatedCases, suggestedCases, linkableCases, actionError, onClaim, onResolve, onReassign, onMoreHistory, onRetry, onAsk,
-  onConfirmPublication, onLinkPublication, onLinkPublicationRequest, onOpenRelated, onLinkRelated, onConfirmRelatedLink, onDismissRelatedLink }: CaseRailProps) {
+export function CaseRail({ item, history, busy, reviewers, relatedCases, suggestedCases, linkableCases, publicationRequests, actionError, onClaim, onResolve, onReassign, onMoreHistory, onRetry, onAsk,
+  onHandoffToOwnerDepartment, onConfirmPublication, onLinkPublication, onLinkPublicationRequest, onOpenRelated, onLinkRelated, onConfirmRelatedLink, onDismissRelatedLink }: CaseRailProps) {
   const open = item.reporterStatus !== "Resolved";
   const reviewerView = item.kind === "assigned" || item.kind === "queue";
   return <aside className="case-aside" aria-label="Case actions">
@@ -174,7 +176,11 @@ export function CaseRail({ item, history, busy, reviewers, relatedCases, suggest
     </div>}
     {open && onAsk && item.canDecide && <Conversation label="Question for the reporter" placeholder="Ask for a page, a photo or more detail…" actionLabel="Ask" busy={busy} onSend={onAsk} />}
     {open && onAsk && item.kind === "reporter" && <Conversation label="Reply" placeholder="Write a reply to the reviewer…" actionLabel="Send reply" busy={busy} onSend={onAsk} />}
-    {open && item.canDecide && <CaseDecision item={item} busy={busy} onResolve={onResolve} onConfirmPublication={onConfirmPublication}
+    {open && onHandoffToOwnerDepartment && item.canDecide && (
+      <Conversation label="Request Owner Department update" placeholder="Describe what the Owner Department should update…"
+        actionLabel="Notify Owner Department" busy={busy} onSend={onHandoffToOwnerDepartment} />
+    )}
+    {open && item.canDecide && <CaseDecision item={item} publicationRequests={publicationRequests} busy={busy} onResolve={onResolve} onConfirmPublication={onConfirmPublication}
       onLinkPublication={onLinkPublication} onLinkPublicationRequest={onLinkPublicationRequest} />}
     {open && item.canReassign && <Reassign reviewers={reviewers} busy={busy} onReassign={onReassign} />}
     {reviewerView && <RelatedCases relatedCases={relatedCases} suggestedCases={item.needsReassignment ? [] : suggestedCases} linkableCases={item.needsReassignment ? [] : linkableCases} busy={busy}

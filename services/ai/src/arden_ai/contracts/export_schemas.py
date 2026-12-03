@@ -4,6 +4,7 @@ from pathlib import Path
 from pydantic.json_schema import models_json_schema
 
 from arden_ai.contracts.answering import AnswerRequest, AnswerResponse
+from arden_ai.contracts.draft_summary import DraftSummaryRequest, DraftSummaryResponse
 from arden_ai.contracts.governed import (
     GenerationRequest,
     GenerationResponse,
@@ -53,6 +54,14 @@ def build_schemas() -> dict[str, dict[str, object]]:
         title="Arden answer contract v1",
     )
     return {
+        "draft-summary-v1.schema.json": models_json_schema(
+            [
+                (DraftSummaryRequest, "validation"),
+                (DraftSummaryResponse, "validation"),
+            ],
+            by_alias=True,
+            title="Arden draft summary contract v1",
+        )[1],
         "maintenance-similarity-v1.schema.json": models_json_schema(
             [
                 (MaintenanceSimilarityRequest, "validation"),

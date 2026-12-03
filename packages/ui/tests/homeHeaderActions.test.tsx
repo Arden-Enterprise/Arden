@@ -31,7 +31,7 @@ describe("Home header actions", () => {
     for (const name of ["Browse by type", "Handbooks"]) {
       expect((await screen.findByRole("heading", { name })).tagName).toBe("H2");
     }
-    const types = within(screen.getByRole("region", { name: "Browse by type" })).getAllByRole("button");
+    const types = within(screen.getByRole("region", { name: "Browse by type" })).getAllByRole("button", { name: /^(Policy|Procedure|Guide|Reference|Case Study)$/ });
     expect(types.map(button => button.querySelector("strong")?.textContent))
       .toEqual(["Policy", "Procedure", "Guide", "Reference", "Case Study"]);
     expect(types.every(button => !/\d/.test(button.textContent ?? ""))).toBe(true);

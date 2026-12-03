@@ -161,6 +161,8 @@ V1 uses `@xyflow/react` and `d3-hierarchy`, with ELK loaded on demand for cross-
 
 The [Company/Personal context contract](../engineering/knowledge-source-contexts.md)
 records the 24 November refinement. Ask Arden uses permitted Company publications.
+
+New Company answers reveal their content in reading order once the complete response arrives. Saved answers and reduced-motion sessions display the complete content immediately.
 In Private, the right sidebar answers from the saved note currently open and resets
 when the note or its revision changes. PDF imports participate via the text already
 saved in the note. Private questions require organization opt-in for the configured

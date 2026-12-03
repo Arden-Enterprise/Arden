@@ -23,6 +23,8 @@ Core suggests an editable Type when a note's saved starter headings identify a t
 
 Migration `0103` backfilled retained originals, and `0107` detached their files from working copies. Those originals remain available in My Workspace and use their pinned-file sharing grants. New workspace PDFs use the same ownership and current-version sharing behavior as Notes. Review copies and submitted snapshots retain independent file references. Older web bookmarks and Electron API contracts resolve through the compatibility paths in [ADR 0042](../decisions/0042-workspace-publishing.md).
 
+Reviews background refresh, including window focus after Alt+Tab, shows its spinner inside the existing Refresh button. The button reserves the spinner's space while idle; no extra notice is inserted above the board. Rows, filters, collapsed groups and scroll position remain in place while the request is pending. The control exposes its busy state and a screen-reader status; reduced-motion settings stop the spinner animation. Requested by the maintainer on 1 December 2026; this refines the existing refresh presentation without changing request timing or access rules.
+
 | Acceptance ID | Complete path to verify | Evidence / remaining |
 | --- | --- | --- |
 | F07-AC1 | Active authorized authors create/reopen their own drafts and provide valid organization, responsibility and audience metadata; guessed IDs cannot expose another author's draft. | Main API/UI slices exist; actual-role evidence remains required. |

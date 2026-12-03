@@ -1,5 +1,5 @@
-import { useId, type ReactNode } from "react";
-import { expirationDateError, formatVersionTenths, knowledgeTypeDescriptions, knowledgeTypeLabels, knowledgeTypes, maximumVersionTenths, parseVersionTenths,
+import { useId, type ReactNode, type RefObject } from "react";
+import { MAX_DOCUMENT_SUMMARY_LENGTH, expirationDateError, formatVersionTenths, knowledgeTypeDescriptions, knowledgeTypeLabels, knowledgeTypes, maximumVersionTenths, parseVersionTenths,
   type KnowledgeMetadata } from "@arden/domain";
 import { todayIso } from "./KnowledgeLibraryBrowse";
 import type { TargetReaders } from "../shared/api-client";
@@ -11,7 +11,8 @@ export function editableKnowledgeMetadata(value: KnowledgeMetadata): KnowledgeMe
   // The response may carry server-owned snapshot labels; never send them as inputs.
   // Historical Topic/Effective Date JSON stays frozen; current inputs omit it.
   return { type: value.type, version: value.version,
-    expirationDate: value.expirationDate, changeNote: value.changeNote };
+    expirationDate: value.expirationDate, changeNote: value.changeNote,
+    summary: value.summary ?? "" };
 }
 
 export function targetReadersLabel(readers: TargetReaders | null | undefined, departmentName: (id: string | null) => string): string {
@@ -58,7 +59,8 @@ export function DraftReviewer({ readers, department, organizationReviewerAvailab
 }
 
 export function KnowledgeMetadataFields({ value, readers, departments, busy, isUpdate, platform, organizationId, onChange, onReaders,
-  documentFields, readersNote, versionFloor = formatVersionTenths(firstVersionTenths), publishedVersion = null, readerDepartment, errors }: {
+  documentFields, readersNote, versionFloor = formatVersionTenths(firstVersionTenths), publishedVersion = null, readerDepartment, errors,
+  onSummarize, summarizing = false, summaryError, summaryInputRef }: {
   value: KnowledgeMetadata; readers: TargetReaders | null;
   departments: Array<{ id: string; name: string }>; busy: boolean; isUpdate: boolean; platform: Platform; organizationId: string;
   onChange: (value: KnowledgeMetadata) => void; onReaders: (value: TargetReaders) => void;
@@ -72,7 +74,12 @@ export function KnowledgeMetadataFields({ value, readers, departments, busy, isU
   publishedVersion?: string | null;
   /** The author's department: Department readers are always this department. */
   readerDepartment?: { id: string; name: string } | null;
-  errors?: Partial<Record<"type" | "version" | "changeNote" | "readers", string>>;
+  errors?: Partial<Record<"type" | "version" | "changeNote" | "readers" | "summary", string>>;
+  /** Optional 1-click authoring-time AI summary generator (ADR 0046). */
+  onSummarize?: () => void;
+  summarizing?: boolean;
+  summaryError?: string;
+  summaryInputRef?: RefObject<HTMLTextAreaElement | null>;
 }) {
   const versionLabelId = useId();
   const errorId = (field: string) => `${versionLabelId}-${field}-error`;
@@ -83,6 +90,11 @@ export function KnowledgeMetadataFields({ value, readers, departments, busy, isU
   const tenths = parseVersionTenths(version) ?? firstVersionTenths;
   const floor = parseVersionTenths(versionFloor) ?? firstVersionTenths;
   const step = (delta: number) => onChange({ ...value, version: formatVersionTenths(tenths + delta) });
+  const summaryValue = value.summary ?? "";
+  const summaryLength = [...summaryValue].length;
+  const summaryValidationError = errors?.summary
+    ?? (summaryLength > MAX_DOCUMENT_SUMMARY_LENGTH ? `Keep summary within ${MAX_DOCUMENT_SUMMARY_LENGTH} characters.` : undefined);
+  const visibleSummaryError = summaryValidationError || summaryError;
   return <div className="km-metadata-fields">
     <section className="km-form-section" aria-label="Document">
       <h3>Document</h3>
@@ -93,6 +105,37 @@ export function KnowledgeMetadataFields({ value, readers, departments, busy, isU
           <option value="">Choose type</option>{knowledgeTypes.map(type => <option key={type} value={type}>{knowledgeTypeLabels[type]}</option>)}</select>
           {errors?.type ? <small id={errorId("type")} className="field-error" role="alert">{errors.type}</small>
             : value.type && <small id={errorId("type")}>{knowledgeTypeDescriptions[value.type]}</small>}</label>
+        <div className="island-field km-form-wide">
+          <div className="km-summary-header">
+            <label htmlFor={`${versionLabelId}-summary`}>Summary</label>
+            {onSummarize && <button type="button" className="secondary-button" disabled={busy || summarizing}
+              onClick={onSummarize}>
+              {summarizing ? "Summarizing…" : "Summarize with AI"}
+            </button>}
+          </div>
+          <textarea
+            id={`${versionLabelId}-summary`}
+            ref={summaryInputRef}
+            rows={3}
+            disabled={busy || summarizing}
+            aria-label="Summary"
+            aria-invalid={Boolean(summaryValidationError) || undefined}
+            aria-describedby={visibleSummaryError ? errorId("summary") : `${versionLabelId}-summary-count`}
+            placeholder="Short plain-text summary shown to readers (optional)"
+            value={summaryValue}
+            onChange={event => {
+              const chars = [...event.target.value];
+              const next = chars.length > MAX_DOCUMENT_SUMMARY_LENGTH
+                ? chars.slice(0, MAX_DOCUMENT_SUMMARY_LENGTH).join("")
+                : event.target.value;
+              onChange({ ...value, summary: next });
+            }}
+          />
+          <small id={`${versionLabelId}-summary-count`} className="island-meta">
+            {summaryLength} / {MAX_DOCUMENT_SUMMARY_LENGTH}
+          </small>
+          {visibleSummaryError && <small id={errorId("summary")} className="field-error" role="alert">{visibleSummaryError}</small>}
+        </div>
       </div>
     </section>
     <section className="km-form-section" aria-label="Version">

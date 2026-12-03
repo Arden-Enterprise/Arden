@@ -17,12 +17,14 @@ export interface GraphFilterState {
   view: GraphViewMode;
   q: string;
   ownerDepartmentId: string;
+  contributorId: string;
   typeCode: GraphTypeCode | "";
   collectionId: string;
   readerScope: GraphReaderScope | "";
   validity: GraphValidityFilter | "";
   isolateMatching: boolean;
   includeLinks: boolean;
+  showPeople: boolean;
   relationshipTypes: DocumentRelationshipType[];
   monitor: boolean;
   onlyOpenCases: boolean;
@@ -36,12 +38,14 @@ export function defaultGraphFilterState(): GraphFilterState {
     view: "accountability",
     q: "",
     ownerDepartmentId: "",
+    contributorId: "",
     typeCode: "",
     collectionId: "",
     readerScope: "",
     validity: "",
     isolateMatching: false,
     includeLinks: false,
+    showPeople: false,
     relationshipTypes: [...documentRelationshipTypes],
     monitor: false,
     onlyOpenCases: false,
@@ -71,6 +75,9 @@ export function parseGraphSearch(search: string): GraphFilterState {
   const ownerDepartmentId = params.get("ownerDepartmentId");
   if (ownerDepartmentId) base.ownerDepartmentId = ownerDepartmentId;
 
+  const contributorId = params.get("contributorId");
+  if (contributorId) base.contributorId = contributorId;
+
   const typeCode = params.get("typeCode");
   if (isOneOf(graphTypeCodes, typeCode)) base.typeCode = typeCode;
 
@@ -96,6 +103,7 @@ export function parseGraphSearch(search: string): GraphFilterState {
       if (parsed.length > 0) base.relationshipTypes = parsed;
     }
   }
+  if (params.get("people") === "true") base.showPeople = true;
 
   if (params.get("monitor") === "true") base.monitor = true;
   if (params.get("onlyOpenCases") === "true") base.onlyOpenCases = true;
@@ -114,6 +122,7 @@ export function serializeGraphSearch(state: GraphFilterState): string {
   if (state.view !== "accountability") params.set("view", state.view);
   if (state.q.trim()) params.set("q", state.q.trim().slice(0, 120));
   if (state.ownerDepartmentId) params.set("ownerDepartmentId", state.ownerDepartmentId);
+  if (state.contributorId) params.set("contributorId", state.contributorId);
   if (state.typeCode) params.set("typeCode", state.typeCode);
   if (state.collectionId) params.set("collectionId", state.collectionId);
   if (state.readerScope) params.set("readerScope", state.readerScope);
@@ -126,6 +135,7 @@ export function serializeGraphSearch(state: GraphFilterState): string {
       params.set("relationshipTypes", state.relationshipTypes.join(","));
     }
   }
+  if (state.showPeople) params.set("people", "true");
   if (state.monitor) {
     params.set("monitor", "true");
     if (state.onlyOpenCases) params.set("onlyOpenCases", "true");
@@ -143,6 +153,7 @@ export function toClientFilters(state: GraphFilterState): GraphClientFilters {
   return {
     q: state.q,
     ownerDepartmentId: state.ownerDepartmentId || undefined,
+    contributorId: state.contributorId || undefined,
     typeCode: state.typeCode || undefined,
     collectionId: state.collectionId || undefined,
     readerScope: state.readerScope || undefined,
@@ -158,6 +169,7 @@ export function hasActiveFacetFilters(state: GraphFilterState): boolean {
   return Boolean(
     state.q.trim()
     || state.ownerDepartmentId
+    || state.contributorId
     || state.typeCode
     || state.collectionId
     || state.readerScope
@@ -193,6 +205,7 @@ export function toServerGraphQuery(state: GraphFilterState, serverNarrowing: boo
   if (serverNarrowing) {
     if (state.q.trim()) query.q = state.q.trim().slice(0, 120);
     if (state.ownerDepartmentId) query.ownerDepartmentId = state.ownerDepartmentId;
+    if (state.contributorId) query.contributorId = state.contributorId;
     if (state.typeCode) query.typeCode = state.typeCode;
     if (state.collectionId) query.collectionId = state.collectionId;
     if (state.readerScope) query.readerScope = state.readerScope;

@@ -25,6 +25,7 @@ import { registerWritingRoutes } from "./writing/routes.js";
 import { compareLines } from "./maintenance/diff.js";
 import { visibleVersionText } from "./maintenance/version-text.js";
 import { extractPdfComparisonText, type ComparableText } from "./knowledge/pdf-text.js";
+import { registerDraftSummaryRoutes } from "./knowledge/draft-summary-routes.js";
 import { registerReviewerAiRoutes } from "./knowledge/review-ai-routes.js";
 import type { ReaderAiClient } from "./reader-ai/summary.js";
 import { canRead, readerModes, type ReaderSelection, type TargetReadersInput } from "./target-readers/policy.js";
@@ -38,6 +39,7 @@ import { registerMaintenanceRoutes } from "./maintenance/routes.js";
 import { registerPrivateOrganizationRoutes, representNoteSummary, representPrivateNote } from "./private-notes/organization-routes.js";
 import { registerUploadedPdfRoutes } from "./knowledge/uploaded-pdf-routes.js";
 import { registerDirectShareRoutes } from "./private-notes/direct-share-routes.js";
+import { privateItemLiveUpdates } from "./private-notes/live-updates.js";
 import { isNormalizedEmail } from "./email-address.js";
 import { GraphProjectionService } from "./graph/graph-service.js";
 import { DocumentRelationshipService } from "./graph/relationship-service.js";
@@ -56,9 +58,14 @@ const maxTitleCodePoints = 200;
 const defaultListLimit = 50;
 const uuidPattern = "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
 type PublishingQuery = { limit?: string; cursor?: string };
+type DraftsPublishingQuery = PublishingQuery & { scope?: "MY" | "DEPARTMENT" };
 const publishingQuerySchema = { type: "object", additionalProperties: false, properties: {
   limit: { type: "string", pattern: "^(?:[1-9][0-9]?|100)$", maxLength: 3 },
   cursor: { type: "string", minLength: 1, maxLength: 1024 },
+} };
+const draftsPublishingQuerySchema = { type: "object", additionalProperties: false, properties: {
+  ...publishingQuerySchema.properties,
+  scope: { type: "string", enum: ["MY", "DEPARTMENT"] },
 } };
 // Decision 0013: legacy classification is optional input and no longer routes review.
 const classificationSchema = { type: "string", enum: [...allKnowledgeClassifications] } as const;
@@ -91,6 +98,7 @@ type AppDependencies = {
   useUiSurfaceV3?: boolean;
   privateNoteAiOrganizations?: ReadonlySet<string>;
   reviewerAiOrganizations?: ReadonlySet<string>;
+  draftSummaryAiOrganizations?: ReadonlySet<string>;
   readerAi?: ReaderAiClient | null;
   notificationRealtime?: NotificationRealtimeConfiguration | null;
   testActor?: SessionContext;
@@ -199,6 +207,9 @@ export function buildApp(dependencies: AppDependencies) {
   const reviewerAiOrganizations = dependencies.reviewerAiOrganizations ?? new Set<string>();
   registerReviewerAiRoutes(app, dependencies.repository, dependencies.storage, dependencies.askArden ?? null,
     requestActor, uuidPattern, reviewerAiOrganizations);
+  const draftSummaryAiOrganizations = dependencies.draftSummaryAiOrganizations ?? new Set<string>();
+  registerDraftSummaryRoutes(app, dependencies.repository, dependencies.storage, dependencies.askArden ?? null,
+    requestActor, uuidPattern, draftSummaryAiOrganizations);
   registerSystemConsoleRoutes(app, systemServices?.console, systemActor, uuidPattern,
     dependencies.systemHealthProbe ?? (async () => ({
       auth: { status: "not_configured", latencyMs: null }, ardenAi: { status: "not_configured", latencyMs: null } })));
@@ -208,8 +219,11 @@ export function buildApp(dependencies: AppDependencies) {
     storage: dependencies.storage, requestActor, uuidPattern });
   registerUploadedPdfRoutes(app, { repository: dependencies.repository, storage: dependencies.storage, requestActor,
     uuidPattern, maxPdfBase64Length, decodePdf: decodePdfBase64 });
+  const privateLive = privateItemLiveUpdates(dependencies.repository.directShares, dependencies.notificationRealtime ?? null, app.log);
+  app.addHook("onClose", () => privateLive.close());
   if (dependencies.repository.directShares) {
-    registerDirectShareRoutes(app, { store: dependencies.repository.directShares, storage: dependencies.storage, requestActor, uuidPattern });
+    registerDirectShareRoutes(app, { store: dependencies.repository.directShares, storage: dependencies.storage, requestActor, uuidPattern,
+      onChanged: dependencies.notificationRealtime ? privateLive.changed : undefined });
   }
   const graphRelationshipService = dependencies.repository.graphRelationships
     ? new DocumentRelationshipService(dependencies.repository.graphRelationships)
@@ -1294,10 +1308,10 @@ export function buildApp(dependencies: AppDependencies) {
     }
   });
 
-  app.get<{ Params: { organizationId: string }; Querystring: PublishingQuery }>("/api/v1/organizations/:organizationId/knowledge/drafts", {
+  app.get<{ Params: { organizationId: string }; Querystring: DraftsPublishingQuery }>("/api/v1/organizations/:organizationId/knowledge/drafts", {
     schema: { params: { type: "object", required: ["organizationId"], properties: {
       organizationId: { type: "string", pattern: uuidPattern },
-    } }, querystring: publishingQuerySchema },
+    } }, querystring: draftsPublishingQuerySchema },
   }, async (request, reply) => {
     const context = await requestActor(request, reply);
     if (!context) return;
@@ -1305,7 +1319,8 @@ export function buildApp(dependencies: AppDependencies) {
       const cursor = request.query.cursor ? decodeCursor(request.query.cursor, true) : null;
       if (request.query.cursor && !cursor) return reply.code(400).send(safeError("INVALID_REQUEST", "The cursor is invalid.", request.id));
       const limit = Number(request.query.limit ?? 100);
-      const drafts = await dependencies.repository.listKnowledgeDrafts(context.userId, request.params.organizationId, { limit, cursor });
+      const scope = request.query.scope ?? "MY";
+      const drafts = await dependencies.repository.listKnowledgeDrafts(context.userId, request.params.organizationId, { limit, cursor }, scope);
       if (!drafts) return reply.code(404).send(resourceNotAvailable(request.id));
       reply.header("Cache-Control", "no-store");
       return representPublishingPage(drafts, limit, representSharedDraftSummary);
@@ -1426,6 +1441,82 @@ export function buildApp(dependencies: AppDependencies) {
       }
     });
 
+  // Decision 0044: reset an unfinished update draft on a published document back to current_publication.
+  app.post<{ Params: { organizationId: string; draftId: string } }>(
+    "/api/v1/organizations/:organizationId/knowledge/drafts/:draftId/discard-update", {
+      schema: {
+        params: { type: "object", required: ["organizationId", "draftId"], properties: {
+          organizationId: { type: "string", pattern: uuidPattern }, draftId: { type: "string", pattern: uuidPattern },
+        } },
+        headers: { type: "object", properties: { "if-match": { type: "string", maxLength: 64 } } },
+      },
+    }, async (request, reply) => {
+      const context = await requestActor(request, reply);
+      if (!context) return;
+      const expectedVersion = parseEtag(request.headers["if-match"]);
+      if (expectedVersion === "missing") return reply.code(428).send(safeError("PRECONDITION_REQUIRED", "Reload the draft before discarding.", request.id));
+      if (expectedVersion === null) return reply.code(400).send(safeError("INVALID_REQUEST", "The version precondition is invalid.", request.id));
+      if (!dependencies.repository.discardUpdateDraft) {
+        return reply.code(404).send(resourceNotAvailable(request.id));
+      }
+      try {
+        const result = await dependencies.repository.discardUpdateDraft(context.userId,
+          request.params.organizationId, request.params.draftId, expectedVersion, request.id);
+        if (result.kind === "not-found") return reply.code(404).send(resourceNotAvailable(request.id));
+        if (result.kind === "conflict") return reply.code(412).send(safeError("VERSION_CONFLICT", "This draft changed. Reload before discarding.", request.id));
+        if (result.kind === "locked") return reply.code(409).send(safeError("DRAFT_LOCKED", "Another teammate is actively editing this update draft.", request.id));
+        if (result.kind === "pending-review") return reply.code(409).send(safeError("PENDING_REVIEW", "Withdraw the pending submission before discarding the update draft.", request.id));
+        if (result.kind === "not-published") return reply.code(409).send(safeError("DRAFT_NOT_PUBLISHED", "Unpublished drafts use delete instead of discard update.", request.id));
+        if (result.replacedSourceUri) await eraseReplaced([result.replacedSourceUri], request);
+        reply.header("Cache-Control", "no-store");
+        reply.header("ETag", etag(result.currentVersion));
+        return { discarded: true, currentVersion: result.currentVersion };
+      } catch (error) {
+        request.log.error({ errorType: safeErrorType(error), requestId: request.id }, "Update draft discard failed");
+        return reply.code(500).send(safeError("INTERNAL_ERROR", "The request could not be completed.", request.id));
+      }
+    });
+
+  // Decision 0044: explicit audited Owner Department transfer for published documents (IAM_DOCUMENT_GOVERNANCE or Root).
+  app.post<{ Params: { organizationId: string; documentId: string }; Body: { targetDepartmentId: string; reason: string } }>(
+    "/api/v1/organizations/:organizationId/knowledge/documents/:documentId/transfer-department", {
+      schema: {
+        params: { type: "object", required: ["organizationId", "documentId"], properties: {
+          organizationId: { type: "string", pattern: uuidPattern }, documentId: { type: "string", pattern: uuidPattern },
+        } },
+        body: { type: "object", additionalProperties: false, required: ["targetDepartmentId", "reason"], properties: {
+          targetDepartmentId: { type: "string", pattern: uuidPattern },
+          reason: { type: "string", minLength: 1, maxLength: 1000 },
+        } },
+      },
+    }, async (request, reply) => {
+      const context = await requestActor(request, reply);
+      if (!context) return;
+      if (!dependencies.repository.transferDocumentOwnerDepartment) {
+        return reply.code(404).send(resourceNotAvailable(request.id));
+      }
+      try {
+        const result = await dependencies.repository.transferDocumentOwnerDepartment(context.userId,
+          request.params.organizationId, request.params.documentId,
+          request.body.targetDepartmentId, request.body.reason, request.id);
+        if (result.kind === "not-found") return reply.code(404).send(resourceNotAvailable(request.id));
+        if (result.kind === "invalid-reason") return reply.code(400).send(safeError("INVALID_REQUEST", "Give a reason of 1 to 1000 characters.", request.id));
+        if (result.kind === "invalid-department") return reply.code(400).send(safeError("INVALID_DEPARTMENT", "Choose an active department in this organization.", request.id));
+        if (result.kind === "not-published") return reply.code(409).send(safeError("NOT_PUBLISHED", "Only published documents can transfer Owner Department.", request.id));
+        if (result.kind === "pending-review") return reply.code(409).send(safeError("PENDING_REVIEW", "Resolve or withdraw pending review submissions before transferring Owner Department.", request.id));
+        if (result.kind === "preparing") return reply.code(409).send(safeError("PUBLICATION_PREPARING", "Wait for the current publication activation to complete before transferring Owner Department.", request.id));
+        reply.header("Cache-Control", "no-store");
+        return {
+          transferred: result.kind === "transferred",
+          previousDepartmentId: result.previousDepartmentId,
+          targetDepartmentId: result.targetDepartmentId,
+        };
+      } catch (error) {
+        request.log.error({ errorType: safeErrorType(error), requestId: request.id }, "Owner department transfer failed");
+        return reply.code(500).send(safeError("INTERNAL_ERROR", "The request could not be completed.", request.id));
+      }
+    });
+
   app.patch<{ Params: { organizationId: string; draftId: string }; Body: SharedDraftPatch & { pdfBase64?: string } }>(
     "/api/v1/organizations/:organizationId/knowledge/drafts/:draftId", {
       bodyLimit: maxPdfBase64Length + maxBodyBytes,
@@ -1504,6 +1595,19 @@ export function buildApp(dependencies: AppDependencies) {
         if (result.kind !== "updated") {
           if (stored) await dependencies.storage.remove(stored.sourceUri);
           if (result.kind === "conflict") return reply.code(412).send(safeError("VERSION_CONFLICT", "This draft changed. Reload it before saving again.", request.id));
+          if (result.kind === "locked") {
+            const editorLabel = result.activeEditorDisplayName ?? "—";
+            return reply.code(409).send({
+              error: {
+                code: "DRAFT_LOCKED",
+                message: `Currently being edited by ${editorLabel}.`,
+                activeEditorDisplayName: result.activeEditorDisplayName,
+                activeEditorUpdatedAt: result.activeEditorUpdatedAt,
+                activeEditorStale: result.activeEditorStale,
+                requestId: request.id,
+              },
+            });
+          }
           if (result.kind === "invalid-metadata") return reply.code(400).send(safeError("INVALID_METADATA", "The draft metadata is invalid.", request.id));
           if (result.kind === "invalid-target-readers") {
             return reply.code(400).send({ error: { code: "INVALID_TARGET_READERS", message: result.reason,
@@ -1570,6 +1674,19 @@ export function buildApp(dependencies: AppDependencies) {
           request.headers["idempotency-key"] as string, request.id);
         if (result.kind === "not-found") return reply.code(404).send(resourceNotAvailable(request.id));
         if (result.kind === "conflict") return reply.code(409).send(safeError("SUBMISSION_CONFLICT", "Reload this draft and its review status.", request.id));
+        if (result.kind === "locked") {
+          const editorLabel = result.activeEditorDisplayName ?? "—";
+          return reply.code(409).send({
+            error: {
+              code: "DRAFT_LOCKED",
+              message: `Currently being edited by ${editorLabel}.`,
+              activeEditorDisplayName: result.activeEditorDisplayName,
+              activeEditorUpdatedAt: result.activeEditorUpdatedAt,
+              activeEditorStale: result.activeEditorStale,
+              requestId: request.id,
+            },
+          });
+        }
         if (result.kind === "not-ready") return reply.code(409).send(safeError("DRAFT_NOT_READY", "Complete document details and readers, then save before submitting.", request.id));
         reply.header("Cache-Control", "no-store");
         return reply.code(result.kind === "submitted" ? 201 : 200).send(representSubmission(result.submission));
@@ -2270,6 +2387,7 @@ export function buildApp(dependencies: AppDependencies) {
         && matchesPublicationScope(item.targetReaders?.mode, scope)
         && (scope !== "SHARED" || !item.authoredByActor));
       return { items: readable.map(({ sourceUri: _sourceUri, authoredByActor: _authoredByActor, targetReaders, ...item }) => ({ ...item,
+        ...(item.management?.summary ? { summary: item.management.summary } : {}),
         targetReaders: representReaderMode(targetReaders),
         publishedAt: item.publishedAt.toISOString(), validFrom: item.validFrom.toISOString(),
         validUntil: item.validUntil?.toISOString() ?? null })) };
@@ -2357,8 +2475,15 @@ export function buildApp(dependencies: AppDependencies) {
         reply.header("Cache-Control", "no-store");
         return { id: publication.id, draftId: publication.draftId, title: publication.title,
           isAuthor: stillAuthorized.authoredByActor ?? false,
+          authorName: stillAuthorized.authorName ?? null,
+          originalAuthorId: stillAuthorized.originalAuthorId ?? null,
+          originalAuthorDisplayName: stillAuthorized.originalAuthorDisplayName ?? null,
+          contributors: stillAuthorized.contributors ?? [],
+          canUpdate: stillAuthorized.canUpdate ?? false,
+          ...(stillAuthorized.activeEditor ? { activeEditor: stillAuthorized.activeEditor } : {}),
           earlier: publication.earlier ?? false, currentPublishedVersionId: publication.currentPublishedVersionId ?? publication.id,
           management: publication.management,
+          ...(publication.management?.summary ? { summary: publication.management.summary } : {}),
           canEditRelationships,
           classification: publication.classification,
           responsibleDepartmentId: publication.responsibleDepartmentId,
@@ -2500,6 +2625,7 @@ export function buildApp(dependencies: AppDependencies) {
         if (stored) await dependencies.storage.remove(stored.sourceUri);
         return reply.code(409).send(safeError("PDF_ITEM_NOT_EDITABLE", "A PDF can't be edited as text. Rename it or replace the file.", request.id));
       }
+      privateLive.saved(context.userId, organizationId, draftId);
       await eraseReplaced(result.replacedSourceUris, request);
       const representation = await representDraft(result.draft, dependencies.storage);
       reply.header("ETag", etag(result.draft.currentVersion));
@@ -2634,6 +2760,7 @@ export function buildApp(dependencies: AppDependencies) {
         if (update.kind === "wrong-kind") return reply.code(409).send(safeError("NOT_A_PDF_ITEM", "Only a PDF item can take a PDF file.", request.id));
         return reply.code(404).send(resourceNotAvailable(request.id));
       }
+      privateLive.saved(context.userId, organizationId, draftId);
       await eraseReplaced(update.replacedSourceUris, request);
       reply.header("ETag", etag(update.draft.currentVersion));
       return representPrivateNote(update.draft, "");
@@ -2871,6 +2998,10 @@ async function readKnowledgeContent(storage: PrivateContentStorage, sourceUri: s
 function representSharedDraft(draft: SharedKnowledgeDraft, body: string) {
   return {
     management: draft.management, hasPublishedVersion: draft.hasPublishedVersion,
+    ...(draft.isOriginalAuthor !== undefined ? { isOriginalAuthor: draft.isOriginalAuthor } : {}),
+    ...(draft.originalAuthorDisplayName !== undefined ? { originalAuthorDisplayName: draft.originalAuthorDisplayName } : {}),
+    ...(draft.activeEditor !== undefined ? { activeEditor: draft.activeEditor } : {}),
+    ...(draft.canDiscardUpdate !== undefined ? { canDiscardUpdate: draft.canDiscardUpdate } : {}),
     id: draft.id,
     organizationId: draft.organizationId,
     title: draft.title,
@@ -2895,6 +3026,10 @@ function representSharedDraft(draft: SharedKnowledgeDraft, body: string) {
 function representSharedDraftSummary(draft: SharedKnowledgeDraft) {
   return {
     canDelete: draft.canDelete ?? false,
+    ...(draft.isOriginalAuthor !== undefined ? { isOriginalAuthor: draft.isOriginalAuthor } : {}),
+    ...(draft.originalAuthorDisplayName !== undefined ? { originalAuthorDisplayName: draft.originalAuthorDisplayName } : {}),
+    ...(draft.activeEditor !== undefined ? { activeEditor: draft.activeEditor } : {}),
+    ...(draft.canDiscardUpdate !== undefined ? { canDiscardUpdate: draft.canDiscardUpdate } : {}),
     management: draft.management, hasPublishedVersion: draft.hasPublishedVersion,
     id: draft.id,
     organizationId: draft.organizationId,

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ApiError, listClosedPublicationReports, listGovernancePublications, loadGovernanceInspection,
   listPublicationRenewals, type PublicationRenewalState,
-  openGovernanceInspection, withdrawPublication,
+  openGovernanceInspection, transferDocumentOwnerDepartment, withdrawPublication,
   type GovernanceDocument, type GovernanceInspection, type GovernancePublication, type GovernanceReaderMode,
   type PublicationReport } from "../shared/api-client";
 import type { Platform } from "../shared/types";
@@ -86,6 +86,62 @@ export function GovernanceContentDialog({ document, heading, onClose }: { docume
 }
 
 type WithdrawTarget = { documentId: string; title: string };
+type TransferTarget = { documentId: string; title: string; currentDepartmentId: string | null };
+
+function TransferDepartmentDialog({ target, departments, platform, organizationId, onDone, onClose }: {
+  target: TransferTarget;
+  departments: ReadonlyArray<{ id: string; name: string }>;
+  platform: Platform;
+  organizationId: string;
+  onDone: () => void;
+  onClose: () => void;
+}) {
+  const choices = departments.filter((dept) => dept.id !== target.currentDepartmentId);
+  const [targetDepartmentId, setTargetDepartmentId] = useState(choices[0]?.id ?? "");
+  const [reason, setReason] = useState("");
+  const [attempted, setAttempted] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const missing = !reason.trim() || !targetDepartmentId;
+  const submit = async () => {
+    setAttempted(true);
+    if (missing) return;
+    setBusy(true); setError("");
+    try {
+      await transferDocumentOwnerDepartment(platform, organizationId, target.documentId, targetDepartmentId, reason.trim());
+      onDone();
+    } catch (cause) {
+      setError(failure(cause, "Couldn’t transfer the owner department."));
+      setBusy(false);
+    }
+  };
+  return <KnowledgeDialog title="Transfer owner department" subtitle={target.title} icon="building" compact dismissible={!busy} onClose={onClose}>
+    <form className="reason-dialog-form" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+      <div className="reason-dialog-body">
+        <label className="island-field">New owner department
+          <select value={targetDepartmentId} disabled={busy || choices.length === 0}
+            onChange={(event) => setTargetDepartmentId(event.target.value)}>
+            {choices.length === 0
+              ? <option value="">No other active departments</option>
+              : choices.map((dept) => <option key={dept.id} value={dept.id}>{dept.name}</option>)}
+          </select>
+        </label>
+        <ReasonField label="Reason" value={reason} placeholder="Why is ownership transferring to this department?"
+          busy={busy} showMissing={attempted && !reason.trim()} onChange={setReason} />
+        <ReasonNotice icon="building" tone="default">
+          <p>Future maintenance and department reviews will route to the new Owner Department. Transfers are blocked while a submission is pending review.</p>
+        </ReasonNotice>
+        {error && <p role="alert" className="knowledge-live-error">{error}</p>}
+      </div>
+      <div className="reason-dialog-footer">
+        <button type="button" className="secondary-button" disabled={busy} onClick={onClose}>Cancel</button>
+        <button type="submit" className="primary-button" disabled={busy || choices.length === 0}>
+          {busy ? "Transferring…" : "Transfer department"}
+        </button>
+      </div>
+    </form>
+  </KnowledgeDialog>;
+}
 
 function WithdrawPublicationDialog({ target, platform, organizationId, onDone, onClose }: {
   target: WithdrawTarget; platform: Platform; organizationId: string; onDone: () => void; onClose: () => void;
@@ -190,8 +246,9 @@ export function ClosedPublicationReportsPanel({ platform, organizationId, refres
 }
 
 /** Decision 0023: Administration → Documents. Metadata only until the Admin opens an audited inspection. */
-export function GovernanceDocumentsPanel({ platform, organizationId, departmentName, requestedInspection, onInspectionRequestHandled }: {
+export function GovernanceDocumentsPanel({ platform, organizationId, departmentName, departments = [], requestedInspection, onInspectionRequestHandled }: {
   platform: Platform; organizationId: string; departmentName: (id: string | null) => string;
+  departments?: ReadonlyArray<{ id: string; name: string }>;
   requestedInspection?: { documentId: string; title: string } | null;
   onInspectionRequestHandled?: () => void;
 }) {
@@ -202,6 +259,7 @@ export function GovernanceDocumentsPanel({ platform, organizationId, departmentN
   const [inspectTarget, setInspectTarget] = useState<WithdrawTarget | null>(null);
   const [inspection, setInspection] = useState<GovernanceInspection | null>(null);
   const [withdrawing, setWithdrawing] = useState<WithdrawTarget | null>(null);
+  const [transferring, setTransferring] = useState<TransferTarget | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [validity, setValidity] = useState<Map<string, PublicationRenewalState>>(() => new Map());
   const [validityFilter, setValidityFilter] = useState<GovernanceValidityFilter>("");
@@ -257,6 +315,9 @@ export function GovernanceDocumentsPanel({ platform, organizationId, departmentN
             : status.tone === "is-attention" ? "tone-warning" : status.tone === "is-info" ? "tone-info" : ""}`}>{status.label}</span> : "—"}</IslandCell>
           <IslandCell className="island-row-cell governance-row-actions">
             {state?.canRenew && <button type="button" className="secondary-button" onClick={() => setRenewing(state)}>Renew</button>}
+            {departments.length > 1 && <button type="button" className="secondary-button"
+              onClick={() => setTransferring({ documentId: item.documentId, title: item.title, currentDepartmentId: item.responsibleDepartmentId })}>
+              Transfer department</button>}
             {item.readable ? <span className="island-meta">Readable from Home</span>
               : <button type="button" className="secondary-button" onClick={() => setInspectTarget({ documentId: item.documentId, title: item.title })}>Inspect</button>}
             <button type="button" className="secondary-button governance-danger-text"
@@ -281,6 +342,8 @@ export function GovernanceDocumentsPanel({ platform, organizationId, departmentN
           : governanceReadersLabel(inspection.readers.mode, inspection.readers.departmentId, departmentName)}</dd>
         <dt>Open until</dt><dd>{new Date(inspection.expiresAt).toLocaleTimeString()} if idle</dd>
       </dl>} />}
+    {transferring && <TransferDepartmentDialog target={transferring} departments={departments} platform={platform} organizationId={organizationId}
+      onClose={() => setTransferring(null)} onDone={() => { setTransferring(null); setMessage("Owner department transferred"); reload(); }} />}
     {withdrawing && <WithdrawPublicationDialog target={withdrawing} platform={platform} organizationId={organizationId}
       onClose={() => setWithdrawing(null)} onDone={() => { setWithdrawing(null); setMessage("Publication withdrawn"); reload(); }} />}
     {renewing && <RenewPublicationDialog target={renewing} platform={platform} organizationId={organizationId}

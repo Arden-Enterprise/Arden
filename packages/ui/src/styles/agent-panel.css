@@ -71,7 +71,9 @@
   .agent-panel .ask-composer.is-panel { margin-bottom: max(12px, env(safe-area-inset-bottom)); }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .agent-panel .ask-message { animation: agent-message-in 240ms var(--arden-motion-ease) both; }
+  .agent-panel :is(.ask-message.is-member, .ask-conversation.is-private .ask-message) {
+    animation: agent-message-in 240ms var(--arden-motion-ease) both;
+  }
   .agent-panel-starters > button { animation: agent-message-in 260ms var(--arden-motion-ease) both; animation-delay: calc(60ms + var(--i, 0) * 40ms); }
 }
 @media (prefers-reduced-motion: reduce) {

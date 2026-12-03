@@ -340,19 +340,21 @@ describe("start review from a document", () => {
     vi.spyOn(maintenance, "createMaintenanceCase")
       .mockRejectedValue(new api.ApiError(404, "That case is unavailable.", "MAINTENANCE_UNAVAILABLE"));
     await openDocument();
-    fireEvent.click(await screen.findByRole("button", { name: "Start review" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Report an issue/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Reviewer intake" }));
     fireEvent.change(screen.getByLabelText("Review objective"), { target: { value: "Check the escalation steps." } });
-    fireEvent.click(screen.getAllByRole("button", { name: "Start review" }).at(-1)!);
+    fireEvent.click(screen.getByRole("button", { name: "Start review" }));
     expect((await screen.findByRole("alert")).textContent)
       .toBe("An assigned reviewer who didn’t author this document can start the review.");
     expect(screen.queryByRole("button", { name: "Retry", exact: true })).toBeNull();
   });
 
-  it("does not offer a review of the reader's own document", async () => {
+  it("does not offer reviewer intake on the reader's own document", async () => {
     mockWorkspace([{ id: "doc", organizationId: "org", title: "Synthetic policy", classification: "INTERNAL",
       responsibleDepartmentId: "hr" } as unknown as api.KnowledgeDraftSummary]);
     await openDocument();
-    expect(await screen.findByRole("button", { name: /Report an issue/ })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: /Report an issue/ }));
+    expect(screen.queryByRole("button", { name: "Reviewer intake" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Start review" })).toBeNull();
   });
 });

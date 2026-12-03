@@ -13,6 +13,7 @@ from arden_ai.infrastructure import (
     Settings,
     get_settings,
 )
+from arden_ai.infrastructure.draft_summary import OpenAIDraftSummarizer
 from arden_ai.infrastructure.hybrid import HybridRetriever
 from arden_ai.infrastructure.maintenance_analysis import OpenAIMaintenanceAnalyzer
 from arden_ai.infrastructure.maintenance_similarity import OpenAIMaintenanceSimilarityMatcher
@@ -65,6 +66,7 @@ def create_app(
             if service_settings.maintenance_provider_enabled
             else None
         ),
+        draft_summary_factory=lambda: OpenAIDraftSummarizer(service_settings).summarize,
         governed_factory=lambda: GovernedAnswerer(
             HybridRetriever(ChromaPermissionAwareRetriever(service_settings)),
             OpenAIGroundedAnswerGenerator(service_settings),

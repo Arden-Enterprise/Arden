@@ -176,7 +176,7 @@ describe("ArdenShell browser history", () => {
       fireEvent.click(directShare);
       await screen.findByText("Workshop handover.");
       await waitFor(() => expect(window.location.pathname).toBe("/shared/direct-note"));
-      expect(getDirect).toHaveBeenCalledWith("web", "org-1", direct.id);
+      expect(getDirect).toHaveBeenCalledWith("web", "org-1", direct.id, expect.any(AbortSignal));
       fireEvent.click(screen.getByRole("button", { name: "Back to Workspace" }));
       await waitFor(() => expect(window.location.pathname).toBe("/workspace"));
     } finally {
@@ -286,7 +286,7 @@ describe("ArdenShell browser history", () => {
     expect(screen.getByText("No matching submissions")).toBeTruthy();
   });
 
-  it("opens a Home type shortcut as the active Master List page and returns to Home", async () => {
+  it("opens a Home type shortcut in Master List with the Type filter applied", async () => {
     const guide: apiClient.PublishedKnowledge = { ...organizationPublication,
       management: { type: "Guide", version: "1.0", expirationDate: null, changeNote: "" } };
     vi.mocked(apiClient.listPublishedKnowledge).mockImplementation(async (_platform, _org, scope) =>
@@ -294,13 +294,12 @@ describe("ArdenShell browser history", () => {
     await enterWorkspace();
     const nav = within(screen.getByRole("navigation", { name: "Workspace" }));
     fireEvent.click(await screen.findByRole("button", { name: /^Guide$/ }));
-    await waitFor(() => expect(window.location.pathname).toBe("/master-list"));
-    expect(nav.getByRole("button", { name: "Master List" }).getAttribute("aria-current")).toBe("page");
-    expect(nav.getByRole("button", { name: "Home" }).hasAttribute("aria-current")).toBe(false);
+    expect(window.location.pathname).toBe("/master-list");
+    expect(screen.getByRole("heading", { name: "Master List" })).toBeTruthy();
     expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Type" }).value).toBe("Guide");
-    window.history.back();
+    fireEvent.click(nav.getByRole("button", { name: "Home" }));
     await screen.findByRole("heading", { name: "Handbooks" });
-    await waitFor(() => expect(nav.getByRole("button", { name: "Home" }).getAttribute("aria-current")).toBe("page"));
+    expect(nav.getByRole("button", { name: "Home" }).getAttribute("aria-current")).toBe("page");
   });
 
   it("searches only Organization publications in Master List and returns to the filtered results", async () => {
@@ -312,11 +311,8 @@ describe("ArdenShell browser history", () => {
     await waitFor(() => expect(list).toHaveBeenCalledWith("web", "org-1", "ORGANIZATION"));
     expect(list.mock.calls.filter(call => call[2] === "ORGANIZATION")).toHaveLength(1);
     list.mockClear();
-    const nav = within(screen.getByRole("navigation", { name: "Workspace" }));
-    fireEvent.click(nav.getByRole("button", { name: "Master List" }));
-    await waitFor(() => expect(window.location.pathname).toBe("/master-list"));
+    fireEvent.click(screen.getByRole("button", { name: "Master List" }));
     const table = within(await screen.findByRole("table", { name: "Master List" }));
-    expect(list).toHaveBeenCalledExactlyOnceWith("web", "org-1", "ORGANIZATION");
     expect(table.queryByText(departmentPublication.title)).toBeNull();
     const search = screen.getByRole("searchbox", { name: "Search organization documents" });
     fireEvent.change(search, { target: { value: "annual leave" } });
@@ -325,8 +321,7 @@ describe("ArdenShell browser history", () => {
     await screen.findByRole("heading", { name: organizationPublication.title });
     await waitFor(() => expect(window.location.pathname).toBe("/master-list/organization-policy"));
     expect(load).toHaveBeenCalledWith("web", "org-1", organizationPublication.id);
-    expect(nav.getByRole("button", { name: "Master List" }).getAttribute("aria-current")).toBe("page");
-    fireEvent.click(within(screen.getByRole("main")).getByRole("button", { name: /^Master List$/ }));
+    fireEvent.click(within(screen.getByRole("main")).getByRole("button", { name: "Master List" }));
     expect(await screen.findByDisplayValue("annual leave")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Read Business travel/ })).toBeNull();
   });
@@ -344,9 +339,8 @@ describe("ArdenShell browser history", () => {
       citations: [{ documentId: publication.draftId, versionId: publication.id, blockId: "b1", page: 2,
         excerpt: "Leave policy excerpt.", title: publication.title, version: "1.0", scope: "Company", classification: "INTERNAL" }],
     });
+    window.history.replaceState(null, "", "/ask");
     await enterWorkspace();
-    const nav = within(screen.getByRole("navigation", { name: "Workspace" }));
-    fireEvent.click(nav.getByRole("button", { name: "Ask Arden" }));
     const ask = within(await screen.findByRole("main", { name: "Ask Arden" }));
     fireEvent.change(ask.getByRole("textbox", { name: "Ask Arden" }), { target: { value: "How many leave days?" } });
     fireEvent.click(ask.getByRole("button", { name: "Send message" }));
@@ -359,7 +353,7 @@ describe("ArdenShell browser history", () => {
     await waitFor(() => expect(window.location.pathname).toBe(backPath));
   });
 
-  it("opens an answer's primary source in Master List even without a passage anchor", async () => {
+  it("opens an answer's primary source in Master List reader even without a passage anchor", async () => {
     const documentId = "00000000-0000-4000-8000-000000000001";
     const versionId = "00000000-0000-4000-8000-000000000002";
     const publication = { ...organizationPublication, id: versionId, draftId: documentId, isAuthor: true };
@@ -384,8 +378,8 @@ describe("ArdenShell browser history", () => {
         openTarget: "READER", canReportIssue: false, canOpenMaintenance: false, canRenew: false,
       } },
     });
+    window.history.replaceState(null, "", "/ask");
     await enterWorkspace();
-    fireEvent.click(within(screen.getByRole("navigation", { name: "Workspace" })).getByRole("button", { name: "Ask Arden" }));
     const ask = within(await screen.findByRole("main", { name: "Ask Arden" }));
     fireEvent.change(ask.getByRole("textbox", { name: "Ask Arden" }), { target: { value: "How many leave days?" } });
     fireEvent.click(ask.getByRole("button", { name: "Send message" }));
@@ -395,7 +389,7 @@ describe("ArdenShell browser history", () => {
     expect(load).toHaveBeenCalledWith("web", "org-1", versionId);
   });
 
-  it("refuses a Master List link to a publication that is readable only by the department", async () => {
+  it("refuses a legacy Master List link to a publication that is readable only by the department", async () => {
     const load = vi.spyOn(apiClient, "loadPublishedKnowledge").mockResolvedValue(departmentPublication);
     window.history.replaceState(null, "", "/master-list/restricted-policy");
     await enterWorkspace();
@@ -489,6 +483,8 @@ describe("ArdenShell browser history", () => {
     const startLength = window.history.length;
 
     fireEvent.click(screen.getAllByRole("button", { name: "Ask Arden" })[0]);
+    const askPanel = await screen.findByRole("complementary", { name: "Ask Arden" });
+    fireEvent.click(within(askPanel).getByRole("button", { name: "Open Ask Arden" }));
     await waitFor(() => expect(window.location.pathname).toBe("/ask"));
     expect(window.history.length).toBe(startLength + 1);
     expect(visibleSlot()).toBe("ask");
@@ -603,6 +599,8 @@ describe("ArdenShell browser history", () => {
   it("leaves the desktop file address alone", async () => {
     await enterWorkspace("desktop");
     fireEvent.click(screen.getAllByRole("button", { name: "Ask Arden" })[0]);
+    const askPanel = await screen.findByRole("complementary", { name: "Ask Arden" });
+    fireEvent.click(within(askPanel).getByRole("button", { name: "Open Ask Arden" }));
     await waitFor(() => expect(visibleSlot()).toBe("ask"));
     expect(window.location.pathname).toBe("/");
   });
