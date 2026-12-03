@@ -1225,7 +1225,9 @@ describe.skipIf(!databaseUrl)("Target Readers with real PostgreSQL (migration 00
 
   });
 
-  describe("decision 0032 expired visibility and renewal (migration 0068)", () => {
+  // Each case publishes and decides several real submissions; under the full parallel CI suite a few of them took
+  // 3 s of the 5 s default on staging, so this group uses the 30 s budget other real-database suites use.
+  describe("decision 0032 expired visibility and renewal (migration 0068)", { timeout: 30_000 }, () => {
     const createdGrants: string[] = [];
     afterEach(async () => {
       const pending = createdGrants.splice(0);
