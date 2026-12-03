@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import Fastify from "fastify";
 import { afterEach, expect, it, vi } from "vitest";
 import { registerWritingRoutes } from "./routes.js";
@@ -95,4 +96,53 @@ it("rejects a reformat that changes words or an improve that changes protected i
     action: "IMPROVE", status: "CHANGED", text: "See [new](https://other.example).", sourceQuote: "" });
   expect((await protectedLink.run({ payload: { ...protectedLink.payload,
     text: "See [original](https://example.test)." } })).statusCode).toBe(503);
+});
+
+const organizationFixture = JSON.parse(readFileSync(new URL("./fixtures/organize-note-v1.json", import.meta.url), "utf8")) as {
+  request: { contractVersion: 1; requestId: string; action: "ORGANIZE"; sources: { id: string; text: string }[] };
+  response: { sections: { heading: string; layout: string; sourceIds: string[] }[] };
+};
+const { contractVersion: _version, ...organizePayload } = organizationFixture.request;
+
+it("returns the validated plan through the existing opt-in route", async () => {
+  const h = harness();
+  h.writing.mockResolvedValueOnce(organizationFixture.response);
+  const response = await h.run({ payload: organizePayload });
+  expect(response.statusCode).toBe(200);
+  expect(response.json()).toEqual(organizationFixture.response);
+  expect(h.writing).toHaveBeenCalledWith(organizationFixture.request);
+  expect(h.membership).toHaveBeenCalledTimes(2);
+  const disabled = harness(false);
+  expect((await disabled.run({ payload: organizePayload })).statusCode).toBe(503);
+  expect(disabled.writing).not.toHaveBeenCalled();
+});
+
+it.each([
+  { sourceIds: ["S1", "S2"] },
+  { sourceIds: ["S1", "S2", "S2"] },
+  { sourceIds: ["S1", "S2", "S9"] },
+])(
+  "rejects a plan with invalid source coverage ($sourceIds)", async ({ sourceIds }) => {
+    const h = harness();
+    h.writing.mockResolvedValueOnce({ ...organizationFixture.response,
+      sections: [{ heading: "Layout", layout: "KEEP", sourceIds }] });
+    expect((await h.run({ payload: organizePayload })).statusCode).toBe(503);
+  },
+);
+
+it("rewrites only a bounded selection with a separate instruction and validates inline output", async () => {
+  const fixture = JSON.parse(readFileSync(new URL("./fixtures/rewrite-v1.json", import.meta.url), "utf8"));
+  const { contractVersion: _version, ...payload } = fixture.request;
+  const h = harness();
+  for (const invalid of [{ ...payload, scope: "PAGE" }, { ...payload, instruction: "   " },
+    { ...payload, instruction: "📘".repeat(501) }, { ...payload, text: "Paragraph one.\nParagraph two." }]) {
+    expect([400, 422]).toContain((await h.run({ payload: invalid })).statusCode);
+  }
+  expect(h.writing).not.toHaveBeenCalled();
+  h.writing.mockResolvedValueOnce(fixture.response);
+  expect((await h.run({ payload })).json()).toEqual(fixture.response);
+  expect(h.writing).toHaveBeenCalledWith(fixture.request);
+  const badOutput = harness();
+  badOutput.writing.mockResolvedValueOnce({ ...fixture.response, text: "First line.\nSecond line." });
+  expect((await badOutput.run({ payload })).statusCode).toBe(503);
 });

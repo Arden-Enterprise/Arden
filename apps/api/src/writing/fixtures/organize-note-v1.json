@@ -1,0 +1,49 @@
+{
+  "request": {
+    "contractVersion": 1,
+    "requestId": "10000000-0000-4000-8000-000000000007",
+    "action": "ORGANIZE",
+    "sources": [
+      {
+        "id": "S1",
+        "text": "Buổi đào tạo diễn ra lúc 14:30 thứ Năm. "
+      },
+      {
+        "id": "S2",
+        "text": "Hạn đăng ký là 12:00 trưa thứ Tư. "
+      },
+      {
+        "id": "S3",
+        "text": "Nộp bài trong hai ngày làm việc."
+      }
+    ]
+  },
+  "response": {
+    "contractVersion": 1,
+    "requestId": "10000000-0000-4000-8000-000000000007",
+    "action": "ORGANIZE",
+    "sections": [
+      {
+        "heading": "Lịch đào tạo",
+        "layout": "KEEP",
+        "sourceIds": [
+          "S1"
+        ]
+      },
+      {
+        "heading": "Đăng ký",
+        "layout": "KEEP",
+        "sourceIds": [
+          "S2"
+        ]
+      },
+      {
+        "heading": "Bài thực hành",
+        "layout": "KEEP",
+        "sourceIds": [
+          "S3"
+        ]
+      }
+    ]
+  }
+}

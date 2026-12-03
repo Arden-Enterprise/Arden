@@ -34,22 +34,16 @@ it("shows a suggestion and changes the text only after explicit Replace", async 
   expect(onApply).toHaveBeenCalledWith("revised", "IMPROVE");
 });
 
-it("shows Explain in the panel without offering Replace", async () => {
-  vi.spyOn(api, "runWritingAction").mockResolvedValue({ status: "EXPLAINED", text: "A simple idea.", sourceQuote: "" });
-  const { onApply } = panel();
-  fireEvent.click(screen.getByRole("button", { name: "Explain" }));
-  await screen.findByLabelText("AI explanation");
-  expect(screen.queryByRole("button", { name: "Replace selection" })).toBeNull();
-  expect(onApply).not.toHaveBeenCalled();
-});
-
-it("sends the whole page and shows an exact quote for a page explanation", async () => {
-  const run = vi.spyOn(api, "runWritingAction").mockResolvedValue({ status: "EXPLAINED",
-    text: "It describes a chosen passage.", sourceQuote: "Alpha selected omega." });
-  panel({ text: "Alpha selected omega.", scope: "PAGE" });
-  fireEvent.click(screen.getByRole("button", { name: "Explain" }));
-  await screen.findByText(/From this note:/);
-  expect(run).toHaveBeenCalledWith("web", organizationId, "EXPLAIN", "Alpha selected omega.", "PAGE", expect.any(AbortSignal));
+it("offers Organize note only when the note menu supplies the action", () => {
+  const sharedDraft = panel();
+  expect(screen.queryByRole("button", { name: "Explain" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Organize note" })).toBeNull();
+  sharedDraft.unmount();
+  const onOrganize = vi.fn();
+  panel({ scope: "PAGE", onOrganize });
+  expect(screen.queryByRole("button", { name: "Explain" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Organize note" }));
+  expect(onOrganize).toHaveBeenCalledOnce();
 });
 
 it("offers Replace page for a whole-page rewrite", async () => {
@@ -61,11 +55,11 @@ it("offers Replace page for a whole-page rewrite", async () => {
   expect(onApply).toHaveBeenCalledWith("**Rewritten** note", "IMPROVE");
 });
 
-it("keeps Explain available when page formatting prevents a safe replacement", () => {
-  panel({ scope: "PAGE", canApply: false });
+it("keeps Organize note available when page formatting prevents a safe text replacement", () => {
+  panel({ scope: "PAGE", canApply: false, onOrganize: vi.fn() });
   expect((screen.getByRole("button", { name: "Improve Writing" }) as HTMLButtonElement).disabled).toBe(true);
   expect((screen.getByRole("button", { name: "Reformat" }) as HTMLButtonElement).disabled).toBe(true);
-  expect((screen.getByRole("button", { name: "Explain" }) as HTMLButtonElement).disabled).toBe(false);
+  expect((screen.getByRole("button", { name: "Organize note" }) as HTMLButtonElement).disabled).toBe(false);
   expect(screen.getByRole("status").textContent).toContain("select text in one paragraph with a single style");
 });
 

@@ -37,7 +37,13 @@ from arden_ai.contracts.submission_review import (
     SubmissionReviewResponse,
     SubmissionReviewResponseV2,
 )
-from arden_ai.contracts.writing import WritingRequest, WritingResponse
+from arden_ai.contracts.writing import (
+    OrganizeNoteRequest,
+    OrganizeNoteResponse,
+    RewriteRequest,
+    WritingRequest,
+    WritingResponse,
+)
 from arden_ai.domain.semantic_document import SemanticDocument
 
 
@@ -100,7 +106,11 @@ def build_schemas() -> dict[str, dict[str, object]]:
             title="Arden submission review contract v1",
         )[1],
         "writing-v1.schema.json": models_json_schema(
-            [(WritingRequest, "validation"), (WritingResponse, "validation")],
+            [
+                (WritingRequest, "validation"), (WritingResponse, "validation"),
+                (RewriteRequest, "validation"),
+                (OrganizeNoteRequest, "validation"), (OrganizeNoteResponse, "validation"),
+            ],
             by_alias=True,
             title="Arden writing action contract v1",
         )[1],
