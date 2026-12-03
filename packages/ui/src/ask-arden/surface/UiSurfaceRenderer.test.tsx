@@ -818,6 +818,131 @@ describe("UiSurfaceRenderer — XSS hardening and graceful fallback", () => {
 });
 
 describe("Ask Arden chat UI integration (AskArdenPage + AgentPanel)", () => {
+  it("keeps starters editable and opens product help without sending a chat request", async () => {
+    const askSpy = vi.spyOn(api, "askArden").mockResolvedValue({
+      status: "NO_MATCH", answer: "No sources found.", citations: [],
+      conversationId: "conv-starter", turnId: "turn-1", revision: 1,
+    });
+    render(<AskArdenPage platform="web" organizationId="org-1" />);
+    const starters = within(screen.getByRole("group", { name: "Starter prompts" }));
+    const input = screen.getByRole("textbox", { name: "Ask Arden" }) as HTMLTextAreaElement;
+    fireEvent.click(starters.getByRole("button", { name: "Find a document" }));
+    expect(input.value).toBe("Find a document about ");
+    fireEvent.click(starters.getByRole("button", { name: "What is the process for…?" }));
+    expect(input.value).toBe("What is the process for ");
+    const help = starters.getByRole("button", { name: "How do I use Ask Arden?" });
+    help.focus();
+    fireEvent.click(help);
+    const dialog = screen.getByRole("dialog", { name: "How to use Ask Arden" });
+    expect(within(dialog).getByText(/published documents you can read/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close dialog" }));
+    expect(input.value).toBe("What is the process for ");
+    fireEvent.change(input, { target: { value: "Cách dùng Ask Arden?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    expect(screen.getByRole("dialog", { name: "How to use Ask Arden" })).toBeTruthy();
+    expect(askSpy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Close dialog" }));
+    fireEvent.change(input, { target: { value: "What is the process for replacing a laptop?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await screen.findByText("No sources found.");
+    expect(askSpy).toHaveBeenCalledExactlyOnceWith("web", "org-1",
+      "What is the process for replacing a laptop?", expect.any(Object));
+  });
+
+  it("opens and summarizes the selected search result while retaining View sources", async () => {
+    const doc = makeHydratedDoc({ title: "Travel procedure", version: "2.1" });
+    const resultSurface: BoundUiSurface = {
+      display: "DOCUMENT_RESULTS", schemaVersion: 1, rootId: "results",
+      nodes: { results: { kind: "stack", childIds: ["doc"] },
+        doc: { kind: "document_item", documentId: DOC_1, publishedVersionId: VER_1 } },
+      bindings: { documents: [{ documentId: DOC_1, publishedVersionId: VER_1 }], citationIndexes: [] },
+    };
+    const ask = vi.spyOn(api, "askArden")
+      .mockResolvedValueOnce({ requestId: "search-1", status: "ANSWERED", answer: "Documents found",
+        conversationId: "conversation", revision: 1, turnId: "turn-1", citations: [], uiSurface: resultSurface,
+        hydratedDocuments: { [VER_1]: doc } })
+      .mockResolvedValueOnce({ requestId: "summary-1", status: "ANSWERED", answer: "Get approval before booking. [1]",
+        conversationId: "conversation", revision: 2, turnId: "turn-2", citations: [citation1] });
+    const open = vi.fn();
+    render(<AskArdenPage platform="web" organizationId="org-1" onOpenCitation={open} />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Ask Arden" }), { target: { value: "Find a document about travel" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open document · Travel procedure" }));
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ documentId: DOC_1, versionId: VER_1 }));
+    fireEvent.click(screen.getByRole("button", { name: "Summarize · Travel procedure" }));
+    expect(await screen.findByText("Get approval before booking.")).toBeTruthy();
+    expect(ask.mock.calls[1]?.[3]).toMatchObject({ conversationId: "conversation", expectedRevision: 1,
+      summarySource: { sourceRequestId: "search-1", documentId: DOC_1, publishedVersionId: VER_1 } });
+    fireEvent.click(screen.getByRole("button", { name: /View sources/i }));
+    expect(await screen.findByRole("heading", { name: "Sources" })).toBeTruthy();
+  });
+
+  it("only pins the version when explicitly selected, then clears it on a new topic or removal", async () => {
+    const doc = makeHydratedDoc({ title: "Travel procedure", version: "2.1" });
+    const resultSurface: BoundUiSurface = {
+      display: "DOCUMENT_RESULTS", schemaVersion: 1, rootId: "results",
+      nodes: { results: { kind: "stack", childIds: ["doc"] },
+        doc: { kind: "document_item", documentId: DOC_1, publishedVersionId: VER_1 } },
+      bindings: { documents: [{ documentId: DOC_1, publishedVersionId: VER_1 }], citationIndexes: [] },
+    };
+    const answer = (answer: string, revision: number, cleared = false): api.AskArdenAnswer => ({
+      status: "ANSWERED", answer, conversationId: "conversation", revision, turnId: "turn-" + revision,
+      citations: [citation1], ...(cleared ? { documentFocusCleared: true } : {}),
+    });
+    const ask = vi.spyOn(api, "askArden")
+      .mockResolvedValueOnce({ ...answer("Documents found", 1), requestId: "travel-result", citations: [],
+        uiSurface: resultSurface, hydratedDocuments: { [VER_1]: doc } })
+      .mockResolvedValueOnce(answer("Travel summary.", 2))
+      .mockResolvedValueOnce(answer("The deadline is five days.", 3))
+      .mockResolvedValueOnce(answer("Remote locations can request an exception.", 4))
+      .mockResolvedValueOnce(answer("Annual leave is a separate policy.", 5, true))
+      .mockResolvedValueOnce(answer("Company answer with no focus.", 6));
+    render(<AskArdenPage platform="web" organizationId="org-1" />);
+    const send = (query: string) => {
+      fireEvent.change(screen.getByRole("textbox", { name: "Ask Arden" }), { target: { value: query } });
+      fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    };
+    send("Find the travel procedure");
+    const summarize = await screen.findByRole("button", { name: "Summarize · Travel procedure" });
+    fireEvent.click(summarize);
+    await screen.findByText("Travel summary.");
+    expect(screen.queryByRole("group", { name: "Current document" })).toBeNull();
+    const askAbout = screen.getByRole("button", { name: "Ask about this document · Travel procedure" });
+    const input = screen.getByRole("textbox", { name: "Ask Arden" }) as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "What is the deadline?" } });
+    fireEvent.click(askAbout);
+    expect(input.value).toBe("What is the deadline?");
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("group", { name: "Current document" }).textContent).toContain("Travel procedure · v2.1");
+    send("What is the deadline?");
+    await screen.findByText("The deadline is five days.");
+    send("Any exceptions?");
+    await screen.findByText("Remote locations can request an exception.");
+    const focusSource = { sourceRequestId: "travel-result", documentId: DOC_1, publishedVersionId: VER_1 };
+    expect(ask.mock.calls[2]?.[3]?.focusSource).toEqual(focusSource);
+    expect(ask.mock.calls[3]?.[3]?.focusSource).toEqual(focusSource);
+    send("What is the annual leave allowance?");
+    await screen.findByText("Annual leave is a separate policy.");
+    expect(screen.queryByRole("group", { name: "Current document" })).toBeNull();
+    fireEvent.click(askAbout);
+    fireEvent.click(screen.getByRole("button", { name: "Remove Travel procedure from focus" }));
+    expect(screen.queryByRole("group", { name: "Current document" })).toBeNull();
+    send("What documents explain onboarding?");
+    await screen.findByText("Company answer with no focus.");
+    expect(ask.mock.calls[5]?.[3]?.focusSource).toBeUndefined();
+  });
+
+  it("shares the fixed Company starters with the sidebar", () => {
+    const askSpy = vi.spyOn(api, "askArden");
+    render(<AgentPanel open platform="web" organizationId="org-1" source={{ kind: "company" }}
+      onClose={vi.fn()} onOpenAskArden={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Find a document" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "What is the process for…?" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "How do I use Ask Arden?" }));
+    expect(screen.getByRole("dialog", { name: "How to use Ask Arden" })).toBeTruthy();
+    expect(askSpy).not.toHaveBeenCalled();
+  });
+
   const richSurface: BoundUiSurface = {
     schemaVersion: 1,
     rootId: "root",

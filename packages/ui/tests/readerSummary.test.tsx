@@ -33,7 +33,7 @@ describe("exact-version on-request Summary reader", () => {
     fireEvent.keyDown(window, { key: "j", ctrlKey: true });
     expect(screen.getByRole("button", { name: "Arden AI" }).getAttribute("aria-expanded")).toBe("true");
     expect(screen.queryByRole("heading", { name: "Document information" })).toBeNull();
-    expect(screen.getByRole("button", { name: /^Summarize/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Key takeaways/ })).toBeTruthy();
     expect(h.generation).not.toHaveBeenCalled();
     fireEvent.keyDown(window, { key: "j", ctrlKey: true });
     expect(screen.queryByRole("complementary", { name: "Arden AI" })).toBeNull();
@@ -138,8 +138,8 @@ describe("exact-version on-request Summary reader", () => {
     const h = fixture(), pending = deferred<ReturnType<typeof readerSummaryFixture>>(); h.generation.mockReturnValue(pending.promise);
     render(createElement(KnowledgeDocumentDetail, h.props));
     chooseReaderTask("summary"); const trigger = screen.getByRole("button", { name: "Arden AI" });
-    expect(screen.getByText("Preparing summary…")).toBeTruthy(); fireEvent.keyDown(trigger, { key: "Escape" });
-    expect(document.activeElement).toBe(trigger); expect(screen.queryByText("Preparing summary…")).toBeNull();
+    expect(screen.getByText("Preparing key takeaways…")).toBeTruthy(); fireEvent.keyDown(trigger, { key: "Escape" });
+    expect(document.activeElement).toBe(trigger); expect(screen.queryByText("Preparing key takeaways…")).toBeNull();
     await act(async () => pending.resolve(readerSummaryFixture(readerId(4))));
     expect(screen.queryByText("Only approved readers can use this guidance.")).toBeNull(); expect(h.generation).toHaveBeenCalledTimes(1);
   });

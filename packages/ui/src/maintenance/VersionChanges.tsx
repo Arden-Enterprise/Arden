@@ -6,7 +6,7 @@ import { Expand } from "./Expand";
 import type { VersionPair } from "./version-pair";
 
 export type VersionRow = { kind: "added" | "removed" | "context" | "collapsed"; text: string; hidden?: string[] };
-type Comparison = { unavailable: true } | { unavailable: false; rows: VersionRow[] } | null;
+type Comparison = { unavailable: true; reason?: "NO_TEXT" | "TOO_LARGE" } | { unavailable: false; rows: VersionRow[] } | null;
 export type MaintenanceOriginalView =
   | { unavailable: true; label: string }
   | { unavailable: false; label: string; text: string; mimeType?: string; pdfBase64?: undefined }
@@ -29,8 +29,14 @@ function UnchangedLines({ lines }: { lines: string[] }) {
   </>;
 }
 
-function VersionTag({ label, pair }: { label: string; pair: VersionPair }) {
-  const tag = label === pair.reportedLabel ? "Reported" : label === pair.currentLabel ? "Current" : null;
+function VersionTag({ side, label, pair }: { side: "earlier" | "later"; label: string; pair: VersionPair }) {
+  const isReported = side === "earlier"
+    ? (pair.earlierIsReported ?? label === pair.reportedLabel)
+    : (pair.laterIsReported ?? label === pair.reportedLabel);
+  const isCurrent = side === "earlier"
+    ? (pair.earlierIsCurrent ?? label === pair.currentLabel)
+    : (pair.laterIsCurrent ?? label === pair.currentLabel);
+  const tag = isReported ? "Reported" : isCurrent ? "Current" : null;
   return tag && <small className={`maintenance-version-tag${tag === "Reported" ? " is-reported" : ""}`}>{tag}</small>;
 }
 
@@ -39,7 +45,7 @@ function VersionPager({ pair, onVersionPair }: { pair: VersionPair; onVersionPai
     <button type="button" className="maintenance-pager-step is-previous" aria-label="Previous versions" data-tooltip="Previous versions"
       disabled={!pair.canPrevious} onClick={() => onVersionPair?.("previous")}><Icon name="chevron" size={12} /></button>
     <p className="maintenance-pager-label">
-      {pair.earlierLabel}<VersionTag label={pair.earlierLabel} pair={pair} /> to {pair.laterLabel}<VersionTag label={pair.laterLabel} pair={pair} />
+      {pair.earlierLabel}<VersionTag side="earlier" label={pair.earlierLabel} pair={pair} /> to {pair.laterLabel}<VersionTag side="later" label={pair.laterLabel} pair={pair} />
     </p>
     <button type="button" className="maintenance-pager-step" aria-label="Next versions" data-tooltip="Next versions"
       disabled={!pair.canNext} onClick={() => onVersionPair?.("next")}><Icon name="chevron" size={12} /></button>
@@ -82,18 +88,41 @@ function MaintenancePdfOriginal({ base64, label, documentTitle }: { base64: stri
   </>;
 }
 
-export function VersionChanges({ comparison, original = null, documentTitle = null, onOpenOriginal, pair = null, onVersionPair, onOpenReported }: {
+function OriginalPanel({ view, documentTitle }: { view: NonNullable<MaintenanceOriginalView>; documentTitle?: string | null }) {
+  return <article className="maintenance-original" aria-label={`${view.label} original`}>
+    {!view.unavailable && view.mimeType === "application/pdf" && view.pdfBase64
+      ? <MaintenancePdfOriginal base64={view.pdfBase64} label={view.label} documentTitle={documentTitle} />
+      : <>
+        <h4>{view.label}</h4>
+        <p>{view.unavailable ? "This original is unavailable." : view.text}</p>
+      </>}
+  </article>;
+}
+
+function unavailableComparisonMessage(reason?: "NO_TEXT" | "TOO_LARGE") {
+  if (reason === "NO_TEXT") {
+    return "No extractable text was found in one or both PDF originals. Open the original versions side by side to review them manually.";
+  }
+  if (reason === "TOO_LARGE") {
+    return "These versions exceed the automatic text comparison limit. Open the original versions side by side to review them manually.";
+  }
+  return "Comparison is unavailable. Open the original versions and review them manually.";
+}
+
+export function VersionChanges({ comparison, original = null, secondaryOriginal = null, documentTitle = null, onOpenOriginal, onOpenBothOriginals, pair = null, onVersionPair, onOpenReported }: {
   comparison: Comparison;
   original?: MaintenanceOriginalView;
+  secondaryOriginal?: MaintenanceOriginalView;
   documentTitle?: string | null;
   onOpenOriginal?: (which: "earlier" | "later") => void;
+  onOpenBothOriginals?: () => void;
   pair?: VersionPair | null;
   onVersionPair?: (action: "previous" | "next" | "current") => void;
   /** Opens the exact reported version when there is no pair to compare. */
   onOpenReported?: () => void;
 }) {
   const single = !comparison && !pair && Boolean(onOpenReported);
-  if (!comparison && !original && !pair && !single) return null;
+  if (!comparison && !original && !secondaryOriginal && !pair && !single) return null;
   const rows = comparison && !comparison.unavailable ? comparison.rows : null;
   return <section className="maintenance-card maintenance-version-changes" aria-labelledby="version-changes-title">
     <header className="maintenance-card-header">
@@ -101,6 +130,7 @@ export function VersionChanges({ comparison, original = null, documentTitle = nu
       {comparison && onOpenOriginal && <div className="maintenance-card-actions" role="group" aria-label="Original versions">
         <button type="button" className="maintenance-text-button" onClick={() => onOpenOriginal("earlier")}>Open earlier original</button>
         <button type="button" className="maintenance-text-button" onClick={() => onOpenOriginal("later")}>Open later original</button>
+        {onOpenBothOriginals && <button type="button" className="maintenance-text-button" onClick={onOpenBothOriginals}>Side-by-side originals</button>}
       </div>}
       {single && <div className="maintenance-card-actions">
         <button type="button" className="maintenance-text-button" onClick={onOpenReported}>Open reported version</button>
@@ -108,16 +138,14 @@ export function VersionChanges({ comparison, original = null, documentTitle = nu
     </header>
     {single && !original && <p className="maintenance-card-note">This document has one published version, so there is nothing to compare yet.</p>}
     {pair && <VersionPager pair={pair} onVersionPair={onVersionPair} />}
-    {original && <article className="maintenance-original" aria-label={`${original.label} original`}>
-      {!original.unavailable && original.mimeType === "application/pdf" && original.pdfBase64
-        ? <MaintenancePdfOriginal base64={original.pdfBase64} label={original.label} documentTitle={documentTitle} />
-        : <>
-          <h4>{original.label}</h4>
-          <p>{original.unavailable ? "This original is unavailable." : original.text}</p>
-        </>}
-    </article>}
+    {original && secondaryOriginal
+      ? <div className="maintenance-originals-side-by-side" role="region" aria-label="Side-by-side originals">
+        <OriginalPanel view={original} documentTitle={documentTitle} />
+        <OriginalPanel view={secondaryOriginal} documentTitle={documentTitle} />
+      </div>
+      : original && <OriginalPanel view={original} documentTitle={documentTitle} />}
     {!comparison && pair && <p className="maintenance-card-note" role="status">Comparing {pair.earlierLabel} to {pair.laterLabel}…</p>}
-    {comparison?.unavailable && <p className="maintenance-card-note is-warning">Comparison is unavailable. Open the original versions and review them manually.</p>}
+    {comparison?.unavailable && <p className="maintenance-card-note is-warning">{unavailableComparisonMessage(comparison.reason)}</p>}
     {rows && <>
       {rows.every((row) => row.kind !== "added" && row.kind !== "removed") && <p className="maintenance-card-note">These versions have the same lines.</p>}
       <ul className="maintenance-diff">

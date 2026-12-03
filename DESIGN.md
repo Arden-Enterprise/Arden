@@ -195,15 +195,18 @@ Requested by the user on 7 November 2026. The organization invitation email keep
 
 ## Root workspace (decision 0041, 1 December 2026)
 
-Root works in its own workspace after signing in, not in the member shell ([spec](docs/features/root-workspace/SPEC.md)). It reuses the Island tokens and the System Console sidebar:
+Root works in its own workspace after signing in, not in the member shell ([spec](docs/features/root-workspace/SPEC.md)). It reuses the Island tokens and, since 2 December 2026, the member navigation island (`AppSidebar` markup and widths: 256px, 224px below 1200px, a 72px icon rail below 900px), so both workspaces look the same:
 
-- The sidebar has a `ROOT` chip, an organization switcher (`Ctrl K` / `Cmd K`), and three groups: Organization (Library, Reviews, Contribute, Ask Arden, Notices), Govern (IAM admins, Administration) and Installation (All organizations, Overview & reports, Service health). Sign out sits at the bottom.
+- The sidebar's workspace card is the organization switcher (`Ctrl K` / `Cmd K`): the organization's initials and name with a `ROOT` chip. The member collapse toggle beside it narrows the island to a 56px icon rail (state is not persisted, as in the member shell). Three groups with icons follow: Organization (Library, Reviews, Contribute, Ask Arden, Notices), Govern (IAM admins, Administration) and Installation (All organizations, Overview & reports, Service health). The member account menu sits at the bottom with Root's name and only Log out.
+- Page titles use the member page-header scale. Administration shows the member page's own header (its tab title) instead of a second title.
 - Organization items stay disabled until Root picks an organization. They use the disabled text token and `aria-disabled`, never container opacity.
-- A status island at the bottom centre reads `Root in <organization> · Every action is audited`. It never covers controls.
-- Organizations are cards with labelled counts (pending reviews, unread notices, IAM admins) and filters. Archived organizations stay hidden until the Archived filter is chosen.
+- The page column is the member one: a 76px top bar holds the member status island in its centre (organization initials and a `<organization> | <page>` breadcrumb), and its right side reads `Root in <organization> · Every action is audited` as a polite status where the member bar has the bell and Ask. The page scrolls under the bar with the member 12px gutters; a full member page (Administration) keeps its own header still while its list scrolls.
+- Organizations are cards with labelled counts (pending reviews, unread notices, IAM admins) and filters. Count labels sit on one top line and the numbers on one shared bottom line, even when a label wraps; nothing in a card may extend past its border. Archived organizations stay hidden until the Archived filter is chosen.
 - IAM admins are a matrix of `role="switch"` buttons. Unsaved changes get an amber ring, and one Save / Discard bar saves them.
 - Before Root does anything that notifies someone, the screen says so: opening a document tells its author once per document per UTC day; Ask Arden citations notify nobody.
 - Member feature screens inside the workspace keep their styles through the `.arden-app-shell.arden-island-embedded` wrapper.
+
+Organization-deletion extension (ADR 0044, accepted workflow 1 December 2026; slice 1 UI on `feat/organization-deletion`: per-card Actions menu, Delete organization dialog with aggregate impact and confirmation, deletion status dialog with Cancel deletion, a Deletion filter and danger-toned `Deletion scheduled`/`Deleting` tags; no browser or Windows walkthrough yet): [F02-DEL](docs/features/organization-deletion/SPEC.md) owns the per-org Actions entry, impact/preparation view, name/reason/password/private-data confirmation and pending/due/purging/failure/completion states. Lifecycle controls remain available without opening suspended/archived/pending content. Show the exact deadline/timezone, notice delivery truth and cancellation limits; keep password state transient and support keyboard/focus/reduced-motion/web/Windows behavior. Existing Island tokens apply. Do not enable scheduling before the server advertises complete retention and cleanup readiness.
 
 ## Future graph surface (planned)
 

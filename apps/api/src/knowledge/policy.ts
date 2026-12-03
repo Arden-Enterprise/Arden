@@ -54,15 +54,31 @@ export function resolveRootResponsibleDepartment(requested: string | null | unde
 type SubmissionSnapshot = { actor: MembershipActor | null;
   draft: { organizationId: string; authorMembershipId: string; status: "ACTIVE" | "SUBMITTED" | "ARCHIVED"; currentVersionId: string };
   snapshot: { versionId: string; contentHash: string; classification: KnowledgeClassification };
-  responsibleDepartmentId: string | null; authorPrimaryDepartmentId: string | null };
+  responsibleDepartmentId: string | null; authorPrimaryDepartmentId: string | null;
+  /** Decision 0044: published documents stay bound to Owner Department and allow active Owner Department readers (or Root) to submit updates. */
+  hasPublishedVersion?: boolean;
+  actorInOwnerDepartment?: boolean;
+  actorIsRoot?: boolean };
 
 export function canSubmitReaderSnapshot(input: SubmissionSnapshot): boolean {
   const { actor, draft, snapshot } = input;
-  return activeInOrganization(actor, draft.organizationId) && actor.membershipId === draft.authorMembershipId
-    && input.authorPrimaryDepartmentId !== null && input.responsibleDepartmentId === input.authorPrimaryDepartmentId
-    && draft.status === "ACTIVE" && Boolean(snapshot.versionId) && draft.currentVersionId === snapshot.versionId
-    && /^[0-9a-f]{64}$/.test(snapshot.contentHash)
-    && ["INTERNAL", "CONFIDENTIAL", "RESTRICTED"].includes(snapshot.classification);
+  if (!activeInOrganization(actor, draft.organizationId)
+    || draft.status !== "ACTIVE" || !snapshot.versionId || draft.currentVersionId !== snapshot.versionId
+    || !/^[0-9a-f]{64}$/.test(snapshot.contentHash)
+    || !["INTERNAL", "CONFIDENTIAL", "RESTRICTED"].includes(snapshot.classification)
+    || input.responsibleDepartmentId === null) {
+    return false;
+  }
+  if (input.hasPublishedVersion === true) {
+    if (input.actorIsRoot === true || actor.isRoot === true) return true;
+    if (input.actorInOwnerDepartment === true) return true;
+    return actor.membershipId === draft.authorMembershipId
+      && input.authorPrimaryDepartmentId !== null
+      && input.responsibleDepartmentId === input.authorPrimaryDepartmentId;
+  }
+  return actor.membershipId === draft.authorMembershipId
+    && input.authorPrimaryDepartmentId !== null
+    && input.responsibleDepartmentId === input.authorPrimaryDepartmentId;
 }
 
 export function canReviewSnapshot(input: { actor: MembershipActor | null;

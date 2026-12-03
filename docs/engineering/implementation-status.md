@@ -1,5 +1,70 @@
 # Implementation status and rollout boundaries
 
+## PR #148 reconciliation with staging — 3 December 2026
+
+Reconciled head `40d3133` with staging `4161abf`, with main contracts refreshed at unchanged `fdaba40c`. Retained staging's workspace PDF header, browser viewer and desktop reader, and combined them with the existing PR's selection-safe recipient updates, abortable file requests and stale-PDF retry. The mounted PDF remains visible during a requested replacement and transient failure; file-access denial still clears the entire shared reader. Regression tests now check mounted-view identity during loading and failure. Both the live-sharing and organization-deletion specification entries and prior implementation checkpoints are retained.
+
+The merged migration tree is identical to staging: 113 existing entries, no added/renumbered SQL, release-policy change or new dependency. Realtime reuses the private member notification channel; there is one live-update service and one shared reader, without a parallel implementation of staging's PDF viewer.
+
+Fresh verification: full UI 868/868 across 112 files (focused UI 41/41), API routes/live updates/Realtime 197/197, desktop 55/55, workspace typecheck and sequential build, migration inventory and schema-recovery units 4/4. Build retains bundle-size warnings. No fresh live Supabase, PostgreSQL ownership/migration rehearsal, browser or native Electron interaction is claimed for this conflict reconciliation; earlier runtime evidence retains its original limits. Merge into staging and deployment are separate operations.
+
+## Reviews refresh layout — local fix, 1 December 2026
+
+At the maintainer's request, `fix/reviews-refresh-layout` moves Reviews refresh
+progress into its existing Refresh button. Its reserved spinner slot avoids
+changing the toolbar width, and the standalone notice above the board is removed.
+Request timing, initial loading and access rules are unchanged. The owning
+[refresh contract](../product/knowledge-lifecycle.md) records the refinement.
+The checkout starts at staging `41b5a79`; inspected main is `fdaba40`.
+
+Pinned pnpm 11.19.0 verification: workspace `typecheck` and `build` passed;
+domain **55**, desktop **52**, remote workflow **16**, and API **709** tests
+passed. API **137** database-gated tests were skipped; no database was provisioned
+for this presentation-only fix. UI reported **817 passed, 1 timeout** across
+108 files during concurrent build/test load. The affected, unrelated
+`privateNotesArrangeArchive.test.tsx` then passed all **12** tests alone with one
+worker and unchanged assertions/timeouts. This is full-run plus targeted-rerun
+evidence, not an uninterrupted green full run. The focused Reviews run passed
+**11** tests, including web/desktop focus and manual refresh, retained filters,
+collapsed groups, board identity and accessible busy status.
+
+Chromium used actual shared components with synthetic HTTP responses delayed
+by 1.6 seconds. At 1440 px, a dispatched window-focus event kept the board bounds,
+Refresh width and scroll offset (120 px) identical before/during/after refresh;
+at 390 px, manual refresh also kept the board bounds and button width identical.
+Reduced-motion mode disabled spinner animation. Browser tab activation did not
+reliably generate an OS focus event in automation, so literal Alt+Tab, native
+Electron and an authenticated deployment remain unverified. Temporary preview
+files, the task's browser tabs and dev server were removed/stopped.
+
+The maintainer subsequently authorized committing and publishing this fix on
+existing PR #148 (`feat/direct-share-realtime`), including reconciling its older
+staging baseline before publication. Merge into staging and deployment remain
+unauthorized. Linear tracking is pending because its connector is unavailable.
+The unrelated dirty checkout and earlier draft-deletion PR were preserved.
+
+PR #148 reconciliation checkpoint: merge `6cbf789` includes staging `41b5a79`
+without conflicts. On the combined tree, workspace typecheck/build, domain
+**55**, desktop **52** and remote **16** tests passed. API reported **719 passed,
+3 failed, 137 skipped** (PDF parser admission/deadline and maintenance timeout);
+both affected files then passed all **9** tests with one worker. UI reported
+**830 passed, 1 timeout** across 110 files; the affected
+`ardenShellBatchNavigation.test.tsx` then passed all **6** tests with one worker.
+Assertions and timeouts were unchanged. Earlier Chromium evidence applies to the
+unchanged Reviews components; no additional browser/native/live-data run is
+claimed for reconciliation. These combined checks supersede the earlier local
+checkout counts above; hosted checks and final-head AI review remain pending.
+
+## PR #141 reconciliation with staging — 3 December 2026
+
+Compared draft-deletion head `4e03515` with staging `73b9ce9`, after refreshing main `fdaba40c`. Commit `b567eb7` already integrated F07-AC8: author deletion, revision/eligibility checks, retained history, private originals, tombstones and retry protection. Its migration `0101_delete_unfinished_drafts.sql` is byte-identical to PR #141's obsolete `0097_delete_unfinished_drafts.sql`; retain `0101` and the existing `0097` IAM migration, without adding or replaying disposal SQL. Current Publishing navigation and snapshot-history access supersede the old My Documents wiring.
+
+The reconciliation retains staging's implementation and restores only missing coverage and the desktop prohibition on custom deletion timeouts. Fresh verification: draft UI 11/11, desktop 55/55, focused deletion API 1 passed / 171 unrelated tests skipped, workspace typecheck, migration inventory 113 and schema-recovery units 4/4. No migration SQL changed; a fresh database migration rehearsal and native Electron interaction were not run for this reconciliation. Merge and deployment remain separate steps.
+
+## Organization deletion (ADR 0044) — slices 1–2 implemented, scheduling disabled, 2 December 2026
+
+[F02-DEL](../features/organization-deletion/SPEC.md) records the accepted Root-only workflow and [implementation plan](../features/organization-deletion/PLAN.md) against staging `41b5a79e` / main `fdaba40c` (same tree, migrations through `0108`). It covers immediate access denial, a 30-day cancellation window, resumable database/file/AI purge and an installation receipt. The API/schema design is proposed. Slice 1 on `feat/organization-deletion` adds migration `0111` (lifecycle journal, restrictive membership/private-item/outbox gates, index fence), Root preview/status/schedule/cancel routes and the shared UI; scheduling is refused unless a test enables it. Slice 2 adds migration `0113` and the lifecycle email worker: scheduling and cancellation notices are enqueued with the transition and emailed while the organization is locked, and scheduling also needs SMTP and the notification worker login. Purge, the AI fence and the receipt are not built. Not merged or deployed. Retention is decided (receipt and backups 6 months; the org's audit history is erased with it). A restart-safe AI write fence and the external-notice design are implementation prerequisites. Suspend/archive/restore commands remain deferred.
+
 ## Root user and IAM admins (ADR 0041) — slices B–F, 30 November–1 December 2026
 
 [ADR 0041](../decisions/0041-root-and-iam-administration.md) replaces the read-only, no-membership System Admin with one

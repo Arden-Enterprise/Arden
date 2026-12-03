@@ -31,11 +31,12 @@ describe("ArdenShell Private sidebar", () => {
     render(createElement(ArdenShell, { platform: "web" }));
     // A restored session with one organization opens it directly.
     await screen.findByRole("button", { name: /Workspace: Test Org/i });
-    fireEvent.click(screen.getAllByRole("button", { name: "My Workspace" })[0]);
-    const privatePage = within(screen.getByRole("main", { name: "My Workspace" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Workspace" })[0]);
+    const privatePage = within(screen.getByRole("main", { name: "Workspace" }));
     fireEvent.click(await privatePage.findByRole("button", { name: /Personal handover/ }));
-    const privateRoot = await privatePage.findByRole("button", { name: "My Workspace", exact: true });
-    fireEvent.click(within(screen.getByRole("main", { name: "My Workspace" })).getByRole("button", { name: "Ask Arden", exact: true }));
+    const privateRoot = await privatePage.findByRole("button", { name: "Workspace", exact: true });
+    const noteEditor = within(privatePage.getByRole("region", { name: "Private note editor" }));
+    fireEvent.click(await noteEditor.findByRole("button", { name: "Ask Arden", exact: true }));
     const ready = screen.getByRole("complementary", { name: "Ask Arden" });
     expect(within(ready).getByText("Personal handover")).toBeTruthy();
     fireEvent.change(within(ready).getByRole("textbox", { name: "Ask Arden" }), { target: { value: "When?" } });
@@ -164,7 +165,7 @@ describe("ArdenShell invitation batch navigation", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Administration" }));
     expect(screen.getByText("Batch in progress")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Start batch" }));
-    fireEvent.click(screen.getAllByRole("button", { name: "My Workspace" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Workspace" })[0]);
     expect(screen.getByText("Batch in progress")).toBeTruthy();
     const unloadWhileSending = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(unloadWhileSending);
@@ -176,7 +177,7 @@ describe("ArdenShell invitation batch navigation", () => {
     const unloadAfterSending = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(unloadAfterSending);
     expect(unloadAfterSending.defaultPrevented).toBe(false);
-    fireEvent.click(screen.getAllByRole("button", { name: "My Workspace" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Workspace" })[0]);
     await waitFor(() => expect(screen.queryByText("Batch in progress")).toBeNull());
   });
 

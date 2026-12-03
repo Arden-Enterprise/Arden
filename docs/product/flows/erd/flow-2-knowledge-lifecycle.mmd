@@ -1,5 +1,5 @@
-%% Flow 2 — Knowledge Lifecycle, Target Readers, Handbooks & Indexing (15 Flow 2 tables + Flow 1 anchors). Direct share is a Flow 1 anchor.
-%% Derived visual reference from SQL migrations through 0109 (staging a4a3619, 2026-12-02) + proposed ADR 0044/0046 additions (slot 0110+, 0 new tables).
+%% Flow 2 — Knowledge Lifecycle, Target Readers, Handbooks & Indexing (14 Flow 2 tables + Flow 1 anchors). Direct share is a Flow 1 anchor.
+%% Derived visual reference from SQL migrations through 0115 (staging 21629260, 2026-12-03; 0110 retired uploaded_pdf; 0114 added active_editor lock & metadata summary guard, 0 new tables).
 %% Specs and SQL migrations are the source of truth; this ERD is a derived view.
 %% Render monochrome PNG/SVG with ../mermaid-erd-style.json.
 erDiagram
@@ -16,31 +16,23 @@ erDiagram
         uuid id PK
         uuid organization_id FK
     }
+    private_document {
+        uuid id PK
+    }
     private_version {
         uuid id PK
+        uuid document_id FK
     }
     direct_share {
         uuid id PK
-        uuid uploaded_pdf_id FK "nullable"
+        uuid document_id FK "private source, nullable"
+        uuid private_version_id FK "pinned private PDF, nullable"
         uuid company_document_id FK "legacy; nullable"
         uuid working_version_id FK "nullable"
         uuid recipient_id FK
         text shared_title "nullable"
     }
 
-    uploaded_pdf {
-        uuid id PK
-        uuid organization_id FK
-        uuid owner_id FK
-        text name
-        text file_uri
-        text content_hash
-        integer size_bytes "nullable for imported rows"
-        uuid create_request_id "nullable"
-        text create_request_hash "nullable"
-        timestamptz created_at
-        timestamptz removed_at "nullable"
-    }
     knowledge_base {
         uuid id PK
         uuid organization_id FK
@@ -66,10 +58,10 @@ erDiagram
     company_document {
         uuid id PK
         uuid organization_id FK
-        uuid author_id FK "Original author; proposed immutable ADR 0044"
-        uuid owner_department_id FK "nullable pre-submit; proposed sticky once published ADR 0044"
-        uuid active_editor_id FK "proposed ADR 0044; nullable"
-        timestamptz active_editor_updated_at "proposed ADR 0044; nullable"
+        uuid author_id FK "Original author; immutable (ADR 0045, 0114)"
+        uuid owner_department_id FK "nullable pre-submit; sticky once published (ADR 0045, 0114)"
+        uuid active_editor_id FK "single-editor update lock (ADR 0045, 0114); nullable"
+        timestamptz active_editor_updated_at "lock timestamp (ADR 0045, 0114); nullable"
         uuid reader_policy_id FK "nullable"
         uuid source_private_version_id FK "nullable"
         uuid source_published_version_id FK "nullable"
@@ -77,7 +69,7 @@ erDiagram
         text classification
         text status
         integer current_version_no
-        jsonb metadata "mutable draft; proposed summary key ADR 0046"
+        jsonb metadata "mutable draft; optional summary key <=600 chars (ADR 0047, 0114)"
     }
     working_version {
         uuid id PK
@@ -120,13 +112,13 @@ erDiagram
         uuid review_submission_id FK, UK "nullable"
         uuid knowledge_base_id FK
         uuid published_by_id FK "nullable; NULL for Flow 2"
-        uuid author_id FK "nullable; version author; proposed immutable ADR 0044"
+        uuid author_id FK "nullable; version author; immutable (ADR 0045, 0114)"
         uuid reader_policy_id FK "nullable"
         uuid document_id
         integer version_no
         text title
         text index_status
-        jsonb metadata "frozen snapshot; proposed summary key ADR 0046"
+        jsonb metadata "frozen snapshot; optional summary key (ADR 0047)"
     }
     current_publication {
         uuid document_id PK, FK
@@ -182,15 +174,15 @@ erDiagram
     reader_policy ||--o{ policy_reader : "lists selected readers"
     membership ||--o{ policy_reader : "selected member"
     membership ||--o{ company_document : "originates"
-    membership |o--o{ company_document : "active update editor (proposed)"
+    membership |o--o{ company_document : "active update editor"
     membership |o--o{ published_version : "authors version"
     department |o--o{ company_document : "responsible for"
     reader_policy |o--o{ company_document : "draft readers"
     private_version |o--o{ company_document : "contributed from"
     company_document ||--o{ working_version : "versions"
-    organization ||--o{ uploaded_pdf : "hosts"
-    membership ||--o{ uploaded_pdf : "owns"
-    uploaded_pdf |o--o{ direct_share : "shares original"
+    private_document ||--o{ private_version : "versions"
+    private_document |o--o{ direct_share : "shares private item"
+    private_version |o--o{ direct_share : "pins exact private PDF"
     company_document |o--o{ direct_share : "legacy working PDF share"
     working_version |o--o{ direct_share : "pins exact PDF"
     membership ||--o{ review_submission : "submits"

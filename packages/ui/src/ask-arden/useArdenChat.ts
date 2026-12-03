@@ -1,19 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import type { HydratedDocumentSummary } from "@arden/domain";
 import { ApiError, askArden, listAiConversations, loadAiConversation, rateAiAnswer, type AiConversation, type AnswerFeedback,
-  type AiConversationSummary } from "../shared/api-client";
+  type AiConversationSummary, type AskArdenSummarySource } from "../shared/api-client";
 import type { Platform } from "../shared/types";
 import { askPrivateNote, ratePrivateAnswer } from "../shared/private-workspace-api";
+import { nextQuestionContext, type QuestionContext } from "../shared/question-context";
 import {
   answerMessage,
   mergeHydratedDocuments,
   parseHydratedDocuments,
-  parseTurnHydration,
   type AnswerCitation,
   type AskArdenMessage,
 } from "./askArdenModel";
 
 export type ArdenChat = ReturnType<typeof useArdenChat>;
+
+type DocumentFocus = { source: AskArdenSummarySource; title: string; version: string; scopeKey: string };
 
 export type ChatSource =
   | { kind: "company" }
@@ -22,17 +24,12 @@ export type ChatSource =
 
 function savedMessages(saved: AiConversation): AskArdenMessage[] {
   return saved.turns.flatMap((turn) => {
-    const unavailable = turn.status === "UNAVAILABLE";
-    const uiSurface = !unavailable && turn.uiSurface && typeof turn.uiSurface === "object" && !Array.isArray(turn.uiSurface)
-      ? turn.uiSurface : null;
-    const turnHydration = !unavailable ? parseTurnHydration(turn.turnHydration) : null;
+    const { status } = turn;
     return [
       { id: `${turn.id}-question`, role: "member", body: turn.question },
-      { id: turn.id, role: "assistant", body: turn.answer, citations: turn.citations,
-        ...(uiSurface ? { uiSurface } : {}),
-        ...(turnHydration ? { turnHydration } : {}),
-        savedTurn: { conversationId: saved.id, turnId: turn.id }, feedback: turn.feedback,
-        insufficientEvidence: turn.status === "INSUFFICIENT_EVIDENCE", unavailable },
+      status === "UNAVAILABLE"
+        ? { id: turn.id, role: "assistant", body: turn.answer, unavailable: true }
+        : answerMessage({ ...turn, status, conversationId: saved.id, turnId: turn.id }, turn.id),
     ];
   });
 }
@@ -47,7 +44,11 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
 }) {
   const canAsk = Boolean(organizationId) && source.kind !== "private-empty";
   const [draft, setDraft] = useState("");
+  const [savedFocus, setSavedFocus] = useState<DocumentFocus | null>(null);
+  const focusScopeKey = [...(scopeDocumentIds ?? [])].sort().join(",");
+  const documentFocus = savedFocus?.scopeKey === focusScopeKey ? savedFocus : null;
   const [messages, setMessages] = useState<AskArdenMessage[]>([]);
+  const [revealingAnswerId, setRevealingAnswerId] = useState<string | null>(null);
   const [hydratedDocuments, setHydratedDocuments] = useState<Record<string, HydratedDocumentSummary>>({});
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,17 +64,47 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
   const [sources, setSources] = useState<{ messageId: string; citation: AnswerCitation | null } | null>(null);
   const sourcesOpener = useRef<HTMLElement | null>(null);
   const conversation = useRef<{ id: string; revision: number }>({ id: crypto.randomUUID(), revision: 0 });
-  const retryRequest = useRef<{ query: string; id: string; conversationId: string; revision: number; documentIds: string[] } | null>(null);
-  const pendingQuestion = useRef<{ id: string; query: string } | null>(null);
+  const exactSession = useRef<QuestionContext | null>(null);
+  const retryRequest = useRef<{ query: string; id: string; conversationId: string; revision: number;
+    documentIds: string[]; exactSession: QuestionContext | null; summarySource?: AskArdenSummarySource;
+    focusSource?: AskArdenSummarySource } | null>(null);
+  const pendingQuestion = useRef<{ id: string; query: string; summarySource?: AskArdenSummarySource } | null>(null);
   const requestGeneration = useRef(0);
+
+  const clearDocumentFocus = () => {
+    setSavedFocus(null);
+    if (retryRequest.current?.focusSource) {
+      retryRequest.current = null;
+      setQuestionFailure((failure) => failure ? { ...failure, retryable: false } : null);
+    }
+  };
+
+  useEffect(() => {
+    setSavedFocus((focus) => focus?.scopeKey === focusScopeKey ? focus : null);
+    if (retryRequest.current?.focusSource
+      && retryRequest.current.documentIds.join(",") !== focusScopeKey) {
+      retryRequest.current = null;
+      setQuestionFailure((failure) => failure ? { ...failure, retryable: false } : null);
+    }
+  }, [focusScopeKey]);
+
+  useEffect(() => {
+    if (!revealingAnswerId) return;
+    // Leave time for the CSS reveal, then let reopened chat surfaces render it immediately.
+    const timer = window.setTimeout(() => setRevealingAnswerId(null), 520);
+    return () => window.clearTimeout(timer);
+  }, [revealingAnswerId]);
 
   useEffect(() => {
     requestGeneration.current++;
     earlierRequest.current = null;
     conversation.current = { id: crypto.randomUUID(), revision: 0 };
     retryRequest.current = null;
+    exactSession.current = null;
+    setSavedFocus(null);
     pendingQuestion.current = null;
     setMessages([]); setHydratedDocuments({}); setDraft(""); setError(null); setQuestionFailure(null); setPending(false);
+    setRevealingAnswerId(null);
     setHistoryOpen(false); setHistoryLoading(false); setHistory([]); setHistoryError(null); setOpeningId(null);
     setSources(null); setSavedTitle(null); setEarlier(null);
     return () => { requestGeneration.current++; earlierRequest.current = null; };
@@ -81,12 +112,14 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
 
   const showConversation = (saved: AiConversation) => {
     conversation.current = { id: saved.id, revision: saved.revision };
+    setSavedFocus(null);
     earlierRequest.current = null;
     const cursor = earlierCursor(saved);
     setEarlier(cursor === null ? null : { cursor, loading: false, error: null });
     setSavedTitle(saved.title);
     setSources(null);
     setHydratedDocuments(parseHydratedDocuments(saved.hydratedDocuments));
+    setRevealingAnswerId(null);
     setMessages(savedMessages(saved));
   };
 
@@ -183,45 +216,57 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
     setMessages((current) => current.map((entry) => entry.id === message.id ? { ...entry, feedback: result.feedback } : entry));
   };
 
-  const send = async (query: string, retrying = false) => {
+  const send = async (query: string, retrying = false, summarySource?: AskArdenSummarySource) => {
     if (!query || pending || pendingQuestion.current || !organizationId || source.kind === "private-empty") return;
+    const focusSource = summarySource ? undefined : retrying ? retryRequest.current?.focusSource : documentFocus?.source;
     const generation = ++requestGeneration.current;
     setHistoryLoading(false);
     const last = messages.at(-1);
     const questionId = last?.role === "member" && last.body === query ? last.id : crypto.randomUUID();
-    pendingQuestion.current = { id: questionId, query };
+    pendingQuestion.current = { id: questionId, query, summarySource };
     // A different prompt replaces an earlier unsent one; resending the same text retries it in place.
     setMessages((current) => {
       const kept = current.filter((message) => !message.unsent || message.id === questionId)
         .map((message) => message.id === questionId ? { ...message, unsent: false } : message);
       return kept.some((message) => message.id === questionId) ? kept : [...kept, { id: questionId, role: "member", body: query }];
     });
-    setDraft(current => !retrying || current.trim() === query ? "" : current);
+    if (!summarySource) setDraft(current => !retrying || current.trim() === query ? "" : current);
     setError(null);
     setQuestionFailure(null);
     setPending(true);
     try {
       const previous = retryRequest.current;
       const conversationId = conversation.current.id;
-      const documentIds = retrying && previous?.query === query
+      const documentIds = summarySource ? [] : retrying && previous?.query === query
         ? previous.documentIds : [...(scopeDocumentIds ?? [])].sort();
       // An explicit Retry replays the original request, including any selected sources.
       const retry = previous?.query === query && previous.conversationId === conversationId
-        && previous.documentIds.join(",") === documentIds.join(",") ? previous : null;
+        && previous.documentIds.join(",") === documentIds.join(",")
+        && JSON.stringify(previous.summarySource) === JSON.stringify(summarySource)
+        && JSON.stringify(previous.focusSource) === JSON.stringify(focusSource) ? previous : null;
       const requestId = retry?.id ?? crypto.randomUUID();
       const expectedRevision = retry?.revision ?? conversation.current.revision;
-      retryRequest.current = { query, id: requestId, conversationId, revision: expectedRevision, documentIds };
+      const session = retry ? retry.exactSession : exactSession.current;
+      retryRequest.current = {
+        query, id: requestId, conversationId, revision: expectedRevision, documentIds, exactSession: session, summarySource, focusSource,
+      };
       if (source.kind === "private-note") {
-        const answer = await askPrivateNote(platform, organizationId, source.id, source.version, query, requestId);
+        const answer = await askPrivateNote(platform, organizationId, source.id, source.version, query, requestId,
+          ...(session ? [session] : []));
         if (generation === requestGeneration.current) {
           retryRequest.current = null;
-          setMessages((current) => [...current, answerMessage(answer, crypto.randomUUID())]);
+          exactSession.current = nextQuestionContext(answer.status, query, answer.answer);
+          const answerId = crypto.randomUUID();
+          setMessages((current) => [...current, answerMessage(answer, answerId)]);
+          setRevealingAnswerId(answerId);
         }
         return;
       }
       const answer = await askArden(platform, organizationId, query, {
         conversationId, expectedRevision, requestId,
         ...(documentIds.length > 0 ? { scopeFilter: { documentIds } } : {}),
+        ...(summarySource ? { summarySource } : {}),
+        ...(focusSource ? { focusSource } : {}),
       });
       if (generation !== requestGeneration.current) {
         // A stopped request can still commit; keep the revision so the next prompt does not conflict.
@@ -234,25 +279,36 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
       if (!answer.conversationId || answer.revision === undefined) throw new Error("Conversation persistence is unavailable.");
       conversation.current = { id: answer.conversationId, revision: answer.revision };
       retryRequest.current = null;
+      if (answer.documentFocusCleared) setSavedFocus(null);
       const answerId = answer.turnId ?? crypto.randomUUID();
       if (answer.hydratedDocuments) {
         setHydratedDocuments((current) => mergeHydratedDocuments(current, answer.hydratedDocuments));
       }
       setMessages((current) => [...current, answerMessage(answer, answerId)]);
+      setRevealingAnswerId(answerId);
     } catch (cause) {
       if (generation === requestGeneration.current) {
         const status = cause instanceof ApiError ? cause.status : 0;
         const privateDisabled = cause instanceof ApiError && cause.code === "PRIVATE_NOTE_AI_DISABLED";
+        if (focusSource && (status === 403 || status === 404
+          || (cause instanceof ApiError && cause.code === "KNOWLEDGE_ACCESS_CHANGED"))) clearDocumentFocus();
+        if (source.kind === "private-note" && (privateDisabled || [401, 403, 404, 409, 422].includes(status))) {
+          exactSession.current = null;
+          retryRequest.current = null;
+        }
         const retryable = !privateDisabled && (status === 0 || status === 408 || status === 429 || status >= 500)
           && (!(cause instanceof ApiError) || cause.retryable !== false);
         const message = privateDisabled ? "Private AI is turned off for this organization."
           : status === 401 ? "Sign in again to continue."
           : status === 403 || status === 404 ? "This source is unavailable."
+          : status === 409 && cause instanceof ApiError && cause.code === "KNOWLEDGE_ACCESS_CHANGED"
+            ? "This document version is unavailable."
+          : status === 422 && summarySource ? "Summary is unavailable for this document."
           : status === 409 && source.kind === "company" ? "Reload the chat or start a new one."
           : status === 429 ? "Arden is busy." : "Couldn’t get an answer.";
         setQuestionFailure({ id: questionId, query, message, retryable });
         setMessages((current) => current.map((message) => message.id === questionId ? { ...message, unsent: true } : message));
-        setDraft((current) => current || query);
+        if (!summarySource) setDraft((current) => current || query);
       }
     } finally {
       if (generation === requestGeneration.current) { setPending(false); pendingQuestion.current = null; }
@@ -266,6 +322,7 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
     setHistoryLoading(false);
     setDraft("");
     setMessages([]);
+    setRevealingAnswerId(null);
     setHydratedDocuments({});
     setError(null);
     setQuestionFailure(null);
@@ -273,6 +330,8 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
     setSavedTitle(null);
     setEarlier(null);
     pendingQuestion.current = null;
+    exactSession.current = null;
+    setSavedFocus(null);
     conversation.current = { id: crypto.randomUUID(), revision: 0 }; retryRequest.current = null;
   };
 
@@ -280,22 +339,43 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
     // This dismisses the local wait, not the provider's already-started work or cost.
     const question = pendingQuestion.current;
     requestGeneration.current++; pendingQuestion.current = null;
+    if (source.kind === "private-note") retryRequest.current = null;
     setPending(false); setError(null); setQuestionFailure(null);
     if (question) {
       setMessages((current) => current.filter((message) => message.id !== question.id));
-      setDraft((current) => current ? `${question.query}\n\n${current}` : question.query);
+      if (!question.summarySource) setDraft((current) => current ? `${question.query}\n\n${current}` : question.query);
     }
   };
 
   return {
-    draft, setDraft, messages, hydratedDocuments, pending, error, history, historyOpen, historyLoading,
+    draft, setDraft, messages, revealingAnswerId, hydratedDocuments, pending, error, history, historyOpen, historyLoading,
     historyError, openingId, sourcePanel, earlier, loadEarlier, questionFailure,
     empty: messages.length === 0,
     currentId: messages.length ? conversation.current.id : null,
     threadTitle: savedTitle ?? messages.find((message) => message.role === "member")?.body ?? "New conversation",
     canAsk, privateNote: source.kind !== "company",
+    documentFocus, clearDocumentFocus,
+    focusDocument: (sourceRequestId: string, doc: HydratedDocumentSummary) => {
+      if (source.kind !== "company" || pending || historyLoading) return false;
+      clearDocumentFocus();
+      setSavedFocus({
+        source: { sourceRequestId, documentId: doc.documentId, publishedVersionId: doc.publishedVersionId },
+        title: doc.title,
+        version: doc.version,
+        scopeKey: focusScopeKey,
+      });
+      return true;
+    },
     submit: () => send(draft.trim()),
-    retryQuestion: () => { if (questionFailure?.retryable) return send(questionFailure.query, true); },
+    activeSummary: pending ? pendingQuestion.current?.summarySource : undefined,
+    summarizeDocument: (sourceRequestId: string, doc: HydratedDocumentSummary) => {
+      if (source.kind !== "company") return;
+      return send("Summarize " + doc.title + " · Version " + doc.version, false,
+        { sourceRequestId, documentId: doc.documentId, publishedVersionId: doc.publishedVersionId });
+    },
+    retryQuestion: () => {
+      if (questionFailure?.retryable) return send(questionFailure.query, true, retryRequest.current?.summarySource);
+    },
     reset, stopWaiting, openHistory, closeHistory, openConversation, loadHistory, showSources, closeSources, rateAnswer,
     toggleHistory: () => { if (historyOpen) closeHistory(); else openHistory(); },
     reloadConversation: () => openConversation(conversation.current.id),

@@ -15,7 +15,42 @@ export type PublicationSubmission = {
 export type MaintenanceOrigin = "READER_REPORT" | "REVIEWER_INTAKE";
 export type ReporterStatus = "Submitted" | "In Progress" | "Resolved";
 export type CaseAudience = "PUBLIC" | "REVIEWER";
-export type CaseEventType = "SUBMITTED" | "CLAIMED" | "REASSIGNED" | "RESOLVED" | "IMPORTED" | "MESSAGE";
+export type CaseEventType = "SUBMITTED" | "CLAIMED" | "REASSIGNED" | "RESOLVED" | "IMPORTED" | "MESSAGE" | "LINK_UPDATED";
+export type CaseLinkOrigin = "MANUAL" | "SYSTEM_SUGGESTED";
+export type CaseLinkState = "ACTIVE" | "DISMISSED";
+
+export type CaseLinkRecord = {
+  relatedCaseId: string;
+  linkOrigin: CaseLinkOrigin;
+  state: CaseLinkState;
+  similarityScore: number | null;
+};
+
+export type RelatedCaseItem = {
+  caseId: string;
+  reporterStatus: ReporterStatus;
+  title: string | null;
+  linkOrigin: CaseLinkOrigin;
+  similarityScore: number | null;
+};
+
+export type SuggestedCaseItem = {
+  caseId: string;
+  reporterStatus: ReporterStatus;
+  title: string | null;
+  documentId: string | null;
+  sameDocument: boolean;
+  score: number;
+  reason: string;
+  source: "DETERMINISTIC" | "AI";
+};
+
+export type LinkableCaseItem = {
+  caseId: string;
+  reporterStatus: ReporterStatus;
+  title: string | null;
+  sameDocument: boolean;
+};
 
 export type IntakeInput = {
   origin: MaintenanceOrigin;
@@ -40,6 +75,7 @@ export type AnchorRecord = {
   classification: "INTERNAL" | "CONFIDENTIAL" | "RESTRICTED";
   departmentId: string;
   authorMembershipId: string;
+  isExpired?: boolean;
 };
 
 export type CaseRecord = {
@@ -95,16 +131,33 @@ export type NotificationRecord = {
 export type CaseProjection =
   | { kind: "minimal"; caseId: string; reporterStatus: ReporterStatus; unread: boolean }
   | { kind: "reporter"; caseId: string; documentId: string; publishedVersionId: string; title: string;
-      description: string; reporterStatus: ReporterStatus; reporterExplanation: string | null; revision: number; unread: boolean }
+      description: string; anchorPage: number | null; anchorPassage: string | null;
+      pinnedVersionExpired?: boolean; reporterStatus: ReporterStatus; reporterExplanation: string | null;
+      revision: number; unread: boolean }
   | { kind: "queue"; caseId: string; documentId?: string; reporterStatus: ReporterStatus; title: string | null; revision: number; unread: boolean;
       needsReassignment?: boolean }
   | { kind: "assigned"; caseId: string; documentId: string; publishedVersionId: string; title: string;
-      description: string; reporterStatus: ReporterStatus; reporterExplanation: string | null;
+      description: string; anchorPage: number | null; anchorPassage: string | null;
+      pinnedVersionExpired?: boolean; reporterStatus: ReporterStatus; reporterExplanation: string | null;
       reviewerRationale: string | null; revision: number; assigneeMembershipId: string | null;
-      canDecide: boolean; needsReassignment: boolean; canReassign: boolean; unread: boolean;
+      canDecide: boolean; canClaim?: boolean; needsReassignment: boolean; canReassign: boolean; unread: boolean;
       publicationLinkVersionId: string | null;
       publicationLinkSubmissionId: string | null;
       publicationProof?: PublicationProof; analysisAvailable?: boolean; publicationReady?: boolean };
+
+export type MaintenanceCasePage = {
+  items: CaseProjection[];
+  nextCursor: string | null;
+};
+
+export type MaintenanceVersionItem = {
+  publishedVersionId: string;
+  versionNo: number;
+  versionLabel: string | null;
+  publishedAt: string;
+  current: boolean;
+  expirationDate: string | null;
+};
 
 export type HistoryPage = {
   items: Array<{ sequence: number; eventType: CaseEventType; message: string; occurredAt: string }>;
@@ -112,7 +165,7 @@ export type HistoryPage = {
 };
 
 export class MaintenanceError extends Error {
-  constructor(readonly code: "DENIED" | "CONFLICT" | "STALE" | "INVALID" | "UNAVAILABLE") {
+  constructor(readonly code: "DENIED" | "CONFLICT" | "STALE" | "INVALID" | "UNAVAILABLE" | "EXPIRED") {
     super(code);
   }
 }

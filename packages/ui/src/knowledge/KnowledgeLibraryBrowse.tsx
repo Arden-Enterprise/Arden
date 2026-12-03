@@ -79,7 +79,7 @@ export function readersLabel(mode: string | null | undefined): string {
   return "Readers not recorded";
 }
 
-export function DocumentRegister({ items, onOpen, onViewInGraph, showReaders = false, showRelease = false, resetKey = "", label = "All documents" }: {
+export function DocumentRegister({ items, onOpen, onViewInGraph: _onViewInGraph, showReaders = false, showRelease = false, resetKey = "", label = "All documents" }: {
   items: PublishedKnowledge[];
   onOpen: (id: string) => void;
   onViewInGraph?: (documentId: string) => void;
@@ -132,22 +132,7 @@ export function DocumentRegister({ items, onOpen, onViewInGraph, showReaders = f
           </span>}
         </span></button>;
       return <IslandRow key={item.id} className="library-row">
-        <IslandCell className="island-row-cell is-name">
-          {onViewInGraph ? (
-            <div className="library-row-name-wrap">
-              {openButton}
-              <button
-                type="button"
-                className="island-icon-button library-row-graph-btn"
-                aria-label={`View ${item.title} in Graph`}
-                data-tooltip="View in Graph"
-                onClick={() => onViewInGraph(item.draftId)}
-              >
-                <Icon name="graph" size={14} />
-              </button>
-            </div>
-          ) : openButton}
-        </IslandCell>
+        <IslandCell className="island-row-cell is-name">{openButton}</IslandCell>
         <IslandCell className="library-row-secondary">{knowledgeTypeLabel(item.management?.type ?? "—")}</IslandCell>
         <IslandCell className="library-row-secondary">{item.responsibleDepartmentName ?? "—"}</IslandCell>
         <IslandCell className="library-row-secondary library-row-author">{item.authorName || "—"}</IslandCell>

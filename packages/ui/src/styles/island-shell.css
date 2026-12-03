@@ -471,15 +471,12 @@
 /* ---------- Mobile tab island ---------- */
 .mobile-tab-island { display: none; }
 
-@media (prefers-reduced-motion: no-preference) {
-  .arden-app-shell #arden-main.is-page-enter { animation: arden-page-enter .34s var(--arden-morph) both; }
-}
-@keyframes arden-page-enter { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
   .arden-app-shell { transition: none; }
   .status-island, .arden-app-shell .app-sidebar { transition: none; }
   .status-island-content, .island-split > .island-side, .arden-app-shell dialog.admin-confirm,
-  .arden-app-shell #arden-main.is-page-enter, .arden-app-shell .sidebar-account-menu { animation: none; }
+  .arden-app-shell .sidebar-account-menu { animation: none; }
+  .arden-app-shell .sidebar-nav-item { transition: none; }
 }
 
 @media (min-width: 900px) and (max-width: 1199px) {

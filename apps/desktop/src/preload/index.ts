@@ -24,4 +24,11 @@ contextBridge.exposeInMainWorld("ardenDesktop", {
     ipcRenderer.on("arden:notification-status", handler);
     return () => ipcRenderer.removeListener("arden:notification-status", handler);
   },
+  subscribeSharedItemEvents: (listener: (itemId: string) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      if (typeof value === "string") listener(value);
+    };
+    ipcRenderer.on("arden:shared-item-event", handler);
+    return () => ipcRenderer.removeListener("arden:shared-item-event", handler);
+  },
 });

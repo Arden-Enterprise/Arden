@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { validityStatus, emptyKnowledgeMetadata, expirationDateError, minimumVersion, submittableVersion, isCalendarDate, metadataSubmissionErrors, validKnowledgeMetadata } from "./knowledge-metadata.js";
+import { MAX_DOCUMENT_SUMMARY_LENGTH, validityStatus, emptyKnowledgeMetadata, expirationDateError, minimumVersion, submittableVersion, isCalendarDate, metadataSubmissionErrors, validKnowledgeMetadata } from "./knowledge-metadata.js";
 import { plainTextToSemanticDocument, semanticDocumentHasText } from "./semantic-document.js";
 
 describe("business document metadata", () => {
@@ -73,5 +73,17 @@ describe("business document metadata", () => {
       props: { assetVersionId: "source-image", label: "Not extracted text" }, content: [], children: [] }] })).toBe(false);
     expect(semanticDocumentHasText({ schemaVersion: 1, blocks: [{ id: "table", type: "table", props: { columns: 1 },
       children: [], content: [{ cells: [[{ type: "link", href: "https://example.test", content: [{ type: "text", text: "Reference", styles: {} }] }]] }] }] })).toBe(true);
+  });
+  it("enforces the optional 600-character Document summary bound (ADR 0046)", () => {
+    const base = { ...emptyKnowledgeMetadata(), type: "Guide" as const, version: "1.0" };
+    expect(validKnowledgeMetadata({ ...base, summary: undefined })).toBe(true);
+    expect(validKnowledgeMetadata({ ...base, summary: null })).toBe(true);
+    expect(validKnowledgeMetadata({ ...base, summary: "" })).toBe(true);
+    expect(validKnowledgeMetadata({ ...base, summary: "a".repeat(MAX_DOCUMENT_SUMMARY_LENGTH) })).toBe(true);
+    expect(validKnowledgeMetadata({ ...base, summary: "a".repeat(MAX_DOCUMENT_SUMMARY_LENGTH + 1) })).toBe(false);
+    expect(metadataSubmissionErrors({ ...base, summary: "a".repeat(MAX_DOCUMENT_SUMMARY_LENGTH + 1) }, false))
+      .toContain("Check document details.");
+    expect(validKnowledgeMetadata({ ...base, summary: "🎉".repeat(MAX_DOCUMENT_SUMMARY_LENGTH) })).toBe(true);
+    expect(validKnowledgeMetadata({ ...base, summary: "🎉".repeat(MAX_DOCUMENT_SUMMARY_LENGTH + 1) })).toBe(false);
   });
 });

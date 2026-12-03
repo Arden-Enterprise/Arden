@@ -4,8 +4,11 @@ const object = (value: unknown): value is Record<string, unknown> => typeof valu
 const id = (value: unknown) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 const date = (value: unknown) => typeof value === "string" && value.length <= 40 && Number.isFinite(Date.parse(value));
 const label = (value: unknown) => value === null || (typeof value === "string" && value.length <= 1000);
+const nullableShortText = (value: unknown) => value === undefined || value === null || (typeof value === "string" && value.length <= 200);
+const nullableId = (value: unknown) => value === undefined || value === null || id(value);
 function publication(value: unknown): value is Record<string, unknown> {
-  return object(value) && id(value.publishedVersionId) && label(value.label) && date(value.publishedAt);
+  return object(value) && id(value.publishedVersionId) && label(value.label) && date(value.publishedAt)
+    && nullableId(value.authorId) && nullableShortText(value.authorDisplayName);
 }
 function original(value: unknown): value is Record<string, unknown> {
   return object(value) && typeof value.body === "string" && value.body.length <= 5_242_880

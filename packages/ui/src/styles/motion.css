@@ -80,6 +80,10 @@ button:is(.primary-button, .secondary-button, .context-toggle, .sidebar-nav-item
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .workspace-section-tabs > button {
+    transition: background-color var(--arden-motion-quick) ease, color var(--arden-motion-quick) ease;
+  }
+
   .workspace-page-header,
   .knowledge-feature-page > :nth-child(2),
   .knowledge-feature-page > :nth-child(3) {

@@ -10,8 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "deploy" / "release
 from management import migration_role_name, migration_role_probe_sql, valid_migration_role_probe
 
 
-REVIEWED_FULL_SCHEMA_MIGRATION_COUNT = 109
-REVIEWED_BASELINE_DEFINER_COUNT = 48
+REVIEWED_FULL_SCHEMA_MIGRATION_COUNT = 115
+REVIEWED_BASELINE_DEFINER_COUNT = 64
 # Isolated System Admin executors (0072/0074). They stay superuser-owned and outside the transfer.
 REVIEWED_SYSTEM_DEFINERS = {
     "console_report(uuid, text, uuid, timestamp with time zone, timestamp with time zone, text, text, integer, integer)",
@@ -25,6 +25,14 @@ REVIEWED_SYSTEM_DEFINERS = {
     "record_root_action(uuid, uuid, text, text, integer, text)",
     # Decision 0041 slice F (0105): the server recovery command resets Root.
     "recover_root(text, text, text, text)",
+    # ADR 0044 organization deletion (0111).
+    "require_active_root(uuid)",
+    "preview_organization_deletion(uuid, uuid)",
+    "organization_deletion_state(uuid, uuid)",
+    "schedule_organization_deletion(uuid, uuid, text, text, text, text, text)",
+    "cancel_organization_deletion(uuid, uuid, uuid, text)",
+    # ADR 0044 lifecycle notice delivery summary (0113).
+    "organization_deletion_notice_summary(uuid, uuid)",
 }
 REVIEWED_GRAPH_DEFINERS = {
     "current_readable_document_ids()",
@@ -43,12 +51,14 @@ REVIEWED_MAINTENANCE_DEFINERS = {
     "list_maintenance_eligible_reviewers(uuid)",
 
     "maintenance_actor_can_review_version(uuid)",
+    "maintenance_auto_link_similar_cases(uuid)",
 
     "maintenance_lock_document(uuid)",
     "maintenance_membership_can_review_version(uuid, uuid)",
     "maintenance_next_event_sequence(uuid)",
     "maintenance_publication_proof(uuid, uuid)",
     "maintenance_version_source(uuid)",
+    "maintenance_versions_expired(uuid[])",
 }
 
 
@@ -80,11 +90,27 @@ def verify_full_schema(container):
                         "WHERE n.nspname='arden' AND p.prosecdef AND "
                         "p.proowner='postgres'::regrole").splitlines())
     reviewed = REVIEWED_MAINTENANCE_DEFINERS | REVIEWED_GRAPH_DEFINERS | {
+        "actor_can_maintain_published_document(uuid)",
+        "actor_can_access_unpublished_draft(uuid, uuid, uuid, uuid)",
+        "actor_is_renewal_target_author(uuid, uuid)",
         "capture_review_submission_base()",
+        "create_publication_change_request(uuid, text, text, uuid, uuid, text)",
+        "discard_update_draft(uuid, integer, text)",
+        "list_document_provenance(uuid[])",
+        "list_maintenance_publication_requests(uuid)",
         "list_shared_company_files(uuid)",
+        "notify_owner_department_handoff(uuid, text, text)",
         "publication_history_access_ids(uuid)",
         "review_submission_base_version(uuid)",
+        "transfer_document_owner_department(uuid, uuid, text, text)",
         "update_organization_direct_share_settings(uuid, boolean, integer, text)",
+        "organization_is_locked(uuid)",
+        "private_workspace_is_locked(uuid)",
+        "share_organization_lifecycle_lock(uuid)",
+        "enqueue_organization_lifecycle_notices()",
+        "claim_organization_lifecycle_notices(uuid, integer, integer)",
+        "complete_organization_lifecycle_notice(uuid, uuid)",
+        "fail_organization_lifecycle_notice(uuid, uuid, text)",
     }
     if (len(preserved) != REVIEWED_BASELINE_DEFINER_COUNT + len(REVIEWED_MAINTENANCE_DEFINERS)
             or not reviewed.issubset(preserved)

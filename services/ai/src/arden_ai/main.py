@@ -1,3 +1,4 @@
+import httpx
 from fastapi import FastAPI
 
 from arden_ai.application import GenerationIndexer, PermissionAwareAnswerer
@@ -13,12 +14,17 @@ from arden_ai.infrastructure import (
     Settings,
     get_settings,
 )
+from arden_ai.infrastructure.draft_summary import OpenAIDraftSummarizer
 from arden_ai.infrastructure.hybrid import HybridRetriever
+from arden_ai.infrastructure.jev_reranker import JevReranker
 from arden_ai.infrastructure.maintenance_analysis import OpenAIMaintenanceAnalyzer
+from arden_ai.infrastructure.maintenance_similarity import OpenAIMaintenanceSimilarityMatcher
+from arden_ai.infrastructure.question_routing import OpenAIQuestionRouter
 from arden_ai.infrastructure.reader_summary import OpenAISummaryGenerator
 from arden_ai.infrastructure.submission_review import OpenAISubmissionReviewProvider
 from arden_ai.infrastructure.writing import OpenAIWritingProvider
 from arden_ai.presentation import create_api
+from arden_ai.presentation.api import ScorePassages
 
 
 def create_app(
@@ -34,7 +40,14 @@ def create_app(
 ) -> FastAPI:
     """Compose infrastructure with the HTTP presentation layer."""
     service_settings = settings or get_settings()
+    openrouter_key = service_settings.openrouter_api_key
+
+    def passage_reranker(client: httpx.AsyncClient) -> ScorePassages:
+        assert openrouter_key is not None
+        return JevReranker(client, openrouter_key, service_settings.jev_model).score
+
     return create_api(
+        passage_reranker_factory=passage_reranker if openrouter_key else None,
         service_token=service_settings.service_token,
         indexer=indexer,
         indexer_factory=lambda: GenerationIndexer(ChromaCandidateGenerationStore(service_settings)),
@@ -54,6 +67,18 @@ def create_app(
             if service_settings.maintenance_provider_enabled
             else None
         ),
+        maintenance_v3_factory=(
+            (lambda: OpenAIMaintenanceAnalyzer(service_settings).analyze_v3)
+            if service_settings.maintenance_provider_enabled
+            else None
+        ),
+        maintenance_similarity_factory=(
+            (lambda: OpenAIMaintenanceSimilarityMatcher(service_settings).match)
+            if service_settings.maintenance_provider_enabled
+            else None
+        ),
+        draft_summary_factory=lambda: OpenAIDraftSummarizer(service_settings).summarize,
+        question_router_factory=lambda: OpenAIQuestionRouter(service_settings).route,
         governed_factory=lambda: GovernedAnswerer(
             HybridRetriever(ChromaPermissionAwareRetriever(service_settings)),
             OpenAIGroundedAnswerGenerator(service_settings),

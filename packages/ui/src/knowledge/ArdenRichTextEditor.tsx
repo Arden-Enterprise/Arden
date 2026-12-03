@@ -1,7 +1,8 @@
 import type { BlockNoteEditor } from "@blocknote/core";
+import { en } from "@blocknote/core/locales";
 import { BlockNoteView } from "@blocknote/ariakit";
 import { useCreateBlockNote } from "@blocknote/react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { markdownToSemanticDocument, semanticBodyText, serializeSemanticDocument } from "@arden/domain";
 import { parseArdenDocument, serializeArdenDocument } from "./ardenDocumentModel";
 import { ardenDocumentSchema } from "./ardenDocumentSchema";
@@ -9,6 +10,8 @@ import type { Platform } from "../shared/types";
 import { WritingActionPanel, type InlineFormat } from "../shared/WritingActionPanel";
 import { pointAnchor, type EditorActionAnchor } from "../shared/editor-action-anchor";
 import { runEditorClipboard, type EditorClipboardAction } from "../shared/editor-clipboard";
+import { Icon } from "../shared/Icon";
+import { NoteToolsDock } from "../personal-workspace/NoteToolsDock";
 import { uniformSelectionMarks } from "./writingSelectionMarks";
 
 type ArdenEditor = BlockNoteEditor<
@@ -31,6 +34,8 @@ type Props = {
   pageWriting?: boolean;
   /** Private notes: the selection menu also toggles Bold, Italic, Strikethrough and Inline code. */
   selectionFormatting?: boolean;
+  /** Private Note controls rendered alongside the writing action below the body. */
+  noteActions?: { content: ReactNode; dialogOpen: boolean };
 };
 
 const selectionFormats: InlineFormat[] = ["bold", "italic", "strike", "code"];
@@ -202,6 +207,10 @@ function useArdenEditor(body: string, instanceKey: string) {
   const editor = useCreateBlockNote({
     schema: ardenDocumentSchema,
     initialContent: initialDocument.blocks,
+    dictionary: {
+      ...en,
+      placeholders: { ...en.placeholders, default: "Enter content…", emptyDocument: "Enter content…" },
+    },
     domAttributes: { editor: { "aria-label": "Document text", spellcheck: "true" } },
   }, [instanceKey]);
   return { editor, initialDocument };
@@ -272,7 +281,7 @@ function writingTarget(editor: ArdenEditor, pageWriting: boolean): WritingSelect
 }
 
 export function ArdenRichTextEditor({ body, instanceKey, disabled = false, maxLength = 131_072, onChange, platform, organizationId,
-  measure = (value) => value.length, pageWriting = false, selectionFormatting = false }: Props) {
+  measure = (value) => value.length, pageWriting = false, selectionFormatting = false, noteActions }: Props) {
   const { editor, initialDocument } = useArdenEditor(body, instanceKey);
   const acceptedBody = useRef(body);
   const reverting = useRef(false);
@@ -341,14 +350,14 @@ export function ArdenRichTextEditor({ body, instanceKey, disabled = false, maxLe
 
   return <div className={`arden-rich-text-shell${disabled ? " is-disabled" : ""}`}>
     <ArdenFormattingToolbar editor={editor} disabled={disabled} revision={selectionRevision}
-      writingEnabled={Boolean(platform && organizationId)} pageWriting={pageWriting} onWriting={(source, keyboard) => {
+      writingEnabled={!noteActions && Boolean(platform && organizationId)} pageWriting={pageWriting} onWriting={(source, keyboard) => {
         const captured = writingTarget(editor, pageWriting);
         if (!captured) return;
         suppressSelection.current = true;
         setWritingSelection(captured);
         setPopup({ source: keyboard ? source : editor._tiptapEditor.view.dom, anchor: richTextAnchor(editor), keyboard });
       }} />
-    <div onMouseDownCapture={() => { suppressSelection.current = false; }}
+    <div className="arden-editor-surface" onMouseDownCapture={() => { suppressSelection.current = false; }}
       onKeyDownCapture={(event) => {
         if (event.key === "Escape") return;
         if (!disabled && platform && organizationId && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) {
@@ -374,10 +383,28 @@ export function ArdenRichTextEditor({ body, instanceKey, disabled = false, maxLe
         setPopup(captured ? { source: editor._tiptapEditor.view.dom, anchor: richTextAnchor(editor) } : null);
       }} className="arden-blocknote-editor"
       {...disabledBlockNoteUi} /></div>
+    {limitReached && <p className="arden-document-limit" role="status">Edit not applied. Document limit: {maxLength.toLocaleString()} characters, including formatting.</p>}
+    {selectionTooLong && <p className="arden-document-limit" role="status">Select up to 12,000 characters to use AI writing.</p>}
+    {noteActions && <NoteToolsDock interactionOpen={noteActions.dialogOpen || popup?.source instanceof HTMLButtonElement}>
+      {noteActions.content}
+      <button type="button" className="secondary-button note-more-ai" aria-label="More with AI" data-tooltip="More with AI"
+        aria-expanded={Boolean(popup?.source instanceof HTMLButtonElement)} disabled={disabled || !platform || !organizationId}
+        onMouseDown={event => event.preventDefault()}
+        onClick={event => {
+          const source = event.currentTarget;
+          if (popup?.source === source) { closePopup(true); return; }
+          suppressSelection.current = true;
+          setWritingSelection(writingTarget(editor, pageWriting));
+          setPopup({ source, anchor: source.getBoundingClientRect(), keyboard: true });
+        }}><Icon name="more" size={17} /></button>
+    </NoteToolsDock>}
     {platform && organizationId && !disabled && popup && <WritingActionPanel
       key={`${popup.clipboard ? "context" : "selection"}:${writingSelection?.from}:${writingSelection?.to}`}
       platform={platform} organizationId={organizationId} text={writingSelection?.text ?? ""} scope={writingSelection?.page ? "PAGE" : "SELECTION"}
       anchor={popup.anchor} source={popup.source} focusOnOpen={popup.keyboard} clipboard={popup.clipboard}
+      emptyMessage={noteActions && popup.source instanceof HTMLButtonElement
+        ? (semanticBodyText(acceptedBody.current)?.trim() ? "Select up to 12,000 characters to use AI Writing." : "Add text to use AI Writing.")
+        : undefined}
       formatting={selectionFormatting && writingSelection && !writingSelection.page ? {
         active: Object.fromEntries(selectionFormats.map(format => [format, editor.getActiveStyles()[format] === true])) as Record<InlineFormat, boolean>,
         onToggle: (format) => {
@@ -409,8 +436,6 @@ export function ArdenRichTextEditor({ body, instanceKey, disabled = false, maxLe
         suppressSelection.current = true;
         setPopup(null); setWritingSelection(null); editor.focus();
       }} />}
-    {limitReached && <p className="arden-document-limit" role="status">Edit not applied. Document limit: {maxLength.toLocaleString()} characters, including formatting.</p>}
-    {selectionTooLong && <p className="arden-document-limit" role="status">Select up to 12,000 characters to use AI writing.</p>}
   </div>;
 }
 

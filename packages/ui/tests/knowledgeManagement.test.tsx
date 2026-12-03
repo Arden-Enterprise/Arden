@@ -82,17 +82,20 @@ describe("knowledge management components", () => {
     expect(screen.queryByRole("button", { name: /Employee handbook/ })).toBeNull();
     expect(screen.getByText("No handbooks available.")).toBeTruthy();
   });
-  it("limits the Home overview to ten active handbooks containing readable documents", () => {
+  it("paginates the active handbooks containing readable documents", () => {
     const items = Array.from({ length: 12 }, (_, index) => ({
       ...publication, id: `publication-${index}`, draftId: `draft-${index}`,
     }));
     const collections = items.map((item, index) => ({
-      ...collection, id: `handbook-${index}`, name: `Handbook ${index + 1}`, documentIds: [item.id],
+      ...collection, id: `handbook-${index}`, name: `Handbook ${index + 1}`, description: "", documentIds: [item.id],
     }));
     const overview = render(homeOverview(items, { catalog: { canManage: false, collections } }));
     const handbooks = within(screen.getByRole("region", { name: "Handbooks" }));
-    expect(handbooks.getAllByRole("button")).toHaveLength(10);
+    expect(handbooks.getAllByRole("button", { name: /^Handbook \d+\b/ })).toHaveLength(6);
     expect(handbooks.queryByRole("button", { name: /Handbook 11/ })).toBeNull();
+    fireEvent.click(handbooks.getByRole("button", { name: "Next page" }));
+    expect(handbooks.getAllByRole("button", { name: /^Handbook \d+\b/ })).toHaveLength(6);
+    expect(handbooks.getByRole("button", { name: /^Handbook 11\b/ })).toBeTruthy();
     overview.unmount();
     render(createElement(KnowledgeLibraryBrowse, { items, catalog: { canManage: false, collections },
       query: "", filters: emptyLibraryFilters(), showHandbookFilter: true, onFilters: vi.fn(), onOpen: vi.fn() }));
@@ -149,7 +152,7 @@ describe("knowledge management components", () => {
   });
   it("clears retired Topic input on new saves without modifying historical response metadata", () => {
     const legacy = { ...publication.management!, topicId: "legacy-topic", topicName: "Legacy topic", effectiveDate: "2027-01-01" };
-    expect(editableKnowledgeMetadata(legacy)).toEqual({ type: "Guide", version: "1.0", expirationDate: null, changeNote: "" });
+    expect(editableKnowledgeMetadata(legacy)).toEqual({ type: "Guide", version: "1.0", expirationDate: null, changeNote: "", summary: "" });
     expect(legacy.topicId).toBe("legacy-topic");
     expect(legacy.topicName).toBe("Legacy topic");
     expect(editableKnowledgeMetadata(legacy)).not.toHaveProperty("effectiveDate");

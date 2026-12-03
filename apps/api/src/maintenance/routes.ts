@@ -25,10 +25,15 @@ export function registerMaintenanceRoutes(app: FastifyInstance, service: Mainten
     } catch (error) {
       if (!(error instanceof MaintenanceError)) throw error;
       const status = error.code === "INVALID" ? 400 : error.code === "DENIED" ? 404 : error.code === "UNAVAILABLE" ? 503 : 409;
-      const code = error.code === "DENIED" ? "MAINTENANCE_UNAVAILABLE" : error.code === "STALE" ? "MAINTENANCE_STALE"
-        : error.code === "CONFLICT" ? "MAINTENANCE_CONFLICT" : error.code === "UNAVAILABLE" ? "MAINTENANCE_ANALYSIS_UNAVAILABLE" : "INVALID_REQUEST";
+      const code = error.code === "DENIED" ? "MAINTENANCE_UNAVAILABLE"
+        : error.code === "STALE" ? "MAINTENANCE_STALE"
+        : error.code === "EXPIRED" ? "MAINTENANCE_VERSION_EXPIRED"
+        : error.code === "CONFLICT" ? "MAINTENANCE_CONFLICT"
+        : error.code === "UNAVAILABLE" ? "MAINTENANCE_ANALYSIS_UNAVAILABLE"
+        : "INVALID_REQUEST";
       return reply.code(status).send({ error: { code, message: error.code === "DENIED" ? "That case is unavailable."
         : error.code === "UNAVAILABLE" ? "Analysis is not available. Continue the review manually."
+        : error.code === "EXPIRED" ? "This document version has expired. Renew or withdraw it instead."
         : error.code === "CONFLICT" ? "This request conflicts with an existing case."
           : error.code === "STALE" ? "This case changed. Reload it and try again."
             : "Check the report and try again." } });
@@ -54,12 +59,22 @@ export function registerMaintenanceRoutes(app: FastifyInstance, service: Mainten
       return body;
     });
   }));
-  app.get<{ Params: { organizationId: string }; Querystring: { scope?: string } }>(`${base}/cases`, {
+  app.get<{ Params: { organizationId: string }; Querystring: { scope?: string; cursor?: string; limit?: number } }>(`${base}/cases`, {
     schema: { params: orgParams, querystring: { type: "object", additionalProperties: false, properties: {
       scope: { enum: ["mine", "queue"] },
+      cursor: { type: "string", minLength: 1, maxLength: 120 },
+      limit: { type: "integer", minimum: 1, maximum: 100 },
     } } },
-  }, (request, reply) => run(request, reply, (userId) => service!.listCases(userId, request.params.organizationId,
-    request.query.scope === "queue" ? "queue" : "mine")));
+  }, (request, reply) => run(request, reply, (userId) => {
+    const scope = request.query.scope === "queue" ? "queue" : "mine";
+    if (request.query.cursor !== undefined || request.query.limit !== undefined) {
+      return service!.listCasesPage(userId, request.params.organizationId, scope, {
+        cursor: request.query.cursor ?? null,
+        limit: request.query.limit ?? 50,
+      });
+    }
+    return service!.listCases(userId, request.params.organizationId, scope);
+  }));
   app.get<{ Params: { organizationId: string; caseId: string } }>(`${base}/cases/:caseId`, { schema: { params: caseParams } },
     (request, reply) => run(request, reply, (userId) => service!.getCase(userId, request.params.organizationId, request.params.caseId)));
   const command = (request: FastifyRequest) => {
@@ -106,6 +121,8 @@ export function registerMaintenanceRoutes(app: FastifyInstance, service: Mainten
   app.get<{ Params: { organizationId: string; caseId: string } }>(`${base}/cases/:caseId/links`, { schema: { params: caseParams } },
     (request, reply) => run(request, reply, (userId) => service!.listRelated(userId, request.params.organizationId, request.params.caseId)
       .then((items) => ({ items }))));
+  app.get<{ Params: { organizationId: string; caseId: string } }>(`${base}/cases/:caseId/link-suggestions`, { schema: { params: caseParams } },
+    (request, reply) => run(request, reply, (userId) => service!.listRelatedSuggestions(userId, request.params.organizationId, request.params.caseId)));
   app.post<{ Params: { organizationId: string; caseId: string }; Body: { relatedCaseId: string } }>(`${base}/cases/:caseId/links`, {
     schema: { params: caseParams, body: { type: "object", additionalProperties: false, required: ["relatedCaseId"], properties: {
       relatedCaseId: { type: "string", pattern: uuid },
@@ -114,6 +131,23 @@ export function registerMaintenanceRoutes(app: FastifyInstance, service: Mainten
     const requestKey = command(request);
     if (!requestKey) return Promise.resolve(reply.code(400).send({ error: { code: "INVALID_REQUEST", message: "Check the report and try again." } }));
     return service!.linkRelated(userId, request.params.organizationId, request.params.caseId, request.body.relatedCaseId, requestKey);
+  }));
+  const linkActionParams = { type: "object", additionalProperties: false, required: ["organizationId", "caseId", "relatedCaseId"], properties: {
+    organizationId: { type: "string", pattern: uuid }, caseId: { type: "string", pattern: uuid }, relatedCaseId: { type: "string", pattern: uuid },
+  } };
+  app.post<{ Params: { organizationId: string; caseId: string; relatedCaseId: string } }>(`${base}/cases/:caseId/links/:relatedCaseId/confirm`, {
+    schema: { params: linkActionParams },
+  }, (request, reply) => run(request, reply, (userId) => {
+    const requestKey = command(request);
+    if (!requestKey) return Promise.resolve(reply.code(400).send({ error: { code: "INVALID_REQUEST", message: "Check the report and try again." } }));
+    return service!.confirmRelatedLink(userId, request.params.organizationId, request.params.caseId, request.params.relatedCaseId, requestKey);
+  }));
+  app.post<{ Params: { organizationId: string; caseId: string; relatedCaseId: string } }>(`${base}/cases/:caseId/links/:relatedCaseId/dismiss`, {
+    schema: { params: linkActionParams },
+  }, (request, reply) => run(request, reply, (userId) => {
+    const requestKey = command(request);
+    if (!requestKey) return Promise.resolve(reply.code(400).send({ error: { code: "INVALID_REQUEST", message: "Check the report and try again." } }));
+    return service!.dismissRelatedLink(userId, request.params.organizationId, request.params.caseId, request.params.relatedCaseId, requestKey);
   }));
   app.post<{ Params: { organizationId: string; caseId: string }; Body: { expectedRevision: number; message: string } }>(`${base}/cases/:caseId/messages`, {
     schema: { params: caseParams, body: { type: "object", additionalProperties: false, required: ["expectedRevision", "message"], properties: {
@@ -164,6 +198,19 @@ export function registerMaintenanceRoutes(app: FastifyInstance, service: Mainten
   }));
   app.get<{ Params: { organizationId: string; caseId: string } }>(`${base}/cases/:caseId/versions`, { schema: { params: caseParams } },
     (request, reply) => run(request, reply, (userId) => service!.listVersions(userId, request.params.organizationId, request.params.caseId)));
+  app.get<{ Params: { organizationId: string; caseId: string } }>(`${base}/cases/:caseId/publication-requests`, { schema: { params: caseParams } },
+    (request, reply) => run(request, reply, (userId) => service!.listPublicationRequests(userId, request.params.organizationId, request.params.caseId)));
+  app.post<{ Params: { organizationId: string; caseId: string }; Body: { expectedRevision: number; note: string } }>(`${base}/cases/:caseId/handoff`, {
+    schema: { params: caseParams, body: { type: "object", additionalProperties: false, required: ["expectedRevision", "note"], properties: {
+      expectedRevision: { type: "integer", minimum: 1 },
+      note: { type: "string", minLength: 1, maxLength: 2000 },
+    } } },
+  }, (request, reply) => run(request, reply, (userId) => {
+    const requestKey = command(request);
+    if (!requestKey) return Promise.resolve(reply.code(400).send({ error: { code: "INVALID_REQUEST", message: "Check the report and try again." } }));
+    return service!.handoffToOwnerDepartment(userId, request.params.organizationId, request.params.caseId,
+      request.body.expectedRevision, request.body.note, requestKey);
+  }));
   const versionParams = { type: "object", additionalProperties: false, required: ["organizationId", "caseId", "publishedVersionId"], properties: {
     organizationId: { type: "string", pattern: uuid }, caseId: { type: "string", pattern: uuid }, publishedVersionId: { type: "string", pattern: uuid },
   } };
@@ -175,8 +222,6 @@ export function registerMaintenanceRoutes(app: FastifyInstance, service: Mainten
     } } },
   }, (request, reply) => run(request, reply, (userId) => service!.compareCase(userId, request.params.organizationId, request.params.caseId,
     request.body.fromPublishedVersionId, request.body.toPublishedVersionId)));
-  app.post<{ Params: { organizationId: string } }>(`${base}/imports`, { schema: { params: orgParams } },
-    (request, reply) => run(request, reply, (userId) => service!.importOpenReports(userId, request.params.organizationId)));
   app.get<{ Params: { organizationId: string; caseId: string } }>(`${base}/cases/:caseId/reviewers`, { schema: { params: caseParams } },
     (request, reply) => run(request, reply, (userId) => service!.listEligibleReviewers(userId, request.params.organizationId, request.params.caseId)));
   app.get<{ Params: { organizationId: string; caseId: string }; Querystring: { cursor?: string } }>(`${base}/cases/:caseId/history`, {

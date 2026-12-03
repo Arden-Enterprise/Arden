@@ -16,7 +16,7 @@ function Workspace() {
   const controller = usePrivateNotes([], []);
   controllerRef = controller;
   return createElement("div", { className: "arden-app-shell" }, createElement(PersonalWorkspacePage, {
-    controller, platform: "web", organizationId: "org", canUseNotes: true, authorEmail: "", onCreateReviewDraft: onCreated, contextOpen: false, onToggleContext: vi.fn(),
+    controller, platform: "web", organizationId: "org", authorEmail: "", onCreateReviewDraft: onCreated, contextOpen: false, onToggleContext: vi.fn(),
   }));
 }
 
@@ -51,7 +51,7 @@ async function openNote() {
   await waitFor(() => expect(controllerRef.selectedNote?.sourceVersionId).toBe("v1"));
 }
 
-describe("My Workspace item actions", () => {
+describe("Workspace item actions", () => {
   it("opens people sharing directly", async () => {
     await openNote();
     fireEvent.click(screen.getByRole("button", { name: "Share with people" }));

@@ -1,12 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { readFileSync } from "node:fs";
 import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import { validateStoredBoundSurface, type HydratedDocumentSummary } from "@arden/domain";
 import type { ArdenDataRepository, AuthorizedAiSource } from "../db/repository.js";
-import type { AskArdenClient } from "./ai-client.js";
+import { HttpAskArdenClient, type AskArdenClient } from "./ai-client.js";
 import { MemoryConversationStore } from "./conversation.test-support.js";
 import { GovernedAnswering } from "./governed-answering.js";
+import type { ReaderSummaryResult } from "../reader-ai/summary.js";
 import { incompleteUsageMarker } from "./usage-contracts.js";
 import {
   parseGenerationResponse,
@@ -20,7 +23,9 @@ import {
   type RetrievalRequest,
   type RetrievalResponse,
 } from "./governed-contracts.js";
+import { routeQuestion, type QuestionRouteInput, type QuestionRoute } from "./question-routing.js";
 import { registerAnswerRoutes } from "./routes.js";
+import { readJevRerankConfig, type PassageRerankRequest } from "./jev-rerank.js";
 import { hydrateConversationSurfaces, type UiSurfaceHydrator } from "./ui-surface-hydrator.js";
 
 function fixture() {
@@ -59,6 +64,305 @@ function fixture() {
   return { engine: new GovernedAnswering(repository, ai), repository, store, ai, input, user, org, evidence, source,
     retrieve, generate, revoke: () => { permitted = false; } };
 }
+
+function rerankFixture() {
+  const f = fixture();
+  const candidates = Array.from({ length: 16 }, (_, index) => ({
+    ...f.evidence, chunkId: index === 0 ? f.evidence.chunkId : (index + 100).toString(16).padStart(64, "0"),
+  }));
+  f.source.chunks = candidates;
+  const retrieveCandidates = vi.fn(async (input: RetrievalRequest) => ({ ...await f.retrieve(input), candidates }));
+  const valid = (request: PassageRerankRequest) => ({
+    contractVersion: 2, requestId: request.requestId,
+    scores: Object.fromEntries(request.passages.map(({ id }, index) => [id, index === 15 ? 0.91 : 0.37])),
+  });
+  const rerankPassages = vi.fn(async (request: PassageRerankRequest, _signal?: AbortSignal): Promise<unknown> => valid(request));
+  const ai = { ...f.ai, retrieveCandidates, rerankPassages };
+  const config = { organizationIds: new Set([f.org]), timeoutMs: 100 };
+  const engine = new GovernedAnswering(f.repository, ai, { jevRerank: config });
+  return { ...f, ai, engine, config, candidates, valid, retrieveCandidates, rerankPassages };
+}
+
+describe("document lookup actions", () => {
+  it("looks up documents without answer generation and saves an exact-version summary in the same chat", async () => {
+    const f = fixture();
+    const summarize = vi.fn(async (_user, _organization, publication, requestId): Promise<ReaderSummaryResult> => ({
+      requestId, usageRequestId: requestId, usageEvents: [], status: "COMPLETED", versionId: publication,
+      documentId: f.source.draftId,
+      points: [{ kind: "KEY_POINT", text: "Enable MFA before requesting access.", citations: [{
+        documentId: f.source.draftId, versionId: f.source.publishedVersionId, title: f.source.title,
+        version: "2.1", excerpt: "All team members must use MFA.", blockId: "pdf-page-2", page: 2,
+        classification: "INTERNAL", scope: "Company-wide", documentCode: null, startOffset: 10, endOffset: 41,
+      }] }],
+    }));
+    const engine = new GovernedAnswering(f.repository, f.ai, { readerSummary: { summarize } });
+    const discovery = await engine.answer(f.user, f.org, { ...f.input, query: "Find a document about MFA" });
+    expect(discovery.uiSurface?.display).toBe("DOCUMENT_RESULTS");
+    expect(discovery.uiSurface?.bindings.documents).toEqual([
+      { documentId: f.source.draftId, publishedVersionId: f.source.publishedVersionId },
+    ]);
+    expect(discovery.citations).toEqual([]);
+    expect(f.generate).not.toHaveBeenCalled();
+    const action = { ...f.input, requestId: randomUUID(), expectedRevision: 1, query: "Summarize Access guide · Version 2.1",
+      summarySource: { sourceRequestId: f.input.requestId, documentId: f.source.draftId, publishedVersionId: f.source.publishedVersionId } };
+    await expect(engine.answer(f.user, f.org, { ...action,
+      summarySource: { ...action.summarySource, publishedVersionId: randomUUID() } })).rejects.toMatchObject({ code: "ACCESS_CHANGED" });
+    expect(summarize).not.toHaveBeenCalled();
+    const result = await engine.answer(f.user, f.org, action);
+    expect(summarize).toHaveBeenCalledExactlyOnceWith(f.user, f.org, f.source.publishedVersionId, action.requestId);
+    expect(result).toMatchObject({ conversationId: f.input.conversationId, revision: 2, answer: "- Enable MFA before requesting access. [1]",
+      citations: [{ versionId: f.source.publishedVersionId }] });
+    expect(f.retrieve).toHaveBeenCalledTimes(1);
+    expect((await engine.answer(f.user, f.org, action)).turnId).toBe(result.turnId);
+    expect(summarize).toHaveBeenCalledTimes(1);
+    f.revoke();
+    await expect(engine.answer(f.user, f.org, { ...action, requestId: randomUUID(), expectedRevision: 2 }))
+      .rejects.toMatchObject({ code: "ACCESS_CHANGED" });
+    expect(summarize).toHaveBeenCalledTimes(1);
+    expect((await engine.load(f.user, f.org, f.input.conversationId))?.turns.map((turn) => turn.status))
+      .toEqual(["UNAVAILABLE", "UNAVAILABLE"]);
+  });
+});
+
+describe("document focus follow-ups", () => {
+  it("keeps the exact selected version across turns, clears on a new topic, and resets history when the chip is removed", async () => {
+    const f = fixture();
+    f.source.title = "Travel procedure";
+    const otherChunk = { ...f.evidence, generationId: randomUUID(), snapshotVersionId: randomUUID(), chunkId: "c".repeat(64) };
+    const leave = { ...f.source, ...otherChunk, title: "Annual leave policy", draftId: randomUUID(), publishedVersionId: randomUUID(),
+      chunks: [otherChunk] };
+    f.repository.listAuthorizedAiSources = vi.fn(async (_user, _org, generations) =>
+      [f.source, leave].filter((doc) => !generations || generations.includes(doc.generationId)));
+    f.retrieve.mockImplementation(async (req) => ({
+      contractVersion: 2, requestId: req.requestId, usageContractVersion: 1, usageEvents: [],
+      standaloneQuery: req.query, retrievalMode: "HYBRID",
+      evidence: [req.query.includes("annual leave") ? otherChunk : f.evidence],
+    }));
+    f.generate.mockImplementation(async (req) => ({ contractVersion: 2, requestId: req.requestId, usageContractVersion: 1,
+      usageEvents: [], status: "ANSWERED", answer: "Source-backed answer.", usedEvidence: req.evidence.map((chunk) => chunk.chunkId),
+      citations: [{ chunkId: req.evidence[0]!.chunkId, quote: "All team members must use MFA." }] }));
+    const router = vi.fn(async (req: QuestionRouteInput) => {
+      const base = { contractVersion: 2, requestId: req.requestId, alternateQuery: null };
+      if (req.scope === "READER" && req.query === "What is the annual leave allowance?") {
+        return { ...base, kind: "OUT_OF_SCOPE", query: null, message: "That is outside this document." };
+      }
+      if (req.scope === "COMPANY" && req.query === "Any exceptions?") {
+        return { ...base, kind: "CLARIFICATION_REQUIRED", query: null, message: "Which policy are you asking about?" };
+      }
+      return { ...base, kind: "SEARCH", query: req.query, message: null };
+    });
+    f.ai.routeQuestion = router;
+    const summary = vi.fn(async (_user, _org, publication, rid): Promise<ReaderSummaryResult> => ({
+      requestId: rid, usageRequestId: rid, usageEvents: [], status: "COMPLETED", documentId: f.source.draftId, versionId: publication,
+      points: [{ kind: "KEY_POINT", text: "Read the travel procedure before booking.", citations: [{
+        documentId: f.source.draftId, versionId: publication, title: f.source.title, version: "2.1",
+        excerpt: "All team members must use MFA.", blockId: "pdf-page-2", page: 2, classification: "INTERNAL",
+        scope: "Company-wide", documentCode: null, startOffset: 10, endOffset: 41,
+      }] }],
+    }));
+    const engine = new GovernedAnswering(f.repository, f.ai, { readerSummary: { summarize: summary } });
+    await engine.answer(f.user, f.org, { ...f.input, query: "Find the travel procedure" });
+    const source = { sourceRequestId: f.input.requestId, documentId: f.source.draftId, publishedVersionId: f.source.publishedVersionId };
+    const send = (expectedRevision: number, query: string, extra: { summarySource?: typeof source; focusSource?: typeof source } = {}) =>
+      engine.answer(f.user, f.org, { ...f.input, requestId: randomUUID(), expectedRevision, query, ...extra });
+    await expect(send(1, "What is the deadline?", { focusSource: { ...source, sourceRequestId: randomUUID() } }))
+      .rejects.toMatchObject({ code: "ACCESS_CHANGED" });
+    const deadline = await send(1, "What is the deadline?", { focusSource: source });
+    expect(deadline.citations[0]?.versionId).toBe(source.publishedVersionId);
+    const exceptions = await send(2, "Any exceptions?", { focusSource: source });
+    expect(exceptions.citations[0]?.versionId).toBe(source.publishedVersionId);
+    expect(f.retrieve.mock.calls.slice(1, 3).map(([input]) => input.allowedGenerationIds))
+      .toEqual([[f.source.generationId], [f.source.generationId]]);
+    expect(router.mock.calls[2]![0]).toMatchObject({
+      scope: "READER", sourceTitle: "Travel procedure", context: { question: "What is the deadline?" },
+    });
+    const changeInput = { ...f.input, requestId: randomUUID(), expectedRevision: 3,
+      query: "What is the annual leave allowance?", focusSource: source };
+    const changed = await engine.answer(f.user, f.org, changeInput);
+    expect(changed.documentFocusCleared).toBe(true);
+    expect(changed.citations[0]?.versionId).toBe(leave.publishedVersionId);
+    expect(router.mock.calls[4]![0]).toMatchObject({ scope: "COMPANY", context: undefined });
+    expect((await engine.answer(f.user, f.org, changeInput)).documentFocusCleared).toBe(true);
+    await expect(engine.answer(f.user, f.org, { ...changeInput, focusSource: undefined })).rejects.toMatchObject({ code: "CONFLICT" });
+    await send(4, "Summarize Travel procedure · v2.1", { summarySource: source });
+    const afterSummary = await send(5, "Any exceptions?");
+    expect(afterSummary.status).toBe("CLARIFICATION_REQUIRED");
+    expect(router.mock.calls.at(-1)?.[0]).toMatchObject({ scope: "COMPANY", context: undefined });
+    await send(6, "What is the deadline?", { focusSource: source });
+    const afterRemoval = await send(7, "Any exceptions?");
+    expect(afterRemoval.status).toBe("CLARIFICATION_REQUIRED");
+    expect(router.mock.calls.at(-1)?.[0]).toMatchObject({ scope: "COMPANY", context: undefined });
+    const calls = f.retrieve.mock.calls.length;
+    const done = await send(8, "Cảm ơn Arden!", { focusSource: source });
+    expect(done).toMatchObject({ documentFocusCleared: true, status: "NEEDS_QUESTION" });
+    expect(f.retrieve).toHaveBeenCalledTimes(calls);
+  });
+});
+
+describe("governed Jev reranking", () => {
+  it("exchanges the shared v2 rerank request and response", async () => {
+    const contract = JSON.parse(readFileSync(new URL("./fixtures/passage-rerank-v2.json", import.meta.url), "utf8")) as {
+      request: PassageRerankRequest; response: { contractVersion: 2; requestId: string; scores: Record<string, number> };
+    };
+    const f = rerankFixture();
+    const candidates = f.candidates.slice(0, 2).map((chunk, index) => {
+      const content = contract.request.passages[index]!.text;
+      return { ...chunk, content, contentHash: createHash("sha256").update(content).digest("hex"),
+        endOffset: chunk.startOffset + Array.from(content).length };
+    });
+    f.source.chunks = candidates;
+    f.retrieveCandidates.mockResolvedValue({
+      contractVersion: 2, requestId: contract.request.requestId, standaloneQuery: contract.request.query,
+      usageContractVersion: 1, usageEvents: [], retrievalMode: "HYBRID", evidence: candidates, candidates,
+    });
+    f.rerankPassages.mockResolvedValue(contract.response);
+    f.generate.mockImplementationOnce(async (request) => ({
+      contractVersion: 2, requestId: request.requestId, status: "INSUFFICIENT_EVIDENCE",
+      answer: "Test ranking only.", citations: [], usedEvidence: request.evidence.map(({ chunkId }) => chunkId),
+      usageContractVersion: 1, usageEvents: [],
+    }));
+    const config = readJevRerankConfig({
+      ARDEN_AI_JEV_RERANK_ORGANIZATION_IDS: f.org,
+      ARDEN_AI_JEV_RERANK_TIMEOUT_MS: String(contract.request.timeoutMs),
+    });
+    const engine = new GovernedAnswering(f.repository, f.ai, { jevRerank: config });
+    await engine.answer(f.user, f.org, { ...f.input, requestId: contract.request.requestId, query: contract.request.query });
+    expect(f.rerankPassages.mock.calls[0]![0]).toEqual(contract.request);
+    expect(f.generate.mock.calls[0]![0].evidence.map(({ chunkId }) => chunkId))
+      .toEqual([candidates[1]!.chunkId, candidates[0]!.chunkId]);
+  });
+
+  it("sends all sixteen passages together using the resolved question and preserves RRF ties", async () => {
+    const f = rerankFixture();
+    f.ai.routeQuestion = async () => ({ contractVersion: 2, requestId: f.input.requestId,
+      kind: "SEARCH", query: "Nhân viên thử việc có được nghỉ phép không?", alternateQuery: null, message: null });
+    await f.engine.answer(f.user, f.org, f.input);
+    expect(f.rerankPassages).toHaveBeenCalledTimes(1);
+    const request = f.rerankPassages.mock.calls[0]![0];
+    expect(request.query).toBe("Nhân viên thử việc có được nghỉ phép không?");
+    expect(request.passages).toEqual(f.candidates.map((chunk, index) => ({
+      id: "p" + String(index + 1).padStart(2, "0"), text: chunk.content,
+    })));
+    expect(f.generate.mock.calls[0]![0].evidence.map((chunk) => chunk.chunkId))
+      .toEqual([f.candidates[15]!.chunkId, ...f.candidates.slice(0, 7).map((chunk) => chunk.chunkId)]);
+  });
+
+  it("uses the exact baseline after two invalid or failed attempts", async () => {
+    const f = rerankFixture();
+    f.rerankPassages.mockResolvedValueOnce({ contractVersion: 2, requestId: f.input.requestId,
+      scores: { p01: 0.9, p02: "0.4" } }).mockRejectedValueOnce(new Error("network"));
+    await f.engine.answer(f.user, f.org, f.input);
+    expect(f.rerankPassages).toHaveBeenCalledTimes(2);
+    expect(f.rerankPassages.mock.calls[1]![0]).toEqual(f.rerankPassages.mock.calls[0]![0]);
+    expect(f.generate.mock.calls[0]![0].evidence.map(({ chunkId }) => chunkId)).toEqual([f.evidence.chunkId]);
+  });
+
+  it("retries a dropped connection once after a real HTTP timeout", async () => {
+    const f = rerankFixture();
+    let calls = 0;
+    let timedOutConnectionClosed = false;
+    const server = createServer((request, response) => {
+      request.resume();
+      request.once("end", () => {
+        calls++;
+        if (calls === 1) {
+          response.once("close", () => { timedOutConnectionClosed = !response.writableEnded; });
+        } else {
+          response.destroy();
+        }
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const http = new HttpAskArdenClient("http://127.0.0.1:" + (server.address() as AddressInfo).port, "test-only");
+    const engine = new GovernedAnswering(f.repository, { ...f.ai, rerankPassages: http.rerankPassages.bind(http) },
+      { jevRerank: f.config });
+    try {
+      await engine.answer(f.user, f.org, f.input);
+      expect(calls).toBe(2);
+      expect(timedOutConnectionClosed).toBe(true);
+      expect(f.generate.mock.calls[0]![0].evidence.map(({ chunkId }) => chunkId)).toEqual([f.evidence.chunkId]);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("ranks on retry when the first attempt fails", async () => {
+    const f = rerankFixture();
+    f.rerankPassages.mockRejectedValueOnce(new Error("network"));
+    await f.engine.answer(f.user, f.org, f.input);
+    expect(f.rerankPassages).toHaveBeenCalledTimes(2);
+    expect(f.generate.mock.calls[0]![0].evidence[0]!.chunkId).toBe(f.candidates[15]!.chunkId);
+  });
+
+  it.each(["manifest mismatch", "access revoked between attempts"])("checks %s before sending", async (failure) => {
+    const f = rerankFixture();
+    if (failure === "manifest mismatch") f.source.chunks = [f.evidence];
+    else f.rerankPassages.mockImplementationOnce(async () => {
+      f.revoke();
+      throw new Error("network");
+    });
+    await expect(f.engine.answer(f.user, f.org, f.input)).rejects.toMatchObject({ code: "ACCESS_CHANGED" });
+    expect(f.rerankPassages).toHaveBeenCalledTimes(failure === "manifest mismatch" ? 0 : 1);
+    expect(f.generate).not.toHaveBeenCalled();
+  });
+
+  it("cancels the in-flight attempt on HTTP disconnect without retry or a saved turn", async () => {
+    const f = rerankFixture();
+    const app = Fastify();
+    const controller = new AbortController();
+    let onAbort!: () => void;
+    const aborted = new Promise<void>((resolve) => { onAbort = resolve; });
+    f.rerankPassages.mockImplementation(async (_request, signal) =>
+      new Promise((_, reject) => {
+        signal!.addEventListener("abort", () => {
+          reject(signal!.reason);
+          onAbort();
+        }, { once: true });
+        controller.abort();
+      }));
+    registerAnswerRoutes(app, f.repository as ArdenDataRepository, f.ai, async () => ({ userId: f.user }),
+      "^[0-9a-f-]{36}$", { jevRerank: f.config });
+    const address = await app.listen({ port: 0, host: "127.0.0.1" });
+    try {
+      await expect(fetch(address + "/api/v1/organizations/" + f.org + "/ai/answers", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(f.input),
+        signal: controller.signal,
+      })).rejects.toMatchObject({ name: "AbortError" });
+      await aborted;
+      expect(f.rerankPassages).toHaveBeenCalledTimes(1);
+      expect(f.generate).not.toHaveBeenCalled();
+      expect((await f.store.load(f.user, f.org, f.input.conversationId))?.revision).toBe(0);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("enables Jev in any staging organization and rejects the wildcard outside staging", async () => {
+    const env = {
+      ARDEN_AI_JEV_RERANK_ORGANIZATION_IDS: "*",
+      ARDEN_AI_JEV_RERANK_TIMEOUT_MS: "10000",
+    };
+    expect(() => readJevRerankConfig({ ...env, ARDEN_PUBLIC_WEB_ORIGIN: "https://ardenai.tech" })).toThrow(/limited to Arden staging/);
+    const config = readJevRerankConfig({ ...env, ARDEN_PUBLIC_WEB_ORIGIN: "https://staging.ardenai.tech" });
+    for (const f of [rerankFixture(), rerankFixture()]) {
+      const engine = new GovernedAnswering(f.repository, f.ai, { jevRerank: config });
+      await engine.answer(f.user, f.org, f.input);
+      expect(f.rerankPassages.mock.calls[0]![0].timeoutMs).toBe(10_000);
+    }
+  });
+
+  it("leaves the baseline query path active for a tenant outside the allow-list", async () => {
+    const f = rerankFixture();
+    const engine = new GovernedAnswering(f.repository, f.ai, { jevRerank: {
+      organizationIds: new Set([randomUUID()]), timeoutMs: 1500,
+    } });
+    await engine.answer(f.user, f.org, f.input);
+    expect(f.retrieve).toHaveBeenCalledTimes(1);
+    expect(f.retrieveCandidates).not.toHaveBeenCalled();
+    expect(f.rerankPassages).not.toHaveBeenCalled();
+  });
+});
 
 describe("governed answering handoffs", () => {
   it("validates the HTTP scope filter and rejects a changed scope on request replay", async () => {
@@ -190,7 +494,7 @@ describe("governed answering handoffs", () => {
 
   it("abstains without generation when there are no eligible sources", async () => {
     const f = fixture(); f.revoke();
-    expect(await f.engine.answer(f.user, f.org, f.input)).toMatchObject({ status: "INSUFFICIENT_EVIDENCE", citations: [], revision: 1 });
+    expect(await f.engine.answer(f.user, f.org, f.input)).toMatchObject({ status: "NO_ELIGIBLE_SOURCE", citations: [], revision: 1 });
     expect(f.retrieve).not.toHaveBeenCalled(); expect(f.generate).not.toHaveBeenCalled();
   });
 
@@ -200,6 +504,132 @@ describe("governed answering handoffs", () => {
       status: "ANSWERED", answer: "forged", usageContractVersion: 1, usageEvents: [],
       citations: [{ chunkId: f.evidence.chunkId, quote: "not a source quote" }], usedEvidence: [] }));
     await expect(f.engine.answer(f.user, f.org, f.input)).rejects.toMatchObject({ code: "INVALID_EVIDENCE" });
+  });
+});
+
+describe("question orchestration", () => {
+  const decision = (input: QuestionRouteInput, route: QuestionRoute) => ({
+    contractVersion: 2, requestId: input.requestId, kind: route.kind,
+    query: route.kind === "SEARCH" ? route.query : null,
+    alternateQuery: route.kind === "SEARCH" ? route.alternateQuery : null,
+    message: route.kind === "SEARCH" ? null : route.message,
+  });
+
+  it("accepts Arden-AI's shared routing requests and responses", async () => {
+    const file = new URL("./fixtures/question-routing-v2.json", import.meta.url);
+    const pairs = JSON.parse(readFileSync(file, "utf8")) as Record<string, {
+      request: QuestionRouteInput;
+      response: { kind: string; query: string | null; message: string | null; answerStyle?: string };
+    }>;
+    for (const { request, response } of Object.values(pairs)) {
+      const route = await routeQuestion({ routeQuestion: async () => response }, request);
+      expect(route).toMatchObject(response.kind === "SEARCH"
+        ? { kind: response.kind, query: response.query, ...(response.answerStyle ? { answerStyle: response.answerStyle } : {}) }
+        : { kind: response.kind, message: response.message });
+    }
+  });
+
+  it.each(["current", "changed scope", "expired"] as const)(
+    "persists a replayable clarification and resumes only in its original scope when %s", async (scenario) => {
+      const f = fixture();
+      const router = vi.fn(async (input: QuestionRouteInput) => decision(input, input.query === "How to use?"
+        ? { kind: "CLARIFICATION_REQUIRED", message: "What would you like to use?" }
+        : { kind: "SEARCH", query: input.context ? "How do I use MFA?" : input.query, alternateQuery: null }));
+      f.ai.routeQuestion = router;
+      const input = { ...f.input, query: "How to use?", scopeFilter: { documentIds: [f.source.draftId] } };
+      const reply = await f.engine.answer(f.user, f.org, input);
+      expect(reply).toMatchObject({ status: "CLARIFICATION_REQUIRED", revision: 1, citations: [], uiSurface: null });
+      expect(await f.engine.answer(f.user, f.org, input)).toMatchObject({ turnId: reply.turnId, status: reply.status });
+      expect((await f.engine.load(f.user, f.org, input.conversationId))?.turns[0])
+        .toMatchObject({ status: reply.status, answer: reply.answer, uiSurface: null });
+      expect(f.retrieve).not.toHaveBeenCalled();
+      expect(f.generate).not.toHaveBeenCalled();
+      expect(router).toHaveBeenCalledTimes(1);
+      if (scenario === "expired") f.store.records.get(input.conversationId)!.value.updatedAt = new Date(0).toISOString();
+      await f.engine.answer(f.user, f.org, {
+        ...input, requestId: randomUUID(), expectedRevision: 1, query: "MFA",
+        scopeFilter: scenario === "changed scope" ? undefined : input.scopeFilter,
+      });
+      expect(router.mock.calls[1]![0].context).toEqual(scenario === "current"
+        ? { question: input.query, clarification: reply.answer } : undefined);
+      expect(f.retrieve.mock.calls[0]![0]).toMatchObject({
+        query: scenario === "current" ? "How do I use MFA?" : "MFA", history: [],
+        allowedGenerationIds: [f.source.generationId],
+      });
+    },
+  );
+
+  it("searches one alternate within its original scope and preserves the main question for generation", async () => {
+    const f = fixture();
+    f.ai.routeQuestion = async input => decision(input, {
+      kind: "SEARCH", query: "Is MFA required?", alternateQuery: "multi-factor authentication mandatory",
+    });
+    f.retrieve.mockImplementationOnce(async value => ({ contractVersion: 2, requestId: value.requestId,
+      standaloneQuery: value.query, usageContractVersion: 1, usageEvents: [], retrievalMode: "HYBRID", evidence: [] }));
+    const result = await f.engine.answer(f.user, f.org, f.input);
+    expect(result.status).toBe("ANSWERED");
+    expect(f.retrieve.mock.calls.map(([input]) => [input.query, input.allowedGenerationIds])).toEqual([
+      ["Is MFA required?", [f.source.generationId]],
+      ["multi-factor authentication mandatory", [f.source.generationId]],
+    ]);
+    expect(f.generate.mock.calls[0]![0].query).toBe("Is MFA required?");
+  });
+
+  it.each([false, true])("tries one reformulation after abstention (second abstains=%s)", async (secondAbstains) => {
+    const f = fixture();
+    f.ai.routeQuestion = async input => decision(input, {
+      kind: "SEARCH", query: "Is MFA required?", alternateQuery: "multi-factor authentication mandatory",
+    });
+    const abstain = async (input: GenerationRequest): Promise<GenerationResponse> => ({
+      contractVersion: 2, usageContractVersion: 1, usageEvents: [], requestId: input.requestId,
+      status: "INSUFFICIENT_EVIDENCE", answer: "Insufficient evidence.", citations: [],
+      usedEvidence: input.evidence.map(chunk => chunk.chunkId),
+    });
+    f.generate.mockImplementationOnce(abstain);
+    if (secondAbstains) f.generate.mockImplementationOnce(abstain);
+    const result = await f.engine.answer(f.user, f.org, f.input);
+    expect(result.status).toBe(secondAbstains ? "INSUFFICIENT_EVIDENCE" : "ANSWERED");
+    expect(f.retrieve.mock.calls.map(([input]) => [input.query, input.allowedGenerationIds])).toEqual([
+      ["Is MFA required?", [f.source.generationId]],
+      ["multi-factor authentication mandatory", [f.source.generationId]],
+    ]);
+    expect(f.generate.mock.calls.map(([input]) => input.query)).toEqual(["Is MFA required?", "Is MFA required?"]);
+    expect(result.citations).toHaveLength(secondAbstains ? 0 : 1);
+  });
+
+  it("distinguishes punctuation, out-of-scope, clean misses, and provider errors", async () => {
+    const f = fixture();
+    const router = vi.fn(async (input: QuestionRouteInput) => decision(input, input.query === "Weather in Prague"
+      ? { kind: "OUT_OF_SCOPE", message: "Ask about your company documents." }
+      : { kind: "SEARCH", query: input.query, alternateQuery: "alternative wording" }));
+    f.ai.routeQuestion = router;
+    const reply = (query: string, expectedRevision: number) => f.engine.answer(f.user, f.org,
+      { ...f.input, query, expectedRevision, requestId: randomUUID() });
+    expect((await reply("?!", 0)).status).toBe("NEEDS_QUESTION");
+    expect(router).not.toHaveBeenCalled();
+    expect((await reply("Weather in Prague", 1)).status).toBe("OUT_OF_SCOPE");
+    expect(f.retrieve).not.toHaveBeenCalled();
+    f.retrieve.mockImplementation(async value => ({ contractVersion: 2, requestId: value.requestId,
+      standaloneQuery: value.query, usageContractVersion: 1, usageEvents: [], retrievalMode: "HYBRID", evidence: [] }));
+    expect(await reply("Travel receipts", 2)).toMatchObject({ status: "NO_MATCH", answer: expect.stringContaining("Travel receipts") });
+    expect(f.retrieve).toHaveBeenCalledTimes(2);
+    f.retrieve.mockRejectedValueOnce(new Error("Connection failed"));
+    await expect(reply("Travel policy", 3)).rejects.toThrow("Connection failed");
+    expect(f.retrieve).toHaveBeenCalledTimes(3);
+    expect(f.generate).not.toHaveBeenCalled();
+  });
+
+  it("reauthorizes before trying the alternate query", async () => {
+    const f = fixture();
+    f.ai.routeQuestion = async input => decision(input, { kind: "SEARCH", query: input.query, alternateQuery: "MFA" });
+    f.retrieve.mockImplementationOnce(async value => {
+      f.revoke();
+      return { contractVersion: 2, requestId: value.requestId, standaloneQuery: value.query,
+        usageContractVersion: 1, usageEvents: [], retrievalMode: "HYBRID", evidence: [] };
+    });
+    await expect(f.engine.answer(f.user, f.org, f.input)).rejects.toMatchObject({ code: "ACCESS_CHANGED" });
+    expect(f.retrieve).toHaveBeenCalledTimes(1);
+    expect(f.generate).not.toHaveBeenCalled();
   });
 });
 
@@ -371,6 +801,32 @@ function v3Fixture() {
 }
 
 describe("v3 modular UiSurface orchestration, fallback, 4-path revocation & paging", () => {
+  it("keeps the same citation checks and uses the concise v3 response for a direct answer", async () => {
+    const f = v3Fixture();
+    f.ai.routeQuestion = vi.fn(async input => ({
+      contractVersion: 2, requestId: input.requestId, kind: "SEARCH", query: input.query,
+      alternateQuery: null, message: null, answerStyle: "DIRECT",
+    }));
+    f.generateV3.mockImplementationOnce(async (request) => ({
+      contractVersion: 3, requestId: request.requestId, status: "ANSWERED",
+      answer: "MFA is required [1].",
+      citations: [{ chunkId: f.evidence.chunkId, quote: "All team members must use MFA." }],
+      usedEvidence: request.evidence.map((chunk) => chunk.chunkId),
+      uiSurfaceStatus: "DISABLED", uiSurface: null,
+    }));
+
+    const result = await f.engine.answer(f.user, f.org, f.input);
+
+    expect(f.generateV3).toHaveBeenCalledWith(expect.objectContaining({
+      uiSurfaceMode: "DISABLED", evidence: [expect.objectContaining({ chunkId: f.evidence.chunkId })],
+    }), undefined);
+    expect(f.hydrator.loadCatalogMetadata).not.toHaveBeenCalled();
+    expect(result.citations).toEqual([expect.objectContaining({
+      versionId: f.source.publishedVersionId, excerpt: "All team members must use MFA.",
+    })]);
+    expect(validateStoredBoundSurface(result.uiSurface, { citationCount: 1 }).ok).toBe(true);
+  });
+
   it("calls /v3/generations with opaque handles, strips unauthorized workflow_handoff, persists bindings, and returns hydrated surface", async () => {
     const f = v3Fixture();
     const res = await f.engine.answer(f.user, f.org, f.input);

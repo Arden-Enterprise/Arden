@@ -39,14 +39,15 @@ const knowledgeDraftItem = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/
 const knowledgeDraftVersions = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/versions(?:/${uuid})?$`);
 const knowledgeDraftVersionItem = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/versions/${uuid}$`);
 const knowledgeDraftSubmit = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/submit$`);
-const knowledgeDraftDelete = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/delete$`);
+const knowledgeDraftDelete = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/(delete|discard-update)$`);
+const knowledgeDraftSummary = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/summary-draft$`);
 const knowledgeSubmissionWithdraw = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/submissions/${uuid}/(withdraw|publication-retry)$`);
 const knowledgeChangeRequest = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/documents/${uuid}/change-requests$`);
 const knowledgeRenewals = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/renewals$`);
 const knowledgeRenewalRequest = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/documents/${uuid}/renewal$`);
-// Decision 0023 governance: reads, and actions that carry a reason or message body.
+// Decision 0023/0044 governance: reads, and actions that carry a reason or message body.
 const governanceRead = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/(governance/publications|governance/inspections/${uuid}|documents/${uuid}/responsible-view)$`);
-const governanceWithBody = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/(governance/publications/${uuid}/inspections|documents/${uuid}/withdrawal)$`);
+const governanceWithBody = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/(governance/publications/${uuid}/inspections|documents/${uuid}/(withdrawal|transfer-department))$`);
 const knowledgeReviewChanges = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/reviews/${uuid}/changes$`);
 const knowledgeVersionHistory = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/(documents/${uuid}/versions|reviews/${uuid}/changes)$`);
 const knowledgeReviewItem = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/reviews/${uuid}$`);
@@ -68,10 +69,14 @@ const maintenanceCase = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/mai
 const maintenanceHistory = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/history$`);
 const maintenanceReviewers = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/reviewers$`);
 const maintenanceVersions = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/versions(?:/${uuid})?$`);
+const maintenancePublicationRequests = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/publication-requests$`);
 const maintenanceVersionItem = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/versions/${uuid}$`);
 const maintenanceLinks = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/links$`);
+const maintenanceLinkSuggestions = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/link-suggestions$`);
+const maintenanceLinkAction = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/links/${uuid}/(confirm|dismiss)$`);
 const maintenanceAnalysis = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/analysis$`);
-const maintenanceCommand = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/(claim|reassign|decisions|compare|messages|publication-confirmation|publication-link|links|analysis|analysis-cancellation)$`);
+const maintenanceCompare = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/compare$`);
+const maintenanceCommand = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/(claim|reassign|decisions|compare|messages|handoff|publication-confirmation|publication-link|links|analysis|analysis-cancellation)$`);
 const closedReportQuery = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/reports$`);
 const aiAnswerPath = new RegExp(`^/api/v1/organizations/${uuid}/ai/answers$`);
 const writingActionPath = new RegExp(`^/api/v1/organizations/${uuid}/ai/writing-actions$`);
@@ -92,6 +97,10 @@ const rootOrganizationCollection = /^\/api\/v1\/root\/organizations$/;
 const rootIamAdminCollection = new RegExp(`^/api/v1/root/organizations/${uuid}/iam-admins$`);
 const rootIamAdminItem = new RegExp(`^/api/v1/root/organizations/${uuid}/iam-admins/${uuid}$`);
 const rootOrganizationForward = new RegExp(`^/api/v1/root/organizations/${uuid}/.+$`);
+// ADR 0044: Root's organization-deletion lifecycle routes; they are not forwards.
+const rootDeletionRead = new RegExp(`^/api/v1/root/organizations/${uuid}/(deletion-preview|deletion)$`);
+const rootDeletionSchedule = new RegExp(`^/api/v1/root/organizations/${uuid}/deletion$`);
+const rootDeletionCancel = new RegExp(`^/api/v1/root/organizations/${uuid}/deletion/cancel$`);
 const systemSetupPostPath = /^\/api\/v1\/system\/setup$/;
 const systemAuthMePath = /^\/api\/v1\/system\/auth\/me$/;
 const systemAuthSignInPath = /^\/api\/v1\/system\/auth\/sign-in$/;
@@ -141,7 +150,8 @@ function parseRequestPathname(path: string): string | null {
 export function desktopApiResponseLimit(request: DesktopApiRequest): number {
   const pathname = parseRequestPathname(request.path);
   if (!pathname) return 1024 * 1024;
-  if (request.method === "GET" && knowledgeReviewChanges.test(pathname)) return 24 * 1024 * 1024;
+  if ((request.method === "GET" && knowledgeReviewChanges.test(pathname))
+    || (request.method === "POST" && maintenanceCompare.test(pathname))) return 24 * 1024 * 1024;
   const pdfCreate = request.method === "POST" && pdfKnowledgeDraft.test(pathname);
   const privatePdfRead = request.method === "GET" && (privatePdfFile.test(pathname) || sharedWithMePdf.test(pathname));
   const knowledgeDetail = ((request.method === "GET" || request.method === "PATCH")
@@ -158,7 +168,8 @@ export function desktopApiResponseLimit(request: DesktopApiRequest): number {
 export function desktopApiTimeout(request: DesktopApiRequest): number | undefined {
   const pathname = parseRequestPathname(request.path);
   if (!pathname) return request.timeoutMs;
-  if (request.method === "GET" && knowledgeReviewChanges.test(pathname)) return 45_000;
+  if (request.method === "GET" && (knowledgeReviewChanges.test(pathname) || maintenanceLinkSuggestions.test(pathname))) return 45_000;
+  if (request.method === "POST" && (maintenanceCompare.test(pathname) || maintenanceAnalysis.test(pathname) || knowledgeDraftSummary.test(pathname))) return 45_000;
   if (request.method === "POST" && knowledgeReviewAi.test(pathname)) return 85_000;
   if (request.method === "POST" && aiAnswerPath.test(pathname)) return 120_000;
   if (request.method === "POST" && writingActionPath.test(pathname)) return 90_000;
@@ -238,17 +249,29 @@ function summaryBody(body: string | undefined): boolean {
   } catch { return false; }
 }
 
+function questionText(value: unknown, limit: number): boolean {
+  return typeof value === "string" && Boolean(value.trim()) && Array.from(value).length <= limit;
+}
+
+function questionContext(value: unknown): boolean {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    && Object.keys(value).every(key => key === "question" || key === "clarification")
+    && "question" in value && questionText(value.question, 4_000)
+    && (!("clarification" in value) || questionText(value.clarification, 500));
+}
+
 function questionBody(body: string | undefined, versioned = false): boolean {
-  if (!body || body.length > 25_000) return false;
+  if (!body || body.length > 51_100) return false;
   try {
     const value: unknown = JSON.parse(body);
     return typeof value === "object" && value !== null && !Array.isArray(value)
-      && Object.keys(value).sort().join() === (versioned ? "expectedVersion,query,requestId" : "query,requestId")
+      && Object.keys(value).every(key => ["query", "requestId", "context"].includes(key) || (versioned && key === "expectedVersion"))
+      && (!("context" in value) || questionContext(value.context))
       && (!versioned || ("expectedVersion" in value && typeof value.expectedVersion === "number"
         && Number.isInteger(value.expectedVersion) && value.expectedVersion >= 1 && value.expectedVersion <= 2_147_483_647))
       && "requestId" in value && "query" in value
       && typeof value.requestId === "string" && uuidPattern.test(value.requestId)
-      && typeof value.query === "string" && Boolean(value.query.trim()) && Array.from(value.query).length <= 4_000;
+      && questionText(value.query, 4_000);
   } catch { return false; }
 }
 
@@ -305,6 +328,11 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
     }
     if (rootIamAdminCollection.test(url.pathname)) return plain && request.method === "GET" && !request.body;
     if (rootIamAdminItem.test(url.pathname)) return plain && request.method === "PUT" && Boolean(request.body);
+    if (rootDeletionSchedule.test(url.pathname) && request.method === "POST") {
+      return !url.search && !request.ifMatch && Boolean(request.idempotencyKey) && Boolean(request.body);
+    }
+    if (rootDeletionRead.test(url.pathname)) return plain && request.method === "GET" && !request.body;
+    if (rootDeletionCancel.test(url.pathname)) return plain && request.method === "POST" && Boolean(request.body);
     // A Root forward is allowed exactly when the same organization request would be.
     // The forwarded path is built from the parsed URL, so it can never re-enter this Root branch.
     return rootOrganizationForward.test(url.pathname) && isAllowedRequest({ ...request,
@@ -355,7 +383,8 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
   const knowledgeSubmit = knowledgeDraftSubmit.test(url.pathname) && request.method === "POST"
     && !request.body && Boolean(request.ifMatch) && Boolean(request.idempotencyKey);
   const knowledgeDelete = knowledgeDraftDelete.test(url.pathname) && request.method === "POST"
-    && request.body === undefined && Boolean(request.ifMatch) && !request.idempotencyKey && !url.search;
+    && request.body === undefined && Boolean(request.ifMatch) && !request.idempotencyKey && !url.search
+    && request.timeoutMs === undefined;
   const knowledgeDecision = knowledgeReviewDecision.test(url.pathname) && request.method === "POST"
     && Boolean(request.body) && Boolean(request.idempotencyKey) && !request.ifMatch;
   // T5.1 withdrawal and T6.3 publication retry: bodyless author actions that are idempotent by state.
@@ -392,6 +421,9 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
     && writingBody(request.body) && !request.ifMatch && !request.idempotencyKey && request.timeoutMs === undefined;
   const reviewAi = knowledgeReviewAi.test(url.pathname) && request.method === "POST" && !url.search
     && reviewAiBody(request.body) && !request.ifMatch && !request.idempotencyKey && request.timeoutMs === undefined;
+  const draftSummaryAi = knowledgeDraftSummary.test(url.pathname) && request.method === "POST" && !url.search
+    && (request.body === undefined || request.body === "{}")
+    && !request.ifMatch && !request.idempotencyKey && request.timeoutMs === undefined;
   const aiConversationListGet = aiConversationListPath.test(url.pathname) && request.method === "GET"
     && !url.search && !request.body && !request.ifMatch && !request.idempotencyKey;
   const aiConversationItemGet = aiConversationItemPath.test(url.pathname) && request.method === "GET"
@@ -440,8 +472,13 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
     (url.pathname === "/api/v1/me" && request.method === "GET") ||
     privateDraftRequest || privatePdfRequest || directShareRequest
   ) && !request.idempotencyKey;
+  const draftScopeValues = url.searchParams.getAll("scope");
+  const validDraftScope = draftScopeValues.length === 0
+    || (url.pathname.endsWith("/knowledge/drafts") && draftScopeValues.length === 1
+      && (draftScopeValues[0] === "MY" || draftScopeValues[0] === "DEPARTMENT"));
   const queryAllowed = (collection || (knowledgeGet && publishingList.test(url.pathname)))
-    && [...url.searchParams.keys()].every((key) => key === "limit" || key === "cursor");
+    && [...url.searchParams.keys()].every((key) => key === "limit" || key === "cursor" || (key === "scope" && url.pathname.endsWith("/knowledge/drafts")))
+    && validDraftScope;
   const catalogGet = knowledgeCatalogRead.test(url.pathname) && request.method === "GET"
     && !request.body && !request.ifMatch && !request.idempotencyKey;
   const placementGet = knowledgePlacement.test(url.pathname) && request.method === "GET"
@@ -461,11 +498,10 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
     && ["ALL_READABLE", "ORGANIZATION", "SHARED"].includes(url.searchParams.get("scope") ?? "");
   const maintenanceList = maintenanceCollection.test(url.pathname) && request.method === "GET"
     && !request.body && !request.ifMatch && !request.idempotencyKey
-    && [...url.searchParams.keys()].every((key) => key === "scope")
-    && (url.searchParams.get("scope") === "mine" || url.searchParams.get("scope") === "queue");
+    && maintenanceListQuery(url);
   const maintenanceCreate = maintenanceCollection.test(url.pathname) && request.method === "POST"
     && Boolean(request.body) && Boolean(request.idempotencyKey) && !request.ifMatch && !url.search;
-  const maintenanceRead = (maintenanceCase.test(url.pathname) || maintenanceHistory.test(url.pathname) || maintenanceReviewers.test(url.pathname) || maintenanceVersions.test(url.pathname) || maintenanceLinks.test(url.pathname) || maintenanceAnalysis.test(url.pathname))
+  const maintenanceRead = (maintenanceCase.test(url.pathname) || maintenanceHistory.test(url.pathname) || maintenanceReviewers.test(url.pathname) || maintenanceVersions.test(url.pathname) || maintenancePublicationRequests.test(url.pathname) || maintenanceLinks.test(url.pathname) || maintenanceLinkSuggestions.test(url.pathname) || maintenanceAnalysis.test(url.pathname))
     && request.method === "GET" && !request.body && !request.ifMatch && !request.idempotencyKey
     && (!url.search || (maintenanceHistory.test(url.pathname) && [...url.searchParams.keys()].every((key) => key === "cursor")));
   const knowledgeGraphGet = knowledgeGraphPath.test(url.pathname) && request.method === "GET"
@@ -476,10 +512,10 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
   const knowledgeDocumentRelationshipRemove = knowledgeDocumentRelationshipRemovePath.test(url.pathname)
     && request.method === "POST" && !url.search && !request.ifMatch && Boolean(request.idempotencyKey)
     && request.body === "{}";
-  const maintenanceWrite = maintenanceCommand.test(url.pathname) && request.method === "POST"
+  const maintenanceWrite = (maintenanceCommand.test(url.pathname) || maintenanceLinkAction.test(url.pathname)) && request.method === "POST"
     && Boolean(request.body) && Boolean(request.idempotencyKey) && !request.ifMatch && !url.search;
   return (uploadedPdfRequest || privateOrganizationRequest || placementGet || placementPatch || catalogGet || catalogPost || catalogPatch || otherRequest || sharedDraftCreate || knowledgeGet || knowledgeGraphGet || knowledgeDocumentRelationshipCreate || knowledgeDocumentRelationshipRemove || knowledgeCreate || knowledgePdfCreate || knowledgePatch
-    || knowledgeSubmit || knowledgeDelete || knowledgeDecision || knowledgeWithdraw || knowledgeChange || knowledgeRenewalsGet || knowledgeRenewalPost || governanceAllowed || grantCreate || grantDeactivate || aiAnswer || writingAction || reviewAi || aiConversationListGet || aiConversationItemGet || aiFeedback || readerSummary || adminGet
+    || knowledgeSubmit || knowledgeDelete || knowledgeDecision || knowledgeWithdraw || knowledgeChange || knowledgeRenewalsGet || knowledgeRenewalPost || governanceAllowed || grantCreate || grantDeactivate || aiAnswer || writingAction || reviewAi || draftSummaryAi || aiConversationListGet || aiConversationItemGet || aiFeedback || readerSummary || adminGet
     || adminPost || adminAction || accountPost || invitationGet
     || maintenanceList || maintenanceCreate || maintenanceRead || maintenanceWrite
     || systemConsoleGet || systemAuthRequest || systemAiFeedback
@@ -513,6 +549,7 @@ const graphQueryKeys = new Set([
   "collectionId",
   "readerScope",
   "validity",
+  "contributorId",
   "includeLinks",
   "relationshipTypes",
   "monitor",
@@ -536,6 +573,7 @@ function graphQuery(url: URL): boolean {
         if (Array.from(value).length > 120) return false;
         break;
       case "ownerDepartmentId":
+      case "contributorId":
       case "focusDocumentId":
         if (!uuidPattern.test(value)) return false;
         break;
@@ -606,4 +644,17 @@ function notificationQuery(url: URL): boolean {
     if (key === "limit" && (!/^[1-9][0-9]?$/.test(value) || Number(value) > 50)) return false;
   }
   return true;
+}
+
+function maintenanceListQuery(url: URL): boolean {
+  const allowed = new Set(["scope", "cursor", "limit"]);
+  const seen = new Set<string>();
+  for (const [key, value] of url.searchParams) {
+    if (!allowed.has(key) || seen.has(key)) return false;
+    seen.add(key);
+    if (key === "scope" && value !== "mine" && value !== "queue") return false;
+    if (key === "cursor" && (value.length < 1 || value.length > 120 || !/^[0-9T:.+Z|\-a-fA-F]+$/.test(value))) return false;
+    if (key === "limit" && (!/^[1-9][0-9]{0,2}$/.test(value) || Number(value) > 100)) return false;
+  }
+  return seen.has("scope");
 }

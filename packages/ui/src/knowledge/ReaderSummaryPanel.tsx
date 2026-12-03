@@ -7,11 +7,11 @@ export function ReaderSummaryPanel({ id, labelledBy, summary }: { id: string; la
   const { state } = summary;
   return <section id={id} role="tabpanel" className="reader-ai-body" aria-labelledby={labelledBy}>
     {state.status === "closed" && <div className="reader-ai-notice">
-      <button type="button" className="secondary-button" onClick={() => void summary.open()}>Summarize</button>
+      <button type="button" className="secondary-button" onClick={() => void summary.open()}>Key takeaways</button>
     </div>}
     {state.status === "ready" && <ReaderAiGenerated />}
     {(state.status === "loading" || state.status === "checking") && <div className="reader-ai-wait" role="status">
-      <span>{state.status === "loading" ? "Preparing summary…" : "Updating…"}</span>
+      <span>{state.status === "loading" ? "Preparing key takeaways…" : "Updating…"}</span>
       <div className="reader-ai-skeleton" aria-hidden="true"><i /><i /><i /><i /></div>
     </div>}
     {state.status === "error" && <div className="reader-ai-notice is-error" role="alert">
@@ -28,6 +28,6 @@ export function ReaderSummaryPanel({ id, labelledBy, summary }: { id: string; la
             onClick={() => void summary.navigate(citation)}>{citation.page ? `p. ${citation.page}` : "Source"}</button>)}</p>
       </li>)}
     </ol>}
-    {state.status === "ready" && <p className="sr-only" role="status">Summary ready.</p>}
+    {state.status === "ready" && <p className="sr-only" role="status">Key takeaways ready.</p>}
   </section>;
 }

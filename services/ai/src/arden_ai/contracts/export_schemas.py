@@ -4,7 +4,9 @@ from pathlib import Path
 from pydantic.json_schema import models_json_schema
 
 from arden_ai.contracts.answering import AnswerRequest, AnswerResponse
+from arden_ai.contracts.draft_summary import DraftSummaryRequest, DraftSummaryResponse
 from arden_ai.contracts.governed import (
+    CandidateRetrievalResponse,
     GenerationRequest,
     GenerationResponse,
     RetrievalRequest,
@@ -16,9 +18,17 @@ from arden_ai.contracts.governed_v3 import (
 )
 from arden_ai.contracts.indexing import IndexGenerationManifest, IndexGenerationRequest
 from arden_ai.contracts.maintenance_analysis import (
+    MaintenanceAnalysisV3Request,
+    MaintenanceAnalysisV3Response,
     MaintenanceProviderRequest,
     MaintenanceProviderResponse,
 )
+from arden_ai.contracts.maintenance_similarity import (
+    MaintenanceSimilarityRequest,
+    MaintenanceSimilarityResponse,
+)
+from arden_ai.contracts.passage_reranking import PassageRerankRequest, PassageRerankResponse
+from arden_ai.contracts.question_routing import QuestionRoutingRequest, QuestionRoutingResponse
 from arden_ai.contracts.reader import ReaderSourceRequest, ReaderSourceResponse
 from arden_ai.contracts.reader_summary import ReaderSummaryResponse
 from arden_ai.contracts.submission_review import (
@@ -47,6 +57,30 @@ def build_schemas() -> dict[str, dict[str, object]]:
         title="Arden answer contract v1",
     )
     return {
+        "draft-summary-v1.schema.json": models_json_schema(
+            [
+                (DraftSummaryRequest, "validation"),
+                (DraftSummaryResponse, "validation"),
+            ],
+            by_alias=True,
+            title="Arden draft summary contract v1",
+        )[1],
+        "maintenance-similarity-v1.schema.json": models_json_schema(
+            [
+                (MaintenanceSimilarityRequest, "validation"),
+                (MaintenanceSimilarityResponse, "validation"),
+            ],
+            by_alias=True,
+            title="Arden maintenance similarity contract v1",
+        )[1],
+        "maintenance-analysis-v3.schema.json": models_json_schema(
+            [
+                (MaintenanceAnalysisV3Request, "validation"),
+                (MaintenanceAnalysisV3Response, "validation"),
+            ],
+            by_alias=True,
+            title="Arden maintenance analysis contract v3",
+        )[1],
         "maintenance-analysis-v2.schema.json": models_json_schema(
             [
                 (MaintenanceProviderRequest, "validation"),
@@ -97,6 +131,21 @@ def build_schemas() -> dict[str, dict[str, object]]:
             ],
             by_alias=True,
             title="Arden governed answer contract v2",
+        )[1],
+        "passage-rerank-v2.schema.json": models_json_schema(
+            [
+                (RetrievalRequest, "validation"),
+                (CandidateRetrievalResponse, "validation"),
+                (PassageRerankRequest, "validation"),
+                (PassageRerankResponse, "validation"),
+            ],
+            by_alias=True,
+            title="Arden passage rerank contract v2",
+        )[1],
+        "question-routing-v2.schema.json": models_json_schema(
+            [(QuestionRoutingRequest, "validation"), (QuestionRoutingResponse, "validation")],
+            by_alias=True,
+            title="Arden question routing contract v2",
         )[1],
         "answer-v1.schema.json": answering_root,
         "semantic-document-v1.schema.json": semantic,

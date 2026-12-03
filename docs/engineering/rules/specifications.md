@@ -22,7 +22,7 @@ Before ending a material decision session, save the agreed summary in the owning
 
 - **Specs are the source of truth, never the ERD.** Specifications, accepted ADRs, and actual SQL migrations/code define the contract. Mermaid ERDs are derived visual references that reflect the current spec and schema.
 - **Keep tables minimal:** Apply [database schema minimality](engineering.md#database-schema-minimality) before proposing any new table in a spec or ERD.
-- **Required on every schema/spec change:** Every new feature or specification change that adds, removes, renames, or alters entities, keys, or relationships MUST add or update its owning Mermaid ERD under [`docs/product/flows/erd/`](../../product/flows/README.md#current-55-table-mermaid-erds) in the same PR.
+- **Required on every schema/spec change:** Every new feature or specification change that adds, removes, renames, or alters entities, keys, or relationships MUST add or update its owning Mermaid ERD under [`docs/product/flows/erd/`](../../product/flows/README.md#current-54-table-mermaid-erds) in the same PR.
 - **Required style and format:** Follow Arden's classic monochrome ERD convention defined in [`docs/product/flows/mermaid-erd-style.json`](../../product/flows/mermaid-erd-style.json):
   - Use `erDiagram` with `direction TB`.
   - Keep entity and column names aligned to the physical SQL schema (or explicitly label proposed columns as `proposed` when authoring a pre-implementation spec).

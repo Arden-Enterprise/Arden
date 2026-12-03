@@ -90,7 +90,7 @@ export function WorkspaceOverflow({ items, onOpenWorkspace }: {
       <Icon name="more" size={15} />View all
     </button>
     {isOpen && <div ref={panel} id={panelId} popover={usesPopover ? "manual" : undefined}
-      className="workspace-overflow-panel list-results-enter" role="dialog" aria-label="My Workspace items"
+      className="workspace-overflow-panel list-results-enter" role="dialog" aria-label="Workspace items"
       onPointerEnter={stopClose} onPointerLeave={closeAfterHover}
       onFocusCapture={() => { stopClose(); setOpen("pinned"); }}
       onBlur={event => {

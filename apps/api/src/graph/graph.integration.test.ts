@@ -608,7 +608,11 @@ describe.skipIf(!databaseUrl)("Knowledge Graph projection with real PostgreSQL (
       ids.docRenewed,
     ]);
     expect(engineerGraph!.collections.map((c) => c.id)).toEqual([ids.colHandbook]);
-    expect(JSON.stringify(engineerGraph)).not.toContain(ids.authorM);
+    // ADR 0044: active originalAuthorId is intentionally returned on readable docs for the contributor filter,
+    // while reviewer identities and policy_reader member lists are never leaked.
+    expect(engineerGraph!.documents.find((d) => d.documentId === ids.docOrgPolicy)?.originalAuthorId).toBe(ids.authorM);
+    expect(JSON.stringify(engineerGraph)).not.toContain(ids.reviewerM);
+    expect(JSON.stringify(engineerGraph)).not.toContain(ids.engineerM);
   });
 
   it("projects role-scoped Monitor rows, renewal dates, and nullable current-version case counts", async () => {
@@ -680,6 +684,9 @@ describe.skipIf(!databaseUrl)("Knowledge Graph projection with real PostgreSQL (
     expect(restrictedForAdmin).toMatchObject({
       openTarget: "ADMIN_INSPECTION",
       authorDisplayName: null,
+      originalAuthorId: null,
+      originalAuthorDisplayName: null,
+      contributors: [],
       canEditRelationships: false,
       monitorSignals: {
         openMaintenanceCaseCount: 2,
@@ -691,6 +698,9 @@ describe.skipIf(!databaseUrl)("Knowledge Graph projection with real PostgreSQL (
     expect(expiredForAdmin).toMatchObject({
       openTarget: "ADMIN_INSPECTION",
       authorDisplayName: null,
+      originalAuthorId: null,
+      originalAuthorDisplayName: null,
+      contributors: [],
       canEditRelationships: false,
       monitorSignals: {
         openMaintenanceCaseCount: 0,
@@ -698,9 +708,11 @@ describe.skipIf(!databaseUrl)("Knowledge Graph projection with real PostgreSQL (
       },
     });
 
+    const hiddenSerialized = JSON.stringify([restrictedForAdmin, expiredForAdmin]);
+    expect(hiddenSerialized).not.toContain(ids.authorM);
     const serialized = JSON.stringify(adminMonitor);
-    expect(serialized).not.toContain(ids.authorM);
     expect(serialized).not.toContain(ids.reviewerM);
+    expect(serialized).not.toContain(ids.engineerM);
     expect(serialized).not.toContain("Fixture maintenance detail");
     expect(serialized).not.toContain("Current procedure is accurate");
   });

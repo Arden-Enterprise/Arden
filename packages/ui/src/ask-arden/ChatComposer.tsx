@@ -2,16 +2,26 @@ import { useId, useState, type FormEvent, type KeyboardEvent, type RefObject } f
 import type { ContextBasket } from "../graph/context-basket";
 import { Icon } from "../shared/Icon";
 import type { ArdenChat } from "./useArdenChat";
+import { isAskArdenHelpQuestion } from "./askArdenModel";
 
-export function ChatComposer({ chat, placement, composerRef, basket }: {
+export function ChatComposer({ chat, placement, composerRef, basket, onOpenHelp }: {
   chat: ArdenChat;
   placement: "center" | "dock" | "panel";
   composerRef: RefObject<HTMLTextAreaElement | null>;
   basket?: ContextBasket;
+  onOpenHelp?: () => void;
 }) {
   const promptId = useId();
   const [expandedBranchIds, setExpandedBranchIds] = useState<Set<string>>(() => new Set());
-  const submit = (event?: FormEvent) => { event?.preventDefault(); void chat.submit(); };
+  const submit = (event?: FormEvent) => {
+    event?.preventDefault();
+    if (!chat.canAsk || chat.pending || !chat.draft.trim()) return;
+    if (onOpenHelp && isAskArdenHelpQuestion(chat.draft)) {
+      onOpenHelp();
+      return;
+    }
+    void chat.submit();
+  };
   const toggleBranch = (entryId: string) => {
     setExpandedBranchIds((current) => {
       const next = new Set(current);
@@ -129,6 +139,18 @@ export function ChatComposer({ chat, placement, composerRef, basket }: {
         </button>
       </div>
     )}
+    {chat.documentFocus && <div className="ask-document-focus" role="group" aria-label="Current document">
+      <span className="ask-context-chip" data-tooltip={chat.documentFocus.title + " · v" + chat.documentFocus.version}>
+        <Icon name="document" size={13} />
+        <span className="ask-context-chip-label">{chat.documentFocus.title}</span>
+        <span className="ask-context-chip-count"> · v{chat.documentFocus.version}</span>
+        <button type="button" className="ask-context-chip-remove"
+          aria-label={"Remove " + chat.documentFocus.title + " from focus"} data-tooltip="Remove document focus"
+          onClick={() => { chat.clearDocumentFocus(); composerRef.current?.focus(); }}>
+          <Icon name="close" size={11} />
+        </button>
+      </span>
+    </div>}
     <label className="sr-only" htmlFor={promptId}>Ask Arden</label>
     <textarea id={promptId} ref={composerRef} rows={2} value={chat.draft} onChange={(event) => chat.setDraft(event.target.value)}
       onKeyDown={(event: KeyboardEvent<HTMLTextAreaElement>) => {

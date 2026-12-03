@@ -9,7 +9,7 @@ import { KnowledgeHeading, KnowledgeNotice } from "./KnowledgePrimitives";
 import { Icon } from "../shared/Icon";
 import { IslandCell, IslandRow, IslandTable } from "../shared/IslandTable";
 import {
-  ApiError, createKnowledgeDraft, createPdfKnowledgeDraft, decideKnowledgeReview, loadKnowledgeDraft,
+  ApiError, createKnowledgeDraft, decideKnowledgeReview, discardUpdateDraft, generateDraftSummary, loadKnowledgeDraft,
   withdrawKnowledgeSubmission, retryKnowledgePublication,
   listPublishedVersions, type PublishedVersionChoice, loadKnowledgeReview, loadPublishedKnowledge, type PublicationRenewalState, saveKnowledgeDraft, replaceKnowledgePdf,
   submitKnowledgeDraft, type KnowledgeDraftRecord, type KnowledgeDraftSummary, type KnowledgeReviewDetail,
@@ -29,15 +29,14 @@ import { libraryDateLabel } from "./libraryDisplay";
 import { ownerDepartment, ownerPrimaryDepartment } from "./readerSelection";
 import { ResponsibleDepartmentPicker } from "./ResponsibleDepartmentPicker";
 import { KnowledgeCatalogEditor } from "./KnowledgeCatalogEditor";
-import { emptyLibraryFilters, todayIso } from "./KnowledgeLibraryBrowse";
-import { KnowledgeHomeBrowse } from "./KnowledgeHomeBrowse";
 import { KnowledgeMasterList } from "./KnowledgeMasterList";
+import { DocumentRegister, emptyLibraryFilters, filterLibrary, todayIso } from "./KnowledgeLibraryBrowse";
+import { KnowledgeHomeBrowse } from "./KnowledgeHomeBrowse";
 import { SubmissionRegister } from "./SubmissionRegister";
 import { PublishingDraftPicker, type PublishingSource } from "./PublishingDraftPicker";
-import { NewlyPublishedDialog } from "./NewlyPublishedDialog";
+import { NewlyPublishedSection } from "./NewlyPublishedSection";
 import { useHomePublications, type HomeSource } from "./useHomePublications";
 import { useKnowledgeScreenData } from "./useKnowledgeScreenData";
-import { KnowledgeHomeNavigation, type HomeTab } from "./KnowledgeHomeNavigation";
 import { DirectSharesSection, SharedItemReader } from "./DirectShares";
 import { DraftAuthorFields, DraftReviewer, KnowledgeMetadataFields, editableKnowledgeMetadata, effectiveVersion, minimumVersion } from "./KnowledgeMetadataFields";
 import { readerSelectionError } from "./TargetReadersField";
@@ -46,7 +45,6 @@ import { ActionToast } from "../shared/ActionToast";
 import { DiscardChangesDialog } from "../shared/DiscardChangesDialog";
 import { statusLabel, submissionStatus, validatePdfFile } from "./knowledgeStatus";
 import { KnowledgeDocumentDetail } from "./KnowledgeDocumentDetail";
-import { ClosedPublicationReportsPanel } from "./PublicationGovernance";
 import { KnowledgeDialog } from "./KnowledgeDialog";
 import { DeleteDraftDialog } from "./DeleteDraftDialog";
 import { ReportIssueDialog } from "../maintenance/ReportIssueDialog";
@@ -54,10 +52,10 @@ import { MyReports } from "../maintenance/MyReports";
 import { MaintenanceQueue } from "../maintenance/MaintenanceQueue";
 import { MaintenanceCaseScreen, type MaintenanceOriginalView } from "../maintenance/MaintenanceCaseScreen";
 import { caseLoadVisible, startCaseLoad } from "../maintenance/case-load";
-import { describeVersionPair, type VersionPair } from "../maintenance/version-pair";
+import { describeVersionPair, formatMaintenanceVersionLabel, type VersionPair } from "../maintenance/version-pair";
 import {
-  cancelMaintenanceAnalysis, claimMaintenanceCase, compareMaintenanceCase, confirmMaintenancePublication, createMaintenanceCase, getMaintenanceCase, linkMaintenanceCase, linkMaintenancePublication, listEligibleReviewers, listMaintenanceCases,
-  listMaintenanceHistory, listMaintenanceLinks, listMaintenanceVersions, postMaintenanceMessage, readMaintenanceAnalysis, readMaintenanceOriginal, reassignMaintenanceCase, resolveMaintenanceCase, startMaintenanceAnalysis, type AnalysisRun, type EligibleReviewer, type MaintenanceCase, type MaintenanceComparison, type MaintenanceHistory, type MaintenanceOriginal, type MaintenanceVersion, type RelatedCase,
+  cancelMaintenanceAnalysis, claimMaintenanceCase, compareMaintenanceCase, confirmMaintenanceLink, confirmMaintenancePublication, createMaintenanceCase, dismissMaintenanceLink, getMaintenanceCase, handoffMaintenanceToOwnerDepartment, linkMaintenanceCase, linkMaintenancePublication, listEligibleReviewers, listMaintenanceCasesPage,
+  listMaintenanceHistory, listMaintenanceLinks, listMaintenanceLinkSuggestions, listMaintenancePublicationRequests, listMaintenanceVersions, postMaintenanceMessage, readMaintenanceAnalysis, readMaintenanceOriginal, reassignMaintenanceCase, resolveMaintenanceCase, startMaintenanceAnalysis, type AnalysisRun, type EligibleReviewer, type LinkableCase, type MaintenanceCase, type MaintenanceComparison, type MaintenanceHistory, type MaintenanceOriginal, type MaintenancePublicationRequest, type MaintenanceVersion, type RelatedCase, type SuggestedCase,
 } from "../maintenance/maintenance-client";
 import { ApprovedReadersField, reviewReadAccessLabel } from "./ApprovedReadersField";
 import { ReviewReadAccessValue } from "./ReviewReadAccessValue";
@@ -175,9 +173,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const [manageLinksOpen, setManageLinksOpen] = useState(false);
   const home = useHomePublications(platform, organizationId);
   const [managingCatalog, setManagingCatalog] = useState(false);
-  const [filtersBySource, setFiltersBySource] = useState(() => ({
-    shared: emptyLibraryFilters(), other: emptyLibraryFilters(),
-  }));
+  const [sharedFilters, setSharedFilters] = useState(emptyLibraryFilters);
   const [draft, setDraft] = useState<KnowledgeDraftRecord | null>(null);
   const [editor, setEditor] = useState<EditorValues | null>(null);
   const [replacementPdf, setReplacementPdf] = useState<File | null>(null);
@@ -192,6 +188,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const [readerVersions, setReaderVersions] = useState<PublishedVersionChoice[]>([]);
   const [readerVersionsError, setReaderVersionsError] = useState(false);
   const [readerVersionsAttempt, setReaderVersionsAttempt] = useState(0);
+  const [editorPublishedVersions, setEditorPublishedVersions] = useState<PublishedVersionChoice[]>([]);
+  const draftSessionEpoch = useRef(0);
   const [reviewContentTab, setReviewContentTab] = useState<"document" | "changes">("document");
   const [document, setDocument] = useState<PublishedKnowledge | null>(null);
   const [openedCitation, setOpenedCitation] = useState<(KnowledgeCitationReference & { navigationId: string }) | null>(null);
@@ -199,34 +197,48 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const [draftSource, setDraftSource] = useState<{ key?: string; navigationId?: string }>({});
   const draftCreateAttempts = useRef(new Map<string, { key: string; createdId?: string }>());
   const [screen, setScreen] = useState<"library" | "master-list" | "drafts" | "submissions" | "create" | "editor" | "document" | "shared">("library");
+  const [draftsScope, setDraftsScope] = useState<"MY" | "DEPARTMENT">("MY");
   useEffect(() => { setDraftDetailsOpen(true); }, [screen, draft?.id]);
   const [readerBack, setReaderBack] = useState<"library" | "master-list" | "submissions">("library");
-  const [editorBack, setEditorBack] = useState<"drafts" | "submissions">("drafts");
+  const [editorBack, setEditorBack] = useState<"drafts" | "submissions" | "document">("drafts");
   /** Decision 0034: the directly shared private item open in the read-only reader. */
   const [sharedItemId, setSharedItemId] = useState<string | null>(null);
   const [directShareRefresh, setDirectShareRefresh] = useState(0);
-  const [libraryTab, setLibraryTab] = useState<HomeTab>("organization");
-  const [newlyPublishedOpen, setNewlyPublishedOpen] = useState(false);
+  const [librarySection, setLibrarySection] = useState<"organization" | "shared" | "reports">("organization");
   const [reportOpen, setReportOpen] = useState(false);
-  const [reviewOpen, setReviewOpen] = useState(false);
   const [reports, setReports] = useState<MaintenanceCase[]>([]);
+  const [reportsNextCursor, setReportsNextCursor] = useState<string | null>(null);
+  const [reportsLoadingMore, setReportsLoadingMore] = useState(false);
   const [reportsLoading, setReportsLoading] = useState(false);
   const [reportsError, setReportsError] = useState("");
+  const [reportsLoadMoreError, setReportsLoadMoreError] = useState("");
+  const reportsRequestGen = useRef(0);
   const [reviewSection, setReviewSection] = useState<"publication" | "maintenance">("publication");
   const [maintenanceQueue, setMaintenanceQueue] = useState<MaintenanceCase[]>([]);
+  const [maintenanceQueueNextCursor, setMaintenanceQueueNextCursor] = useState<string | null>(null);
+  const [maintenanceQueueLoadingMore, setMaintenanceQueueLoadingMore] = useState(false);
   const [maintenanceFocus, setMaintenanceFocus] = useState<{ documentId: string; navigationId: string } | null>(null);
   const [maintenanceQueueLoading, setMaintenanceQueueLoading] = useState(false);
   const [maintenanceQueueError, setMaintenanceQueueError] = useState("");
+  const [maintenanceQueueLoadMoreError, setMaintenanceQueueLoadMoreError] = useState("");
+  const maintenanceQueueRequestGen = useRef(0);
   const [maintenanceCase, setMaintenanceCase] = useState<MaintenanceCase | null>(null);
   const [reviewerChoices, setReviewerChoices] = useState<EligibleReviewer[]>([]);
   const [maintenanceHistory, setMaintenanceHistory] = useState<MaintenanceHistory | null>(null);
   const [relatedCases, setRelatedCases] = useState<RelatedCase[]>([]);
+  const [suggestedCases, setSuggestedCases] = useState<SuggestedCase[]>([]);
+  const [linkableCases, setLinkableCases] = useState<LinkableCase[]>([]);
+  const [maintenancePublicationRequests, setMaintenancePublicationRequests] = useState<MaintenancePublicationRequest[]>([]);
   const [analysisRun, setAnalysisRun] = useState<AnalysisRun | null>(null);
   const analysisKey = useRef<{ evidence: string; key: string } | null>(null);
   const analysisEpoch = useRef(0);
   const caseLoad = useRef({ request: 0 });
   const [maintenanceOriginal, setMaintenanceOriginal] = useState<MaintenanceOriginalView>(null);
+  const [maintenanceSecondaryOriginal, setMaintenanceSecondaryOriginal] = useState<MaintenanceOriginalView>(null);
   const linkKey = useRef<CommandKey | null>(null);
+  const confirmLinkKey = useRef<CommandKey | null>(null);
+  const dismissLinkKey = useRef<CommandKey | null>(null);
+  const handoffKey = useRef<{ caseId: string; note: string; revision: number; key: string } | null>(null);
   const [maintenanceComparison, setMaintenanceComparison] = useState<MaintenanceComparison | null>(null);
   const [versionPair, setVersionPair] = useState<VersionPair | null>(null);
   const maintenanceVersions = useRef<MaintenanceVersion[]>([]);
@@ -237,6 +249,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const historyEpoch = useRef(0);
   const comparisonRequest = useRef(0);
   const originalRequest = useRef(0);
+  const suggestionsRequest = useRef(0);
   const [maintenanceLoading, setMaintenanceLoading] = useState(false);
   const [maintenanceError, setMaintenanceError] = useState("");
   // A failed load replaces the case; a failed action stays inline so the case and typed notes remain.
@@ -257,16 +270,15 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const [viewedVersion, setViewedVersion] = useState<(KnowledgeDraftVersionRecord & { label: string }) | null>(null);
   const [loadingVersion, setLoadingVersion] = useState(false);
   const viewedVersionRequest = useRef(0);
-  const [queries, setQueries] = useState({ shared: "", other: "", drafts: "", submissions: "", "master-list": "" });
+  const [queries, setQueries] = useState({ shared: "", drafts: "", submissions: "", "master-list": "" });
   const [masterFilters, setMasterFilters] = useState(emptyLibraryFilters);
-  const listSource = libraryTab === "other" ? "other" : "shared";
   const searchScope = screen === "drafts" || screen === "submissions" || screen === "master-list" ? screen
-    : libraryTab === "shared" || libraryTab === "other" ? listSource : null;
+    : screen === "library" && librarySection === "shared" ? "shared" : null;
   const query = searchScope ? queries[searchScope] : "";
   const setQuery = (value: string) => {
     if (searchScope) setQueries(previous => ({ ...previous, [searchScope]: value }));
   };
-  const source: HomeSource = libraryTab === "reports" ? "organization" : libraryTab;
+  const source: HomeSource = librarySection === "reports" ? "organization" : librarySection;
   const viewInGraph = shellBridge
     ? (documentId: string) => shellBridge.dispatchGraphIntent({ type: "focus_nodes", documentIds: [documentId] }) : undefined;
   const [busy, setBusy] = useState(false);
@@ -274,6 +286,10 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [autosave, setAutosave] = useState<{ state: "idle" | "saving" | "saved" | "error" | "conflict"; message?: string }>({ state: "idle" });
+  const [summarizingDraft, setSummarizingDraft] = useState(false);
+  const [summaryDraftError, setSummaryDraftError] = useState("");
+  const summaryInputRef = useRef<HTMLTextAreaElement>(null);
+  const pendingSummaryFocus = useRef(false);
   /** Changes only when a draft is loaded, so the text editor is not rebuilt by its own saves. */
   const [editorEpoch, setEditorEpoch] = useState(0);
   const [comment, setComment] = useState("");
@@ -316,26 +332,27 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const homeActive = active && view === "knowledge";
   const onLibrary = homeActive && screen === "library"
     && (!incomingRoute || incomingRoute === "home");
-  const homeBrowse = onLibrary && libraryTab !== "reports";
-  const showNewlyPublished = onLibrary && !managingCatalog;
+  const homeBrowse = onLibrary && librarySection !== "reports";
   const masterBrowse = homeActive && screen === "master-list" && (!incomingRoute || incomingRoute === "master-list");
   const draftList = homeActive && screen === "drafts" && (!incomingRoute || incomingRoute === "drafts");
   const submissionHistory = homeActive && screen === "submissions" && (!incomingRoute || incomingRoute === "submissions");
   const publicationReviews = active && view === "review-queue" && reviewSection === "publication"
     && incomingRoute !== "maintenance" && incomingRoute !== "maintenance-case";
-  const { reviewBoard, contributions, drafts: draftRequest, submissions: submissionRequest,
+  const { reviewBoard, contributions, drafts: draftRequest, departmentDrafts: departmentDraftRequest, submissions: submissionRequest,
     renewals: renewalRequest, uploads: uploadRequest, catalog: catalogRequest, options: optionsRequest } =
     useKnowledgeScreenData(platform, organizationId, {
       reviews: publicationReviews,
       contributions: draftList || (homeActive && screen === "editor"),
+      departmentDrafts: draftList && draftsScope === "DEPARTMENT",
       documentOwnership: submissionHistory || (homeActive && screen === "document"),
-      uploadedPdfs: homeActive && screen === "create",
+      uploadedPdfs: embedded && homeActive && screen === "create",
       publicationManagement: submissionHistory && Boolean(selectedSubmissionId || focusContributionDocumentId),
       submissionHistory,
-      catalog: (homeBrowse && libraryTab === "organization") || masterBrowse,
+      catalog: (homeBrowse && librarySection === "organization") || masterBrowse,
       metadata: homeActive || (active && view === "review-queue" && (Boolean(review) || reviewSection === "maintenance")),
     });
   const drafts = draftRequest.data ?? [];
+  const departmentDrafts = departmentDraftRequest.data ?? [];
   const submissions = submissionRequest.data ?? [];
   const latestByDraft = new Map<string, KnowledgeSubmission>();
   const latestContentByDraft = new Map<string, KnowledgeSubmission>();
@@ -362,7 +379,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const renewals = renewalRequest.data ?? emptyRenewals;
   const refreshReviews = reviewBoard.refresh;
   const refreshHome = useCallback(async () => {
-    await Promise.all([home.refresh(), catalogRequest.refresh()]);
+    await Promise.all([home.refresh("organization"), catalogRequest.refresh()]);
   }, [home.refresh, catalogRequest.refresh]);
   const refreshMasterList = useCallback(async () => {
     await Promise.all([home.refresh("organization"), catalogRequest.refresh()]);
@@ -370,9 +387,15 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const refreshContributions = async () => {
     await Promise.all([contributions.refresh(), renewalRequest.refresh()]);
   };
-  useEffect(() => { if (homeBrowse) void home.refresh(); }, [homeBrowse, home.refresh]);
+  const refreshShared = useCallback(async () => {
+    await Promise.all([home.refresh("shared"), home.refresh("other")]);
+  }, [home.refresh]);
+  useEffect(() => {
+    if (!homeBrowse) return;
+    if (librarySection === "shared") void refreshShared();
+    else void home.refresh("organization");
+  }, [homeBrowse, librarySection, home.refresh, refreshShared]);
   useEffect(() => { if (masterBrowse) void home.refresh("organization"); }, [masterBrowse, home.refresh]);
-  useEffect(() => { if (!showNewlyPublished) setNewlyPublishedOpen(false); }, [showNewlyPublished]);
   useEffect(() => {
     if (publicationReviews && reviewBoard.data) onAssignedReviewCount?.(reviewBoard.data.items.length);
     if (publicationReviews && reviewBoard.error) onAssignedReviewCount?.(0);
@@ -382,19 +405,81 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   }, [managingCatalog, catalogRequest.loading, catalog?.canManage]);
 
   const loadReports = useCallback(async () => {
+    const gen = ++reportsRequestGen.current;
     setReportsLoading(true);
+    setReportsLoadingMore(false);
     setReportsError("");
-    try { setReports(await listMaintenanceCases(platform, organizationId, "mine")); }
-    catch (caught) { setReportsError(errorMessage(caught)); }
-    finally { setReportsLoading(false); }
+    setReportsLoadMoreError("");
+    try {
+      const page = await listMaintenanceCasesPage(platform, organizationId, "mine", { limit: 50 });
+      if (reportsRequestGen.current !== gen) return;
+      setReports(page.items);
+      setReportsNextCursor(page.nextCursor);
+    } catch (caught) {
+      if (reportsRequestGen.current !== gen) return;
+      setReportsError(errorMessage(caught));
+    } finally {
+      if (reportsRequestGen.current === gen) setReportsLoading(false);
+    }
   }, [platform, organizationId]);
+  const loadMoreReports = useCallback(async () => {
+    if (!reportsNextCursor || reportsLoadingMore) return;
+    const gen = reportsRequestGen.current;
+    setReportsLoadingMore(true);
+    setReportsLoadMoreError("");
+    try {
+      const page = await listMaintenanceCasesPage(platform, organizationId, "mine", { cursor: reportsNextCursor, limit: 50 });
+      if (reportsRequestGen.current !== gen) return;
+      setReports((current) => {
+        const seen = new Set(current.map((item) => item.caseId));
+        return [...current, ...page.items.filter((item) => !seen.has(item.caseId))];
+      });
+      setReportsNextCursor(page.nextCursor);
+    } catch (caught) {
+      if (reportsRequestGen.current !== gen) return;
+      setReportsLoadMoreError(errorMessage(caught));
+    } finally {
+      if (reportsRequestGen.current === gen) setReportsLoadingMore(false);
+    }
+  }, [platform, organizationId, reportsNextCursor, reportsLoadingMore]);
   const loadMaintenanceQueue = useCallback(async () => {
+    const gen = ++maintenanceQueueRequestGen.current;
     setMaintenanceQueueLoading(true);
+    setMaintenanceQueueLoadingMore(false);
     setMaintenanceQueueError("");
-    try { setMaintenanceQueue(await listMaintenanceCases(platform, organizationId, "queue")); }
-    catch (caught) { setMaintenanceQueueError(errorMessage(caught)); }
-    finally { setMaintenanceQueueLoading(false); }
+    setMaintenanceQueueLoadMoreError("");
+    try {
+      const page = await listMaintenanceCasesPage(platform, organizationId, "queue", { limit: 50 });
+      if (maintenanceQueueRequestGen.current !== gen) return;
+      setMaintenanceQueue(page.items);
+      setMaintenanceQueueNextCursor(page.nextCursor);
+    } catch (caught) {
+      if (maintenanceQueueRequestGen.current !== gen) return;
+      setMaintenanceQueueError(errorMessage(caught));
+    } finally {
+      if (maintenanceQueueRequestGen.current === gen) setMaintenanceQueueLoading(false);
+    }
   }, [platform, organizationId]);
+  const loadMoreMaintenanceQueue = useCallback(async () => {
+    if (!maintenanceQueueNextCursor || maintenanceQueueLoadingMore) return;
+    const gen = maintenanceQueueRequestGen.current;
+    setMaintenanceQueueLoadingMore(true);
+    setMaintenanceQueueLoadMoreError("");
+    try {
+      const page = await listMaintenanceCasesPage(platform, organizationId, "queue", { cursor: maintenanceQueueNextCursor, limit: 50 });
+      if (maintenanceQueueRequestGen.current !== gen) return;
+      setMaintenanceQueue((current) => {
+        const seen = new Set(current.map((item) => item.caseId));
+        return [...current, ...page.items.filter((item) => !seen.has(item.caseId))];
+      });
+      setMaintenanceQueueNextCursor(page.nextCursor);
+    } catch (caught) {
+      if (maintenanceQueueRequestGen.current !== gen) return;
+      setMaintenanceQueueLoadMoreError(errorMessage(caught));
+    } finally {
+      if (maintenanceQueueRequestGen.current === gen) setMaintenanceQueueLoadingMore(false);
+    }
+  }, [platform, organizationId, maintenanceQueueNextCursor, maintenanceQueueLoadingMore]);
   const applyVersionPair = useCallback(async (caseId: string, items: MaintenanceVersion[], index: number, request: number,
     reportedVersionId?: string, toIndex = index + 1) => {
     if (caseLoad.current.request !== request) return;
@@ -414,6 +499,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     originalRequest.current += 1;
     const current = () => caseLoad.current.request === request && comparisonRequest.current === comparing;
     setMaintenanceOriginal(null);
+    setMaintenanceSecondaryOriginal(null);
     setMaintenanceComparison(null);
     setVersionPair(pair);
     try {
@@ -437,40 +523,64 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     const index = action === "previous" ? maintenancePairIndex.current - 1 : maintenancePairIndex.current + 1;
     void applyVersionPair(maintenanceCase.caseId, items, index, request, maintenanceCase.publishedVersionId);
   }, [maintenanceCase, applyVersionPair]);
+  const toOriginalView = (result: MaintenanceOriginal, label: string): MaintenanceOriginalView => {
+    if (result.unavailable) return { unavailable: true, label };
+    if (result.mimeType === "application/pdf" && result.pdfBase64) {
+      return { unavailable: false, label, mimeType: "application/pdf", pdfBase64: result.pdfBase64 };
+    }
+    return { unavailable: false, label, text: result.text ?? "" };
+  };
   const openExactOriginal = useCallback((versionId: string, label: string) => {
     if (!maintenanceCase) return;
     const request = caseLoad.current.request;
     const opening = ++originalRequest.current;
     const caseId = maintenanceCase.caseId;
     const current = () => caseLoad.current.request === request && originalRequest.current === opening;
+    setMaintenanceSecondaryOriginal(null);
     void readMaintenanceOriginal(platform, organizationId, caseId, versionId)
       .then((result: MaintenanceOriginal) => {
         if (!current()) return;
-        if (result.unavailable) {
-          setMaintenanceOriginal({ unavailable: true, label });
-          return;
-        }
-        if (result.mimeType === "application/pdf" && result.pdfBase64) {
-          setMaintenanceOriginal({ unavailable: false, label, mimeType: "application/pdf", pdfBase64: result.pdfBase64 });
-          return;
-        }
-        setMaintenanceOriginal({ unavailable: false, label, text: result.text ?? "" });
+        setMaintenanceOriginal(toOriginalView(result, label));
       })
       .catch(() => { if (current()) setMaintenanceOriginal({ unavailable: true, label }); });
   }, [maintenanceCase, organizationId, platform]);
+  const openBothOriginals = useCallback(() => {
+    if (!maintenanceCase) return;
+    const earlier = maintenanceVersions.current[maintenancePairIndex.current];
+    const later = maintenanceVersions.current[maintenancePairTo.current];
+    if (!earlier || !later) return;
+    const earlierLabel = formatMaintenanceVersionLabel(earlier);
+    const laterLabel = formatMaintenanceVersionLabel(later);
+    const request = caseLoad.current.request;
+    const opening = ++originalRequest.current;
+    const caseId = maintenanceCase.caseId;
+    const current = () => caseLoad.current.request === request && originalRequest.current === opening;
+    void Promise.all([
+      readMaintenanceOriginal(platform, organizationId, caseId, earlier.publishedVersionId)
+        .then((res) => toOriginalView(res, earlierLabel))
+        .catch((): MaintenanceOriginalView => ({ unavailable: true, label: earlierLabel })),
+      readMaintenanceOriginal(platform, organizationId, caseId, later.publishedVersionId)
+        .then((res) => toOriginalView(res, laterLabel))
+        .catch((): MaintenanceOriginalView => ({ unavailable: true, label: laterLabel })),
+    ]).then(([left, right]) => {
+      if (!current()) return;
+      setMaintenanceOriginal(left);
+      setMaintenanceSecondaryOriginal(right);
+    });
+  }, [maintenanceCase, organizationId, platform]);
   const openOriginal = (which: "earlier" | "later") => {
     const version = maintenanceVersions.current[which === "later" ? maintenancePairTo.current : maintenancePairIndex.current];
-    if (version) openExactOriginal(version.publishedVersionId, `Version ${version.versionNo}`);
+    if (version) openExactOriginal(version.publishedVersionId, formatMaintenanceVersionLabel(version));
   };
   const openReported = () => {
     const pinned = maintenanceCase?.publishedVersionId;
     if (!pinned) return;
     const version = maintenanceVersions.current.find((item) => item.publishedVersionId === pinned);
-    openExactOriginal(pinned, version ? `Version ${version.versionNo}` : "Reported version");
+    openExactOriginal(pinned, version ? formatMaintenanceVersionLabel(version) : "Reported version");
   };
   const openCitation = (versionId: string) => {
     const version = maintenanceVersions.current.find((item) => item.publishedVersionId === versionId);
-    openExactOriginal(versionId, version ? `Version ${version.versionNo}` : "Cited version");
+    openExactOriginal(versionId, version ? formatMaintenanceVersionLabel(version) : "Cited version");
   };
   /** Reads a queued or running analysis until it settles; a newer start, another case or leaving stops it. */
   const followAnalysis = useCallback(async (caseId: string, request: number, waitFirst = false) => {
@@ -493,9 +603,13 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     setMaintenanceCase(null);
     setMaintenanceHistory(null);
     setRelatedCases([]);
+    setSuggestedCases([]);
+    setLinkableCases([]);
+    setMaintenancePublicationRequests([]);
     setAnalysisRun(null);
     setMaintenanceComparison(null);
     setMaintenanceOriginal(null);
+    setMaintenanceSecondaryOriginal(null);
     setVersionPair(null);
     maintenanceVersions.current = [];
     setReviewerChoices([]);
@@ -517,6 +631,9 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     publicationLinkKey.current = null;
     publicationRequestKey.current = null;
     linkKey.current = null;
+    confirmLinkKey.current = null;
+    dismissLinkKey.current = null;
+    handoffKey.current = null;
     try {
       const [item, history] = await Promise.all([
         getMaintenanceCase(platform, organizationId, caseId),
@@ -536,6 +653,20 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
           if (caseLoad.current.request !== request) return;
           setRelatedCases([]);
         }
+        const sugSeq = ++suggestionsRequest.current;
+        void listMaintenanceLinkSuggestions(platform, organizationId, loaded.item.caseId)
+          .then((result) => {
+            if (caseLoad.current.request !== request || suggestionsRequest.current !== sugSeq) return;
+            setSuggestedCases(result.suggestions);
+            setLinkableCases(result.linkableCases);
+          })
+          .catch(() => undefined);
+        void listMaintenancePublicationRequests(platform, organizationId, loaded.item.caseId)
+          .then((result) => {
+            if (caseLoad.current.request !== request) return;
+            setMaintenancePublicationRequests(result.items);
+          })
+          .catch(() => undefined);
         if (loaded.item.kind === "assigned") {
           try {
             const run = await readMaintenanceAnalysis(platform, organizationId, loaded.item.caseId);
@@ -671,8 +802,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       throw caught;
     } finally { setBusy(false); }
   }, [maintenanceCase, platform, organizationId, refreshMaintenance, reloadMaintenanceInPlace]);
-  useEffect(() => { setReportOpen(false); setMaintenanceCase(null); setMaintenanceHistory(null); setRelatedCases([]); setMaintenanceComparison(null); setVersionPair(null); setReviewerChoices([]); }, [organizationId]);
-  useEffect(() => { if (onLibrary && libraryTab === "reports") void loadReports(); }, [onLibrary, libraryTab, loadReports]);
+  useEffect(() => { setDraftsScope("MY"); setReportOpen(false); setMaintenanceCase(null); setMaintenanceHistory(null); setRelatedCases([]); setMaintenanceComparison(null); setVersionPair(null); setReviewerChoices([]); setReportsNextCursor(null); setMaintenanceQueueNextCursor(null); }, [organizationId]);
+  useEffect(() => { if (onLibrary && librarySection === "reports") void loadReports(); }, [onLibrary, librarySection, loadReports]);
   useEffect(() => {
     if (active && view === "review-queue" && reviewSection === "maintenance" && (!maintenanceCase || caseSurface !== "reviews")) void loadMaintenanceQueue();
   }, [active, view, reviewSection, maintenanceCase, caseSurface, loadMaintenanceQueue]);
@@ -684,7 +815,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     const onFocus = () => {
       if (Date.now() - lastFocusRefresh.current < focusReloadIntervalMs) return;
       lastFocusRefresh.current = Date.now();
-      if (homeBrowse) void refreshHome();
+      if (homeBrowse && librarySection === "shared") void refreshShared();
+      else if (homeBrowse) void refreshHome();
       if (masterBrowse) void refreshMasterList();
       if (publicationReviews) void refreshReviews();
       if (draftList) void contributions.refresh();
@@ -692,7 +824,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [homeBrowse, masterBrowse, publicationReviews, draftList, submissionHistory, refreshHome, refreshMasterList,
+  }, [homeBrowse, masterBrowse, publicationReviews, draftList, submissionHistory, librarySection, refreshShared, refreshHome, refreshMasterList,
     refreshReviews, contributions.refresh, renewalRequest.refresh]);
 
   const historyDraftId = screen === "editor" ? draft?.id ?? null
@@ -714,14 +846,27 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     finally { setBusy(false); setPendingAction(null); }
   };
 
-  const openDraft = (id: string) => run(async () => {
+  const openDraft = (id: string, backTo?: "drafts" | "submissions" | "document", draftOptions?: { focusSummary?: boolean }) => run(async () => {
+    draftSessionEpoch.current += 1;
     const loaded = await loadKnowledgeDraft(platform, organizationId, id);
-    if (screen !== "editor") setEditorBack(screen === "submissions" || embedded ? "submissions" : "drafts");
+    if (screen !== "editor") setEditorBack(backTo ?? (screen === "submissions" || embedded ? "submissions" : "drafts"));
     setReplacementPdf(null); setReplacementError(""); setSubmitAttempted(false); setSubmitError(null);
+    setSummaryDraftError(""); setSummarizingDraft(false);
     submitRequestKey.current = null;
+    savedValues.current = null;
+    if (draftOptions?.focusSummary) {
+      pendingSummaryFocus.current = true;
+      setDraftDetailsOpen(true);
+    }
     setDraft(loaded); setEditor(valuesFromDraft(loaded)); setScreen("editor");
     setEditorEpoch(value => value + 1); setAutosave({ state: "idle" });
   }, "open-draft");
+
+  useEffect(() => {
+    if (screen !== "editor" || !pendingSummaryFocus.current) return;
+    pendingSummaryFocus.current = false;
+    requestAnimationFrame(() => summaryInputRef.current?.focus());
+  }, [screen, editorEpoch]);
   const openHistoryVersion = (draftId: string, versionId: string, label: string) => {
     const request = ++viewedVersionRequest.current;
     const requestedOrganizationId = organizationId;
@@ -749,6 +894,9 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   };
 
   const finishCreation = (saved: KnowledgeDraftRecord, submission?: KnowledgeSubmission) => {
+    draftSessionEpoch.current += 1;
+    setSummarizingDraft(false);
+    setSummaryDraftError("");
     replaceRoute.current = true;
     setEditorBack(embedded ? "submissions" : "drafts");
     setReplacementPdf(null); setReplacementError(""); setSubmitAttempted(false); setSubmitError(null);
@@ -764,17 +912,12 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     if (creatingDraft.current) return;
     creatingDraft.current = true;
     void run(async () => {
-      const request = JSON.stringify([source.key, source.kind === "original" ? source.title : null]);
+      const request = source.key;
       const attempt = draftCreateAttempts.current.get(request) ?? { key: crypto.randomUUID() };
       draftCreateAttempts.current.set(request, attempt);
       try {
-        let loaded: KnowledgeDraftRecord;
-        if (source.kind === "original") {
-          loaded = await createPdfKnowledgeDraft(platform, organizationId, { title: source.title, uploadedPdfId: source.id }, attempt.key);
-        } else {
-          attempt.createdId ??= (await createKnowledgeDraft(platform, organizationId, source.versionId, undefined, attempt.key)).id;
-          loaded = await loadKnowledgeDraft(platform, organizationId, attempt.createdId);
-        }
+        attempt.createdId ??= (await createKnowledgeDraft(platform, organizationId, source.versionId, undefined, attempt.key)).id;
+        const loaded = await loadKnowledgeDraft(platform, organizationId, attempt.createdId);
         draftCreateAttempts.current.delete(request);
         finishCreation(loaded);
       } catch (cause) {
@@ -803,6 +946,9 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     const values = latestEditor.current;
     const pdf = latestPdf.current;
     if (!current || !values) return Promise.resolve(null);
+    if (current.hasPublishedVersion && current.activeEditor && !current.activeEditor.isSelf) {
+      return Promise.resolve(null);
+    }
     if (!values.title.trim()) {
       failedValues.current = { values, pdf };
       setAutosave({ state: "error" });
@@ -812,17 +958,21 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     const sentJson = JSON.stringify(sent);
     if (!force && !pdf && savedValues.current?.key === `${current.id}:${current.currentVersion.version}`
       && savedValues.current.json === sentJson) return Promise.resolve(current);
-    // With a derived owner the client sends no department; the server applies the author's primary department.
-    const outgoing = ownerPrimaryDepartment(options, chooseResponsibleDepartment) !== undefined
-      ? { ...sent, responsibleDepartmentId: null } : sent;
+    // Decision 0044: published documents keep their sticky Owner Department; unpublished drafts derive from primary dept.
+    const outgoing = current.hasPublishedVersion
+      ? { ...sent, responsibleDepartmentId: current.responsibleDepartmentId }
+      : ownerPrimaryDepartment(options, chooseResponsibleDepartment) !== undefined
+        ? { ...sent, responsibleDepartmentId: null } : sent;
     const { body, targetReaders, ...metadata } = outgoing;
     const patch = { ...metadata, ...(targetReaders ? { targetReaders } : {}),
       ...(current.currentVersion.mimeType === "application/pdf" ? {} : { body }) };
+    const sessionEpoch = draftSessionEpoch.current;
     setAutosave({ state: "saving" });
     const request = (pdf
       ? replaceKnowledgePdf(platform, organizationId, current.id, current.currentVersion.version, pdf, patch)
       : saveKnowledgeDraft(platform, organizationId, current.id, current.currentVersion.version, patch))
       .then((saved) => {
+        if (draftSessionEpoch.current !== sessionEpoch) return null;
         submitRequestKey.current = null;
         savedValues.current = { key: `${saved.id}:${saved.currentVersion.version}`, json: sentJson };
         latestDraft.current = saved;
@@ -835,19 +985,118 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         void refreshContributions();
         return saved;
       }, (cause: unknown) => {
+        if (draftSessionEpoch.current !== sessionEpoch) return null;
         failedValues.current = { values, pdf };
-        setAutosave(cause instanceof ApiError && cause.status === 412
-          ? { state: "conflict", message: "This draft changed in another window." }
-          : { state: "error" });
+        setAutosave(cause instanceof ApiError && cause.code === "DRAFT_LOCKED"
+          ? { state: "conflict", message: cause.message || "Another teammate is currently editing this document." }
+          : cause instanceof ApiError && (cause.status === 412 || cause.status === 409)
+            ? { state: "conflict", message: cause.message || "This draft changed in another window." }
+            : { state: "error" });
         return null;
       })
-      .finally(() => { savingDraft.current = null; });
+      .finally(() => { if (savingDraft.current === request) savingDraft.current = null; });
     savingDraft.current = request;
     return request;
   };
 
+  const summarizeOpenDraft = async () => {
+    if (!draft || !editor || busy || summarizingDraft) return;
+    if (draft.hasPendingSubmission) return;
+    if (draft.hasPublishedVersion && draft.activeEditor && !draft.activeEditor.isSelf) return;
+    const sessionEpoch = draftSessionEpoch.current;
+    setSummarizingDraft(true);
+    setSummaryDraftError("");
+    try {
+      let current = draft;
+      if (dirty || detailsOutOfSync || savingDraft.current) {
+        const saved = await persistDraft(detailsOutOfSync);
+        if (!saved || draftSessionEpoch.current !== sessionEpoch) {
+          if (draftSessionEpoch.current === sessionEpoch) {
+            setSummaryDraftError("Save your draft changes before generating a summary.");
+          }
+          return;
+        }
+        current = saved;
+      }
+      const targetId = current.id;
+      const targetContentHash = current.currentVersion.contentHash;
+      const targetVersion = current.currentVersion.version;
+      const targetBody = latestEditor.current?.body;
+      const targetTitle = latestEditor.current?.title;
+      const targetType = latestEditor.current?.management.type;
+      const targetPdf = latestPdf.current;
+      const result = await generateDraftSummary(platform, organizationId, current.id);
+      const liveDraft = latestDraft.current;
+      const liveEditor = latestEditor.current;
+      if (draftSessionEpoch.current !== sessionEpoch) return;
+      if (
+        !liveDraft
+        || !liveEditor
+        || liveDraft.id !== targetId
+        || liveDraft.currentVersion.contentHash !== targetContentHash
+        || liveDraft.currentVersion.version !== targetVersion
+        || liveEditor.body !== targetBody
+        || liveEditor.title !== targetTitle
+        || liveEditor.management.type !== targetType
+        || latestPdf.current !== targetPdf
+      ) {
+        setSummaryDraftError("This draft changed while the summary was generating. Generate again.");
+        return;
+      }
+      setEditor((previous) => previous
+        ? { ...previous, management: { ...previous.management, summary: result.summary } }
+        : previous);
+    } catch (cause) {
+      if (draftSessionEpoch.current !== sessionEpoch) return;
+      if (cause instanceof ApiError && cause.code === "NO_TEXT") {
+        setSummaryDraftError(draft.currentVersion.mimeType === "application/pdf"
+          ? "This PDF has no extractable text for AI summary. You can enter a summary manually."
+          : "Add document text before generating a summary, or enter one manually.");
+      } else if (cause instanceof ApiError && cause.code === "TOO_LARGE") {
+        setSummaryDraftError("This PDF is too large for AI summary. You can enter a summary manually.");
+      } else if (cause instanceof ApiError && cause.code === "DRAFT_SUMMARY_AI_DISABLED") {
+        setSummaryDraftError("AI summary is not enabled for this organization. You can still type a summary manually.");
+      } else if (cause instanceof ApiError && cause.code === "DRAFT_SUMMARY_BUSY") {
+        setSummaryDraftError("Please wait a moment before generating another summary.");
+      } else if (cause instanceof ApiError && cause.code === "DRAFT_CHANGED") {
+        setSummaryDraftError("This draft changed while the summary was generating. Generate again.");
+      } else if (cause instanceof ApiError && cause.code === "DRAFT_LOCKED") {
+        setSummaryDraftError(cause.message || "Another teammate is currently editing this document.");
+      } else {
+        setSummaryDraftError("AI summary is temporarily unavailable. You can still type a summary manually.");
+      }
+    } finally {
+      if (draftSessionEpoch.current === sessionEpoch) setSummarizingDraft(false);
+    }
+  };
+
+  const discardUpdate = () => {
+    if (!draft || !draft.hasPublishedVersion || !draft.canDiscardUpdate || draft.hasPendingSubmission) return;
+    void run(async () => {
+      let versionToDiscard = draft.currentVersion.version;
+      if (savingDraft.current) {
+        const settled = await savingDraft.current.catch(() => null);
+        if (settled && settled.id === draft.id) versionToDiscard = settled.currentVersion.version;
+      }
+      draftSessionEpoch.current += 1;
+      setSummarizingDraft(false);
+      setSummaryDraftError("");
+      await discardUpdateDraft(platform, organizationId, draft.id, versionToDiscard);
+      const reloaded = await loadKnowledgeDraft(platform, organizationId, draft.id);
+      savedValues.current = null;
+      failedValues.current = null;
+      setReplacementPdf(null); setReplacementError(""); setSubmitAttempted(false); setSubmitError(null);
+      submitRequestKey.current = null;
+      latestDraft.current = reloaded;
+      setDraft(reloaded); setEditor(valuesFromDraft(reloaded));
+      setEditorEpoch(value => value + 1); setAutosave({ state: "idle" });
+      setMessage("Update draft discarded");
+      await refreshContributions();
+    });
+  };
+
   const submitDraft = () => {
-    if (!draft || !editor) return;
+    if (!draft || !editor || summarizingDraft || (draft.hasPublishedVersion && draft.activeEditor && !draft.activeEditor.isSelf)) return;
     setSubmitError(null);
     setSubmitAttempted(true);
     if (!ownerDepartmentId || invalidMetadata || dateError || titleError || typeError || versionError || changeNoteError || readerError || !hasContent || replacementError) {
@@ -871,11 +1120,13 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         const submission = await submitKnowledgeDraft(platform, organizationId, current.id, current.currentVersion.version, key);
         submitRequestKey.current = null;
         setSubmitAttempted(false);
-        setDraft({ ...current, hasPendingSubmission: true });
+        setDraft({ ...current, hasPendingSubmission: true, activeEditor: null });
         setMessage(statusLabel(submission.status));
         await refreshContributions();
       } catch (cause) {
-        if (cause instanceof ApiError && (cause.code === "SUBMISSION_CONFLICT" || cause.status === 412)) {
+        if (cause instanceof ApiError && cause.code === "DRAFT_LOCKED") {
+          setAutosave({ state: "conflict", message: cause.message || "Another teammate is currently editing this document." });
+        } else if (cause instanceof ApiError && (cause.code === "SUBMISSION_CONFLICT" || cause.status === 412)) {
           setAutosave({ state: "conflict", message: "This draft changed in another window." });
         } else if (cause instanceof ApiError && cause.code === "DRAFT_NOT_READY") {
           setSubmitError({ message: "Check the document details and try again.", recovery: "edit" });
@@ -984,19 +1235,29 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   }, [platform, organizationId, document?.id, screen, readerVersionsAttempt]);
 
   const publicationRequest = useRef(0);
-  useEffect(() => () => { publicationRequest.current += 1; }, [screen, active, organizationId, view]);
-  const openPublished = (id: string, source?: "library" | "master-list" | "newly-published") => {
+  const publicationView = `${organizationId}:${view}:${screen}:${active}`;
+  const previousPublicationView = useRef(publicationView);
+  useEffect(() => {
+    // A changed screen supersedes a pending open. A development Strict Mode effect replay does not.
+    if (previousPublicationView.current !== publicationView) publicationRequest.current += 1;
+    previousPublicationView.current = publicationView;
+  }, [publicationView]);
+  const openPublished = (id: string, source?: "library" | "master-list" | "shared-list") => {
     const request = ++publicationRequest.current;
-    const organizationOnly = source === "master-list" || source === "newly-published";
+    const scopedList = source === "master-list" || source === "shared-list";
     return run(async () => {
       try {
         const loaded = await loadPublishedKnowledge(platform, organizationId, id);
         if (request !== publicationRequest.current) return;
-        if (organizationOnly && (loaded.id !== id || !isOrganizationPublication(loaded))) {
-          const viewLabel = source === "master-list" ? "Master List" : "Newly published";
+        const matchesList = source === "master-list" ? isOrganizationPublication(loaded) : loaded.targetReaders?.mode !== "ORGANIZATION";
+        if (scopedList && (loaded.id !== id || !matchesList)) {
+          const viewLabel = source === "master-list" ? "Master List" : "Shared with me";
           throw new ApiError(404, `This document is unavailable in ${viewLabel}.`);
         }
-        if (source) setReaderBack(source === "master-list" ? "master-list" : "library");
+        if (source) {
+          setReaderBack(source === "master-list" ? "master-list" : "library");
+          setLibrarySection(source === "shared-list" ? "shared" : "organization");
+        }
         setOpenedCitation(null); setDocument(loaded); setScreen("document");
       } catch (cause) {
         if (request !== publicationRequest.current) return;
@@ -1005,8 +1266,11 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         if (source === "master-list") {
           if (screen === "master-list" && unavailable) void home.refresh("organization");
           setScreen("master-list");
+        } else if (source === "shared-list") {
+          if (screen === "library" && librarySection === "shared" && unavailable) void refreshShared();
+          setLibrarySection("shared"); setScreen("library");
         } else if (unavailable) {
-          void home.refresh(source === "newly-published" ? "organization" : undefined);
+          void home.refresh("organization");
         }
         throw cause;
       }
@@ -1027,9 +1291,15 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         .then((loaded) => {
           if (!present) return;
           if (loaded.id !== citationTarget.versionId) throw new Error("citation-version-mismatch");
-          setReaderBack(loaded.isAuthor ? "submissions" : "library");
-          setLibraryTab(loaded.targetReaders?.mode === "ORGANIZATION" ? "organization" : loaded.targetReaders == null ? "other" : "shared");
-          setOpenedCitation("documentId" in citationTarget ? citationTarget : null);
+          const citation = "documentId" in citationTarget ? citationTarget : null;
+          if (citation) {
+            setReaderBack(isOrganizationPublication(loaded) && !loaded.earlier ? "master-list" : "library");
+            setLibrarySection(!loaded.earlier && loaded.targetReaders && !isOrganizationPublication(loaded) ? "shared" : "organization");
+          } else {
+            setReaderBack(loaded.isAuthor ? "submissions" : "library");
+            setLibrarySection(isOrganizationPublication(loaded) ? "organization" : "shared");
+          }
+          setOpenedCitation(citation?.blockId || citation?.page || citation?.excerpt ? citation : null);
           setDocument(loaded); setScreen("document");
         })
         .catch((cause: unknown) => {
@@ -1039,7 +1309,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         })
         .finally(() => { loading = false; if (present) setBusy(false); });
     };
-    if ("kind" in citationTarget && unsaved) setDiscardAction(() => open);
+    if (unsaved) setDiscardAction(() => open);
     else open();
     return () => {
       present = false;
@@ -1047,15 +1317,37 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     };
   }, [active, citationTarget, organizationId, platform, view]);
 
+  useEffect(() => {
+    setEditorPublishedVersions([]);
+    if (!draft?.hasPublishedVersion || screen !== "editor") return;
+    let present = true;
+    void listPublishedVersions(platform, organizationId, draft.id).then(result => {
+      if (present) setEditorPublishedVersions(result.items);
+    }).catch(() => undefined);
+    return () => { present = false; };
+  }, [platform, organizationId, draft?.id, draft?.hasPublishedVersion, screen]);
+
   // Versions step by 0.1 from 1.0, or from 0.1 above the highest published label of this document.
   const publishedOfDraft = draft ? submissions.filter(item => item.draftId === draft.id
     && ["PREPARING", "ACTIVE", "SUPERSEDED", "WITHDRAWN"].includes(item.publicationState)) : [];
-  const publishedLabels = publishedOfDraft.map(item => item.management?.version);
+  const publishedLabels = [
+    ...publishedOfDraft.map(item => item.management?.version),
+    ...editorPublishedVersions.map(item => item.label),
+  ];
   const versionFloor = minimumVersion(publishedLabels);
-  const publishedVersion = publishedOfDraft.find(item => item.publicationState === "ACTIVE")?.management?.version ?? null;
-  // Decision 0014: a server that reports the member's primary department derives the responsible department itself.
-  const { derived: ownerDerived, departmentId: ownerDepartmentId } = ownerDepartment(
+  const publishedVersion = publishedOfDraft.find(item => item.publicationState === "ACTIVE")?.management?.version
+    ?? editorPublishedVersions.find(item => item.current)?.label
+    ?? null;
+  // Decision 0014 & 0044: unpublished drafts derive their responsible department from the author's primary
+  // department; published documents keep their sticky Owner Department across teammate updates.
+  const stickyPublishedOwner = Boolean(draft?.hasPublishedVersion);
+  const computedOwner = ownerDepartment(
     ownerPrimaryDepartment(options, chooseResponsibleDepartment), editor?.responsibleDepartmentId ?? null);
+  const ownerDerived = stickyPublishedOwner ? false : computedOwner.derived;
+  const ownerDepartmentId = stickyPublishedOwner
+    ? (draft?.responsibleDepartmentId ?? editor?.responsibleDepartmentId ?? null)
+    : computedOwner.departmentId;
+  const lockedByOther = Boolean(draft?.hasPublishedVersion && draft.activeEditor && !draft.activeEditor.isSelf);
   // Department readers are always the author's department (maintainer rule, 28 November 2026).
   const withVersion = (values: EditorValues): EditorValues => ({ ...values,
     management: { ...values.management, version: effectiveVersion(values.management.version, versionFloor) },
@@ -1063,7 +1355,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       ? { ...values.targetReaders, departmentId: ownerDepartmentId } : values.targetReaders });
   const savedJson = draft ? (savedValues.current?.key === `${draft.id}:${draft.currentVersion.version}`
     ? savedValues.current.json : JSON.stringify(withVersion(valuesFromDraft(draft)))) : "";
-  const dirty = Boolean(replacementPdf || (draft && editor && JSON.stringify(withVersion(editor)) !== savedJson));
+  const dirty = !lockedByOther && Boolean(replacementPdf || (draft && editor && JSON.stringify(withVersion(editor)) !== savedJson));
   const savedVersion = draft?.management?.version ?? "";
   // A stale saved label (or a missing one on an otherwise saved draft) must be saved before submitting.
   const versionOutOfSync = Boolean(draft && savedVersion !== effectiveVersion(savedVersion, versionFloor)
@@ -1077,7 +1369,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     if (busy) return;
     if (changed) setDiscardAction(() => action); else action();
   };
-  const showDrafts = () => { setError(""); setScreen("drafts"); };
+  const showDrafts = () => { setError(""); setDraftsScope("MY"); setScreen("drafts"); };
+  const showDepartmentDrafts = () => { setError(""); setDraftsScope("DEPARTMENT"); setScreen("drafts"); };
   const showSubmissions = (documentId: string | null = null) => {
     setError("");
     setSelectedSubmissionId(null);
@@ -1087,15 +1380,23 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   };
   const cancelCreation = () => guardDiscard(creationDirty, embedded ? showSubmissions : showDrafts);
   const leaveEditor = () => {
+    draftSessionEpoch.current += 1;
+    setSummarizingDraft(false);
+    setSummaryDraftError("");
     if (draft) setEditor(valuesFromDraft(draft));
     setReplacementPdf(null); setAutosave({ state: "idle" });
     setError("");
-    setScreen(editorBack);
+    if (editorBack === "document" && document) {
+      setScreen("document");
+      void loadPublishedKnowledge(platform, organizationId, document.id).then(setDocument).catch(() => undefined);
+    } else {
+      setScreen(editorBack === "document" ? "drafts" : editorBack);
+    }
     void refreshContributions();
   };
   const cancelEditing = () => {
     if (busy) return;
-    if (!dirty && !savingDraft.current) { leaveEditor(); return; }
+    if (lockedByOther || (!dirty && !savingDraft.current)) { leaveEditor(); return; }
     void run(async () => {
       const saved = await persistDraft();
       if (saved) leaveEditor();
@@ -1148,23 +1449,27 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       || submitted.status === "REJECTED" || submitted.status === "WITHDRAWN")
       && item.title.toLocaleLowerCase().includes(normalizedQuery);
   });
-  const autosaveLabel = !draft || draft.hasPendingSubmission ? ""
+  const departmentDraftItems = departmentDrafts.filter(item => item.title.toLocaleLowerCase().includes(normalizedQuery));
+  // Decision 0044: for a clean published document (no active update draft), never claim active_editor_id
+  // via background version-only normalization until the user actually edits or submits.
+  const shouldAutosaveDetails = detailsOutOfSync && !(draft?.hasPublishedVersion && !draft.activeEditor);
+  const autosaveLabel = !draft || draft.hasPendingSubmission || lockedByOther ? ""
     : saveFailed ? (titleError ? "" : "Couldn’t save changes.")
       : autosave.state === "conflict" ? autosave.message ?? ""
-        : autosave.state === "saving" || dirty || detailsOutOfSync ? "Saving…"
+        : autosave.state === "saving" || dirty || shouldAutosaveDetails ? "Saving…"
           : autosave.state === "saved" ? "All changes saved" : "";
   // Save shortly after the author stops typing. A failed save waits for the next change or Retry.
   useEffect(() => {
-    if (!active || screen !== "editor" || !draft || !editor || draft.hasPendingSubmission || busy) return;
-    if (!(dirty || detailsOutOfSync) || autosave.state === "conflict" || autosave.state === "saving") return;
+    if (!active || screen !== "editor" || !draft || !editor || draft.hasPendingSubmission || lockedByOther || busy) return;
+    if (!(dirty || shouldAutosaveDetails) || autosave.state === "conflict" || autosave.state === "saving") return;
     // A new title, field or chosen PDF is a new change, so it is saved even after a failed attempt.
     if (saveFailed) return;
     // Typing waits for a pause; choosing a replacement PDF is a single deliberate action and saves at once.
-    const timer = window.setTimeout(() => { void persistDraft(detailsOutOfSync); }, replacementPdf ? 0 : 1200);
+    const timer = window.setTimeout(() => { void persistDraft(shouldAutosaveDetails); }, replacementPdf ? 0 : 1200);
     return () => window.clearTimeout(timer);
     // persistDraft reads the latest values through refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, screen, draft, editor, replacementPdf, dirty, detailsOutOfSync, busy, autosave.state, saveFailed]);
+  }, [active, screen, draft, editor, replacementPdf, dirty, shouldAutosaveDetails, busy, lockedByOther, autosave.state, saveFailed]);
 
 
   const selectedDocument = drafts.find(item => item.id === selectedSubmission?.draftId);
@@ -1243,12 +1548,15 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   // Full-page screens have their own address; tabs, filters and dialogs stay in memory.
   const homeLocation: KnowledgeHomeLocation = screen === "shared" && sharedItemId ? { kind: "shared", id: sharedItemId }
     : screen === "document" && document ? {
-      kind: readerBack === "master-list" && isOrganizationPublication(document) ? "master-document" : "document", id: document.id,
+      kind: readerBack === "master-list" && isOrganizationPublication(document) ? "master-document"
+        : readerBack === "library" && librarySection === "shared" && document.targetReaders?.mode !== "ORGANIZATION" ? "shared-publication"
+          : "document", id: document.id,
     }
     : screen === "editor" && draft ? { kind: "draft", id: draft.id }
       : screen === "create" || screen === "drafts" || screen === "submissions" || screen === "master-list" ? { kind: screen }
-        : libraryTab === "reports" && caseSurface === "reports" && maintenanceCase ? { kind: "report", caseId: maintenanceCase.caseId }
-          : { kind: "home" };
+        : librarySection === "reports" ? (caseSurface === "reports" && maintenanceCase
+          ? { kind: "report", caseId: maintenanceCase.caseId } : { kind: "reports" })
+          : librarySection === "shared" ? { kind: "shared-list" } : { kind: "home" };
   const reviewLocation: KnowledgeReviewLocation = reviewSection === "maintenance"
     ? caseSurface === "reviews" && maintenanceCase ? { kind: "maintenance-case", caseId: maintenanceCase.caseId } : { kind: "maintenance" }
     : review ? { kind: "review", id: review.id } : { kind: "reviews" };
@@ -1261,6 +1569,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
 
   const closeHomeScreen = (destination: "library" | "master-list" = "library") => {
     publicationRequest.current += 1;
+    setManagingCatalog(false);
     if (screen === "document" && document) readerReturnId.current = document.id;
     if (screen === "editor") {
       if (draft) setEditor(valuesFromDraft(draft));
@@ -1289,7 +1598,10 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       void Promise.resolve(action()).finally(settle);
     };
     switch (location.kind) {
-      case "home": return show(homeDirty, closeHomeScreen, true);
+      case "home": return show(homeDirty, () => { closeHomeScreen(); setLibrarySection("organization"); }, true);
+      case "shared-list": return show(homeDirty, () => { closeHomeScreen(); setLibrarySection("shared"); }, true);
+      case "shared-publication": return show(homeDirty, () => openPublished(location.id, "shared-list"), true);
+      case "reports": return show(homeDirty, () => { closeHomeScreen(); setLibrarySection("reports"); }, true);
       case "master-list": return show(homeDirty, () => closeHomeScreen("master-list"), true);
       case "master-document": return show(homeDirty, () => openPublished(location.id, "master-list"), true);
       case "document": return show(homeDirty, () => openPublished(location.id, "library"), true);
@@ -1299,10 +1611,10 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         closeHomeScreen();
         showSubmissions(focusDocumentId ?? null);
       }, true);
-      case "shared": return show(homeDirty, () => { closeHomeScreen(); setLibraryTab("shared"); setSharedItemId(location.id); setScreen("shared"); }, true);
+      case "shared": return show(homeDirty, () => { closeHomeScreen(); setLibrarySection("shared"); setSharedItemId(location.id); setScreen("shared"); }, true);
       case "create": return show(homeDirty, () => { if (screen !== "create" || draftSource) openCreate(draftSource, navigationId); }, true);
       case "report": return show(homeDirty, async () => {
-        closeHomeScreen(); setLibraryTab("reports");
+        closeHomeScreen(); setLibrarySection("reports");
         await openMaintenanceCase(location.caseId, "reports");
       }, true);
       case "reviews": return show(reviewDirty, () => { closeReview(); setReviewSection("publication"); leaveMaintenanceCase(); });
@@ -1344,49 +1656,42 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       .catch((caught) => { if (caseLoad.current.request === request) setMaintenanceActionError(errorMessage(caught)); });
   };
   const librarySearch = view === "knowledge" && (screen === "drafts" || screen === "submissions"
-    || (screen === "library" && (libraryTab === "shared" || libraryTab === "other")))
+    || (screen === "library" && librarySection === "shared"))
     ? <SearchField value={query} onChange={setQuery}
       placeholder={screen === "submissions" ? "Filter submissions…" : screen === "drafts" ? "Filter drafts…" : "Search documents…"} /> : undefined;
+  const browseTitle = librarySection === "shared" ? "Shared with me" : librarySection === "reports" ? "My reports" : "Home";
+  const readerBackLabel = readerBack === "master-list" ? "Master List" : readerBack === "submissions" ? "Submissions"
+    : librarySection === "shared" ? (onOpenMyWorkspace ? "Workspace" : "Shared with me") : "Home";
   const breadcrumb = view === "review-queue" ? `${organizationName} / Knowledge / Reviews${reviewSection === "maintenance" ? " / Maintenance" : ""}`
     : screen === "master-list" ? `${organizationName} / Master List`
-      : screen === "library" ? `${organizationName} / Home${libraryTab === "reports" ? " / My reports" : ""}`
+      : screen === "library" ? `${organizationName} / ${librarySection === "shared" ? "Workspace / " : ""}${browseTitle}`
       : screen === "create" ? `${organizationName} / Publishing / New draft`
-        : screen === "drafts" ? `${organizationName} / Publishing / Drafts`
+        : screen === "drafts" ? `${organizationName} / Publishing / ${draftsScope === "DEPARTMENT" ? "Department" : "Drafts"}`
           : screen === "submissions" ? `${organizationName} / Publishing / Submissions`
           : screen === "editor" ? `${organizationName} / Publishing / ${draft?.title ?? "Draft"}`
-        : screen === "shared" ? `${organizationName} / Home / Shared with me`
-        : `${organizationName} / ${readerBack === "master-list" ? "Master List" : "Home"} / ${document?.title ?? "Publication"}`;
+        : screen === "shared" ? `${organizationName} / Workspace / Shared with me`
+        : `${organizationName} / ${readerBackLabel} / ${document?.title ?? "Publication"}`;
 
   const Wrapper: "div" | "main" = embedded ? "div" : "main";
   return <Wrapper id={active && !embedded ? "arden-main" : undefined}
     className={draftList || submissionHistory ? "workspace-page release-document-register-page" : "workspace-page"} tabIndex={-1}>
     {!embedded && <WorkspaceTopbar breadcrumb={breadcrumb} contextOpen={contextOpen} onToggleContext={onToggleContext}
       search={librarySearch} searchActive={Boolean(librarySearch && query && !draftList && !submissionHistory)}
-      chrome={screen === "document" && document ? "reader" : "full"}
-      beforeNotifications={showNewlyPublished && <button type="button" className="secondary-button topbar-newly-published"
-        aria-label="Newly published" data-tooltip="Newly published" aria-haspopup="dialog" disabled={busy}
-        onClick={() => { setNewlyPublishedOpen(true); void home.refresh("organization"); }}>
-        <Icon name="calendar" size={16} /><span>Newly published</span>
-      </button>} />}
+      chrome={screen === "document" && document ? "reader" : "full"} />}
     {embedded && librarySearch && <div className="knowledge-embedded-search">{librarySearch}</div>}
-    {showNewlyPublished && newlyPublishedOpen && <NewlyPublishedDialog
-      state={home.views.organization} onClose={() => setNewlyPublishedOpen(false)}
-      onRetry={() => void home.refresh("organization")} onOpen={id => {
-        setNewlyPublishedOpen(false);
-        void openPublished(id, "newly-published");
-      }} />}
     <div className={`knowledge-feature-page knowledge-live-page${screen === "editor" || screen === "create" ? " is-draft-workspace" : ""}${view === "review-queue" ? " is-review" : ""}${publicationReviews && !review ? " is-publication-review-list" : ""}`}>
       {!embedded && (draftList || submissionHistory) && <header className="publishing-header">
         <h1>Publishing</h1>
         <div className="publishing-toolbar">
           <nav className="island-seg workspace-section-tabs" aria-label="Publishing">
-            <button type="button" aria-current={draftList ? "page" : undefined} disabled={busy} onClick={showDrafts}>Drafts</button>
+            <button type="button" aria-current={draftList && draftsScope === "MY" ? "page" : undefined} disabled={busy} onClick={showDrafts}>Drafts</button>
+            <button type="button" aria-current={draftList && draftsScope === "DEPARTMENT" ? "page" : undefined} disabled={busy} onClick={showDepartmentDrafts}>Department</button>
             <button type="button" aria-current={submissionHistory ? "page" : undefined} disabled={busy} onClick={() => showSubmissions()}>Submissions</button>
           </nav>
-          <SearchField value={query} onChange={setQuery} placeholder={draftList ? "Search drafts…" : "Search submissions…"} shortcutHint="" />
+          <SearchField value={query} onChange={setQuery} placeholder={draftList ? (draftsScope === "DEPARTMENT" ? "Search department documents…" : "Search drafts…") : "Search submissions…"} shortcutHint="" />
           <div className="draft-actions">
             <button type="button" className="island-icon-button" aria-label="Refresh publishing" data-tooltip="Refresh"
-              disabled={busy || draftRequest.refreshing || submissionRequest.refreshing}
+              disabled={busy || draftRequest.refreshing || departmentDraftRequest.refreshing || submissionRequest.refreshing}
               onClick={() => void refreshContributions()}><Icon name="refresh" size={16} /></button>
             <button type="button" className="primary-button" disabled={busy} onClick={() => openCreate()}><Icon name="plus" size={16} />New draft</button>
           </div>
@@ -1403,7 +1708,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         </div>
         {(maintenanceCase || maintenanceLoading || maintenanceError) && caseSurface === "reviews" ? <MaintenanceCaseScreen key={maintenanceCase?.caseId ?? "maintenance-case"} item={maintenanceCase} history={maintenanceHistory}
           comparison={maintenanceComparison} versionPair={versionPair} onVersionPair={moveVersionPair}
-          original={maintenanceOriginal} onOpenOriginal={openOriginal} onOpenReported={openReported}
+          original={maintenanceOriginal} secondaryOriginal={maintenanceSecondaryOriginal}
+          onOpenOriginal={openOriginal} onOpenBothOriginals={versionPair ? openBothOriginals : undefined} onOpenReported={openReported}
           loading={maintenanceLoading} error={maintenanceError} actionError={maintenanceActionError} busy={busy} reviewers={reviewerChoices}
           analysis={analysisRun}
           onStartAnalysis={() => {
@@ -1444,18 +1750,110 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
               .finally(() => setBusy(false));
           }}
           relatedCases={relatedCases}
+          suggestedCases={suggestedCases}
+          linkableCases={linkableCases}
+          publicationRequests={maintenancePublicationRequests}
+          onHandoffToOwnerDepartment={async (note) => {
+            if (!maintenanceCase?.revision) return;
+            const { caseId, revision } = maintenanceCase;
+            const request = caseLoad.current.request;
+            if (handoffKey.current?.caseId !== caseId || handoffKey.current.note !== note) {
+              handoffKey.current = { caseId, note, revision, key: crypto.randomUUID() };
+            }
+            const command = handoffKey.current;
+            setBusy(true);
+            setMaintenanceActionError("");
+            let next: MaintenanceCase & { handoffNotifiedCount?: number };
+            try {
+              next = await handoffMaintenanceToOwnerDepartment(platform, organizationId, caseId, {
+                expectedRevision: command.revision, note,
+              }, command.key);
+            } catch (caught) {
+              // Definitive rejections clear the saved key; uncertain/network failures retain the original
+              // revision and key so retrying replays the original command without double-notifying.
+              const definitiveRejection = caught instanceof ApiError
+                && (caught.status === 400 || caught.status === 401 || caught.status === 403
+                  || caught.status === 404 || caught.status === 409 || caught.status === 412 || caught.status === 422);
+              if (handoffKey.current === command && definitiveRejection) {
+                handoffKey.current = null;
+              }
+              if (caseLoad.current.request === request) void reloadMaintenanceInPlace(request, caseActionError(caught));
+              setBusy(false);
+              throw caught;
+            }
+            if (handoffKey.current === command) handoffKey.current = null;
+            const notified = next.handoffNotifiedCount;
+            const confirmation = notified === 0
+              ? "Update request logged, but no active eligible Owner Department members could be notified."
+              : typeof notified === "number" && notified > 0
+                ? notified === 1
+                  ? "Owner Department notified (1 member)."
+                  : `Owner Department notified (${notified} members).`
+                : "Owner Department handoff recorded.";
+            try {
+              await refreshMaintenance(next, request);
+              if (caseLoad.current.request === request) setMessage(confirmation);
+            } catch {
+              // Keep the acknowledged handoff visible without making it look retryable when history reload fails.
+              if (caseLoad.current.request === request) {
+                setMaintenanceCase(next);
+                setMessage(confirmation);
+                setMaintenanceActionError("The handoff was saved, but case history could not refresh.");
+              }
+            } finally {
+              setBusy(false);
+            }
+          }}
           onOpenRelated={(caseId) => void openMaintenanceCase(caseId, "reviews")}
           onLinkRelated={(relatedCaseId) => {
             if (!maintenanceCase) return;
             const caseId = maintenanceCase.caseId;
             const key = commandKey(linkKey, caseId, relatedCaseId);
+            const sugSeq = ++suggestionsRequest.current;
             runCaseWrite(async () => {
               const next = await linkMaintenanceCase(platform, organizationId, caseId, relatedCaseId, key);
               linkKey.current = null;
               return next;
             }, async (next, request) => {
               const links = await listMaintenanceLinks(platform, organizationId, next.caseId);
-              if (caseLoad.current.request === request) setRelatedCases(links.items);
+              if (caseLoad.current.request === request && suggestionsRequest.current === sugSeq) setRelatedCases(links.items);
+              void listMaintenanceLinkSuggestions(platform, organizationId, next.caseId)
+                .then((res) => { if (caseLoad.current.request === request && suggestionsRequest.current === sugSeq) { setSuggestedCases(res.suggestions); setLinkableCases(res.linkableCases); } })
+                .catch(() => undefined);
+            });
+          }}
+          onConfirmRelatedLink={(relatedCaseId) => {
+            if (!maintenanceCase) return;
+            const caseId = maintenanceCase.caseId;
+            const key = commandKey(confirmLinkKey, caseId, relatedCaseId);
+            const sugSeq = ++suggestionsRequest.current;
+            runCaseWrite(async () => {
+              const next = await confirmMaintenanceLink(platform, organizationId, caseId, relatedCaseId, key);
+              confirmLinkKey.current = null;
+              return next;
+            }, async (next, request) => {
+              const links = await listMaintenanceLinks(platform, organizationId, next.caseId);
+              if (caseLoad.current.request === request && suggestionsRequest.current === sugSeq) setRelatedCases(links.items);
+              void listMaintenanceLinkSuggestions(platform, organizationId, next.caseId)
+                .then((res) => { if (caseLoad.current.request === request && suggestionsRequest.current === sugSeq) { setSuggestedCases(res.suggestions); setLinkableCases(res.linkableCases); } })
+                .catch(() => undefined);
+            });
+          }}
+          onDismissRelatedLink={(relatedCaseId) => {
+            if (!maintenanceCase) return;
+            const caseId = maintenanceCase.caseId;
+            const key = commandKey(dismissLinkKey, caseId, relatedCaseId);
+            const sugSeq = ++suggestionsRequest.current;
+            runCaseWrite(async () => {
+              const next = await dismissMaintenanceLink(platform, organizationId, caseId, relatedCaseId, key);
+              dismissLinkKey.current = null;
+              return next;
+            }, async (next, request) => {
+              const links = await listMaintenanceLinks(platform, organizationId, next.caseId);
+              if (caseLoad.current.request === request && suggestionsRequest.current === sugSeq) setRelatedCases(links.items);
+              void listMaintenanceLinkSuggestions(platform, organizationId, next.caseId)
+                .then((res) => { if (caseLoad.current.request === request && suggestionsRequest.current === sugSeq) { setSuggestedCases(res.suggestions); setLinkableCases(res.linkableCases); } })
+                .catch(() => undefined);
             });
           }}
           onBack={leaveMaintenanceCase}
@@ -1536,6 +1934,9 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             });
           }} /> : <MaintenanceQueue key={maintenanceFocus?.navigationId} focusDocumentId={maintenanceFocus?.documentId}
           items={maintenanceQueue} loading={maintenanceQueueLoading} error={maintenanceQueueError}
+            loadMoreError={maintenanceQueueLoadMoreError}
+            hasMore={Boolean(maintenanceQueueNextCursor)} loadingMore={maintenanceQueueLoadingMore}
+            onLoadMore={() => void loadMoreMaintenanceQueue()}
             onOpen={(caseId) => void openMaintenanceCase(caseId, "reviews")} onRetry={() => void loadMaintenanceQueue()} />}
       </> : view === "review-queue" && !review ? <>
         <div className="island-seg maintenance-section-switch" role="group" aria-label="Review sections">
@@ -1547,8 +1948,6 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             <p role="alert">{reviewBoard.error instanceof ApiError ? reviewBoard.error.message : "Couldn’t load reviews."}</p>
             <button type="button" className="secondary-button" onClick={() => void refreshReviews()}>Retry</button>
           </div> : <>
-            <ClosedPublicationReportsPanel key={organizationId} platform={platform} organizationId={organizationId} />
-            {reviewBoard.refreshing && <KnowledgeLoading label="Refreshing reviews…" className="knowledge-loading-notice" />}
             <ReviewList pending={orderedReviews} decided={decidedReviews} groupByDepartment={groupReviewsByDepartment}
               departmentName={departmentName} busy={busy} refreshing={reviewBoard.refreshing} onOpen={openReview}
               onRefresh={() => { setError(""); void refreshReviews(); }} />
@@ -1630,6 +2029,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
                     <div><dt>Type</dt><dd>{knowledgeTypeLabel(review.management.type ?? "—")}</dd></div>
                     <div><dt>Version</dt><dd>{review.management.version}</dd></div>
                     {review.management.expirationDate && <div><dt>Expiration Date</dt><dd>{review.management.expirationDate}</dd></div>}
+                    {review.management.summary && <div><dt>Summary</dt><dd>{review.management.summary}</dd></div>}
                     {review.management.changeNote && <div><dt>Change Note</dt><dd>{review.management.changeNote}</dd></div>}
                   </> : (
                     <div><dt>Within</dt><dd>{review.targetScopeType === "DEPARTMENT" ? departmentName(review.targetDepartmentId ?? review.responsibleDepartmentId) : "Across departments"}</dd></div>
@@ -1674,6 +2074,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
                         readers={review.proposedTargetReaders} platform={platform} organizationId={organizationId}
                         listLabel="Originally requested readers" />
                     </div>}
+                    {approvedReaders && <p className="island-note">The author will be notified that the reader scope was narrowed.</p>}
                   </> : <p>{decisionToConfirm === "APPROVE"
                     ? reviewRequestPresentation(review.requestType).effect
                     : "Your note will be sent to the author."}</p>}
@@ -1704,14 +2105,12 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
           busy={busy} onBusy={setBusy} onDirty={setCreationDirty} onCancel={cancelCreation}
           uploads={uploadRequest} onSaved={finishCreation} onOpenSaved={id => guardDiscard(creationDirty, () => { void openDraft(id); })} />
         : <PublishingDraftPicker key={draftSource.navigationId ?? "new"} notes={workspaceNotes}
-          originals={uploadRequest.data ?? []} initialSource={draftSource.key}
-          isLoading={workspaceNotesLoading || uploadRequest.loading}
-          retryOriginals={uploadRequest.error ? () => void uploadRequest.refresh() : undefined}
+          initialSource={draftSource.key} isLoading={workspaceNotesLoading}
           busy={busy} onCreate={createPublishingDraft} onCancel={showDrafts} onOpenWorkspace={onOpenMyWorkspace} />)
       : screen === "editor" && draft && editor ? <>
         <header className="draft-editor-header">
           <button type="button" className="knowledge-back-button knowledge-live-back" disabled={busy} onClick={cancelEditing}>
-            ← {embedded ? "My contributions" : editorBack === "submissions" ? "Submissions" : "Drafts"}
+            ← {embedded ? "My contributions" : editorBack === "submissions" ? "Submissions" : editorBack === "document" ? "Document" : draftsScope === "DEPARTMENT" ? "Department" : "Drafts"}
           </button>
           <h1 className="sr-only">{draft.title}</h1>
           <div className="draft-actions" role="group" aria-label="Draft actions">
@@ -1719,9 +2118,14 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
               onClick={() => setDraftDetailsOpen(open => !open)}>
               <Icon name="sidebar" size={15} />{draftDetailsOpen ? "Hide details" : "Show details"}
             </button>
-            {!embedded && !draft.hasPendingSubmission && <button type="button" className="secondary-button" disabled={busy}
+            {draft.hasPublishedVersion && draft.canDiscardUpdate && !draft.hasPendingSubmission && (
+              <button type="button" className="secondary-button" disabled={busy} onClick={discardUpdate}>
+                Discard update draft
+              </button>
+            )}
+            {!embedded && !draft.hasPendingSubmission && !lockedByOther && <button type="button" className="secondary-button" disabled={busy}
               onClick={cancelEditing}>Save draft</button>}
-            <button type="button" className="primary-button" disabled={busy || draft.hasPendingSubmission
+            <button type="button" className="primary-button" disabled={busy || summarizingDraft || draft.hasPendingSubmission || lockedByOther
               || !options || !contributions.data || !ownerDepartmentId || autosave.state === "conflict"
               || submitError?.recovery === "blocked" || alreadySubmitted}
               aria-busy={pendingAction === "submit-draft" || undefined}
@@ -1735,6 +2139,12 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             {saveFailed && !titleError && <button type="button" className="island-link-button" onClick={() => void persistDraft()}>Retry</button>}
             {autosave.state === "conflict" && <button type="button" className="island-link-button" onClick={() => guardDiscard(dirty, () => { void openDraft(draft.id); })}>Reload</button>}
           </p>}
+          {lockedByOther && <p className="island-note is-warning" role="status">
+            <Icon name="lock" size={14} />
+            {draft.activeEditor?.stale
+              ? `Update draft left inactive by ${draft.activeEditor.displayName ?? "a teammate"}. Discard the unfinished update draft to start a new edit.`
+              : `Currently being edited by ${draft.activeEditor?.displayName ?? "a teammate"}.`}
+          </p>}
           {submitError && <p id={`${draftFieldId}-submit`} className="field-error" role="alert">{submitError.message}</p>}
         </header>
         <div ref={draftWorkspace} className="draft-workspace knowledge-flow-enter" data-details-open={draftDetailsOpen}>
@@ -1746,7 +2156,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
                 <Icon name="download" size={14} />Download PDF
               </button>}
               {draft.currentVersion.mimeType === "application/pdf" && <label className="km-replace-pdf secondary-button">
-                {replacementPdf ? replacementPdf.name : "Replace PDF"}<input type="file" accept=".pdf,application/pdf" disabled={busy}
+                {replacementPdf ? replacementPdf.name : "Replace PDF"}<input type="file" accept=".pdf,application/pdf" disabled={busy || lockedByOther}
                   aria-label="Replace PDF" aria-invalid={Boolean(replacementError) || undefined}
                   aria-describedby={replacementError ? `${draftFieldId}-pdf` : undefined}
                   onChange={event => {
@@ -1778,7 +2188,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
                 <Suspense fallback={<DocumentSurfaceLoading />}><ArdenRichTextEditor
                   key={`${draft.id}:${editorEpoch}`} body={editor.body}
                   instanceKey={`${draft.id}:${editorEpoch}`}
-                  disabled={busy} platform={platform} organizationId={organizationId}
+                  disabled={busy || lockedByOther} platform={platform} organizationId={organizationId}
                   onChange={(body) => setEditor({ ...editor, body })} /></Suspense>
               </div>}
             </div>
@@ -1790,15 +2200,17 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             </div></header>
             <DraftAuthorFields name={authorName} email={authorEmail}
               department={ownerDepartmentId ? departmentName(ownerDepartmentId) : undefined} />
-            {chooseResponsibleDepartment && <ResponsibleDepartmentPicker departments={options?.departments ?? []}
-              value={editor.responsibleDepartmentId} memberCounts={departmentMemberCounts} disabled={busy}
+            {chooseResponsibleDepartment && !draft.hasPublishedVersion && <ResponsibleDepartmentPicker departments={options?.departments ?? []}
+              value={editor.responsibleDepartmentId} memberCounts={departmentMemberCounts} disabled={busy || lockedByOther}
               onChange={(departmentId) => setEditor((value) => value && { ...value, responsibleDepartmentId: departmentId })}
               onOpenAdministration={() => onOpenAdministration?.()} />}
             <KnowledgeMetadataFields value={editor.management} readers={editor.targetReaders}
-              departments={options?.departments ?? []} busy={busy} isUpdate={draft.hasPublishedVersion ?? false}
+              departments={options?.departments ?? []} busy={busy || lockedByOther} isUpdate={draft.hasPublishedVersion ?? false}
               platform={platform} organizationId={organizationId} versionFloor={versionFloor} publishedVersion={publishedVersion}
+              onSummarize={!draft.hasPendingSubmission && !lockedByOther ? () => void summarizeOpenDraft() : undefined}
+              summarizing={summarizingDraft} summaryError={summaryDraftError} summaryInputRef={summaryInputRef}
               documentFields={<label className="island-field"><span className="sr-only">Title</span><span aria-hidden="true">Title *</span>
-                <input aria-label="Title" maxLength={160} disabled={busy} value={editor.title}
+                <input aria-label="Title" maxLength={160} disabled={busy || lockedByOther} value={editor.title}
                   aria-invalid={showTitleError || undefined} aria-describedby={showTitleError ? `${draftFieldId}-title` : undefined}
                   onChange={(event) => setEditor({ ...editor, title: event.target.value })} />
                 {showTitleError && <small id={`${draftFieldId}-title`} className="field-error" role="alert">{titleError}</small>}</label>}
@@ -1832,7 +2244,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             : previous?.navigationId.startsWith("reader-summary:") ? null : previous),
           onAccessLost: () => {
             home.forget(document.id);
-            if (readerBack !== "master-list") void home.refresh();
+            if (librarySection === "shared") void refreshShared();
+            else if (readerBack !== "master-list") void home.refresh("organization");
             setOpenedCitation(null); setManageLinksOpen(false); setDocument(null);
             setScreen(readerBack === "master-list" ? "master-list" : "library");
             setError("This document is unavailable.");
@@ -1840,27 +2253,45 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         metadata={{
           title: document.title,
           ownerDepartment: publicationDepartmentName(document),
-          summary: document.summary ?? "",
+          summary: document.management?.summary ?? document.summary ?? "",
           type: document.management?.type ?? undefined,
           publishedDate: document.publishedAt, expirationDate: document.management?.expirationDate ?? undefined,
           readers: publishedReadersLabel(document),
+          showProvenance: true,
+          originalAuthorDisplayName: document.originalAuthorDisplayName !== undefined
+            ? document.originalAuthorDisplayName
+            : (document.authorName ?? null),
+          contributors: document.contributors,
+          activeEditor: document.activeEditor,
           earlier: document.earlier, currentPublishedVersionId: document.currentPublishedVersionId,
           activeVersionId: document.id,
           versions: readerVersions.length ? readerVersions.map(version => ({ id: version.publishedVersionId,
             label: version.label || "", publishedAt: version.publishedAt,
+            authorDisplayName: version.authorDisplayName,
             ...(version.publishedVersionId === document.id && !document.earlier ? readerValidity(document)
               : { status: version.current ? "PUBLISHED" as const : "EARLIER" as const }) }))
             : [{ id: document.id, label: document.management?.version || document.versionLabel || "", publishedAt: document.publishedAt,
+              authorDisplayName: document.authorName ?? null,
               ...(document.earlier ? { status: "EARLIER" as const } : readerValidity(document)) }],
         }}
-        backLabel={readerBack === "master-list" ? "Master List" : readerBack === "submissions" ? "Submissions" : "Home"}
+        backLabel={readerBackLabel}
+        onEditSummary={!document.earlier && document.canUpdate
+          ? () => void openDraft(document.draftId, "document", { focusSummary: true })
+          : undefined}
         onBack={() => {
           publicationRequest.current += 1;
+          if (readerBack === "library" && librarySection === "shared" && onOpenMyWorkspace) {
+            onOpenMyWorkspace();
+            return;
+          }
           if (readerBack === "submissions") showSubmissions(document.draftId);
           else readerReturnId.current = document.id;
           setOpenedCitation(null); setManageLinksOpen(false); setScreen(readerBack);
         }}
-        informationActions={!document.earlier && (shellBridge || document.canEditRelationships) ? <>
+        informationActions={!document.earlier && (document.canUpdate || shellBridge || document.canEditRelationships) ? <>
+          {document.canUpdate && <button type="button" className="primary-button" disabled={busy}
+            onClick={() => void openDraft(document.draftId, "document")}>
+            <Icon name="document" size={13} />Update document</button>}
           {shellBridge && <button type="button" className="secondary-button" onClick={() => shellBridge.dispatchGraphIntent({ type: "focus_nodes", documentIds: [document.draftId] })}>
             <Icon name="graph" size={13} />View in Graph</button>}
           {document.canEditRelationships && <button type="button" className="secondary-button" onClick={() => setManageLinksOpen(true)}>
@@ -1869,9 +2300,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         surfaceActions={document.earlier ? undefined : <>
           {readerPdfUrl && <a className="secondary-button" href={readerPdfUrl} download={pdfFileName(document.title)}><Icon name="download" size={13} />Download</a>}
           <button type="button" className="secondary-button" onClick={() => setReportOpen(true)}>
-            <Icon name="flag" size={13} />Report an issue</button>
-          {draftRequest.data && !draftRequest.data.some(draft => draft.id === document.draftId)
-            && <button type="button" className="secondary-button" onClick={() => setReviewOpen(true)}>Start review</button>}</>}
+            <Icon name="flag" size={13} />Report an issue</button></>}
         content={document.mimeType === "application/pdf" && document.pdfBase64
           ? <PdfReader base64={document.pdfBase64} title={document.title} focus={document.earlier ? null : openedCitation} />
           : <Suspense fallback={<DocumentSurfaceLoading />}><ArdenDocumentView
@@ -1879,7 +2308,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             instanceKey={`published:${document.id}:${document.contentHash}`} /></Suspense>}
       /> : screen === "shared" && sharedItemId ? <SharedItemReader key={sharedItemId} platform={platform} organizationId={organizationId}
         itemId={sharedItemId}
-        onBack={() => { setSharedItemId(null); setScreen("library"); setLibraryTab("shared"); }}
+        backLabel={onOpenMyWorkspace ? "Back to Workspace" : undefined}
+        onBack={onOpenMyWorkspace ?? (() => { setSharedItemId(null); setScreen("library"); setLibrarySection("shared"); })}
         onLost={() => setDirectShareRefresh((value) => value + 1)}
         // Private notes are plain text unless they hold an Arden document; show them as the owner wrote them.
         renderText={(item) => item.body.startsWith("arden-document:")
@@ -1894,12 +2324,23 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         query={query} onSearch={setQuery} filters={masterFilters} onFilters={setMasterFilters} busy={busy} onViewInGraph={viewInGraph}
         onRefresh={() => { setError(""); void refreshMasterList(); }}
         onOpen={id => void openPublished(id, "master-list")} />
-      : screen === "drafts" ? <section aria-label="Drafts">
-        {contributions.loading ? <KnowledgeLoading label="Loading drafts…" className="island knowledge-loading-surface" />
-          : contributions.error ? <div className="island island-empty"><p role="alert">Couldn’t load your drafts.</p>
-            <button type="button" className="secondary-button" onClick={() => void refreshContributions()}>Retry</button></div>
-          : <DraftRegister items={editableDrafts} busy={busy} query={normalizedQuery}
-            onOpen={id => void openDraft(id)} onDelete={setDraftToDelete} />}
+      : screen === "drafts" ? <section aria-label={draftsScope === "DEPARTMENT" ? "Department documents" : "Drafts"}>
+        {draftsScope === "DEPARTMENT" ? (
+          departmentDraftRequest.loading ? <KnowledgeLoading label="Loading department documents…" className="island knowledge-loading-surface" />
+            : departmentDraftRequest.error ? <div className="island island-empty"><p role="alert">Couldn’t load department documents.</p>
+              <button type="button" className="secondary-button" onClick={() => void departmentDraftRequest.refresh()}>Retry</button></div>
+              : <DraftRegister items={departmentDraftItems} busy={busy} query={normalizedQuery}
+                emptyLabel="No department documents to maintain"
+                showStatusChips
+                onOpen={id => void openDraft(id)} onDelete={setDraftToDelete} />
+        ) : (
+          contributions.loading ? <KnowledgeLoading label="Loading drafts…" className="island knowledge-loading-surface" />
+            : contributions.error ? <div className="island island-empty"><p role="alert">Couldn’t load your drafts.</p>
+              <button type="button" className="secondary-button" onClick={() => void refreshContributions()}>Retry</button></div>
+              : <DraftRegister items={editableDrafts} busy={busy} query={normalizedQuery}
+                showStatusChips
+                onOpen={id => void openDraft(id)} onDelete={setDraftToDelete} />
+        )}
       </section>
       : screen === "submissions" ? <section aria-label="Submissions">
         {embedded && <header className="draft-details-header publishing-history-header">
@@ -1914,6 +2355,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             <p role="alert">Couldn’t load your submissions.</p>
             <button type="button" className="secondary-button" onClick={() => void submissionRequest.refresh()}>Retry</button>
           </div> : <SubmissionRegister items={submissions} selected={selectedSubmission} query={normalizedQuery}
+            platform={platform} organizationId={organizationId}
             busy={busy} departmentName={departmentName} onSelect={selectSubmission} onOpenVersion={openHistoryVersion}
             onWithdraw={withdrawSubmission} onRetryPublication={retryPublication}
             documentActions={selectedDocument && <>
@@ -1946,36 +2388,50 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       : <>
         {awaitingAssignment && <p className="island-note knowledge-awaiting-assignment" role="status">
           Waiting for an admin to assign your department. You can read documents shared with the whole organization.</p>}
-        <KnowledgeHeading eyebrow="KNOWLEDGE" title={libraryTab === "reports" ? "My reports" : "Home"}
+        <KnowledgeHeading eyebrow={librarySection === "shared" ? "WORKSPACE" : "KNOWLEDGE"} title={browseTitle}
           action={!managingCatalog && <div className="knowledge-live-actions"><button type="button" className="island-icon-button" aria-label="Refresh" data-tooltip="Refresh" disabled={busy} onClick={() => {
             setError("");
-            if (libraryTab === "reports") void loadReports();
-            else void refreshHome();
-            if (libraryTab === "shared") setDirectShareRefresh(value => value + 1);
+            if (librarySection === "reports") void loadReports();
+            else if (librarySection === "shared") {
+              void refreshShared();
+              setDirectShareRefresh(value => value + 1);
+            } else void refreshHome();
           }}><Icon name="refresh" size={16} /></button>
-            {catalog?.canManage && libraryTab === "organization" && home.views.organization.status !== "ready"
+            {catalog?.canManage && librarySection === "organization" && home.views.organization.status !== "ready"
               && <button type="button" className="secondary-button" onClick={() => setManagingCatalog(true)}>Manage handbooks</button>}
           </div>} />
-        {!managingCatalog && <KnowledgeHomeNavigation tab={libraryTab} onTab={setLibraryTab} views={home.views} />}
         {managingCatalog && catalog?.canManage ? <KnowledgeCatalogEditor platform={platform} organizationId={organizationId}
           catalog={catalog} publications={home.views.organization.items} publicationsUnavailable={home.views.organization.status === "error"}
           onSaved={refreshHome} onClose={() => setManagingCatalog(false)} />
-          : libraryTab !== "reports" && <KnowledgeHomeBrowse source={source} state={{ ...home.views[source],
+          : librarySection !== "reports" && <div className={librarySection === "shared" ? "workspace-shared-content" : undefined}>
+            {librarySection === "shared" && <header className="km-section-heading"><h2>Shared publications</h2></header>}
+            <KnowledgeHomeBrowse source={source} state={{ ...home.views[source],
               items: home.views[source].items.map(item => ({ ...item, responsibleDepartmentName: publicationDepartmentName(item) })) }}
             catalog={catalog} catalogError={catalogError} catalogLoading={catalogRequest.loading}
-            query={query} filters={filtersBySource[listSource]}
-            onFilters={filters => setFiltersBySource(previous => ({ ...previous, [listSource]: filters }))}
+            query={query} filters={sharedFilters} onFilters={setSharedFilters}
+            newlyPublished={<NewlyPublishedSection state={{ ...home.views.organization, items: home.views.organization.items.map(item =>
+              ({ ...item, responsibleDepartmentName: publicationDepartmentName(item) })) }}
+              onRetry={() => void home.refresh("organization")} onOpen={id => void openPublished(id, "master-list")} />}
             onBrowseMasterList={filters => {
               setMasterFilters(filters);
               setQueries(previous => ({ ...previous, "master-list": "" }));
               setError(""); setScreen("master-list");
             }}
-            onOpen={id => openPublished(id, "library")}
+            onOpen={id => openPublished(id, "shared-list")}
             onViewInGraph={viewInGraph}
-            onManage={() => setManagingCatalog(true)} onRetry={() => void home.refresh()} />}
-        {!managingCatalog && libraryTab === "shared" && <DirectSharesSection platform={platform} organizationId={organizationId}
-          refreshKey={directShareRefresh} onOpen={(itemId) => { setSharedItemId(itemId); setScreen("shared"); }} />}
-        {!managingCatalog && libraryTab === "reports" && <section role="tabpanel" aria-labelledby="home-tab-reports">{(maintenanceCase || maintenanceLoading || maintenanceError) && caseSurface === "reports"
+            onManage={() => setManagingCatalog(true)} onRetry={() => void home.refresh(source)} />
+            {librarySection === "shared" && <>
+              <DirectSharesSection platform={platform} organizationId={organizationId} refreshKey={directShareRefresh}
+                onOpen={(id) => { setSharedItemId(id); setScreen("shared"); }} />
+              {home.views.other.items.length > 0 && <section aria-labelledby="workspace-other-heading">
+                <header className="km-section-heading"><h2 id="workspace-other-heading">Other readable documents</h2></header>
+                <DocumentRegister label="Other readable documents" items={filterLibrary(home.views.other.items.map(item =>
+                  ({ ...item, responsibleDepartmentName: publicationDepartmentName(item) })), null, query, emptyLibraryFilters())}
+                  onOpen={id => void openPublished(id, "shared-list")} />
+              </section>}
+            </>}
+          </div>}
+        {!managingCatalog && librarySection === "reports" && <section aria-label="My reports">{(maintenanceCase || maintenanceLoading || maintenanceError) && caseSurface === "reports"
           ? <MaintenanceCaseScreen key={maintenanceCase?.caseId ?? "report-case"} item={maintenanceCase} history={maintenanceHistory} loading={maintenanceLoading} error={maintenanceError} actionError={maintenanceActionError} busy={busy}
             onBack={leaveMaintenanceCase}
             onRetry={() => retryMaintenanceCase(loadReports)}
@@ -1983,13 +2439,22 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             onAsk={(message) => sendMaintenanceMessage(message)}
             onMoreHistory={loadMoreHistory} onClaim={() => undefined} onResolve={() => undefined} onReassign={() => undefined} />
           : <MyReports items={reports} loading={reportsLoading} error={reportsError}
+            loadMoreError={reportsLoadMoreError}
+            hasMore={Boolean(reportsNextCursor)} loadingMore={reportsLoadingMore}
+            onLoadMore={() => void loadMoreReports()}
             onOpen={(caseId) => void openMaintenanceCase(caseId, "reports")} onRetry={() => void loadReports()} />}</section>}
 
       </>}
     </div>
     <ActionToast message={message} onDismiss={() => setMessage("")} />
     {reportOpen && document && <ReportIssueDialog title={document.title} versionLabel={document.management?.version || document.versionLabel || "Published version"}
-      busy={busy} onClose={() => setReportOpen(false)} onViewReports={() => { setReportOpen(false); setScreen("library"); setLibraryTab("reports"); }}
+      busy={busy}
+      canStartReview={Boolean(draftRequest.data && !draftRequest.data.some(draft => draft.id === document.draftId))}
+      onClose={() => setReportOpen(false)}
+      onViewReports={() => { setReportOpen(false); setScreen("library"); setLibrarySection("reports"); }}
+      onOpenMaintenance={(caseId) => {
+        setReportOpen(false); setReviewSection("maintenance"); onOpenReviews?.(); void openMaintenanceCase(caseId, "reviews");
+      }}
       onSubmit={async (description, requestKey, anchor) => {
         setBusy(true);
         try {
@@ -1998,12 +2463,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
           }, requestKey);
           return created.caseId;
         } finally { setBusy(false); }
-      }} />}
-    {reviewOpen && document && <ReportIssueDialog purpose="review" title={document.title} versionLabel={document.management?.version || document.versionLabel || "Published version"}
-      busy={busy} onClose={() => setReviewOpen(false)} onViewReports={(caseId) => {
-        setReviewOpen(false); setReviewSection("maintenance"); onOpenReviews?.(); void openMaintenanceCase(caseId, "reviews");
       }}
-      onSubmit={async (description, requestKey, anchor) => {
+      onSubmitReview={async (description, requestKey, anchor) => {
         setBusy(true);
         try {
           const created = await createMaintenanceCase(platform, organizationId, {
@@ -2059,15 +2520,17 @@ const publicationLabels: Record<KnowledgeSubmission["publicationState"], string>
  * A document's versions are its approved submissions, named by the author's label, plus the one awaiting review.
  * Saves are not versions; rejected and withdrawn requests are not versions either.
  */
-function DraftRegister({ items, busy, query, onOpen, onDelete }: {
+function DraftRegister({ items, busy, query, emptyLabel = "No drafts yet", showStatusChips = false, onOpen, onDelete }: {
   items: readonly KnowledgeDraftSummary[];
   busy: boolean;
   query: string;
+  emptyLabel?: string;
+  showStatusChips?: boolean;
   onOpen: (id: string) => void;
   onDelete: (item: KnowledgeDraftSummary) => void;
 }) {
   const { visible, pager, transitionKey } = useListPage(items, query);
-  if (!items.length) return <div className="island island-empty"><h2>{query ? "No matching drafts" : "No drafts yet"}</h2></div>;
+  if (!items.length) return <div className="island island-empty"><h2>{query ? "No matching drafts" : emptyLabel}</h2></div>;
   return <IslandTable label="Drafts" className="release-document-register knowledge-flow-enter" minWidth={370} transitionKey={transitionKey}
     columns="minmax(160px, 1fr) minmax(104px, .28fr) 40px" headers={["Document", "Updated", <span className="sr-only">Actions</span>]}
     footer={pager.total > pager.pageSize && <IslandPagination label="Drafts" noun="drafts" {...pager} />}>
@@ -2076,6 +2539,14 @@ function DraftRegister({ items, busy, query, onOpen, onDelete }: {
         <button type="button" className="island-row-name library-row-name" disabled={busy} onClick={() => onOpen(item.id)}>
           <span className="library-row-icon"><Icon name={item.mimeType === "application/pdf" ? "pdf" : "document"} size={16} /></span>
           <strong className="library-row-title">{item.title}</strong>
+          {showStatusChips && item.hasPendingSubmission && (
+            <span className="island-chip has-dot tone-info">Awaiting review</span>
+          )}
+          {showStatusChips && !item.hasPendingSubmission && item.activeEditor && (
+            <span className={`island-chip has-dot ${item.activeEditor.stale ? "tone-warning" : "tone-info"}`}>
+              Editing: {item.activeEditor.isSelf ? "You" : (item.activeEditor.displayName ?? "Teammate")}
+            </span>
+          )}
         </button>
       </IslandCell>
       <IslandCell className="island-row-cell library-row-date"><time dateTime={item.updatedAt}>{libraryDateLabel(item.updatedAt)}</time></IslandCell>

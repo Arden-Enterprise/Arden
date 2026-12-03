@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  listKnowledgeDrafts, listKnowledgeReviewBoard, listKnowledgeSubmissions, listUploadedPdfs, loadUploadedPdf,
+  listKnowledgeDrafts, listKnowledgeReviewBoard, listKnowledgeSubmissions, listUploadedPdfs,
   listPublicationRenewals, loadKnowledgeCatalog, loadKnowledgeOptions,
 } from "../shared/api-client";
 import type { Platform } from "../shared/types";
@@ -42,22 +42,15 @@ function useScreenRequest<T>(enabled: boolean, load: () => Promise<T>, scope?: s
   };
 }
 
-export function useUploadedPdfs(platform: Platform, organizationId: string, enabled: boolean, ownerKey = "") {
+export function useUploadedPdfs(platform: Platform, organizationId: string, enabled: boolean) {
   return useScreenRequest(enabled, useCallback(
-    () => listUploadedPdfs(platform, organizationId), [platform, organizationId]), `${ownerKey}:${organizationId}`);
-}
-
-export type UploadedPdfList = ReturnType<typeof useUploadedPdfs>;
-
-export function useUploadedPdfContent(platform: Platform, organizationId: string, pdfId?: string) {
-  return useScreenRequest(Boolean(organizationId && pdfId), useCallback(
-    () => loadUploadedPdf(platform, organizationId, pdfId ?? ""), [platform, organizationId, pdfId]),
-  `${organizationId}:${pdfId ?? ""}`);
+    () => listUploadedPdfs(platform, organizationId), [platform, organizationId]), organizationId);
 }
 
 export function useKnowledgeScreenData(platform: Platform, organizationId: string, scopes: {
   reviews: boolean;
   contributions: boolean;
+  departmentDrafts?: boolean;
   documentOwnership: boolean;
   submissionHistory: boolean;
   publicationManagement: boolean;
@@ -70,13 +63,15 @@ export function useKnowledgeScreenData(platform: Platform, organizationId: strin
   ));
   const uploads = useUploadedPdfs(platform, organizationId, scopes.uploadedPdfs);
   const drafts = useScreenRequest(scopes.contributions || scopes.documentOwnership,
-    useCallback(() => listKnowledgeDrafts(platform, organizationId), [platform, organizationId]));
+    useCallback(() => listKnowledgeDrafts(platform, organizationId, "MY"), [platform, organizationId]));
+  const departmentDrafts = useScreenRequest(Boolean(scopes.departmentDrafts),
+    useCallback(() => listKnowledgeDrafts(platform, organizationId, "DEPARTMENT"), [platform, organizationId]));
   const submissions = useScreenRequest(scopes.contributions || scopes.submissionHistory, useCallback(
     () => listKnowledgeSubmissions(platform, organizationId), [platform, organizationId],
   ));
   const refreshContributions = useCallback(async () => {
-    await Promise.all([drafts.refresh(), submissions.refresh()]);
-  }, [drafts.refresh, submissions.refresh]);
+    await Promise.all([drafts.refresh(), departmentDrafts.refresh(), submissions.refresh()]);
+  }, [drafts.refresh, departmentDrafts.refresh, submissions.refresh]);
   const contributions = {
     data: drafts.data && submissions.data ? { drafts: drafts.data, submissions: submissions.data } : undefined,
     error: drafts.error || submissions.error,
@@ -93,5 +88,5 @@ export function useKnowledgeScreenData(platform: Platform, organizationId: strin
   // Department labels can arrive after the board. A slow lookup must not block the review queue.
   const options = useScreenRequest(scopes.metadata || (scopes.reviews && Boolean(reviewBoard.data)),
     useCallback(() => loadKnowledgeOptions(platform, organizationId), [platform, organizationId]));
-  return { reviewBoard, contributions, drafts, submissions, renewals, uploads, catalog, options };
+  return { reviewBoard, contributions, drafts, departmentDrafts, submissions, renewals, uploads, catalog, options };
 }

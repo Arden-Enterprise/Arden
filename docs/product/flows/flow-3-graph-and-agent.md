@@ -86,7 +86,11 @@ sequenceDiagram
     participant DB as PostgreSQL 17 (FORCE RLS)
     participant AI as Arden-AI (/v2/retrievals + /v3/generations)
 
-    U->>UI: F3A-01 Select docs/branch in Context Basket (<=50) and submit prompt
+    opt User opens Ask Arden guidance
+        U->>UI: Select help starter or submit a direct product-help question
+        UI-->>U: Show the built-in guide for this surface
+    end
+    U->>UI: F3A-01 Select docs/branch in Context Basket (<=50) and submit knowledge prompt
     opt Complete, unfiltered Graph refresh
         UI->>UI: F3A-01b Reconcile against reader-visible IDs and show a removal count when pins disappear
     end
@@ -99,18 +103,35 @@ sequenceDiagram
         C->>DB: F3A-10a Recheck evidence and bindings immediately before delivering the replay
         C-->>UI: Hydrated replay or 409 KNOWLEDGE_ACCESS_CHANGED
     else Authorized new turn
-        alt Empty SQL intersection (0 authorized docs in scope)
-            C->>C: F3A-04 Build INSUFFICIENT_EVIDENCE turn (evidence=[], Core gap callout)
-        else Non-empty allowedGenerationIds
+        C->>AI: F3A-04 Resolve question in fixed Company scope with optional continuation
+        alt Clarification, missing question, or out-of-scope request
+            AI-->>C: Plain response without retrieval
+        else Empty authorized scope
+            C->>C: Build NO_ELIGIBLE_SOURCE turn
+        else Search with eligible sources
             C->>C: Scope sourceHints and context.history strictly to scopedBefore
-            C->>AI: F3A-05 POST /v2/retrievals (allowedGenerationIds, scoped sourceHints, scoped history)
+            C->>AI: F3A-05 Hybrid RRF with allowedGenerationIds, scoped sourceHints and history
+            Note over C,AI: /v2/retrievals by default; /v2/retrieval-candidates for Jev-enabled organizations
             AI-->>C: Ranked chunks with hashes (or timeout/503 -> safe error)
+            opt Search returned no evidence and routing supplied a different query
+                C->>DB: Reauthorize the original scope
+                C->>AI: Try the alternate once
+            end
+            alt Evidence available
+            opt Jev enabled and at least two RRF candidates
+                C->>DB: Verify live access and exact manifests for up to 16 candidates
+                C->>AI: Score the batch with Jev noul via /v2/passage-reranks
+                Note over C,AI: Recheck access and retry once on failure. Use original RRF evidence after two failures.
+            end
             C->>DB: F3A-06 Verify exact manifests, hashes, and live permissions
             C->>AI: F3A-07 POST /v3/generations (verified evidence, opaque sourceCatalog D1..D8, uiSurfaceMode: AUTO)
             AI-->>C: Validated answer and citations with a surface when the draft is valid
             C->>C: F3A-08 Validate citations + normalize/validate UiSurface (handles->UUIDs, acyclic, depth<=4, nodes<=32, <=48KB, ancestor bans, no LLM surface on INSUFFICIENT_EVIDENCE)
             alt Invalid or omitted AiSurfaceDraft
                 C->>C: Log privacy-safe fallback reason and synthesize deterministic BoundUiSurface
+            end
+            else Search completed without evidence
+                C->>C: Build NO_MATCH turn with the resolved subject
             end
         end
         C->>DB: F3A-09 Lock conversation, recheck access and revision, then atomically insert the turn and bindings
@@ -213,11 +234,11 @@ sequenceDiagram
 | `F3A-01` | Member | Select docs/non-truncated branch in Context Basket & submit prompt | `GraphPage`, unified `AgentPanel` / `AskArdenPage` | `GraphContextBasketStore`, hoisted `useArdenChat` | Session memory (hidden in Private; retry key includes `scopeFilterHash`) | Max `50` docs | Visible basket pills above composer | `F3A-02` |
 | `F3A-01a` | Client UI | Refuse a truncated branch or a selection that would exceed the basket limit | `GraphPage`, status island | Context Basket | Existing pinned IDs | Truncated branch or more than 50 distinct IDs | Existing scope retained with a narrowing or limit message | `F3A-01` |
 | `F3A-01b` | Client UI | Reconcile pins after a complete, unfiltered refresh | `GraphPage`, Company composer | `GET /knowledge/graph` | Reader-visible logical document IDs | Unfiltered, untruncated reader projection | Stale pins removed and only a count announced | `F3A-01` or `F3A-02` |
-| `F3A-02` | Client UI | Send Ask Arden request | `useArdenChat` | `POST /ai/answers` (Desktop 120-second timeout) | `requestId`, `expectedRevision`, optional `scopeFilter` | Active Company chat | Pending indicator with local Stop waiting control | Desktop `F3I-01`, otherwise `F3A-03` |
-| `F3A-03` | Arden Core | Validate the conversation revision and replay identity before selecting sources for a new turn | — | `GovernedAnswering` | `listAuthorizedAiSources(..., scopeDocumentIds)` before `LIMIT 501` | Active membership and unexpired current docs (`ADR 0030`/`0032`) | Authorized scoped sources, replay, or `409` | `F3A-03a`, `F3A-04` or `F3A-05` |
+| `F3A-02` | Client UI | Send Ask Arden request | `useArdenChat` | `POST /ai/answers` (Desktop 120-second timeout) | `requestId`, `expectedRevision`, optional `scopeFilter`; explicit focus adds `focusSource`, one-off summary adds `summarySource` | Active Company chat | Pending indicator with local Stop waiting control | Desktop `F3I-01`, otherwise `F3A-03` |
+| `F3A-03` | Arden Core | Validate the conversation revision and replay identity before selecting sources for a new turn | — | `GovernedAnswering` | Resolve document actions against the same conversation's verified result bindings; select authorized sources before the retrieval limit | Active membership and unexpired current docs (`ADR 0030`/`0032`) | Authorized scoped sources, replay, or `409` | `F3A-03a`, `F3A-04` or `F3A-05` |
 | `F3A-03a` | Arden Core | Authorize a saved reply and hydrate the exact versions it used | — | `GovernedAnswering` and `UiSurfaceHydrator` | Replay evidence and bindings | Same request, scope and current access | Hydrated reply candidate or `409` | `F3A-10a` |
-| `F3A-04` | Arden Core | Build an insufficiency turn for an empty scope | — | `GovernedAnswering` | `evidence=[]`, Core gap callout | Zero authorized docs matched `scopeFilter` | Safe `INSUFFICIENT_EVIDENCE` turn candidate | `F3A-09` |
-| `F3A-05` | Arden Core → AI | Run hybrid retrieval on `scopedBefore` | — | `Arden-AI POST /v2/retrievals` | Scoped `allowedGenerationIds`, `sourceHints`, and `context.history` | Core allow-list strictly enforced | Candidate evidence chunks (or `503` safe error) | `F3A-06` |
+| `F3A-04` | Arden Core | Resolve the question before retrieval | — | `GovernedAnswering` and `Arden-AI POST /v2/question-routing` | Question and same-scope continuation | Core fixes source scope | Clarification or control turn, `NO_ELIGIBLE_SOURCE`, or a standalone query | `F3A-05` or `F3A-09` |
+| `F3A-05` | Arden Core → AI | Run hybrid retrieval and try one alternate on an empty result | — | `Arden-AI POST /v2/retrievals` | Standalone query, scoped `allowedGenerationIds` and `sourceHints` | Reauthorize within the original allow-list before an alternate | Evidence, `NO_MATCH` or `503` | `F3A-06` or `F3A-09` |
 | `F3A-06` | Arden Core | Verify chunk manifests, hashes, and current permissions | — | `GovernedAnswering` | `knowledge_index_generation` manifest check | Pre-generation access still valid | Verified `Evidence[]` + opaque `sourceCatalog` (`D1..D8`) | `F3A-07` or `409` |
 | `F3A-07` | Arden Core → AI | Generate and independently validate the answer and optional surface | — | `Arden-AI POST /v3/generations` | Strict array schema and opaque handles | `PUBLISHED_CHAT` | Valid answer and citations with a surface or a closed omission reason | `F3A-08` |
 | `F3A-08` | Arden Core | Validate citations + normalize/validate `UiSurface` or build fallback | — | `UiSurfaceValidator`, `UiSurfaceHydrator` | Handles→UUIDs, acyclic, `depth<=4`, `nodes<=32`, `<=48KB`, ancestor bans, row citations, Core-only `warning`/`gap` | Untrusted LLM output (OWASP LLM01/05/09) | Validated unhydrated `BoundUiSurface` | `F3A-09` |
@@ -227,6 +248,7 @@ sequenceDiagram
 | `F3A-11` | Member | Click `graph_action` or `prompt_chip` | `UiSurfaceRenderer` | `SurfaceActionDispatcher`, `GraphIntentBus` | Local state / Web URL sync | `pin_to_context` shows toast + Undo; `prompt_chip` prefills+focuses only | Interruptible Graph focus/filter/pin or prefilled composer | `F3G-06` / `F3A-01` |
 | `F3A-12` | Member | Click `open_reader` or `workflow_handoff` | `UiSurfaceRenderer`, shell dialog hosts | `SurfaceActionDispatcher` | Zero autonomous server writes | Hydrated `openTarget` & capability booleans (`canReportIssue`, `canOpenMaintenance`, `canRenew`) | Cross-flow handoff to Flow 3 Reader/Responsible View, Flow 2 Inspection/Renewal, or Flow 4 `F4-01a` | Flow 2 / Flow 3 / Flow 4 `F4-01a` |
 | `F3A-12a` | Client UI and Arden Core | Recheck the exact publication and live permission for responsible view or renewal | `GovernanceActionDialog` | Responsible-view or renewals read | Logical document ID and published version ID | Exact publication match and current permission | Read-only body, human-confirmed renewal form, or unavailable dialog | Flow 3 responsible view or ADR 0032 renewal |
+| `F3A-13` | Member | Click **Ask about this document** on a Company result | `AskArdenPage`, `AgentPanel` | Local composer state until the next question | Originating result request, logical document ID and exact published version | Verified document card | Removable version chip and focused input. **Summarize** produces a cited reply without changing focus. | `F3A-02` |
 | `F3H-01` | Member | Open a saved conversation | `AskArdenPage` | `GET /ai/conversations/:id` | Latest page, up to 20 turns by default | Owner-private RLS | History fetch initiated | `F3H-02` |
 | `F3H-02` | Arden Core | Load owner-private turns, evidence, and surface bindings | — | `PgConversationStore` | `ai_conversation`, `ai_conversation_turn`, `ai_turn_evidence`, `ai_turn_surface_binding` | Active org membership + owner | Raw page of turns | `F3H-03` or `404` |
 | `F3H-03` | Arden Core | Batch-revalidate ALL `ai_turn_evidence` AND `ai_turn_surface_binding` refs | — | `GovernedAnswering.load()` | `publishedVersionIds`-keyed `eligible_ai_publications()` + `canRead` | Every referenced source must remain current & authorized | Authorized vs Revoked verdict per turn | `F3H-04` or `F3H-05` |

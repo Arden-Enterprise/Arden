@@ -11,7 +11,7 @@ export type NotePreviewState = {
 export type NotePreviewAction =
   | { type: "select"; id: string }
   | { type: "create"; note: PrivateNote }
-  | { type: "edit"; field: keyof NoteDraft; value: string }
+  | { type: "edit"; field: keyof NoteDraft; value: string; ifCurrent?: { id: string; body: string } }
   | { type: "save" }
   | { type: "discard" }
   | { type: "reset"; notes: PrivateNote[] }
@@ -106,9 +106,11 @@ export function notePreviewReducer(state: NotePreviewState, action: NotePreviewA
     return { ...state, notes, drafts, savedMessage: "", selectedId: notes.some((note) => note.id === selectedNote.id) ? selectedNote.id : notes[0]?.id ?? "" };
   }
   if (action.type === "edit") {
+    const draft = getNoteDraft(state, selectedNote);
+    if (action.ifCurrent && (selectedNote.id !== action.ifCurrent.id || draft.body !== action.ifCurrent.body)) return state;
     return {
       ...state,
-      drafts: { ...state.drafts, [selectedNote.id]: { ...getNoteDraft(state, selectedNote), [action.field]: action.value } },
+      drafts: { ...state.drafts, [selectedNote.id]: { ...draft, [action.field]: action.value } },
       savedMessage: "",
     };
   }

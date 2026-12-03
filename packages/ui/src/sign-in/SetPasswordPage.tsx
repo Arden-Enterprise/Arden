@@ -31,7 +31,7 @@ export function SetPasswordPage({ platform, email, onComplete }: { platform: Pla
           {notice && <div className="auth-message" role="alert">{notice}</div>}
           <form noValidate onSubmit={submit}>
             <NewPasswordField label={text.password} placeholder={text.placeholder} value={password} onChange={setPassword} />
-            <label><span>{text.confirm}</span><input type="password" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoComplete="new-password" placeholder={text.placeholder} minLength={8} maxLength={accountPasswordMaximumLength} required /></label>
+            <label><span>{text.confirm}</span><input type="password" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoComplete="new-password" placeholder="Confirm your password" minLength={8} maxLength={accountPasswordMaximumLength} required /></label>
             <button type="submit" className="auth-primary" disabled={busy}>{busy ? text.busy : text.action}</button>
           </form>
         </div>

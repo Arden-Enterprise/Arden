@@ -180,6 +180,18 @@ function sanitizeFallbackText(raw: string, opts: { maxLength: number; stripUrls:
   return cleaned;
 }
 
+export function documentResultsSurface(docs: readonly SurfaceDocumentHandle[]): BoundUiSurface {
+  const nodes: Record<NodeId, BoundUiNode> = {};
+  const childIds = docs.map((doc, index) => {
+    const id = "result_" + (index + 1);
+    nodes[id] = { kind: "document_item", ...doc };
+    return id;
+  });
+  nodes.root = { kind: "stack", gap: "md", childIds };
+  return { display: "DOCUMENT_RESULTS", schemaVersion: UI_SURFACE_SCHEMA_VERSION, rootId: "root", nodes,
+    bindings: { documents: [...docs], citationIndexes: [] } };
+}
+
 function buildFallbackCandidate(
   status: "ANSWERED" | "INSUFFICIENT_EVIDENCE",
   answerText: string,

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { initialsOf, SidebarAccountMenu } from "../app/AppSidebar";
 import { OrganizationAdminPage } from "../organization/OrganizationAdminPage";
+import { Icon, type IconName } from "../shared/Icon";
 import { listRootOrganizations, setOrganizationApiScope, type RootOrganization } from "../shared/api-client";
 import type { Platform } from "../shared/types";
 import { RootNoticesPanel } from "../system-console/RootOrganizations";
@@ -14,7 +16,9 @@ import { RootReviewsPage } from "./RootReviewsPage";
 import { isRootPath, parseRootPath, rootPath, type RootRoute } from "./rootRoute";
 import { RootUnsavedProvider, trapFocus, useRootUnsavedChanges } from "./rootUnsaved";
 
-type Props = { platform: Platform; sessionExpiresAt: string; onSignOut: () => void };
+type Props = { platform: Platform; sessionExpiresAt: string; onSignOut: () => void;
+  /** Root's full name for the account menu; "Root" when the session has none. */
+  rootName?: string };
 type OrganizationRoute = Extract<RootRoute, { organizationId: string }>;
 
 const sessionWarningMs = 5 * 60 * 1000;
@@ -22,6 +26,11 @@ const titles: Record<RootRoute["view"], string> = {
   organizations: "Organizations", reports: "Overview & reports", health: "Service health", library: "Library",
   reviews: "Reviews", contribute: "Contribute", ask: "Ask Arden", notices: "Notices", iam: "IAM admins",
   administration: "Administration",
+};
+const ownHeader = new Set<RootRoute["view"]>(["administration", "reports", "health"]);
+const navIcons: Record<RootRoute["view"], IconName> = {
+  library: "book-open", reviews: "review", contribute: "paper-plane", ask: "chat", notices: "flag", iam: "shield",
+  administration: "organization", organizations: "building", reports: "rectangle-list", health: "layers",
 };
 // Screens appear here as each one ships (docs/features/root-workspace/PLAN.md).
 const organizationNav: Array<OrganizationRoute["view"]> = ["library", "reviews", "contribute", "ask", "notices"];
@@ -69,7 +78,7 @@ export function RootWorkspace(props: Props) {
   </>;
 }
 
-function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setRoute, organizations, setOrganizations,
+function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, rootName = "Root", route, setRoute, organizations, setOrganizations,
   organization, landmark }: Props & { route: RootRoute; setRoute: (route: RootRoute) => void; organizations: RootOrganization[] | null;
   setOrganizations: (items: RootOrganization[]) => void; organization: RootOrganization | null; landmark: boolean }) {
   const unsaved = useRootUnsavedChanges();
@@ -83,6 +92,11 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
   const organizationKey = organization?.id ?? null;
   useEffect(() => { setAskDocumentId(null); }, [organizationKey]);
   const switcher = useRef<HTMLButtonElement>(null);
+  // The member sidebar's collapse toggle (ArdenShell keeps it in state the same way, not persisted).
+  const [navCollapsed, setNavCollapsed] = useState(false);
+  const collapseToggle = useRef<HTMLButtonElement>(null);
+  // A collapsed sidebar hides the switcher card, so focus falls back to the collapse toggle instead.
+  const switcherFallback = () => (navCollapsed ? collapseToggle.current : switcher.current);
   // The control that opened the chooser gets focus back on cancel; the switcher is the fallback.
   const paletteOpener = useRef<HTMLElement | null>(null);
 
@@ -111,13 +125,20 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
   const [listFailed, setListFailed] = useState(false);
   const [listAttempt, setListAttempt] = useState(0);
   const onLanding = route.view === "organizations";
+  // Every list request takes a sequence number; only the newest request's response may replace the list, so a slow
+  // landing refresh cannot overwrite the result of a later create or cancellation.
+  const listRequest = useRef(0);
+  const loadOrganizations = useCallback(async (isCurrent: () => boolean = () => true) => {
+    const request = ++listRequest.current;
+    const items = await listRootOrganizations(platform);
+    if (request === listRequest.current && isCurrent()) setOrganizations(items);
+  }, [platform, setOrganizations]);
   useEffect(() => {
     let current = true;
     setListFailed(false);
-    void listRootOrganizations(platform).then((items) => { if (current) setOrganizations(items); })
-      .catch(() => { if (current) setListFailed(true); });
+    void loadOrganizations(() => current).catch(() => { if (current) setListFailed(true); });
     return () => { current = false; };
-  }, [platform, setOrganizations, listAttempt, onLanding]);
+  }, [loadOrganizations, listAttempt, onLanding]);
 
   // Back and Forward pass the unsaved-changes guard too: the address is restored until Root chooses Discard.
   const routeRef = useRef(route);
@@ -218,45 +239,87 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
   const closePalette = () => {
     setPaletteOpen(false);
     const opener = paletteOpener.current;
-    (opener?.isConnected ? opener : switcher.current)?.focus();
+    (opener?.isConnected ? opener : switcherFallback())?.focus();
   };
 
-  const navButton = (view: OrganizationRoute["view"]) => <button type="button" key={view}
-    className={route.view === view ? "is-active" : ""} aria-current={route.view === view ? "page" : undefined}
-    aria-disabled={organization ? undefined : true}
-    aria-describedby={organization ? undefined : "root-nav-hint"}
-    onClick={() => { if (organization) leaveTo({ view, organizationId: organization.id } as OrganizationRoute); }}>
-    {titles[view]}
-  </button>;
+  const navItem = (view: RootRoute["view"], label: string, enabled: boolean, go: () => void) => {
+    const active = route.view === view;
+    // The icon rail (below 900px) hides the visible label, so the name comes from aria-label, as in AppSidebar.
+    return <button type="button" key={view} className={`sidebar-nav-item${active ? " is-active" : ""}`} aria-label={label}
+      aria-current={active ? "page" : undefined} aria-disabled={enabled ? undefined : true}
+      aria-describedby={enabled ? undefined : "root-nav-hint"} data-tooltip={label}
+      onClick={() => { if (enabled) go(); }}>
+      <Icon name={navIcons[view]} size={18} /><span className="sidebar-nav-label">{label}</span>
+    </button>;
+  };
+  const navButton = (view: OrganizationRoute["view"]) => navItem(view, titles[view], Boolean(organization),
+    () => { if (organization) leaveTo({ view, organizationId: organization.id } as OrganizationRoute); });
+  const organizationLabel = organization?.name ?? "All organizations";
 
-  return <main className="system-console root-workspace" id={landmark ? "arden-main" : undefined}>
-    <aside className="system-console-sidebar">
-      <div className="system-console-brand"><span className="system-console-mark">A</span>
-        <div><strong>Arden</strong><small><span className="root-chip">ROOT</span> Root workspace</small></div></div>
-      <button type="button" ref={switcher} className="root-switcher" aria-haspopup="dialog"
-        aria-label={`Switch organization (current: ${organization?.name ?? "none"})`} disabled={sendingInvitations}
-        onClick={() => openPalette(null)}>
-        <span>{organization?.name ?? "All organizations"}</span><kbd>Ctrl K</kbd>
-      </button>
-      <nav aria-label="Root workspace">
-        <div className="root-nav-group">Organization</div>
-        {!organization && <p className="root-nav-hint" id="root-nav-hint">
-          <button type="button" disabled={sendingInvitations}
-            onClick={(event) => openPalette(event.currentTarget)}>Choose an organization</button>
-          {" "}to use Library, Reviews, IAM admins and the other organization pages.</p>}
-        {organizationNav.map(navButton)}
-        <div className="root-nav-group">Govern</div>
-        {governNav.map(navButton)}
-        <div className="root-nav-group">Installation</div>
-        {installationNav.map((item) => <button type="button" key={item.view}
-          className={route.view === item.view ? "is-active" : ""} aria-current={route.view === item.view ? "page" : undefined}
-          onClick={() => leaveTo({ view: item.view })}>{item.label}</button>)}
-      </nav>
-      <button type="button" className="system-console-signout" disabled={sendingInvitations}
-        onClick={() => unsaved.requestLeave(onSignOut)}>Sign out</button>
-    </aside>
+  return <main className={`system-console root-workspace${navCollapsed ? " is-nav-collapsed" : ""}`}
+    id={landmark ? "arden-main" : undefined}>
+    {/* The member navigation island (AppSidebar) with Root's groups; its Island rules apply under `.arden-app-shell`. */}
+    <div className="arden-app-shell root-sidebar-shell">
+      <aside id="arden-primary-navigation" className={`app-sidebar${navCollapsed ? " is-collapsed" : ""}`}
+        aria-label="Main navigation">
+        <div className="sidebar-workspace-row">
+          <button type="button" ref={switcher} className="access-card" aria-haspopup="dialog" tabIndex={navCollapsed ? -1 : undefined}
+            aria-label={`Switch organization (current: ${organization?.name ?? "none"})`} disabled={sendingInvitations}
+            data-tooltip={organizationLabel} onClick={() => openPalette(null)}>
+            <span className="access-card-mark" aria-hidden="true">
+              {organization ? initialsOf(organization.name) : <Icon name="building" size={15} />}</span>
+            <span className="access-card-copy"><strong>{organizationLabel}</strong>
+              <span><span className="root-chip">ROOT</span> Switch · Ctrl K</span></span>
+            <span className="access-card-switch" aria-hidden="true"><Icon name="expand" size={14} /></span>
+          </button>
+          <button type="button" ref={collapseToggle} className="sidebar-nav-item sidebar-collapse"
+            onClick={() => setNavCollapsed((collapsed) => !collapsed)}
+            aria-label={navCollapsed ? "Expand navigation" : "Collapse navigation"} aria-expanded={!navCollapsed}
+            aria-controls="arden-primary-navigation" data-tooltip={navCollapsed ? "Expand navigation" : "Collapse navigation"}>
+            <Icon name="sidebar" size={18} /><span className="sidebar-nav-label">Collapse</span>
+          </button>
+        </div>
+        <nav className="sidebar-navigation" aria-label="Root workspace">
+          <span className="meta-label navigation-label">ORGANIZATION</span>
+          {!organization && <p className="root-nav-hint" id="root-nav-hint">
+            <button type="button" disabled={sendingInvitations}
+              onClick={(event) => openPalette(event.currentTarget)}>Choose an organization</button>
+            {" "}to use Library, Reviews, IAM admins and the other organization pages.</p>}
+          {organizationNav.map(navButton)}
+          <span className="meta-label navigation-label">GOVERN</span>
+          {governNav.map(navButton)}
+          <span className="meta-label navigation-label">INSTALLATION</span>
+          {installationNav.map((item) => navItem(item.view, item.label, true, () => leaveTo({ view: item.view })))}
+        </nav>
+        <div className="sidebar-session">
+          <SidebarAccountMenu memberName={rootName} memberRole="Root" organizationName={organizationLabel}
+            onSignOut={() => { if (!sendingInvitations) unsaved.requestLeave(onSignOut); }} />
+        </div>
+      </aside>
+    </div>
+    {/* The member page column (WorkspaceTopbar + scrolling page): top bar with the status island, then the page. */}
     <div className="system-console-main">
-      <header className="system-console-header"><h1>{titles[route.view]}</h1></header>
+      <header className="workspace-topbar root-topbar">
+        <div className="topbar-leading" />
+        <div className="status-island is-idle" role="region" aria-label="Status island">
+          <div className="status-island-content">
+            <span className="status-island-mark" aria-hidden="true">{organization ? initialsOf(organization.name) : "R"}</span>
+            <nav aria-label="Breadcrumb"><ol className="topbar-breadcrumb">
+              <li>{organization?.name ?? "Root"}</li><li aria-current="page">{titles[route.view]}</li>
+            </ol></nav>
+          </div>
+        </div>
+        <div className="topbar-actions">
+          <p className="root-audit-note" role="status"><Icon name="lock" size={14} />
+            <span title={organization ? `Root in ${organization.name} · Every action is audited` : undefined}>
+              {organization ? `Root in ${organization.name} · Every action is audited` : "Root · installation scope"}</span></p>
+        </div>
+      </header>
+      <div className="root-page-scroll">
+      {/* Pages that bring their own member page header (Administration, Reports, Service health) show only that one, as
+          the member app does; the Root h1 stays for screen readers. */}
+      <header className={ownHeader.has(route.view) ? "sr-only" : "root-page-header"}>
+        <h1>{titles[route.view]}</h1></header>
       {sessionEnding && <p className="root-session-warning" role="alert">Your session ends in 5 minutes. Save your work.</p>}
       {notice && <p className="root-notice">{notice}</p>}
       {listFailed && <p role="alert" className="system-console-error">Couldn’t load organizations.
@@ -265,13 +328,16 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
         onOpen={openOrganization} onCreated={async (created) => {
           // The new organization must be in the list before its address passes the G13 check.
           try {
-            setOrganizations(await listRootOrganizations(platform));
+            await loadOrganizations();
             setNotice(null);
             navigate({ view: "administration", organizationId: created.id });
           } catch {
             setNotice(`${created.name} was created, but the organization list couldn't refresh.`);
             setListFailed(true);
           }
+        }} onLifecycleChanged={async () => {
+          try { await loadOrganizations(); setNotice(null); }
+          catch { setListFailed(true); }
         }} />}
       {route.view === "reports" && <SystemConsolePage platform={platform} embedded="reports" />}
       {route.view === "health" && <SystemConsolePage platform={platform} embedded="health" />}
@@ -279,7 +345,11 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
       {organization && route.view === "library" && <div className="arden-app-shell arden-island-embedded">
         <RootLibraryPage key={organization.id} platform={platform} organization={organization} /></div>}
       {organization && route.view === "reviews" && <div className="arden-app-shell arden-island-embedded">
-        <RootReviewsPage key={organization.id} platform={platform} organization={organization} /></div>}
+        <RootReviewsPage key={organization.id} platform={platform} organization={organization}
+          maintenanceCaseId={route.maintenanceCaseId}
+          onMaintenanceCaseChange={(caseId) => navigate(caseId
+            ? { view: "reviews", organizationId: organization.id, maintenanceCaseId: caseId }
+            : { view: "reviews", organizationId: organization.id }, true)} /></div>}
       {organization && route.view === "contribute" && <div className="arden-app-shell arden-island-embedded">
         <RootContributePage key={organization.id} platform={platform} organization={organization} tab={route.tab ?? "new"}
           onTab={(tab) => leaveTo({ view: "contribute", organizationId: organization.id, tab })}
@@ -291,8 +361,10 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
       </div>}
       {organization && route.view === "notices" && <RootNoticesPanel key={organization.id} platform={platform} organizationId={organization.id}
         onOpenTarget={(target) => {
-          // RW-AC9: open what the workspace can show; other targets stay as text.
+          // RW-AC9 & RW-AC12: open what the workspace can show, including direct Maintenance case targets.
           const next: RootRoute | null = target.view === "review-queue" ? { view: "reviews", organizationId: organization.id }
+            : target.view === "maintenance-case" || target.view === "reported-case"
+              ? { view: "reviews", organizationId: organization.id, maintenanceCaseId: target.caseId }
             : target.view === "knowledge" ? { view: "library", organizationId: organization.id }
             : target.view === "contribution" ? { view: "contribute", organizationId: organization.id, tab: "mine" } : null;
           if (next) leaveTo(next);
@@ -303,13 +375,10 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, route, setR
         <OrganizationAdminPage key={organization.id} platform={platform} embedded
         organizationId={organization.id} organizationName={organization.name} contextOpen={contextOpen}
         onToggleContext={() => setContextOpen((open) => !open)} onSendingInvitationsChange={setSendingInvitations} /></div>}
-    </div>
-    <div className="root-status-island" role="status">
-      {organization ? <><strong>Root in {organization.name}</strong><span>Every action is audited</span></>
-        : <><strong>Root</strong><span>installation scope · choose an organization to work in it</span></>}
+      </div>
     </div>
     {paletteOpen && <OrganizationPalette organizations={organizations ?? []} onClose={closePalette}
-      onChoose={(item) => { setPaletteOpen(false); switcher.current?.focus(); openOrganization(item); }} />}
+      onChoose={(item) => { setPaletteOpen(false); switcherFallback()?.focus(); openOrganization(item); }} />}
   </main>;
 }
 

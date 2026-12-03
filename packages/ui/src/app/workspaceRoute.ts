@@ -1,7 +1,7 @@
 import type { KnowledgeHomeLocation, KnowledgeReviewLocation, KnowledgeRoute } from "../knowledge/knowledgeRoute";
 import type { WorkspaceView } from "../shared/types";
 
-/** Where My Workspace is: Notes, PDFs, an item, a folder, Trash or Archive. */
+/** Where Workspace is: Notes, PDFs, an item, a folder, Trash or Archive. */
 export type PrivateLocation =
   | { kind: "root" }
   | { kind: "pdfs"; id?: string }
@@ -27,7 +27,7 @@ export type FeatureLocations = {
   graphSearch?: string;
 };
 
-export type RouteCapabilities = { admin: boolean; privateNotes: boolean; uploadedPdfs?: boolean; reviews: boolean };
+export type RouteCapabilities = { admin: boolean; privateNotes: boolean; reviews: boolean };
 
 export const homeRoute: WorkspaceRoute = { view: "knowledge", at: { kind: "home" } };
 
@@ -82,7 +82,8 @@ export function parseWorkspacePath(pathname: string, search?: string): Workspace
       return only({ view: "personal-workspace", at: { kind: "pdfs" } });
     case "documents": return second === undefined && id(first) ? { view: "knowledge", at: { kind: "document", id: first! } } : null;
     case "drafts": return second === undefined && id(first) ? { view: "knowledge", at: { kind: "draft", id: first! } } : null;
-    case "reports": return second === undefined && id(first) ? { view: "knowledge", at: { kind: "report", caseId: first! } } : null;
+    case "reports": return first === undefined ? { view: "knowledge", at: { kind: "reports" } }
+      : second === undefined && id(first) ? { view: "knowledge", at: { kind: "report", caseId: first } } : null;
     case "shared": return second === undefined && id(first) ? { view: "knowledge", at: { kind: "shared", id: first! } } : null;
     case "reviews":
       if (first === undefined) return { view: "review-queue", at: { kind: "reviews" } };
@@ -98,6 +99,10 @@ export function parseWorkspacePath(pathname: string, search?: string): Workspace
     case "private":
     case "workspace":
       if (first === undefined) return { view: "personal-workspace", at: { kind: "root" } };
+      if (section === "workspace" && first === "shared") {
+        if (second === undefined) return { view: "knowledge", at: { kind: "shared-list" } };
+        return id(second) ? { view: "knowledge", at: { kind: "shared-publication", id: second } } : null;
+      }
       if (section === "workspace" && first === "pdfs") {
         if (second === undefined) return { view: "personal-workspace", at: { kind: "pdfs" } };
         return id(second) ? { view: "personal-workspace", at: { kind: "pdfs", id: second } } : null;
@@ -133,12 +138,15 @@ function homePath(at: KnowledgeHomeLocation): string {
     case "home": return "/";
     case "master-list": return "/master-list";
     case "master-document": return `/master-list/${encodeURIComponent(at.id)}`;
+    case "shared-list": return "/workspace/shared";
+    case "shared-publication": return `/workspace/shared/${encodeURIComponent(at.id)}`;
     case "create": return "/publishing/new";
     case "drafts": return "/publishing";
     case "submissions": return "/publishing/submissions";
     case "document": return `/documents/${encodeURIComponent(at.id)}`;
     case "draft": return `/publishing/drafts/${encodeURIComponent(at.id)}`;
     case "report": return `/reports/${encodeURIComponent(at.caseId)}`;
+    case "reports": return "/reports";
     case "shared": return `/shared/${encodeURIComponent(at.id)}`;
   }
 }
@@ -191,11 +199,7 @@ export function routeForView(view: WorkspaceView, features: FeatureLocations): W
  */
 export function allowedRoute(route: WorkspaceRoute, capabilities: RouteCapabilities): WorkspaceRoute {
   if (route.view === "organization-access" && !capabilities.admin) return homeRoute;
-  if (route.view === "personal-workspace" && !capabilities.privateNotes) {
-    if (!capabilities.uploadedPdfs) return homeRoute;
-    if (route.at.kind === "pdfs") return route;
-    return route.at.kind === "root" ? { view: "personal-workspace", at: { kind: "pdfs" } } : homeRoute;
-  }
+  if (route.view === "personal-workspace" && !capabilities.privateNotes) return homeRoute;
   // Reviews belongs to Organization Admins and members with an active reviewer grant.
   if (route.view === "review-queue" && !capabilities.reviews) return homeRoute;
   return route;

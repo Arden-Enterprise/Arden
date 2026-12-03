@@ -13,10 +13,12 @@ import { createSmtpMailer, smtpConfigurationFromEnvironment } from "./email/smtp
 import { LocalFlow1TestInvitationMailer } from "./email/local-flow1-test-mailer.js";
 import { isKietLocalFlow1TestTarget, kietLocalFlow1TestActor } from "./auth/remote-flow1-test.js";
 import { HttpAskArdenClient } from "./answers/ai-client.js";
+import { readJevRerankConfig } from "./answers/jev-rerank.js";
 import { HttpArdenAiClient } from "./indexing/ai-client.js";
 import { PgIndexGenerationStore } from "./indexing/store.js";
 import { IndexingWorker, indexWorkerLeaseSeconds } from "./indexing/worker.js";
 import { NotificationOutboxWorker, notificationWorkerPollMilliseconds } from "./notifications/outbox.js";
+import { OrganizationLifecycleNoticeWorker } from "./notifications/lifecycle-notices.js";
 import { notificationRealtimeConfiguration } from "./notifications/realtime.js";
 import { PrivateTrashRetention, startPrivateTrashRetentionLoop } from "./private-notes/trash-retention.js";
 import { createSystemAdministrationServices, type SystemAdministrationServices } from "./system-auth/services.js";
@@ -79,9 +81,8 @@ const flow1TestMode = localFlow1TestMode || remoteFlow1TestMode;
 // Local disposable tests always use the mail sink. The fenced Kiet Local
 // dev-2 actor may use real SMTP when all server-side settings are configured.
 const smtpConfiguration = localFlow1TestMode ? null : smtpConfigurationFromEnvironment(process.env);
-const invitationMailer = smtpConfiguration
-  ? createSmtpMailer(smtpConfiguration)
-  : flow1TestMode ? new LocalFlow1TestInvitationMailer() : null;
+const smtpMailer = smtpConfiguration ? createSmtpMailer(smtpConfiguration) : null;
+const invitationMailer = smtpMailer ?? (flow1TestMode ? new LocalFlow1TestInvitationMailer() : null);
 const aiUrl = process.env.ARDEN_AI_URL?.trim();
 const aiServiceToken = process.env.ARDEN_AI_SERVICE_TOKEN?.trim();
 const indexDatabaseUrl = process.env.ARDEN_INDEX_DATABASE_URL?.trim();
@@ -99,12 +100,14 @@ function optedInOrganizations(variable: string): ReadonlySet<string> {
 }
 const privateNoteAiOrganizations = optedInOrganizations("ARDEN_PRIVATE_NOTE_AI_ORGANIZATIONS");
 const reviewerAiOrganizations = optedInOrganizations("ARDEN_REVIEWER_AI_ORGANIZATIONS");
+const draftSummaryAiOrganizations = optedInOrganizations("ARDEN_DRAFT_SUMMARY_AI_ORGANIZATIONS");
 const indexPool = askArden && indexDatabaseUrl
   ? new Pool({ connectionString: indexDatabaseUrl, max: 2, connectionTimeoutMillis: 10_000 }) : null;
 const contentStorage = new LocalPrivateContentStorage(privateStorageRoot ?? defaultStorageRoot);
 const notificationRealtime = notificationRealtimeConfiguration(process.env);
 const notificationDatabaseUrl = process.env.ARDEN_NOTIFICATION_DATABASE_URL?.trim();
-if (Boolean(notificationRealtime) !== Boolean(notificationDatabaseUrl)) {
+// Realtime needs the notification worker login. The login alone is valid too: ADR 0044 lifecycle email uses it.
+if (notificationRealtime && !notificationDatabaseUrl) {
   throw new Error("Realtime notifications require both complete Realtime configuration and ARDEN_NOTIFICATION_DATABASE_URL");
 }
 const notificationPool = notificationDatabaseUrl
@@ -192,6 +195,25 @@ if (configuredSystemSetupToken !== undefined && configuredSystemSetupToken.lengt
 const systemSetupToken = configuredSystemSetupToken ?? (production ? undefined : randomBytes(32).toString("base64url"));
 
 const repository = new ArdenRepository(pool, contentStorage);
+const publicWebOrigin = (() => {
+  if (flow1TestMode) return localFlow1Origin("ARDEN_PUBLIC_WEB_ORIGIN", "http://127.0.0.1:5180");
+  const configured = process.env.ARDEN_PUBLIC_WEB_ORIGIN ?? (process.env.NODE_ENV === "production" ? null : "http://127.0.0.1:5180");
+  if (!configured) return null;
+  const parsed = new URL(configured);
+  if (parsed.origin !== configured || parsed.username || parsed.password || parsed.pathname !== "/" || parsed.search || parsed.hash || (process.env.NODE_ENV === "production" && parsed.protocol !== "https:")) {
+    throw new Error("ARDEN_PUBLIC_WEB_ORIGIN must be an exact web origin (HTTPS in production)");
+  }
+  return parsed.origin;
+})();
+// ADR 0044 lifecycle notices need real mail, the notification worker login and a sign-in address.
+const lifecycleNoticeWorker = smtpMailer && notificationPool && publicWebOrigin
+  ? new OrganizationLifecycleNoticeWorker(randomUUID(), notificationPool, smtpMailer, `${publicWebOrigin}/`, {
+    info: (fields, message) => app.log.info(fields, message),
+    warn: (fields, message) => app.log.warn(fields, message),
+    error: (fields, message) => app.log.error(fields, message),
+  })
+  : null;
+
 const app = buildApp({
   checkDatabase: checkRuntimeDatabase,
   auth: localFlow1TestMode
@@ -214,22 +236,17 @@ const app = buildApp({
   storage: contentStorage,
   invitationMailer,
   askArden,
+  jevRerank: readJevRerankConfig(process.env),
   useUiSurfaceV3,
   privateNoteAiOrganizations,
   reviewerAiOrganizations,
+  draftSummaryAiOrganizations,
   readerAi: askArden,
   notificationRealtime,
   invitationDeliveryMode: smtpConfiguration ? "email" : "local-test-no-email",
-  publicWebOrigin: (() => {
-    if (flow1TestMode) return localFlow1Origin("ARDEN_PUBLIC_WEB_ORIGIN", "http://127.0.0.1:5180");
-    const configured = process.env.ARDEN_PUBLIC_WEB_ORIGIN ?? (process.env.NODE_ENV === "production" ? null : "http://127.0.0.1:5180");
-    if (!configured) return null;
-    const parsed = new URL(configured);
-    if (parsed.origin !== configured || parsed.username || parsed.password || parsed.pathname !== "/" || parsed.search || parsed.hash || (process.env.NODE_ENV === "production" && parsed.protocol !== "https:")) {
-      throw new Error("ARDEN_PUBLIC_WEB_ORIGIN must be an exact web origin (HTTPS in production)");
-    }
-    return parsed.origin;
-  })(),
+  publicWebOrigin,
+  // ADR 0044: scheduling stays off until purge and the AI fence exist; lifecycle mail is also required.
+  organizationDeletion: { schedulingEnabled: false, lifecycleMailAvailable: Boolean(lifecycleNoticeWorker) },
   publicApiOrigin: (() => {
     if (flow1TestMode) return localFlow1Origin("ARDEN_PUBLIC_API_ORIGIN", "http://127.0.0.1:3001");
     const configured = process.env.ARDEN_PUBLIC_API_ORIGIN ?? (process.env.NODE_ENV === "production" ? null : "http://127.0.0.1:3001");
@@ -280,6 +297,7 @@ const privateTrashRetention = new PrivateTrashRetention(repository.privateTrashR
 let privateTrashRetentionLoop: { stop(): void } | undefined;
 let indexWorkerTimer: NodeJS.Timeout | undefined;
 let notificationWorkerTimer: NodeJS.Timeout | undefined;
+let lifecycleNoticeTimer: NodeJS.Timeout | undefined;
 let expiryReminderTimer: NodeJS.Timeout | undefined;
 let stopping = false;
 
@@ -323,8 +341,22 @@ function scheduleNotificationWorker(delayMs: number): void {
   notificationWorkerTimer.unref();
 }
 
+function scheduleLifecycleNoticeWorker(delayMs: number): void {
+  if (!lifecycleNoticeWorker || stopping) return;
+  lifecycleNoticeTimer = setTimeout(() => {
+    void lifecycleNoticeWorker.runOnce()
+      .then((worked) => scheduleLifecycleNoticeWorker(worked ? 250 : 15_000))
+      .catch((error: unknown) => {
+        app.log.error({ errorType: error instanceof Error ? error.name : "UnknownError" }, "Lifecycle notice poll failed");
+        scheduleLifecycleNoticeWorker(30_000);
+      });
+  }, delayMs);
+  lifecycleNoticeTimer.unref();
+}
+
 async function shutdown() {
   stopping = true;
+  if (lifecycleNoticeTimer) clearTimeout(lifecycleNoticeTimer);
   if (indexWorkerTimer) clearTimeout(indexWorkerTimer);
   if (notificationWorkerTimer) clearTimeout(notificationWorkerTimer);
   if (expiryReminderTimer) clearTimeout(expiryReminderTimer);
@@ -357,6 +389,7 @@ if (systemSetupStatus?.needsInitialSetup) {
 }
 scheduleIndexWorker(250);
 scheduleNotificationWorker(250);
+scheduleLifecycleNoticeWorker(1_000);
 scheduleExpiryReminders(30_000);
 privateTrashRetentionLoop = startPrivateTrashRetentionLoop(privateTrashRetention, {
   error: (fields, message) => app.log.error(fields, message),

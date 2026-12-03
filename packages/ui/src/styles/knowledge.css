@@ -84,7 +84,8 @@
 .arden-document-field { display: grid; gap: 8px; min-width: 0; color: var(--arden-text-secondary); font-size: 13px; }
 .arden-rich-text-shell { position: relative; min-width: 0; overflow: hidden; border: 1px solid var(--arden-control-border); border-radius: 6px; background: var(--arden-elevated); }
 .arden-app-shell .writing-action-panel { position: fixed; inset: auto; margin: 0; z-index: 32; width: min(220px, calc(100vw - 16px)); overflow: auto; padding: 5px; border: 1px solid var(--arden-line-strong); border-radius: 10px; color: var(--arden-text-primary); background: var(--arden-elevated); box-shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 14px 36px rgb(0 0 0 / 42%); animation: writing-menu-in var(--arden-motion-quick, 120ms) ease-out; }
-@keyframes writing-menu-in { from { opacity: 0; transform: translateY(-3px); } }
+@keyframes writing-menu-in { from { opacity: 0; transform: translateY(var(--writing-menu-offset, -3px)); } }
+.arden-app-shell .writing-action-panel[data-placement="above"] { --writing-menu-offset: 3px; }
 @media (prefers-reduced-motion: reduce) { .arden-app-shell .writing-action-panel { animation: none; } }
 .arden-app-shell .writing-action-panel.is-expanded { width: min(300px, calc(100vw - 16px)); padding: 8px; }
 .arden-app-shell .writing-action-head, .arden-app-shell .writing-action-result-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

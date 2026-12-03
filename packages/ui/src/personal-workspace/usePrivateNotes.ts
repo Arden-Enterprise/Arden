@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useRef, useState } from "react";
-import { createKnowledgeNoteBody, knowledgeNoteTemplates, type KnowledgeNoteTemplateId } from "@arden/domain";
+import { createKnowledgeNoteBody, type KnowledgeNoteTemplateId } from "@arden/domain";
 import type { Platform, PrivateCollection, PrivateNote } from "../shared/types";
 import { ApiError } from "../shared/api-client";
 import type { PrivateArchivedNote, PrivateTrashEntry } from "../shared/private-workspace-api";
@@ -10,7 +10,7 @@ import { ancestorsOf, itemSubtree, notesIn, placeNote, placementOf, ROOT_LABEL, 
   type TreeItemRef } from "./privateNotesModel";
 
 /** What the Private Notes page shows: the selected note, a collection's contents, the root list, Trash or Archived. */
-export type NotesFocus = { kind: "note" } | { kind: "collection"; id: string } | { kind: "root" } | { kind: "pdfs"; id?: string } | { kind: "trash" } | { kind: "archive" };
+export type NotesFocus = { kind: "note" } | { kind: "collection"; id: string } | { kind: "root" } | { kind: "pdfs" } | { kind: "trash" } | { kind: "archive" };
 export type NotesNotice = { id: number; message: string };
 /** Where an inline rename input shows: the sidebar row or the page heading. */
 export type RenameTarget = TreeItemRef & { where: "tree" | "page" };
@@ -168,7 +168,7 @@ export function usePrivateNotes(initialNotes: PrivateNote[], initialCollections:
     } catch (cause) {
       if (generation === loadGeneration.current) {
         dispatch({ type: "reset", notes: [] });
-        setError(cause instanceof Error ? cause.message : "Couldn’t load My Workspace.");
+        setError(cause instanceof Error ? cause.message : "Couldn’t load Workspace.");
       }
     } finally {
       if (generation === loadGeneration.current) setLoading(false);
@@ -322,21 +322,26 @@ export function usePrivateNotes(initialNotes: PrivateNote[], initialCollections:
     }
   };
 
-  /** Creates a saved note straight away (titled "Untitled private note") and opens its inline rename. */
-  const addNote = (collectionId: string | null = null, where: RenameTarget["where"] = "tree", template?: KnowledgeNoteTemplateId) => run("create-note",
-    (service) => service.createNote({
-      title: template ? knowledgeNoteTemplates[template].title : UNTITLED_NOTE,
-      body: template ? createKnowledgeNoteBody(template) : "",
-      collectionId,
-    }), (note) => {
-      rememberVersions([note]);
-      dispatch({ type: "upsert", notes: [withoutVersion(note)] });
-      dispatch({ type: "select", id: note.id });
-      setFocus({ kind: "note" });
-      setTreeOpen(true);
-      if (collectionId) expandPath(collectionId, collectionId);
-      setRenaming(where === "tree" ? { kind: "note", id: note.id, where } : null);
-    }, "The note couldn’t be created.");
+  const creatingNote = useRef<number | null>(null);
+  const addNote = async (collectionId: string | null = null, where: RenameTarget["where"] = "tree") => {
+    const generation = loadGeneration.current;
+    if (creatingNote.current === generation) return false;
+    creatingNote.current = generation;
+    try {
+      return await run("create-note",
+        service => service.createNote({ title: UNTITLED_NOTE, body: "", collectionId }), note => {
+          rememberVersions([note]);
+          dispatch({ type: "upsert", notes: [withoutVersion(note)] });
+          dispatch({ type: "select", id: note.id });
+          setFocus({ kind: "note" });
+          setTreeOpen(true);
+          if (collectionId) expandPath(collectionId, collectionId);
+          setRenaming(where === "tree" ? { kind: "note", id: note.id, where } : null);
+        }, "The note couldn’t be created.");
+    } finally {
+      if (creatingNote.current === generation) creatingNote.current = null;
+    }
+  };
 
   /**
    * Spec F03-PDF revision 2: reads a PDF's text in this browser and adds it to the note `noteId`, which opens.
@@ -653,7 +658,7 @@ export function usePrivateNotes(initialNotes: PrivateNote[], initialCollections:
     openNote,
     openCollection,
     openRoot: () => setFocus({ kind: "root" }),
-    openPdfs: (id?: string) => setFocus(id ? { kind: "pdfs", id } : { kind: "pdfs" }),
+    openPdfs: () => setFocus({ kind: "pdfs" }),
     openTrash: () => { setFocus({ kind: "trash" }); void loadTrash(); },
     loadTrash,
     openArchive: () => { setFocus({ kind: "archive" }); void loadArchive(); },
@@ -713,6 +718,10 @@ export function usePrivateNotes(initialNotes: PrivateNote[], initialCollections:
     },
     editTitle: (value: string) => editDraft("title", value),
     editBody: (value: string) => editDraft("body", value),
+    applyTemplate: (id: string, expectedBody: string, template: KnowledgeNoteTemplateId) => {
+      setSaveMessage("");
+      dispatch({ type: "edit", field: "body", value: createKnowledgeNoteBody(template), ifCurrent: { id, body: expectedBody } });
+    },
     save,
     connectServer,
     reset,

@@ -10,7 +10,14 @@ import type { AnswerCitation } from "../askArdenModel";
 export type SurfaceActionHandler = (action: SurfaceAction, opener: HTMLElement,
   documents: readonly HydratedDocumentSummary[]) => void;
 
-export interface UiSurfaceRendererProps {
+type DocumentResultActions = {
+  onSummarizeDocument?: (doc: HydratedDocumentSummary) => void;
+  onAskAboutDocument?: (doc: HydratedDocumentSummary) => void;
+  documentActionsBusy?: boolean;
+  summarizingVersionId?: string;
+};
+
+export interface UiSurfaceRendererProps extends DocumentResultActions {
   surface: BoundUiSurface;
   hydratedDocuments?: Readonly<Record<string, HydratedDocumentSummary>>;
   turnHydration?: TurnHydration | null;
@@ -21,7 +28,7 @@ export interface UiSurfaceRendererProps {
   onPrefillPrompt?: (prompt: string) => void;
 }
 
-export interface SurfaceRenderContext {
+export interface SurfaceRenderContext extends DocumentResultActions {
   surface: BoundUiSurface;
   hydratedDocuments?: Readonly<Record<string, HydratedDocumentSummary>>;
   turnHydration?: TurnHydration | null;

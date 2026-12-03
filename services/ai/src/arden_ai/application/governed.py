@@ -2,6 +2,7 @@ from typing import Protocol
 
 from arden_ai.application.reader_question import reader_question_payload
 from arden_ai.contracts.governed import (
+    CandidateRetrievalResponse,
     DialogueTurn,
     Evidence,
     GenerationRequest,
@@ -17,6 +18,10 @@ class GovernedRetriever(Protocol):
         self, request: RetrievalRequest, query: str
     ) -> tuple[list[Evidence], str]: ...
 
+    async def retrieve_candidates(
+        self, request: RetrievalRequest, query: str
+    ) -> tuple[list[Evidence], str, list[Evidence]]: ...
+
 
 class GovernedGenerator(Protocol):
     async def contextualize(self, query: str, history: list[DialogueTurn]) -> str: ...
@@ -30,7 +35,7 @@ class GovernedAnswerer:
         self._retriever = retriever
         self._generator = generator
 
-    async def retrieve(self, request: RetrievalRequest) -> RetrievalResponse:
+    async def _standalone_query(self, request: RetrievalRequest) -> str:
         query = (
             await self._generator.contextualize(request.query, request.history)
             if request.history
@@ -38,19 +43,42 @@ class GovernedAnswerer:
         )
         if not query.strip() or len(query) > 4_000:
             raise ValueError("invalid standalone question")
+        return query
+
+    async def retrieve(self, request: RetrievalRequest) -> RetrievalResponse:
+        query = await self._standalone_query(request)
         evidence, mode = await self._retriever.retrieve(request, query)
-        if len({chunk.chunk_id for chunk in evidence}) != len(evidence):
-            raise ValueError("duplicate retrieved identities")
-        if any(chunk.generation_id not in request.allowed_generation_ids for chunk in evidence):
-            raise ValueError("retrieval exceeded the Core allow-list")
+        self._validate_evidence(request, evidence)
         return RetrievalResponse.model_validate(
             {
                 "requestId": str(request.request_id),
                 "standaloneQuery": query,
                 "retrievalMode": mode,
-                "evidence": [chunk.model_dump(by_alias=True) for chunk in evidence],
+                "evidence": evidence,
             }
         )
+
+    async def retrieve_candidates(self, request: RetrievalRequest) -> CandidateRetrievalResponse:
+        query = await self._standalone_query(request)
+        evidence, mode, candidates = await self._retriever.retrieve_candidates(request, query)
+        self._validate_evidence(request, evidence)
+        self._validate_evidence(request, candidates)
+        return CandidateRetrievalResponse.model_validate(
+            {
+                "requestId": str(request.request_id),
+                "standaloneQuery": query,
+                "retrievalMode": mode,
+                "evidence": evidence,
+                "candidates": candidates,
+            }
+        )
+
+    @staticmethod
+    def _validate_evidence(request: RetrievalRequest, evidence: list[Evidence]) -> None:
+        if len({chunk.chunk_id for chunk in evidence}) != len(evidence):
+            raise ValueError("duplicate retrieved identities")
+        if any(chunk.generation_id not in request.allowed_generation_ids for chunk in evidence):
+            raise ValueError("retrieval exceeded the Core allow-list")
 
     async def generate(self, request: GenerationRequest) -> GenerationResponse:
         if request.purpose == "READER_QUESTION":

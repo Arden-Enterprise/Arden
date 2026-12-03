@@ -4,6 +4,8 @@ import { IslandCell, IslandRow, IslandTable } from "../shared/IslandTable";
 import { IslandPagination } from "../shared/IslandPagination";
 import { useListPage } from "../shared/useListPage";
 import type { KnowledgeSubmission } from "../shared/api-client";
+import type { Platform } from "../shared/types";
+import { ReviewReadAccessValue } from "./ReviewReadAccessValue";
 import { targetReadersLabel } from "./KnowledgeMetadataFields";
 import { chipTone, submissionStatus } from "./knowledgeStatus";
 import { libraryDateLabel } from "./libraryDisplay";
@@ -12,7 +14,9 @@ import { reviewRequestPresentation } from "./reviewRequest";
 const contributionColumns = "minmax(196px, 3fr) minmax(104px, 1fr) minmax(104px, .85fr) minmax(168px, 1.2fr)";
 export const releaseDocumentTableMin = 650;
 
-export function SubmissionRegister({ items, query, selected, busy, departmentName, onSelect, onOpenVersion, onWithdraw, onRetryPublication, documentActions }: {
+export function SubmissionRegister({ items, query, selected, busy, departmentName, onSelect, onOpenVersion, onWithdraw, onRetryPublication, documentActions, platform, organizationId }: {
+  platform: Platform;
+  organizationId: string;
   items: KnowledgeSubmission[];
   documentActions?: ReactNode;
   query: string;
@@ -70,13 +74,16 @@ export function SubmissionRegister({ items, query, selected, busy, departmentNam
         })}
       </IslandTable></div>
       {selected && <ContributionDetails key={selected.id} item={selected} busy={busy} departmentName={departmentName}
+        platform={platform} organizationId={organizationId}
         onClose={() => onSelect(null)} onOpenVersion={onOpenVersion} onWithdraw={onWithdraw} onRetryPublication={onRetryPublication}
         documentActions={documentActions} />}
     </div>}
   </>;
 }
 
-function ContributionDetails({ item, busy, departmentName, onClose, onOpenVersion, onWithdraw, onRetryPublication, documentActions }: {
+function ContributionDetails({ item, busy, departmentName, onClose, onOpenVersion, onWithdraw, onRetryPublication, documentActions, platform, organizationId }: {
+  platform: Platform;
+  organizationId: string;
   item: KnowledgeSubmission;
   documentActions?: ReactNode;
   busy: boolean;
@@ -105,7 +112,14 @@ function ContributionDetails({ item, busy, departmentName, onClose, onOpenVersio
       <dt>Submitted</dt><dd><time dateTime={item.submittedAt}>{libraryDateLabel(item.submittedAt)}</time></dd>
       {version && <><dt>Version</dt><dd>{version}</dd></>}
       <dt>Department</dt><dd>{departmentName(item.responsibleDepartmentId)}</dd>
-      {item.proposedTargetReaders && <><dt>Submitted readers</dt><dd>{targetReadersLabel(item.proposedTargetReaders, departmentName)}</dd></>}
+      {item.proposedTargetReaders && <><dt>Submitted readers</dt><dd><ReviewReadAccessValue
+        label={targetReadersLabel(item.proposedTargetReaders, departmentName)} readers={item.proposedTargetReaders}
+        platform={platform} organizationId={organizationId} listLabel="Submitted readers" /></dd></>}
+      {item.status === "APPROVED" && item.approvedTargetReaders && <>
+        <dt>Approved readers</dt><dd><ReviewReadAccessValue
+          label={targetReadersLabel(item.approvedTargetReaders, departmentName)} readers={item.approvedTargetReaders}
+          platform={platform} organizationId={organizationId} listLabel="Approved readers" /></dd>
+      </>}
     </dl>
     {item.requestReason && <blockquote className="island-box contribution-reason"><strong>Request note</strong><p>{item.requestReason}</p></blockquote>}
     {item.decisionComment && <blockquote className="island-box contribution-reason"><strong>Reviewer note</strong><p>{item.decisionComment}</p></blockquote>}

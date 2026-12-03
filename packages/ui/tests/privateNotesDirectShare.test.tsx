@@ -20,7 +20,7 @@ function Workspace() {
   const controller = usePrivateNotes([], []);
   controllerRef = controller;
   return createElement("div", { className: "arden-app-shell" }, createElement(PersonalWorkspacePage, {
-    controller, platform: "web", organizationId: "org", canUseNotes: true, authorEmail: "", onCreateReviewDraft: createDraft, contextOpen: false, onToggleContext: vi.fn(),
+    controller, platform: "web", organizationId: "org", authorEmail: "", onCreateReviewDraft: createDraft, contextOpen: false, onToggleContext: vi.fn(),
   }));
 }
 
@@ -90,8 +90,10 @@ async function openShare() {
 
 describe("Share with people", () => {
   it("shows the share behavior and prevents new shares when the organization turns them off", async () => {
+    itemShares = { ...itemShares, recipients: [{ ...lan, pinned: true }] };
     await openShare();
-    expect(await screen.findByText("Recipients can view the latest saved version.")).toBeTruthy();
+    expect(await screen.findByText("New shares follow the latest saved version.")).toBeTruthy();
+    expect(await screen.findByText(/Pinned version/)).toBeTruthy();
     cleanup();
     settings = { enabled: false, recipientLimit: 3 };
     itemShares = { ...itemShares, ...settings };
@@ -137,7 +139,7 @@ describe("Items shared with me", () => {
   it("lists direct shares apart from publications and opens a PDF read-only without Download", async () => {
     const onOpen = vi.fn();
     render(createElement(DirectSharesSection, { platform: "web", organizationId: "org", refreshKey: 0, onOpen }));
-    const section = await screen.findByRole("region", { name: "Shared directly — not reviewed" });
+    const section = await screen.findByRole("region", { name: "Shared directly" });
     expect(section.textContent).toContain("Shared by Khoi");
     expect(section.textContent).toContain("Not reviewed");
     fireEvent.click(within(section).getByRole("button", { name: /Signed contract/ }));

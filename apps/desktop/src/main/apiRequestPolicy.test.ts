@@ -26,6 +26,17 @@ describe("desktop API request allowlist", () => {
     assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/iam-admins/${organizationId}`, method: "PUT",
       body: JSON.stringify({ permissions: [] }) }), true);
     assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/iam-admins/${organizationId}`, method: "GET" }), false);
+    // ADR 0044 deletion lifecycle: reads are plain GETs, scheduling needs an idempotency key, cancel is a plain POST.
+    assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/deletion-preview`, method: "GET" }), true);
+    assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/deletion`, method: "GET" }), true);
+    assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/deletion`, method: "POST", body: "{}",
+      idempotencyKey }), true);
+    assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/deletion`, method: "POST", body: "{}" }), false);
+    assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/deletion?force=1`, method: "POST", body: "{}",
+      idempotencyKey }), false);
+    assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/deletion/cancel`, method: "POST", body: "{}" }), true);
+    assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/deletion/cancel`, method: "GET" }), false);
+    assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/deletion-preview`, method: "POST", body: "{}" }), false);
     for (const method of ["GET", "POST"] as const) {
       const member = { path: `/api/v1/organizations/${organizationId}/administration`, method };
       assert.equal(validateDesktopApiRequest({ ...member, path: `${root}/${organizationId}/administration` }),
@@ -103,13 +114,21 @@ describe("desktop API request allowlist", () => {
       body: JSON.stringify({ requestId: idempotencyKey, query: "What is required?" }), timeoutMs: 15_000 }), false);
     assert.equal(validateDesktopApiRequest({ path: `${reader}/summary/access`, method: "GET", timeoutMs: 15_000 }), false);
   });
-  it("permits only the stateless exact-document question request", () => {
+  it("permits only the bounded exact-document question request", () => {
     const path = `/api/v1/organizations/${organizationId}/knowledge/published/${sourcePrivateVersionId}/questions`;
     const request = { path, method: "POST" as const, body: JSON.stringify({ requestId: idempotencyKey, query: "Who may read?" }) };
     assert.equal(validateDesktopApiRequest(request), true);
     assert.equal(desktopApiTimeout(request), 240_000);
     for (const extra of [{ history: [] }, { generationId: sourcePrivateVersionId }, { text: "injected" }]) {
       assert.equal(validateDesktopApiRequest({ ...request, body: JSON.stringify({ requestId: idempotencyKey, query: "q", ...extra }) }), false);
+    }
+    for (const context of [{ question: "Who may read?" }, { question: "How do I apply?", clarification: "For the HR team" }]) {
+      assert.equal(validateDesktopApiRequest({ ...request, body: JSON.stringify({ requestId: idempotencyKey, query: "Who?", context }) }), true);
+    }
+    for (const context of [null, [], {}, { question: "" }, { question: "Q", clarification: " " },
+      { question: "x".repeat(4_001) }, { question: "Q", clarification: "x".repeat(501) },
+      { question: "Q", source: sourcePrivateVersionId }, { question: "Q", answer: "Previous result" }]) {
+      assert.equal(validateDesktopApiRequest({ ...request, body: JSON.stringify({ requestId: idempotencyKey, query: "Who?", context }) }), false);
     }
     for (const query of ["", " ", "x".repeat(4_001)]) assert.equal(validateDesktopApiRequest({ ...request,
       body: JSON.stringify({ requestId: idempotencyKey, query }) }), false);
@@ -142,6 +161,9 @@ describe("desktop API request allowlist", () => {
     const request = { path, method: "POST" as const, body: JSON.stringify(payload) };
     assert.equal(validateDesktopApiRequest(request), true);
     assert.equal(desktopApiTimeout(request), 240_000);
+    assert.equal(validateDesktopApiRequest({ ...request, body: JSON.stringify({
+      ...payload, context: { question: "How do I do it?" },
+    }) }), true);
     for (const expectedVersion of [undefined, "2", 0, -1, 1.5, 2_147_483_648]) {
       assert.equal(validateDesktopApiRequest({ ...request, body: JSON.stringify({ ...payload, expectedVersion }) }), false);
     }
@@ -518,6 +540,10 @@ describe("desktop API request allowlist", () => {
     assert.equal(validateDesktopApiRequest(request), true);
     assert.equal(validateDesktopApiRequest({ ...request, ifMatch: undefined }), false);
     assert.equal(validateDesktopApiRequest({ ...request, body: "{}" }), false);
+    for (const change of [{ method: "GET" }, { idempotencyKey },
+      { path: `${request.path}?all=true` }, { timeoutMs: 60_000 }]) {
+      assert.equal(validateDesktopApiRequest({ ...request, ...change }), false);
+    }
   });
 
   it("allows exactly the decision 0034 private PDF routes and their size limits", () => {
@@ -904,6 +930,113 @@ it("budgets two review PDF originals only for the exact GET changes endpoint", (
  assert.equal(desktopApiResponseLimit({path, method:"GET"}), 24 * 1024 * 1024);
  assert.equal(desktopApiTimeout({path, method:"GET"}), 45_000);
  assert.equal(desktopApiResponseLimit({path, method:"POST"}), 1024 * 1024);
- assert.equal(desktopApiResponseLimit({path: `/api/v1/organizations/${organizationId}/knowledge/documents/${sourcePrivateVersionId}/versions`, method:"GET"}), 1024 * 1024);
- assert.equal(validateDesktopApiRequest({path, method:"GET", timeoutMs: 60_000}), false);
+  assert.equal(desktopApiResponseLimit({path: `/api/v1/organizations/${organizationId}/knowledge/documents/${sourcePrivateVersionId}/versions`, method:"GET"}), 1024 * 1024);
+  assert.equal(validateDesktopApiRequest({path, method:"GET", timeoutMs: 60_000}), false);
+});
+
+it("allows maintenance pagination queries and enforces 24 MiB / 45s limits on member and Root compare/analysis", () => {
+  const memberList = `/api/v1/organizations/${organizationId}/knowledge/maintenance/cases`;
+  const rootList = `/api/v1/root/organizations/${organizationId}/knowledge/maintenance/cases`;
+  for (const base of [memberList, rootList]) {
+    assert.equal(validateDesktopApiRequest({ path: `${base}?scope=queue&limit=50`, method: "GET" }), true);
+    assert.equal(validateDesktopApiRequest({
+      path: `${base}?scope=mine&limit=25&cursor=2026-12-02T00:00:00.000Z|${sourcePrivateVersionId}`,
+      method: "GET",
+    }), true);
+    assert.equal(validateDesktopApiRequest({ path: `${base}?scope=queue&limit=101`, method: "GET" }), false);
+    assert.equal(validateDesktopApiRequest({ path: `${base}?limit=10`, method: "GET" }), false);
+    assert.equal(validateDesktopApiRequest({ path: `${base}?scope=queue&extra=1`, method: "GET" }), false);
+  }
+  const memberCompare = `/api/v1/organizations/${organizationId}/knowledge/maintenance/cases/${sourcePrivateVersionId}/compare`;
+  const rootCompare = `/api/v1/root/organizations/${organizationId}/knowledge/maintenance/cases/${sourcePrivateVersionId}/compare`;
+  const rootAnalysis = `/api/v1/root/organizations/${organizationId}/knowledge/maintenance/cases/${sourcePrivateVersionId}/analysis`;
+  for (const path of [memberCompare, rootCompare]) {
+    const req = { path, method: "POST" as const, idempotencyKey, body: JSON.stringify({ fromPublishedVersionId: sourcePrivateVersionId, toPublishedVersionId: sourcePrivateVersionId }) };
+    assert.equal(validateDesktopApiRequest(req), true);
+    assert.equal(desktopApiResponseLimit(req), 24 * 1024 * 1024);
+    assert.equal(desktopApiTimeout(req), 45_000);
+  }
+  assert.equal(desktopApiTimeout({ path: rootAnalysis, method: "POST", idempotencyKey, body: JSON.stringify({ versionIds: [sourcePrivateVersionId] }) }), 45_000);
+});
+
+it("allows maintenance link-suggestions and link confirm/dismiss on both member and Root routes (T-21)", () => {
+  const relatedId = "77777777-7777-4777-8777-777777777777";
+  for (const prefix of [
+    `/api/v1/organizations/${organizationId}/knowledge/maintenance/cases/${sourcePrivateVersionId}`,
+    `/api/v1/root/organizations/${organizationId}/knowledge/maintenance/cases/${sourcePrivateVersionId}`,
+  ]) {
+    const suggestionsPath = `${prefix}/link-suggestions`;
+    assert.equal(validateDesktopApiRequest({ path: suggestionsPath, method: "GET" }), true);
+    assert.equal(desktopApiTimeout({ path: suggestionsPath, method: "GET" }), 45_000);
+    assert.equal(validateDesktopApiRequest({ path: `${suggestionsPath}?extra=1`, method: "GET" }), false);
+
+    for (const action of ["confirm", "dismiss"]) {
+      const actionPath = `${prefix}/links/${relatedId}/${action}`;
+      assert.equal(validateDesktopApiRequest({ path: actionPath, method: "POST", idempotencyKey, body: "{}" }), true);
+      assert.equal(validateDesktopApiRequest({ path: actionPath, method: "POST", body: "{}" }), false);
+      assert.equal(validateDesktopApiRequest({ path: actionPath, method: "GET" }), false);
+    }
+  }
+});
+
+it("allows Publishing department scope, discard-update, transfer-department, F4-05b handoff/requests, and graph contributorId on member and Root routes (T-22/T-23)", () => {
+  const memberId = "88888888-8888-4888-8888-888888888888";
+  for (const orgPrefix of [
+    `/api/v1/organizations/${organizationId}`,
+    `/api/v1/root/organizations/${organizationId}`,
+  ]) {
+    // Publishing -> Department draft scope
+    assert.equal(validateDesktopApiRequest({ path: `${orgPrefix}/knowledge/drafts?scope=DEPARTMENT&limit=20`, method: "GET" }), true);
+    assert.equal(validateDesktopApiRequest({ path: `${orgPrefix}/knowledge/drafts?scope=MY`, method: "GET" }), true);
+    assert.equal(validateDesktopApiRequest({ path: `${orgPrefix}/knowledge/drafts?scope=ALL`, method: "GET" }), false);
+    assert.equal(validateDesktopApiRequest({ path: `${orgPrefix}/knowledge/submissions?scope=DEPARTMENT`, method: "GET" }), false);
+
+    // discard-update (bodyless POST with ETag)
+    const discardPath = `${orgPrefix}/knowledge/drafts/${sourcePrivateVersionId}/discard-update`;
+    assert.equal(validateDesktopApiRequest({ path: discardPath, method: "POST", ifMatch: '"2"' }), true);
+    assert.equal(validateDesktopApiRequest({ path: discardPath, method: "POST" }), false);
+    assert.equal(validateDesktopApiRequest({ path: discardPath, method: "POST", ifMatch: '"2"', body: "{}" }), false);
+
+    // transfer-department (POST with JSON body)
+    const transferPath = `${orgPrefix}/knowledge/documents/${sourcePrivateVersionId}/transfer-department`;
+    assert.equal(validateDesktopApiRequest({
+      path: transferPath, method: "POST", body: JSON.stringify({ targetDepartmentId: memberId, reason: "Reorg" }),
+    }), true);
+    assert.equal(validateDesktopApiRequest({ path: transferPath, method: "POST" }), false);
+
+    // Flow 4 publication-requests & F4-05b handoff
+    const casePrefix = `${orgPrefix}/knowledge/maintenance/cases/${sourcePrivateVersionId}`;
+    assert.equal(validateDesktopApiRequest({ path: `${casePrefix}/publication-requests`, method: "GET" }), true);
+    assert.equal(validateDesktopApiRequest({ path: `${casePrefix}/publication-requests?extra=1`, method: "GET" }), false);
+    assert.equal(validateDesktopApiRequest({
+      path: `${casePrefix}/handoff`, method: "POST", idempotencyKey, body: JSON.stringify({ expectedRevision: 2, note: "Please update section 3" }),
+    }), true);
+    assert.equal(validateDesktopApiRequest({
+      path: `${casePrefix}/handoff`, method: "POST", body: JSON.stringify({ expectedRevision: 2, note: "Missing key" }),
+    }), false);
+
+    // Knowledge Graph contributorId query param
+    assert.equal(validateDesktopApiRequest({ path: `${orgPrefix}/knowledge/graph?contributorId=${memberId}`, method: "GET" }), true);
+    assert.equal(validateDesktopApiRequest({ path: `${orgPrefix}/knowledge/graph?contributorId=not-a-uuid`, method: "GET" }), false);
+  }
+});
+
+it("allows draft AI summary POST with main-owned 45s timeout on member and Root routes (T-24)", () => {
+  for (const orgPrefix of [
+    `/api/v1/organizations/${organizationId}`,
+    `/api/v1/root/organizations/${organizationId}`,
+  ]) {
+    const path = `${orgPrefix}/knowledge/drafts/${sourcePrivateVersionId}/summary-draft`;
+    assert.equal(validateDesktopApiRequest({ path, method: "POST" }), true);
+    assert.equal(validateDesktopApiRequest({ path, method: "POST", body: "{}" }), true);
+    assert.equal(desktopApiTimeout({ path, method: "POST" }), 45_000);
+    assert.equal(desktopApiTimeout({ path, method: "POST", timeoutMs: 10_000 }), 45_000);
+    // Rejects arbitrary bodies, GET, query strings, ETag, idempotencyKey, and renderer-supplied timeoutMs.
+    assert.equal(validateDesktopApiRequest({ path, method: "GET" }), false);
+    assert.equal(validateDesktopApiRequest({ path, method: "POST", body: '{"text":"inject"}' }), false);
+    assert.equal(validateDesktopApiRequest({ path: `${path}?extra=1`, method: "POST" }), false);
+    assert.equal(validateDesktopApiRequest({ path, method: "POST", ifMatch: '"1"' }), false);
+    assert.equal(validateDesktopApiRequest({ path, method: "POST", idempotencyKey }), false);
+    assert.equal(validateDesktopApiRequest({ path, method: "POST", timeoutMs: 30_000 }), false);
+  }
 });

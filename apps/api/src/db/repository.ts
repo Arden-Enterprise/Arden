@@ -1,10 +1,11 @@
 import type { Pool, PoolClient, QueryResult } from "pg";
-import { emptyKnowledgeMetadata, metadataSubmissionErrors, submittableVersion, validKnowledgeMetadata, type KnowledgeMetadata, type KnowledgeType } from "@arden/domain";
+import { emptyKnowledgeMetadata, metadataSubmissionErrors, submittableVersion, validKnowledgeMetadata, type DocumentContributor, type KnowledgeMetadata, type KnowledgeType } from "@arden/domain";
 import { PgKnowledgeCatalogStore, type KnowledgeCatalogStore } from "../knowledge/catalog-store.js";
 import { PgConversationStore, type AnswerFeedback, type ConversationStore } from "../answers/conversation-store.js";
 import { PgSurfaceHydrator, type UiSurfaceHydrator } from "../answers/ui-surface-hydrator.js";
 import { PgReaderSourceStore, type ReaderSourceStore } from "../reader-ai/source-store.js";
 import type { ProviderUsageEvent } from "../answers/usage-contracts.js";
+import { holdOrganizationLifecycleLock } from "./organization-lifecycle.js";
 import { insertAiUsageEvents } from "./ai-usage.js";
 import { PgNotificationStore, type NotificationStore } from "../notifications/store.js";
 import { PgMaintenanceStore } from "../maintenance/case-store.js";
@@ -92,9 +93,19 @@ export type PrivateContributionSource = {
   contentHash: string;
   contentSizeBytes?: number | null;
 };
+export type ActiveEditorState = {
+  isSelf: boolean;
+  displayName: string | null;
+  updatedAt: string;
+  stale: boolean;
+};
 export type SharedKnowledgeDraft = {
   listCursorAt?: string;
   canDelete?: boolean;
+  isOriginalAuthor?: boolean;
+  originalAuthorDisplayName?: string | null;
+  activeEditor?: ActiveEditorState | null;
+  canDiscardUpdate?: boolean;
   management?: (KnowledgeMetadata & { schemaVersion?: number }) | null;
   hasPublishedVersion?: boolean;
   id: string;
@@ -134,6 +145,7 @@ export type SharedDraftPatch = {
 export type UpdateSharedDraftResult =
   | { kind: "not-found" }
   | { kind: "conflict"; currentVersion: number }
+  | { kind: "locked"; activeEditorDisplayName: string | null; activeEditorUpdatedAt: string | null; activeEditorStale: boolean }
   | { kind: "invalid-metadata" }
   | { kind: "invalid-target-readers"; field: TargetReadersField; reason: string }
   /**
@@ -141,6 +153,21 @@ export type UpdateSharedDraftResult =
    * overwritten and nothing else uses them); the caller erases them after commit.
    */
   | { kind: "updated"; draft: SharedKnowledgeDraft; replacedSourceUris: string[] };
+export type DiscardUpdateDraftResult =
+  | { kind: "discarded"; currentVersion: number; replacedSourceUri: string | null }
+  | { kind: "not-found" }
+  | { kind: "not-published" }
+  | { kind: "locked" }
+  | { kind: "pending-review" }
+  | { kind: "conflict"; currentVersion: number };
+export type TransferOwnerDepartmentResult =
+  | { kind: "transferred" | "unchanged"; previousDepartmentId: string | null; targetDepartmentId: string }
+  | { kind: "not-found" }
+  | { kind: "not-published" }
+  | { kind: "pending-review" }
+  | { kind: "preparing" }
+  | { kind: "invalid-reason" }
+  | { kind: "invalid-department" };
 export type DeleteKnowledgeDraftResult =
   | { kind: "deleted" }
   | { kind: "not-found" }
@@ -217,6 +244,7 @@ export type SubmitKnowledgeDraftResult =
   | { kind: "replayed"; submission: SharedKnowledgeSubmission }
   | { kind: "not-found" }
   | { kind: "conflict" }
+  | { kind: "locked"; activeEditorDisplayName: string | null; activeEditorUpdatedAt: string | null; activeEditorStale: boolean }
   | { kind: "not-ready" };
 export type GovernanceReaderMode = "ORGANIZATION" | "DEPARTMENT" | "SELECTED_MEMBERS";
 /** Decision 0023: the Organization Admin catalog. Metadata only: no reader count, names or content. */
@@ -299,7 +327,14 @@ export type DecidedReview = {
   publicationState: SharedKnowledgeSubmission["publicationState"];
   authorName: string | null;
 };
-export type PublishedVersionSummary = { publishedVersionId: string; label: string | null; publishedAt: Date; current: boolean };
+export type PublishedVersionSummary = {
+  publishedVersionId: string;
+  label: string | null;
+  publishedAt: Date;
+  current: boolean;
+  authorId?: string | null;
+  authorDisplayName?: string | null;
+};
 export type ReviewBaseVersion = { publishedVersionId: string; label: string | null; publishedAt: Date; sourceUri: string; mimeType: string; contentHash: string };
 export type ReviewDetail = {
   basePublishedVersionId?: string | null;
@@ -340,8 +375,14 @@ export type PublishedKnowledge = {
   /** Decision 0032: past its effective Valid until (inclusive through that UTC day). Hidden from readers.
    * The database projection always sets it; only hand-built fixtures omit it. */
   expired?: boolean;
-  /** Home AUTHOR column: the active author's display name, when listed; never an email or reviewer. */
+  /** Home AUTHOR column: the active current-version author's display name, when listed; never an email or reviewer. */
   authorName?: string | null;
+  /** Decision 0044: unified provenance DTO (strictly null ID when departed; zero reviewer identities). */
+  originalAuthorId?: string | null;
+  originalAuthorDisplayName?: string | null;
+  contributors?: DocumentContributor[];
+  canUpdate?: boolean;
+  activeEditor?: ActiveEditorState | null;
 };
 export type AuthorizedAiSource = {
   management?: KnowledgeMetadata | null;
@@ -397,6 +438,28 @@ type ApprovedReaderColumns = {
 function readersAuditSummary(readers: ReaderSelection) {
   return { mode: readers.mode, departmentId: readers.departmentId, memberCount: readers.memberIds.length };
 }
+type DocumentProvenanceRow = {
+  document_id: string;
+  original_author_id: string | null;
+  original_author_display_name: string | null;
+  contributors: DocumentContributor[] | null;
+  version_authors: Record<string, { memberId: string | null; displayName: string | null }> | null;
+  can_update: boolean;
+  active_editor_is_self: boolean;
+  active_editor_display_name: string | null;
+  active_editor_updated_at: Date | null;
+  active_editor_stale: boolean;
+  has_pending_submission: boolean;
+};
+function mapActiveEditor(row: DocumentProvenanceRow | undefined): ActiveEditorState | null {
+  if (!row || !row.active_editor_updated_at) return null;
+  return {
+    isSelf: row.active_editor_is_self === true,
+    displayName: row.active_editor_display_name,
+    updatedAt: row.active_editor_updated_at.toISOString(),
+    stale: row.active_editor_stale === true,
+  };
+}
 type SharedDraftRow = ReaderSelectionColumns & {
   can_delete: boolean;
   management: KnowledgeMetadata | null;
@@ -406,6 +469,8 @@ type SharedDraftRow = ReaderSelectionColumns & {
   classification: KnowledgeClassification;
   source_private_version_id: string | null;
   author_membership_id: string;
+  active_editor_id: string | null;
+  active_editor_updated_at: Date | null;
   status: "ACTIVE" | "ARCHIVED";
   responsible_department_id: string | null;
   target_scope_type: "ORGANIZATION" | "DEPARTMENT" | null;
@@ -424,12 +489,16 @@ type SharedDraftRow = ReaderSelectionColumns & {
 };
 const sharedDraftSelect = `
   SELECT d.id AS shared_draft_id, d.title, d.classification, d.source_private_version_id,
-         d.source_published_version_id IS NULL AND NOT EXISTS (SELECT 1 FROM review_submission s WHERE s.document_id = d.id
-           AND s.status IN ('PENDING_REVIEW', 'APPROVED')) AS can_delete,
+         d.source_published_version_id IS NULL
+           AND NOT EXISTS (SELECT 1 FROM current_publication cp WHERE cp.document_id = d.id)
+           AND NOT EXISTS (SELECT 1 FROM review_submission s WHERE s.document_id = d.id
+             AND s.status IN ('PENDING_REVIEW', 'APPROVED')) AS can_delete,
          d.metadata AS management,
-         EXISTS (SELECT 1 FROM review_submission prior WHERE prior.document_id = d.id
-           AND prior.publication_state IN ('ACTIVE', 'SUPERSEDED')) AS has_published_version,
-         d.author_id AS author_membership_id, d.status,
+         (EXISTS (SELECT 1 FROM current_publication cp WHERE cp.document_id = d.id)
+           OR EXISTS (SELECT 1 FROM published_version pv WHERE pv.document_id = d.id)
+           OR EXISTS (SELECT 1 FROM review_submission prior WHERE prior.document_id = d.id
+             AND prior.publication_state IN ('ACTIVE', 'SUPERSEDED'))) AS has_published_version,
+         d.author_id AS author_membership_id, d.active_editor_id, d.active_editor_updated_at, d.status,
          d.owner_department_id AS responsible_department_id, d.target_scope AS target_scope_type,
          d.create_request_hash, d.current_version_no, d.created_at, d.updated_at,
          to_char(d.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS list_cursor_at,
@@ -444,9 +513,23 @@ const sharedDraftSelect = `
     JOIN working_version v ON v.document_id = d.id
                                AND v.version_no = d.current_version_no`;
 
-function mapSharedDraft(row: SharedDraftRow, organizationId: string): SharedKnowledgeDraft {
+function mapSharedDraft(
+  row: SharedDraftRow,
+  organizationId: string,
+  extra?: { actorMembershipId?: string; provenance?: DocumentProvenanceRow; isGovernanceAdminOrRoot?: boolean },
+): SharedKnowledgeDraft {
+  const activeEditor = mapActiveEditor(extra?.provenance);
+  const hasPendingSubmission = row.has_pending_submission || extra?.provenance?.has_pending_submission === true;
+  const isOriginalAuthor = extra?.actorMembershipId ? row.author_membership_id === extra.actorMembershipId : undefined;
+  const canDiscardUpdate = row.has_published_version && !hasPendingSubmission && activeEditor !== null
+    ? (activeEditor.isSelf || activeEditor.stale || extra?.isGovernanceAdminOrRoot === true)
+    : false;
   return {
-    canDelete: row.can_delete,
+    canDelete: row.can_delete && !hasPendingSubmission && (isOriginalAuthor !== false),
+    ...(isOriginalAuthor !== undefined ? { isOriginalAuthor } : {}),
+    ...(extra?.provenance ? { originalAuthorDisplayName: extra.provenance.original_author_display_name } : {}),
+    ...(activeEditor !== null ? { activeEditor } : {}),
+    ...(row.has_published_version ? { canDiscardUpdate } : {}),
     management: currentManagement(row.management), hasPublishedVersion: row.has_published_version,
     id: row.shared_draft_id,
     organizationId,
@@ -462,7 +545,7 @@ function mapSharedDraft(row: SharedDraftRow, organizationId: string): SharedKnow
     contentHash: row.content_hash,
     contentSizeBytes: row.content_size_bytes,
     currentVersion: row.current_version_no,
-    hasPendingSubmission: row.has_pending_submission,
+    hasPendingSubmission,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -783,10 +866,14 @@ export interface ArdenDataRepository {
     content: StoredContentFields;
     requestId: string;
   }): Promise<CreateSharedDraftResult>;
-  listKnowledgeDrafts(userId: string, organizationId: string, page?: KnowledgeListPage): Promise<SharedKnowledgeDraft[] | null>;
+  listKnowledgeDrafts(userId: string, organizationId: string, page?: KnowledgeListPage, scope?: "MY" | "DEPARTMENT"): Promise<SharedKnowledgeDraft[] | null>;
   getKnowledgeDraft(userId: string, organizationId: string, draftId: string): Promise<SharedKnowledgeDraft | null>;
   deleteKnowledgeDraft(userId: string, organizationId: string, draftId: string,
     expectedVersion: number, requestId: string): Promise<DeleteKnowledgeDraftResult>;
+  discardUpdateDraft?(userId: string, organizationId: string, draftId: string,
+    expectedVersion: number, requestId: string): Promise<DiscardUpdateDraftResult>;
+  transferDocumentOwnerDepartment?(userId: string, organizationId: string, documentId: string,
+    targetDepartmentId: string, reason: string, requestId: string): Promise<TransferOwnerDepartmentResult>;
   listKnowledgeDraftVersions(userId: string, organizationId: string, draftId: string): Promise<KnowledgeDraftVersion[] | null>;
   getKnowledgeDraftVersion(userId: string, organizationId: string, draftId: string, versionId: string): Promise<KnowledgeDraftVersion | null>;
   updateKnowledgeDraft(userId: string, organizationId: string, draftId: string, expectedVersion: number,
@@ -1015,12 +1102,17 @@ export class ArdenRepository implements ArdenDataRepository {
        GROUP BY o.id, o.name, om.id, om.status
        ORDER BY o.name, o.id`, [userId, "PRIVATE_WORKSPACE_READ"]);
 
-    // Reviews is for Organization Admins and members with an active reviewer grant. Grants are readable only
-    // inside their organization's context, so each active membership is checked in its own context.
+    // Reviews is for Root, IAM admins holding Document governance or Self-approval, and members with an active
+    // reviewer grant (ADR 0041, ADR 0043, ADR 0045). Grants are readable only inside their organization's context.
     const reviewers = new Set<string>();
     for (const row of result.rows) {
       if (row.status !== "ACTIVE") continue;
-      if ((row.role_codes ?? []).includes("ORG_ADMIN")) { reviewers.add(row.organization_id); continue; }
+      const roles = row.role_codes ?? [];
+      if (roles.includes("ROOT") || (roles.includes("ORG_ADMIN")
+        && (roles.includes("IAM_DOCUMENT_GOVERNANCE") || roles.includes("IAM_SELF_APPROVAL")))) {
+        reviewers.add(row.organization_id);
+        continue;
+      }
       await client.query("SELECT set_config('arden.organization_id', $1, true)", [row.organization_id]);
       const grant = await client.query(`SELECT 1 FROM reviewer_grant g
         JOIN membership om ON om.id = g.reviewer_id
@@ -1555,6 +1647,7 @@ export class ArdenRepository implements ArdenDataRepository {
       await client.query("SET LOCAL ROLE arden_runtime");
       await client.query("SET LOCAL search_path TO arden, public");
       await client.query("SELECT set_config('arden.actor_id', $1, true), set_config('arden.organization_id', $2, true)", [userId, organizationId]);
+      await holdOrganizationLifecycleLock(client, organizationId);
       const admin = await client.query<{ membership_id: string }>(`
         SELECT om.id AS membership_id FROM membership om
         JOIN role_assignment ra ON ra.membership_id = om.id AND ra.status = 'ACTIVE'
@@ -1834,30 +1927,56 @@ export class ArdenRepository implements ArdenDataRepository {
     });
   }
 
-  async listKnowledgeDrafts(userId: string, organizationId: string, page?: KnowledgeListPage): Promise<SharedKnowledgeDraft[] | null> {
+  async listKnowledgeDrafts(userId: string, organizationId: string, page?: KnowledgeListPage, scope: "MY" | "DEPARTMENT" = "MY"): Promise<SharedKnowledgeDraft[] | null> {
     return this.withActorContext(userId, organizationId, async (client) => {
-      const membership = await client.query(`
-        SELECT 1 FROM membership om
-        JOIN account ua ON ua.id = om.account_id AND ua.status = 'ACTIVE'
-        JOIN organization o ON o.id = om.organization_id AND o.status = 'ACTIVE'
-        WHERE om.account_id = $1 AND om.organization_id = $2 AND om.status = 'ACTIVE'`, [userId, organizationId]);
-      if (membership.rowCount === 0) return null;
+      const actorMembershipId = await this.activeActorMembership(client, userId, organizationId);
+      if (!actorMembershipId) return null;
+      const isDepartmentScope = scope === "DEPARTMENT";
+      const scopeClause = isDepartmentScope
+        ? `AND actor_can_maintain_published_document(d.id)`
+        : `AND (d.author_id = $5::uuid OR d.active_editor_id = $5::uuid)`;
+      const params: unknown[] = [
+        organizationId,
+        page?.cursor?.updatedAt ?? null,
+        page?.cursor?.draftId ?? null,
+        page ? page.limit + 1 : 100,
+      ];
+      if (!isDepartmentScope) params.push(actorMembershipId);
       const result = await client.query<SharedDraftRow>(`${sharedDraftSelect}
         WHERE d.organization_id = $1 AND d.status = 'ACTIVE'
+          ${scopeClause}
           AND ($2::timestamptz IS NULL OR (d.updated_at, d.id) < ($2, $3::uuid))
         ORDER BY d.updated_at DESC, d.id DESC LIMIT $4`,
-      [organizationId, page?.cursor?.updatedAt ?? null, page?.cursor?.draftId ?? null, page ? page.limit + 1 : 100]);
+      params);
+      const provenance = await this.loadDocumentProvenance(client, result.rows.map((r) => r.shared_draft_id));
+      const isGovernanceAdminOrRoot = await this.actorIsGovernanceAdminOrRoot(client, userId, organizationId);
       return result.rows.map(row => ({
-        ...mapSharedDraft(row, organizationId), ...(page ? { listCursorAt: row.list_cursor_at } : {}),
+        ...mapSharedDraft(row, organizationId, {
+          actorMembershipId,
+          provenance: provenance.get(row.shared_draft_id),
+          isGovernanceAdminOrRoot,
+        }),
+        ...(page ? { listCursorAt: row.list_cursor_at } : {}),
       }));
     });
   }
 
   async getKnowledgeDraft(userId: string, organizationId: string, draftId: string): Promise<SharedKnowledgeDraft | null> {
     return this.withActorContext(userId, organizationId, async (client) => {
+      const actorMembershipId = await this.activeActorMembership(client, userId, organizationId);
+      if (!actorMembershipId) return null;
       const result = await client.query<SharedDraftRow>(`${sharedDraftSelect}
         WHERE d.organization_id = $1 AND d.id = $2 AND d.status = 'ACTIVE'`, [organizationId, draftId]);
-      return result.rows[0] ? mapSharedDraft(result.rows[0], organizationId) : null;
+      const row = result.rows[0];
+      if (!row) return null;
+      if (!row.has_published_version && row.author_membership_id !== actorMembershipId) return null;
+      const provenance = await this.loadDocumentProvenance(client, [row.shared_draft_id]);
+      const isGovernanceAdminOrRoot = await this.actorIsGovernanceAdminOrRoot(client, userId, organizationId);
+      return mapSharedDraft(row, organizationId, {
+        actorMembershipId,
+        provenance: provenance.get(row.shared_draft_id),
+        isGovernanceAdminOrRoot,
+      });
     });
   }
 
@@ -1925,9 +2044,58 @@ export class ArdenRepository implements ArdenDataRepository {
     });
   }
 
+  async discardUpdateDraft(userId: string, organizationId: string, draftId: string,
+    expectedVersion: number, requestId: string): Promise<DiscardUpdateDraftResult> {
+    return this.withActorContext(userId, organizationId, async (client) => {
+      if (!await this.activeActorMembership(client, userId, organizationId)) return { kind: "not-found" };
+      const result = await client.query<{ outcome: string; current_version: number | null; replaced_file_uri: string | null }>(
+        "SELECT outcome, current_version, replaced_file_uri FROM discard_update_draft($1::uuid, $2::integer, $3::text)",
+        [draftId, expectedVersion, requestId],
+      );
+      const row = result.rows[0];
+      if (!row || row.outcome === "NOT_FOUND") return { kind: "not-found" };
+      if (row.outcome === "NOT_PUBLISHED") return { kind: "not-published" };
+      if (row.outcome === "LOCKED") return { kind: "locked" };
+      if (row.outcome === "PENDING_REVIEW") return { kind: "pending-review" };
+      if (row.outcome === "CONFLICT") return { kind: "conflict", currentVersion: row.current_version ?? expectedVersion };
+      if (row.outcome === "DISCARDED") {
+        return { kind: "discarded", currentVersion: row.current_version ?? expectedVersion + 1, replacedSourceUri: row.replaced_file_uri };
+      }
+      throw new Error(`Unexpected discard_update_draft outcome: ${row.outcome}`);
+    });
+  }
+
+  async transferDocumentOwnerDepartment(userId: string, organizationId: string, documentId: string,
+    targetDepartmentId: string, reason: string, requestId: string): Promise<TransferOwnerDepartmentResult> {
+    return this.withActorContext(userId, organizationId, async (client) => {
+      if (!await this.activeActorMembership(client, userId, organizationId)) return { kind: "not-found" };
+      const result = await client.query<{ outcome: string; previous_department_id: string | null; target_department_id: string | null }>(
+        "SELECT outcome, previous_department_id, target_department_id FROM transfer_document_owner_department($1::uuid, $2::uuid, $3::text, $4::text)",
+        [documentId, targetDepartmentId, reason, requestId],
+      );
+      const row = result.rows[0];
+      if (!row || row.outcome === "NOT_FOUND") return { kind: "not-found" };
+      if (row.outcome === "INVALID_REASON") return { kind: "invalid-reason" };
+      if (row.outcome === "INVALID_DEPARTMENT") return { kind: "invalid-department" };
+      if (row.outcome === "NOT_PUBLISHED") return { kind: "not-published" };
+      if (row.outcome === "PENDING_REVIEW") return { kind: "pending-review" };
+      if (row.outcome === "PREPARING") return { kind: "preparing" };
+      if (row.outcome === "TRANSFERRED" || row.outcome === "UNCHANGED") {
+        return {
+          kind: row.outcome === "TRANSFERRED" ? "transferred" : "unchanged",
+          previousDepartmentId: row.previous_department_id,
+          targetDepartmentId: row.target_department_id ?? targetDepartmentId,
+        };
+      }
+      throw new Error(`Unexpected transfer_document_owner_department outcome: ${row.outcome}`);
+    });
+  }
+
   async updateKnowledgeDraft(userId: string, organizationId: string, draftId: string, expectedVersion: number,
     patch: SharedDraftPatch, content: StoredContentFields | null, requestId: string): Promise<UpdateSharedDraftResult> {
     return this.withActorContext(userId, organizationId, async (client) => {
+      const actorMembershipId = await this.activeActorMembership(client, userId, organizationId);
+      if (!actorMembershipId) return { kind: "not-found" };
       // Lock the document before joining its current version so a waiting writer sees the new revision.
       const locked = await client.query(`SELECT id FROM company_document
         WHERE organization_id = $1 AND id = $2 AND status = 'ACTIVE' FOR UPDATE`, [organizationId, draftId]);
@@ -1937,31 +2105,60 @@ export class ArdenRepository implements ArdenDataRepository {
       [organizationId, draftId]);
       const row = selected.rows[0];
       if (!row) return { kind: "not-found" };
+      if (!row.has_published_version && row.author_membership_id !== actorMembershipId) return { kind: "not-found" };
+      if (row.active_editor_id !== null && row.active_editor_id !== actorMembershipId) {
+        const prov = (await this.loadDocumentProvenance(client, [draftId])).get(draftId);
+        return {
+          kind: "locked",
+          activeEditorDisplayName: prov?.active_editor_display_name ?? null,
+          activeEditorUpdatedAt: prov?.active_editor_updated_at?.toISOString() ?? row.active_editor_updated_at?.toISOString() ?? null,
+          activeEditorStale: prov?.active_editor_stale === true,
+        };
+      }
       if (row.current_version_no !== expectedVersion) return { kind: "conflict", currentVersion: row.current_version_no };
       const current = mapSharedDraft(row, organizationId);
       let management: (KnowledgeMetadata & { schemaVersion?: number }) | null = current.management ?? null;
       if (patch.management !== undefined) {
         if (!validKnowledgeMetadata(patch.management)) return { kind: "invalid-metadata" };
         const value = patch.management;
-        management = { schemaVersion: 1, type: value.type, version: value.version.trim(), expirationDate: value.expirationDate, changeNote: value.changeNote.trim() };
+        const summary = value.summary?.trim() ?? "";
+        management = {
+          schemaVersion: 1,
+          type: value.type,
+          version: value.version.trim(),
+          expirationDate: value.expirationDate,
+          changeNote: value.changeNote.trim(),
+          ...(summary ? { summary } : {}),
+        };
       }
-      // Decision 0014: the responsible department always follows the author's primary department;
-      // decision 0041: Root, which has none, chooses it from the active departments.
-      const responsible = await this.actorIsRoot(client, userId, organizationId)
-        ? resolveRootResponsibleDepartment(patch.responsibleDepartmentId, current.responsibleDepartmentId,
-          await this.activeDepartmentIds(client, organizationId))
-        : resolveResponsibleDepartment(patch.responsibleDepartmentId,
-          await this.actorPrimaryDepartment(client, userId, organizationId));
-      if (!responsible.ok) return { kind: "invalid-metadata" };
+      const isRoot = await this.actorIsRoot(client, userId, organizationId);
+      let responsibleDepartmentId: string | null;
+      if (row.has_published_version) {
+        // Decision 0044: Owner Department stays sticky after first publication; only explicit transfer changes it.
+        if (patch.responsibleDepartmentId !== undefined && patch.responsibleDepartmentId !== current.responsibleDepartmentId) {
+          return { kind: "invalid-metadata" };
+        }
+        responsibleDepartmentId = current.responsibleDepartmentId;
+        if (!responsibleDepartmentId) return { kind: "invalid-metadata" };
+      } else {
+        // Decision 0014: unpublished drafts follow the Original author's primary department (or Root's choice).
+        const responsible = isRoot
+          ? resolveRootResponsibleDepartment(patch.responsibleDepartmentId, current.responsibleDepartmentId,
+            await this.activeDepartmentIds(client, organizationId))
+          : resolveResponsibleDepartment(patch.responsibleDepartmentId,
+            await this.actorPrimaryDepartment(client, userId, organizationId));
+        if (!responsible.ok) return { kind: "invalid-metadata" };
+        responsibleDepartmentId = responsible.departmentId;
+      }
       const next = {
         title: patch.title ?? current.title,
         classification: patch.classification ?? current.classification,
-        responsibleDepartmentId: responsible.departmentId,
+        responsibleDepartmentId,
         targetScopeType: patch.targetScopeType === undefined ? current.targetScopeType : patch.targetScopeType,
       };
       const effectiveReaders = patch.targetReaders ?? current.targetReaders;
       if (effectiveReaders) {
-        // Limited proposals keep the author's department reviewer. The
+        // Limited proposals keep the Owner Department reviewer. The
         // Target Readers selection is the source of access for this draft.
         next.targetScopeType = effectiveReaders.mode === "ORGANIZATION" ? "ORGANIZATION" : "DEPARTMENT";
       }
@@ -1978,12 +2175,15 @@ export class ArdenRepository implements ArdenDataRepository {
         draftSelectionId = await this.insertReaderSelection(client, organizationId, validation.selection,
           (row.draft_selection_revision ?? 0) + 1);
       }
+      const nextActiveEditorId = row.has_published_version ? actorMembershipId : null;
       await client.query(`UPDATE company_document SET title = $3, classification = $4,
         owner_department_id = $5, target_scope = $6,
-        reader_policy_id = COALESCE($7::uuid, reader_policy_id), metadata = $8::jsonb
+        reader_policy_id = COALESCE($7::uuid, reader_policy_id), metadata = $8::jsonb,
+        active_editor_id = $9::uuid,
+        active_editor_updated_at = CASE WHEN $9::uuid IS NOT NULL THEN now() ELSE NULL END
         WHERE id = $1 AND organization_id = $2`, [draftId, organizationId, next.title,
         next.classification, next.responsibleDepartmentId, next.targetScopeType,
-        draftSelectionId, management ? JSON.stringify(management) : null]);
+        draftSelectionId, management ? JSON.stringify(management) : null, nextActiveEditorId]);
       const object = content ?? { sourceUri: current.sourceUri, mimeType: current.mimeType,
         contentHash: current.contentHash, contentSizeBytes: current.contentSizeBytes };
       // Decision 0040: a save overwrites the open version; only a sealed (submitted) version starts a new one.
@@ -2010,23 +2210,30 @@ export class ArdenRepository implements ArdenDataRepository {
           VALUES ($1, $2, $3, $4, $5, $6)`, [draftId, expectedVersion + 1,
           object.sourceUri, object.mimeType, object.contentHash, object.contentSizeBytes ?? null]);
       }
-      const membership = await client.query<{ membership_id: string }>(`
-        SELECT id AS membership_id FROM membership WHERE account_id = $1 AND organization_id = $2
-          AND status = 'ACTIVE'`, [userId, organizationId]);
-      const membershipId = membership.rows[0]?.membership_id;
-      if (!membershipId) throw new Error("Shared draft author membership disappeared");
-      await this.appendAudit(client, organizationId, membershipId, "SHARED_DRAFT_UPDATED", draftId,
+      await this.appendAudit(client, organizationId, actorMembershipId, "SHARED_DRAFT_UPDATED", draftId,
         expectedVersion + 1, requestId);
       const updated = await client.query<SharedDraftRow>(`${sharedDraftSelect}
         WHERE d.organization_id = $1 AND d.id = $2`, [organizationId, draftId]);
       if (!updated.rows[0]) throw new Error("Updated shared draft is not readable");
-      return { kind: "updated", draft: mapSharedDraft(updated.rows[0], organizationId), replacedSourceUris };
+      const provenance = await this.loadDocumentProvenance(client, [draftId]);
+      const isGovernanceAdminOrRoot = await this.actorIsGovernanceAdminOrRoot(client, userId, organizationId);
+      return {
+        kind: "updated",
+        draft: mapSharedDraft(updated.rows[0], organizationId, {
+          actorMembershipId,
+          provenance: provenance.get(draftId),
+          isGovernanceAdminOrRoot,
+        }),
+        replacedSourceUris,
+      };
     });
   }
 
   async submitKnowledgeDraft(userId: string, organizationId: string, draftId: string, expectedVersion: number,
     idempotencyKey: string, requestId: string): Promise<SubmitKnowledgeDraftResult> {
     return this.withActorContext(userId, organizationId, async (client) => {
+      const actorMembershipId = await this.activeActorMembership(client, userId, organizationId);
+      if (!actorMembershipId) return { kind: "not-found" };
       const replay = await client.query<SharedSubmissionRow>(`${submissionSelect}
         WHERE s.organization_id = $1 AND s.submit_request_id = $2`, [organizationId, idempotencyKey]);
       if (replay.rows[0]) return replay.rows[0].shared_draft_id === draftId
@@ -2039,17 +2246,32 @@ export class ArdenRepository implements ArdenDataRepository {
       const selected = await client.query<SharedDraftRow>(`${sharedDraftSelect}
         WHERE d.organization_id = $1 AND d.id = $2 AND d.status = 'ACTIVE'`, [organizationId, draftId]);
       const row = selected.rows[0];
-      if (!row || !(await this.activeActorMembership(client, userId, organizationId, row.author_membership_id))) {
+      if (!row) return { kind: "not-found" };
+      if (!row.has_published_version && row.author_membership_id !== actorMembershipId) {
         return { kind: "not-found" };
       }
+      const provenanceMap = await this.loadDocumentProvenance(client, [draftId]);
+      const prov = provenanceMap.get(draftId);
+      if (row.active_editor_id !== null && row.active_editor_id !== actorMembershipId) {
+        return {
+          kind: "locked",
+          activeEditorDisplayName: prov?.active_editor_display_name ?? null,
+          activeEditorUpdatedAt: prov?.active_editor_updated_at?.toISOString() ?? row.active_editor_updated_at?.toISOString() ?? null,
+          activeEditorStale: prov?.active_editor_stale === true,
+        };
+      }
       if (row.current_version_no !== expectedVersion) return { kind: "conflict" };
+      if (prov?.has_pending_submission || row.has_pending_submission) return { kind: "conflict" };
       // A Valid until date must still be in the future when the draft is submitted (UTC, as renewals use).
       if (!row.management || metadataSubmissionErrors(row.management, row.has_published_version,
         new Date().toISOString().slice(0, 10)).length
         || !row.readers_selection_id) return { kind: "not-ready" };
       // An approved version preparing for activation also reserves its label.
-      const publishedVersions = await client.query<{ version: string | null }>(`SELECT metadata->>'version' AS version
-        FROM review_submission WHERE document_id = $1 AND publication_state IN ('PREPARING', 'ACTIVE', 'SUPERSEDED', 'WITHDRAWN')`, [draftId]);
+      const publishedVersions = await client.query<{ version: string | null }>(`
+        SELECT metadata->>'version' AS version FROM published_version WHERE document_id = $1
+        UNION
+        SELECT metadata->>'version' AS version FROM review_submission
+         WHERE document_id = $1 AND publication_state IN ('PREPARING', 'ACTIVE', 'SUPERSEDED', 'WITHDRAWN')`, [draftId]);
       if (!submittableVersion(row.management.version, publishedVersions.rows.map(item => item.version))) return { kind: "not-ready" };
       if (!row.responsible_department_id) return { kind: "not-ready" };
       const proposedReaders = mapReaderSelection(row);
@@ -2060,16 +2282,35 @@ export class ArdenRepository implements ArdenDataRepository {
         ...(proposedReaders.departmentId !== null ? { departmentId: proposedReaders.departmentId } : {}),
         ...(proposedReaders.memberIds.length > 0 ? { memberIds: proposedReaders.memberIds } : {}),
       }, await this.loadSelectionFacts(client, organizationId, proposedReaders));
+      const isRoot = await this.actorIsRoot(client, userId, organizationId);
+      const canMaintainActive = row.has_published_version
+        ? (await client.query<{ can_maintain: boolean; can_republish: boolean }>(
+          `SELECT actor_can_maintain_published_document($1) AS can_maintain,
+                  actor_can_access_unpublished_draft($1, $2, $3, $4) AS can_republish`,
+          [draftId, row.author_membership_id, row.responsible_department_id, row.active_editor_id],
+        )).rows[0]
+        : null;
+      // Decision 0044: on published documents (active or expired), Target Readers + Owner Department (or Root)
+      // strictly governs maintenance — expired publications never fall back to private Original-author draft access.
+      if (row.has_published_version && !canMaintainActive?.can_maintain && !canMaintainActive?.can_republish) {
+        return { kind: "not-found" };
+      }
+      const actorInOwnerDepartment = row.has_published_version
+        ? Boolean(canMaintainActive?.can_maintain || canMaintainActive?.can_republish)
+        : false;
       const ready = canSubmitReaderSnapshot({
         responsibleDepartmentId: row.responsible_department_id,
         // Decision 0041: Root's chosen responsible department stands in for a primary department.
-        authorPrimaryDepartmentId: await this.actorIsRoot(client, userId, organizationId)
+        authorPrimaryDepartmentId: isRoot
           ? row.responsible_department_id : await this.actorPrimaryDepartment(client, userId, organizationId),
-        actor: { membershipId: row.author_membership_id, organizationId, status: "ACTIVE" },
+        actor: { membershipId: actorMembershipId, organizationId, status: "ACTIVE", isRoot },
         draft: { organizationId, authorMembershipId: row.author_membership_id, status: row.status,
           currentVersionId: row.shared_draft_version_id },
         snapshot: { versionId: row.shared_draft_version_id, contentHash: row.content_hash,
           classification: row.classification },
+        hasPublishedVersion: row.has_published_version,
+        actorInOwnerDepartment,
+        actorIsRoot: isRoot,
       });
       const department = await client.query(`SELECT 1 FROM department
         WHERE id = $1 AND organization_id = $2 AND status = 'ACTIVE'`, [row.responsible_department_id, organizationId]);
@@ -2080,6 +2321,12 @@ export class ArdenRepository implements ArdenDataRepository {
       const alreadySubmitted = await client.query(`SELECT 1 FROM review_submission
         WHERE working_version_id = $1`, [row.shared_draft_version_id]);
       if (alreadySubmitted.rowCount !== 0) return { kind: "conflict" };
+      // Decision 0044: atomically clear active_editor_id before inserting PENDING_REVIEW
+      // (avoids trg_reject_pending_shared_draft_change).
+      if (row.active_editor_id !== null) {
+        await client.query(`UPDATE company_document SET active_editor_id = NULL, active_editor_updated_at = NULL
+          WHERE id = $1 AND organization_id = $2`, [draftId, organizationId]);
+      }
       // Decision 0040: the submitted snapshot is sealed; the next save after a decision opens a new version.
       await client.query(`UPDATE working_version SET sealed_at = now()
         WHERE id = $1 AND sealed_at IS NULL`, [row.shared_draft_version_id]);
@@ -2092,7 +2339,7 @@ export class ArdenRepository implements ArdenDataRepository {
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
           1, $11, $12, $13, $14, $15::uuid)
         RETURNING id AS submission_id`, [organizationId, draftId, row.shared_draft_version_id,
-        row.current_version_no, row.author_membership_id, reviewScope,
+        row.current_version_no, actorMembershipId, reviewScope,
         reviewScope === "DEPARTMENT" ? row.responsible_department_id : null,
         row.responsible_department_id, row.title, row.classification,
         row.content_uri, row.mime_type, row.content_hash, idempotencyKey,
@@ -2102,7 +2349,7 @@ export class ArdenRepository implements ArdenDataRepository {
       if (!submissionId) throw new Error("Submission insert returned no identifier");
       await client.query(`INSERT INTO audit_event (organization_id, actor_id, event_type,
         outcome, details) VALUES ($1, $2, 'KNOWLEDGE_SUBMITTED', 'SUCCESS', $3::jsonb)`, [organizationId,
-        row.author_membership_id, JSON.stringify({ submissionId, draftId, snapshotVersionId: row.shared_draft_version_id, requestId })]);
+        actorMembershipId, JSON.stringify({ submissionId, draftId, snapshotVersionId: row.shared_draft_version_id, requestId })]);
       const result = await client.query<SharedSubmissionRow>(`${submissionSelect}
         WHERE s.id = $1`, [submissionId]);
       if (!result.rows[0]) throw new Error("Submitted snapshot is not readable");
@@ -2348,55 +2595,36 @@ export class ArdenRepository implements ArdenDataRepository {
     return this.withActorContext(userId, organizationId, async (client) => {
       const membership = await this.activeActorMembership(client, userId, organizationId);
       if (!membership) return { kind: "not-found" };
-      const replay = await client.query<SharedSubmissionRow>(`${submissionSelect}
-        WHERE s.organization_id = $1 AND s.submitted_by_id = $2 AND s.submit_request_id = $3`,
-      [organizationId, membership, input.idempotencyKey]);
-      if (replay.rows[0]) {
-        return replay.rows[0].shared_draft_id === documentId && replay.rows[0].request_type === input.type
-          ? { kind: "replayed", submission: mapSharedSubmission(replay.rows[0]) } : { kind: "conflict" };
-      }
-      const document = await client.query<{ author_membership_id: string }>(`SELECT author_id AS author_membership_id FROM company_document
-        WHERE organization_id = $1 AND id = $2 AND status = 'ACTIVE' FOR UPDATE`, [organizationId, documentId]);
-      if (document.rows[0]?.author_membership_id !== membership) return { kind: "not-found" };
-      const current = await client.query<{ published_version_id: string; submission_id: string }>(`
-        SELECT cp.published_version_id, pv.review_submission_id AS submission_id FROM current_publication cp
-          JOIN published_version pv ON pv.id = cp.published_version_id
-         WHERE cp.organization_id = $1 AND cp.document_id = $2`, [organizationId, documentId]);
-      const publication = current.rows[0];
-      if (!publication) return { kind: "not-published" };
-      const pending = await client.query(`SELECT 1 FROM review_submission
-        WHERE document_id = $1 AND status = 'PENDING_REVIEW'`, [documentId]);
-      if (pending.rowCount !== 0) return { kind: "conflict" };
+      await client.query("SAVEPOINT publication_change");
       let selectionId: string | null = null;
       if (input.type === "READER_CHANGE") {
         const validation = validateSelection(input.targetReaders!,
           await this.loadSelectionFacts(client, organizationId, input.targetReaders!));
-        if (!validation.ok) return { kind: "invalid-target-readers", field: validation.field, reason: validation.reason };
+        if (!validation.ok) {
+          await client.query("ROLLBACK TO SAVEPOINT publication_change");
+          return { kind: "invalid-target-readers", field: validation.field, reason: validation.reason };
+        }
         selectionId = await this.insertReaderSelection(client, organizationId, validation.selection, 1);
       }
-      // The request repeats the published submission's frozen snapshot, so it routes to the same reviewers.
-      const inserted = await client.query<{ submission_id: string }>(`
-        INSERT INTO review_submission (organization_id, document_id, working_version_id, snapshot_version_no,
-          submitted_by_id, target_scope, target_department_id, owner_department_id, title,
-          classification, policy_version, review_rule, file_uri, mime_type,
-          content_hash, submit_request_id, proposed_reader_policy_id, request_type, request_reason,
-          target_published_version_id)
-        SELECT s.organization_id, s.document_id, s.working_version_id, s.snapshot_version_no,
-               $2, s.target_scope, s.target_department_id, s.owner_department_id, s.title,
-               s.classification, s.policy_version, s.review_rule,
-               s.file_uri, s.mime_type, s.content_hash, $3, $4::uuid, $5, $6, $7
-          FROM review_submission s WHERE s.id = $1
-        RETURNING id AS submission_id`, [publication.submission_id, membership, input.idempotencyKey, selectionId,
-        input.type, reason, publication.published_version_id]);
-      const submissionId = inserted.rows[0]?.submission_id;
+      const created = await client.query<{ outcome: string; submission_id: string | null }>(
+        "SELECT outcome, submission_id FROM create_publication_change_request($1::uuid, $2::text, $3::text, $4::uuid, $5::uuid, $6::text)",
+        [documentId, input.type, reason, selectionId, input.idempotencyKey, requestId],
+      );
+      const outcome = created.rows[0]?.outcome;
+      const submissionId = created.rows[0]?.submission_id;
+      if (outcome !== "REQUESTED" && outcome !== "REPLAYED") {
+        await client.query("ROLLBACK TO SAVEPOINT publication_change");
+        if (outcome === "NOT_PUBLISHED") return { kind: "not-published" };
+        if (outcome === "CONFLICT") return { kind: "conflict" };
+        return { kind: "not-found" };
+      }
+      if (outcome === "REPLAYED" && selectionId) {
+        await client.query("ROLLBACK TO SAVEPOINT publication_change");
+      }
       if (!submissionId) throw new Error("Change request insert returned no identifier");
-      await client.query(`INSERT INTO audit_event (organization_id, actor_id, event_type,
-        outcome, details) VALUES ($1, $2, 'KNOWLEDGE_CHANGE_REQUESTED', 'SUCCESS', $3::jsonb)`,
-      [organizationId, membership, JSON.stringify({ submissionId, draftId: documentId, requestType: input.type,
-        publishedVersionId: publication.published_version_id, requestId })]);
       const result = await client.query<SharedSubmissionRow>(`${submissionSelect} WHERE s.id = $1`, [submissionId]);
       if (!result.rows[0]) throw new Error("Change request is not readable");
-      return { kind: "requested", submission: mapSharedSubmission(result.rows[0]) };
+      return { kind: outcome === "REPLAYED" ? "replayed" : "requested", submission: mapSharedSubmission(result.rows[0]) };
     });
   }
 
@@ -2729,7 +2957,18 @@ export class ArdenRepository implements ArdenDataRepository {
           "SELECT * FROM list_publication_author_names($1::uuid[])", [items.slice(0, 1000).map((item) => item.id)]);
         for (const row of authors.rows) names.set(row.published_version_id, row.author_name);
       }
-      return items.map((item) => ({ ...item, authorName: names.get(item.id) ?? null }));
+      const provenance = await this.loadDocumentProvenance(client, items.map((item) => item.draftId));
+      return items.map((item) => {
+        const prov = provenance.get(item.draftId);
+        return {
+          ...item,
+          authorName: names.get(item.id) ?? null,
+          originalAuthorId: prov?.original_author_id ?? null,
+          originalAuthorDisplayName: prov?.original_author_display_name ?? null,
+          contributors: prov?.contributors ?? [],
+          canUpdate: prov?.can_update === true,
+        };
+      });
     });
   }
 
@@ -2851,8 +3090,20 @@ export class ArdenRepository implements ArdenDataRepository {
     return this.withActorContext(userId, organizationId, async (client) => {
       const result = await client.query<{ id: string; label: string | null; published_at: Date; is_current: boolean }>(
         "SELECT * FROM readable_document_versions($1)", [documentId]);
-      return result.rows.some(row => row.is_current) ? result.rows.map(row => ({ publishedVersionId: row.id,
-        label: row.label, publishedAt: row.published_at, current: row.is_current })) : null;
+      if (!result.rows.some(row => row.is_current)) return null;
+      const prov = (await this.loadDocumentProvenance(client, [documentId])).get(documentId);
+      const versionAuthors = prov?.version_authors ?? {};
+      return result.rows.map(row => {
+        const author = versionAuthors[row.id];
+        return {
+          publishedVersionId: row.id,
+          label: row.label,
+          publishedAt: row.published_at,
+          current: row.is_current,
+          authorId: author?.memberId ?? null,
+          authorDisplayName: author?.displayName ?? null,
+        };
+      });
     });
   }
 
@@ -2873,8 +3124,21 @@ export class ArdenRepository implements ArdenDataRepository {
       const result = await client.query<PublishedKnowledgeRow>(`${publicationSelect(true)}
         WHERE cp.organization_id = $1 AND pv.id = $2
           AND pv.id IN (SELECT id FROM readable_document_versions(pv.document_id))`, [organizationId, publishedVersionId]);
-      if (result.rows[0]) return mapPublishedKnowledge(result.rows[0]);
-      return null;
+      const row = result.rows[0];
+      if (!row) return null;
+      const mapped = mapPublishedKnowledge(row);
+      const prov = (await this.loadDocumentProvenance(client, [mapped.draftId])).get(mapped.draftId);
+      const versionAuthor = prov?.version_authors?.[mapped.id];
+      const activeEditor = mapActiveEditor(prov);
+      return {
+        ...mapped,
+        authorName: versionAuthor?.displayName ?? null,
+        originalAuthorId: prov?.original_author_id ?? null,
+        originalAuthorDisplayName: prov?.original_author_display_name ?? null,
+        contributors: prov?.contributors ?? [],
+        canUpdate: prov?.can_update === true,
+        ...(activeEditor !== null ? { activeEditor } : {}),
+      };
     });
   }
 
@@ -3408,6 +3672,34 @@ export class ArdenRepository implements ArdenDataRepository {
     return result.rows[0]?.department_id ?? null;
   }
 
+  private async actorIsGovernanceAdminOrRoot(client: PoolClient, userId: string, organizationId: string): Promise<boolean> {
+    const membershipId = await this.activeActorMembership(client, userId, organizationId);
+    if (!membershipId) return false;
+    const held = await client.query<{ allowed: boolean }>(`
+      SELECT (
+        ${iamPermissionHeldSql("$1::uuid", "$2::uuid", "'ROOT'")}
+        OR (
+          ${iamPermissionHeldSql("$1::uuid", "$2::uuid", "'ORG_ADMIN'")}
+          AND ${iamPermissionHeldSql("$1::uuid", "$2::uuid", `'${iamPermissionRoleCodes.DOCUMENT_GOVERNANCE}'`)}
+        )
+      ) AS allowed`, [membershipId, organizationId]);
+    return held.rows[0]?.allowed === true;
+  }
+
+  private async loadDocumentProvenance(client: PoolClient, documentIds: readonly string[]): Promise<Map<string, DocumentProvenanceRow>> {
+    const unique = [...new Set(documentIds.filter(Boolean))];
+    const map = new Map<string, DocumentProvenanceRow>();
+    for (let offset = 0; offset < unique.length; offset += 1000) {
+      const chunk = unique.slice(offset, offset + 1000);
+      const result = await client.query<DocumentProvenanceRow>(
+        "SELECT * FROM list_document_provenance($1::uuid[])",
+        [chunk],
+      );
+      for (const row of result.rows) map.set(row.document_id, row);
+    }
+    return map;
+  }
+
 
   private async appendAudit(client: PoolClient, organizationId: string, membershipId: string, eventType: string, draftId: string, version: number, requestId: string) {
     await client.query(`
@@ -3446,6 +3738,7 @@ export class ArdenRepository implements ArdenDataRepository {
       await client.query("SET LOCAL ROLE arden_runtime");
       await client.query("SET LOCAL search_path TO arden, public");
       await client.query("SELECT set_config('arden.actor_id', $1, true), set_config('arden.organization_id', $2, true)", [userId, organizationId ?? ""]);
+      if (organizationId) await holdOrganizationLifecycleLock(client, organizationId);
       const result = await work(client);
       await client.query("COMMIT");
       return result;

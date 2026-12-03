@@ -37,7 +37,7 @@ Keep the PostgreSQL schema as minimal as possible around the 54-table baseline (
 
 - **Fit existing tables first:** Implement new capabilities on the existing schema whenever practical—reuse an owning entity, add nullable/defaulted columns, extend an existing enum/type, event/audit/notification structure, or structured JSON column, or compute derived views at query time while preserving constraints and RLS isolation.
 - **Add a table only as a last resort:** Do not create a new table unless implementing the requirement without one would be genuinely hard, excessively complex, or break a concrete data/security invariant (for example: independent child/many-to-many cardinality, distinct tenant/RLS/ownership isolation, transactional idempotency/locking, or incompatible retention/lifecycle).
-- **Justify and minimize every addition:** Before proposing or adding a table in a spec or migration, record why existing tables cannot cleanly support the requirement, keep the new table and its columns strictly minimal, and update the owning spec and derived Mermaid ERD under [`docs/product/flows/erd/`](../../product/flows/README.md#current-55-table-mermaid-erds) in the same PR.
+- **Justify and minimize every addition:** Before proposing or adding a table in a spec or migration, record why existing tables cannot cleanly support the requirement, keep the new table and its columns strictly minimal, and update the owning spec and derived Mermaid ERD under [`docs/product/flows/erd/`](../../product/flows/README.md#current-54-table-mermaid-erds) in the same PR.
 
 ## Architecture and module boundaries
 

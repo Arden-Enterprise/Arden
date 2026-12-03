@@ -3,6 +3,8 @@ import { createHash, randomUUID } from "node:crypto";
 import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GenerationRequest, GenerationResponse } from "../answers/governed-contracts.js";
+import type { QuestionRouteInput } from "../answers/question-routing.js";
+import { comparisonPdf } from "../knowledge/pdf-text.test-support.js";
 import type { PrivateDraft } from "../db/repository.js";
 import { registerPrivateNoteQuestion } from "./question.js";
 import { privateFeedbackTickets, registerPrivateFeedbackRoute } from "./feedback.js";
@@ -21,6 +23,7 @@ function harness(body = "# Handover\nReturn the badge on Friday.", enabled = tru
   const getDraft = vi.fn(async (actor: string, org: string, draft: string): Promise<PrivateDraft | null> =>
     actor === userId && org === organizationId && draft === id ? { ...note } : null);
   const read = vi.fn(async () => body);
+  const readPdf = vi.fn(async () => comparisonPdf(""));
   const generate = vi.fn(async (input: GenerationRequest): Promise<GenerationResponse> => ({
     contractVersion: 2, requestId: input.requestId, status: "ANSWERED", answer: "Return the badge on Friday.",
     citations: [{ chunkId: input.evidence[0].chunkId, quote: "Return the badge on Friday." }],
@@ -35,7 +38,9 @@ function harness(body = "# Handover\nReturn the badge on Friday.", enabled = tru
   let now = 1_795_500_000_000;
   const tickets = privateFeedbackTickets(Buffer.alloc(32, 9), () => now);
   const write = vi.fn(async () => true);
-  registerPrivateNoteQuestion(app, { getDraft }, { read }, { generate }, actor, "^[0-9a-f-]{36}$", organizations, tickets.issue);
+  const routeQuestion = vi.fn(async (_input: QuestionRouteInput): Promise<unknown> => null);
+  registerPrivateNoteQuestion(app, { getDraft }, { read, readPdf }, { generate, routeQuestion }, actor,
+    "^[0-9a-f-]{36}$", organizations, tickets.issue);
   registerPrivateFeedbackRoute(app, write, actor, "^[0-9a-f-]{36}$", organizations, tickets);
   const path = `/api/v1/organizations/${organizationId}/private-workspace/drafts/${id}/questions`;
   const feedbackUrl = `/api/v1/organizations/${organizationId}/ai/private-feedback`;
@@ -43,7 +48,7 @@ function harness(body = "# Handover\nReturn the badge on Friday.", enabled = tru
   const ask = (options = {}) => app.inject({ method: "POST", url: path, payload, ...options });
   const rate = (token: string, feedback: unknown, options = {}) => app.inject({ method: "PUT", url: feedbackUrl,
     payload: { token, feedback }, ...options });
-  return { note, getDraft, generate, read, ask, path, payload, userId, rate, write,
+  return { note, getDraft, generate, routeQuestion, read, readPdf, ask, path, payload, userId, rate, write,
     expireTicket: () => { now += 24 * 60 * 60 * 1_000; } };
 }
 
@@ -53,7 +58,7 @@ describe("exact private note questions", () => {
     const response = await h.ask();
     expect(response.statusCode).toBe(200);
     expect(response.headers["cache-control"]).toBe("no-store");
-    expect(h.getDraft.mock.calls).toEqual(Array(3).fill([h.userId, h.note.organizationId, h.note.id, { forQuestion: true }]));
+    expect(h.getDraft.mock.calls).toEqual(Array(4).fill([h.userId, h.note.organizationId, h.note.id, { forQuestion: true }]));
     expect(h.read.mock.calls).toEqual([[h.note.sourceUri, h.note.contentHash]]);
     expect(h.generate).toHaveBeenCalledWith(expect.objectContaining({
       purpose: "READER_QUESTION", history: [],
@@ -72,12 +77,25 @@ describe("exact private note questions", () => {
     expect(answered.statusCode).toBe(200);
     expect(h.read.mock.calls).toEqual([[text.sourceUri, text.contentHash]]);
 
-    Object.assign(h.note, { text: null });
-    const refused = await h.ask({ payload: { ...h.payload, requestId: randomUUID() } });
+    const scanned = harness();
+    Object.assign(scanned.note, { mimeType: "application/pdf", text: null });
+    const refused = await scanned.ask();
     expect(refused.statusCode).toBe(422);
     expect(refused.json().error.message).toBe("AI is unavailable for this file because it has no text.");
-    expect(h.read).toHaveBeenCalledTimes(1);
-  });
+    expect(h.readPdf).not.toHaveBeenCalled();
+    expect(scanned.generate).not.toHaveBeenCalled();
+  }, 20_000);
+
+  it("extracts text from an authorized PDF that has no stored text sidecar", async () => {
+    const h = harness();
+    Object.assign(h.note, { mimeType: "application/pdf", text: null });
+    h.readPdf.mockResolvedValue(comparisonPdf("Return the badge on Friday."));
+    expect((await h.ask({ headers: { "x-other-member": "1" } })).statusCode).toBe(404);
+    expect(h.readPdf).not.toHaveBeenCalled();
+    expect((await h.ask()).json()).toMatchObject({ status: "ANSWERED", citations: [{ versionId: h.note.versionId }] });
+    expect(h.readPdf).toHaveBeenCalledExactlyOnceWith(h.note.sourceUri, h.note.contentHash);
+    expect(h.read).not.toHaveBeenCalled();
+  }, 20_000);
 
   it("reports partial coverage when a long note has text outside the selected passages", async () => {
     const h = harness("Return the badge on Friday. " + "🟣".repeat(9000) + " Final decision.");
@@ -191,6 +209,7 @@ describe("exact private note questions", () => {
     expect((await h.ask({ url: h.path.replace(h.note.organizationId, randomUUID()) })).statusCode).toBe(404);
     expect(h.read).not.toHaveBeenCalled();
     expect(h.generate).not.toHaveBeenCalled();
+    expect(h.routeQuestion).not.toHaveBeenCalled();
   });
 
   it("never reads or sends private content without organization opt-in", async () => {
@@ -223,9 +242,9 @@ describe("exact private note questions", () => {
     expect(result.json().answer).toBeUndefined();
   });
 
-  it("returns insufficient evidence without inference for empty notes, and rejects forged quotes", async () => {
+  it("reports an empty note without answer generation and rejects forged quotes", async () => {
     const blank = harness("\n  ");
-    expect((await blank.ask()).json()).toMatchObject({ status: "INSUFFICIENT_EVIDENCE", citations: [] });
+    expect((await blank.ask()).json()).toMatchObject({ status: "NO_ELIGIBLE_SOURCE", citations: [] });
     expect(blank.generate).not.toHaveBeenCalled();
     const forged = harness();
     const generate = forged.generate.getMockImplementation()!;
@@ -235,6 +254,41 @@ describe("exact private note questions", () => {
       return output;
     });
     expect((await forged.ask()).statusCode).toBe(503);
+  });
+
+  it("asks once without reading the note, and uses the reply for a fresh exact-version question", async () => {
+    const h = harness();
+    h.routeQuestion.mockResolvedValueOnce({ contractVersion: 2, requestId: h.payload.requestId, kind: "CLARIFICATION_REQUIRED",
+      query: null, alternateQuery: null, message: "Which part of the handover do you mean?" });
+    const first = await h.ask({ payload: { ...h.payload, query: "When?" } });
+    expect(first.json()).toMatchObject({ status: "CLARIFICATION_REQUIRED", citations: [] });
+    expect(first.json().feedbackToken).toBeUndefined();
+    expect(h.read).not.toHaveBeenCalled();
+    expect(h.generate).not.toHaveBeenCalled();
+
+    const requestId = randomUUID();
+    h.routeQuestion.mockResolvedValueOnce({ contractVersion: 2, requestId, kind: "SEARCH",
+      query: "When do I return the badge?", alternateQuery: null, message: null });
+    const second = await h.ask({ payload: { ...h.payload, requestId, query: "Returning the badge",
+      context: { question: "When?" } } });
+    expect(second.json()).toMatchObject({ status: "ANSWERED", feedbackToken: expect.any(String) });
+    expect(h.generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      query: "When do I return the badge?", history: [],
+      evidence: [expect.objectContaining({ snapshotVersionId: h.note.versionId })],
+    }));
+  });
+
+  it("does not return a routed reply when the saved note changes during intent resolution", async () => {
+    const h = harness();
+    h.routeQuestion.mockImplementationOnce(async () => {
+      h.note.currentVersion += 1;
+      return { contractVersion: 2, requestId: h.payload.requestId, kind: "OUT_OF_SCOPE",
+        query: null, alternateQuery: null, message: "Ask about this note." };
+    });
+    const response = await h.ask();
+    expect(response.statusCode).toBe(409);
+    expect(h.read).not.toHaveBeenCalled();
+    expect(h.generate).not.toHaveBeenCalled();
   });
 
   it("accepts one private rating capability per answer and blocks foreign, expired, or expanded requests", async () => {

@@ -1,17 +1,16 @@
-import { KnowledgeDialog } from "./KnowledgeDialog";
 import { defaultRegisterSort, DocumentRegister, sortRegister } from "./KnowledgeLibraryBrowse";
 import type { HomeSourceState } from "./useHomePublications";
 
-export function NewlyPublishedDialog({ state, onOpen, onRetry, onClose }: {
+export function NewlyPublishedSection({ state, onOpen, onRetry }: {
   state: HomeSourceState;
   onOpen: (id: string) => void;
   onRetry: () => void;
-  onClose: () => void;
 }) {
   const items = sortRegister(state.items.filter(item => !item.earlier && item.targetReaders?.mode === "ORGANIZATION"),
     defaultRegisterSort).slice(0, 8);
 
-  return <KnowledgeDialog title="Newly published" className="knowledge-newly-published" onClose={onClose}>
+  return <section className="knowledge-newly-published" aria-labelledby="newly-published-heading">
+    <header className="km-section-heading"><h2 id="newly-published-heading">Newly published</h2></header>
     {state.status === "loading" ? <div className="island island-empty" role="status">Loading documents…</div>
       : state.status === "error" ? <div className="island island-empty">
         <p role="alert">Couldn’t load documents.</p>
@@ -19,5 +18,5 @@ export function NewlyPublishedDialog({ state, onOpen, onRetry, onClose }: {
       </div>
       : items.length === 0 ? <div className="island island-empty">No recently published documents.</div>
       : <DocumentRegister label="Newly published documents" items={items} onOpen={onOpen} showRelease />}
-  </KnowledgeDialog>;
+  </section>;
 }

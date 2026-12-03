@@ -38,8 +38,9 @@ function mockWorkspace(drafts: api.KnowledgeDraftSummary[] = []) {
 
 function openReviews() {
   mockWorkspace();
-  vi.spyOn(maintenance, "listMaintenanceCases").mockImplementation(async (_platform, _org, scope) => scope === "mine" ? []
-    : [{ kind: "queue", caseId, reporterStatus: "Submitted", title: "Synthetic policy", revision: 1 }]);
+  vi.spyOn(maintenance, "listMaintenanceCasesPage").mockImplementation(async (_platform, _org, scope) => scope === "mine"
+    ? { items: [], nextCursor: null }
+    : { items: [{ kind: "queue", caseId, reporterStatus: "Submitted", title: "Synthetic policy", revision: 1 }], nextCursor: null });
   const getCase = vi.spyOn(maintenance, "getMaintenanceCase").mockResolvedValue(assigned);
   vi.spyOn(maintenance, "listMaintenanceHistory").mockResolvedValue({ items: [], nextCursor: null });
   vi.spyOn(maintenance, "listMaintenanceLinks").mockResolvedValue({ items: [] });
@@ -160,12 +161,12 @@ describe("maintenance case actions", () => {
     expect(analysis).toHaveBeenCalledTimes(2);
   }, 10_000);
 
-  it("keeps a case opened in Reviews out of Home → My reports", async () => {
+  it("keeps a case opened in Reviews out of the existing My reports route", async () => {
     const { view, openCase } = openReviews();
     await openCase();
     expect(await screen.findByLabelText("Reporter explanation")).toBeTruthy();
-    view.rerender(createElement(ServerKnowledgeFeaturePage, { ...props, view: "knowledge" }));
-    fireEvent.click(await screen.findByRole("tab", { name: /My reports/ }));
+    view.rerender(createElement(ServerKnowledgeFeaturePage, { ...props, view: "knowledge",
+      routeRequest: { location: { kind: "reports" }, navigationId: "show-reports" } }));
     expect(await screen.findByText("No reports yet")).toBeTruthy();
     expect(screen.queryByLabelText("Reporter explanation")).toBeNull();
   });
@@ -185,6 +186,143 @@ describe("maintenance case actions", () => {
     expect(screen.queryByText("This original is unavailable.")).toBeNull();
     expect((await screen.findByRole("link", { name: "Download PDF" })).getAttribute("href")).toBe("blob:reported-pdf");
   });
+
+  it("shows the expired banner, disables No change needed, displays anchor location, and supports Claim & Load more (T-19)", async () => {
+    mockWorkspace();
+    const case2Id = "22222222-2222-4222-8222-222222222222";
+    const listPage = vi.spyOn(maintenance, "listMaintenanceCasesPage")
+      .mockResolvedValueOnce({
+        items: [{ kind: "queue", caseId, reporterStatus: "Submitted", title: "Synthetic policy", revision: 1 }],
+        nextCursor: "2026-12-01T00:00:00.000Z|11111111-1111-4111-8111-111111111111",
+      })
+      .mockResolvedValueOnce({
+        items: [{ kind: "queue", caseId: case2Id, reporterStatus: "Submitted", title: "Second policy", revision: 1 }],
+        nextCursor: null,
+      });
+    const claimable: maintenance.MaintenanceCase = {
+      ...assigned,
+      reporterStatus: "Submitted",
+      assigneeMembershipId: null,
+      canDecide: false,
+      canClaim: true,
+      canReassign: true,
+      anchorPage: 4,
+      anchorPassage: "Section 4.2",
+      pinnedVersionExpired: true,
+    };
+    const getCase = vi.spyOn(maintenance, "getMaintenanceCase").mockResolvedValue(claimable);
+    const claim = vi.spyOn(maintenance, "claimMaintenanceCase").mockResolvedValue({
+      ...claimable, reporterStatus: "In Progress", assigneeMembershipId: "root", canDecide: true, canClaim: undefined, revision: 3,
+    });
+    vi.spyOn(maintenance, "listMaintenanceHistory").mockResolvedValue({ items: [], nextCursor: null });
+    vi.spyOn(maintenance, "listMaintenanceLinks").mockResolvedValue({ items: [] });
+    vi.spyOn(maintenance, "readMaintenanceAnalysis").mockResolvedValue(null as unknown as maintenance.AnalysisRun);
+    vi.spyOn(maintenance, "listMaintenanceVersions").mockResolvedValue({ items: [], currentPublishedVersionId: null });
+    vi.spyOn(maintenance, "listEligibleReviewers").mockResolvedValue([]);
+
+    render(createElement(ServerKnowledgeFeaturePage, { ...props, view: "review-queue" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Maintenance" }));
+    expect(await screen.findByRole("button", { name: "Open Synthetic policy, Submitted" })).toBeTruthy();
+
+    // Load more appends page 2.
+    fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    expect(await screen.findByRole("button", { name: "Open Second policy, Submitted" })).toBeTruthy();
+    expect(listPage).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+
+    // Open case: anchor, expired banner, and Claim button on unassigned assigned-shape (Root/admin) case.
+    fireEvent.click(screen.getByRole("button", { name: "Open Synthetic policy, Submitted" }));
+    expect(await screen.findByText(/Original version expired/)).toBeTruthy();
+    expect(screen.getByText(/Page 4/)).toBeTruthy();
+    expect(screen.getByText(/Section 4\.2/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Claim" }));
+    await waitFor(() => expect(claim).toHaveBeenCalledTimes(1));
+
+    // After claiming, fill both required notes so only pinnedVersionExpired can disable No change needed.
+    expect(getCase).toHaveBeenCalled();
+    await writeNotes();
+    expect((await screen.findByRole("button", { name: "No change needed" })).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("renders verified quotes in Findings, scan-only NO_TEXT copy, public version labels, and side-by-side originals (T-20)", async () => {
+    const { analysis, versions, openCase } = openReviews();
+    versions.mockResolvedValue({
+      currentPublishedVersionId: "v2",
+      items: [
+        { publishedVersionId: "v1", versionNo: 1, versionLabel: "v1.0", publishedAt: "2026-10-02T00:00:00Z", current: false },
+        { publishedVersionId: "v2", versionNo: 2, versionLabel: "v1.1", publishedAt: "2026-11-18T00:00:00Z", current: true },
+      ],
+    });
+    vi.spyOn(maintenance, "compareMaintenanceCase").mockResolvedValue({ unavailable: true, reason: "NO_TEXT" });
+    vi.spyOn(maintenance, "readMaintenanceOriginal")
+      .mockResolvedValueOnce({ unavailable: false, publishedVersionId: "v1", text: "Earlier text body" })
+      .mockResolvedValueOnce({ unavailable: false, publishedVersionId: "v2", text: "Later text body" });
+    analysis.mockResolvedValue({
+      runId: "run",
+      state: "succeeded",
+      attempt: 1,
+      findings: [{ versionId: "v1", summary: "Step 3 names the legacy menu.", quote: "Open the legacy menu." }],
+    });
+
+    await openCase();
+    expect(await screen.findByText(/No extractable text was found/)).toBeTruthy();
+    expect(screen.getAllByText(/v1\.0 · Oct 2, 2026/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/v1\.1 · Nov 18, 2026/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Version 1/)).toBeNull();
+    expect(await screen.findByText(/Open the legacy menu\./)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Side-by-side originals" }));
+    expect(await screen.findByText("Earlier text body")).toBeTruthy();
+    expect(await screen.findByText("Later text body")).toBeTruthy();
+  });
+
+  it("shows System-suggested links with Confirm/Dismiss, on-demand similar suggestions, and searchable case picker (T-21)", async () => {
+    const { openCase } = openReviews();
+    const autoId = "33333333-3333-4333-8333-333333333333";
+    const manualId = "34444444-4444-4444-8444-444444444444";
+    const sugId = "44444444-4444-4444-8444-444444444444";
+    const pickId = "55555555-5555-4555-8555-555555555555";
+    vi.spyOn(maintenance, "listMaintenanceLinks").mockResolvedValue({
+      items: [
+        { caseId: autoId, reporterStatus: "Submitted", title: "Duplicate VPN issue", linkOrigin: "SYSTEM_SUGGESTED", similarityScore: 0.82 },
+        { caseId: manualId, reporterStatus: "In Progress", title: "Manual linked policy", linkOrigin: "MANUAL", similarityScore: null },
+      ],
+    });
+    vi.spyOn(maintenance, "listMaintenanceLinkSuggestions").mockResolvedValue({
+      suggestions: [{
+        caseId: sugId, reporterStatus: "In Progress", title: "Remote Access VPN Guide",
+        documentId: "doc-2", sameDocument: false, score: 0.76, reason: "Same retired token portal reference.", source: "AI",
+      }],
+      linkableCases: [
+        { caseId: pickId, reporterStatus: "Submitted", title: "Onboarding Checklist", sameDocument: false },
+      ],
+    });
+    const confirmSpy = vi.spyOn(maintenance, "confirmMaintenanceLink").mockResolvedValue(assigned);
+    const dismissSpy = vi.spyOn(maintenance, "dismissMaintenanceLink").mockResolvedValue(assigned);
+    const linkSpy = vi.spyOn(maintenance, "linkMaintenanceCase").mockResolvedValue(assigned);
+
+    await openCase();
+    expect(await screen.findByText("System-suggested")).toBeTruthy();
+    expect(await screen.findByText("Same retired token portal reference.")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(confirmSpy).toHaveBeenCalledWith("web", "org", caseId, autoId, expect.any(String)));
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Dismiss" })[0]!);
+    await waitFor(() => expect(dismissSpy).toHaveBeenCalledWith("web", "org", caseId, autoId, expect.any(String)));
+
+    fireEvent.click(screen.getByRole("button", { name: "Unlink Manual linked policy" }));
+    await waitFor(() => expect(dismissSpy).toHaveBeenCalledWith("web", "org", caseId, manualId, expect.any(String)));
+
+    fireEvent.click(screen.getByRole("button", { name: "Link" }));
+    await waitFor(() => expect(linkSpy).toHaveBeenCalledWith("web", "org", caseId, sugId, expect.any(String)));
+
+    // Searchable case picker in "Link a case".
+    fireEvent.click(screen.getByRole("button", { name: "Link a case" }));
+    fireEvent.change(screen.getByLabelText("Find a case"), { target: { value: "Onboarding" } });
+    fireEvent.click(await screen.findByRole("button", { name: /Onboarding Checklist/ }));
+    await waitFor(() => expect(linkSpy).toHaveBeenCalledWith("web", "org", caseId, pickId, expect.any(String)));
+  });
 });
 
 describe("start review from a document", () => {
@@ -202,19 +340,21 @@ describe("start review from a document", () => {
     vi.spyOn(maintenance, "createMaintenanceCase")
       .mockRejectedValue(new api.ApiError(404, "That case is unavailable.", "MAINTENANCE_UNAVAILABLE"));
     await openDocument();
-    fireEvent.click(await screen.findByRole("button", { name: "Start review" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Report an issue/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Reviewer intake" }));
     fireEvent.change(screen.getByLabelText("Review objective"), { target: { value: "Check the escalation steps." } });
-    fireEvent.click(screen.getAllByRole("button", { name: "Start review" }).at(-1)!);
+    fireEvent.click(screen.getByRole("button", { name: "Start review" }));
     expect((await screen.findByRole("alert")).textContent)
       .toBe("An assigned reviewer who didn’t author this document can start the review.");
     expect(screen.queryByRole("button", { name: "Retry", exact: true })).toBeNull();
   });
 
-  it("does not offer a review of the reader's own document", async () => {
+  it("does not offer reviewer intake on the reader's own document", async () => {
     mockWorkspace([{ id: "doc", organizationId: "org", title: "Synthetic policy", classification: "INTERNAL",
       responsibleDepartmentId: "hr" } as unknown as api.KnowledgeDraftSummary]);
     await openDocument();
-    expect(await screen.findByRole("button", { name: /Report an issue/ })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: /Report an issue/ }));
+    expect(screen.queryByRole("button", { name: "Reviewer intake" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Start review" })).toBeNull();
   });
 });

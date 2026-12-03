@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { createElement } from "react";
+import { createElement, StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ArdenShell } from "../src/app/ArdenShell";
 import { allowedRoute, parseWorkspacePath, rememberReturnPath, routeForView, takeReturnPath, workspacePath } from "../src/app/workspaceRoute";
 import * as apiClient from "../src/shared/api-client";
 import * as privateApi from "../src/shared/private-workspace-api";
+import * as directShareApi from "../src/shared/direct-share-api";
 import { installTestDialogs } from "./dialogTestSupport";
 
 vi.mock("../src/shared/api-client", async (importOriginal) => {
@@ -21,7 +22,7 @@ describe("workspace routes", () => {
     const paths = ["/", "/master-list", "/master-list/version-1", "/publishing", "/publishing/submissions", "/publishing/new", "/documents/version-1", "/publishing/drafts/draft-1", "/reports/case-1",
       "/reviews", "/reviews/submission-1", "/reviews/maintenance", "/reviews/maintenance/case-1",
       "/ask", "/ask/chat-1", "/workspace", "/workspace/pdfs", "/workspace/pdfs/file-1", "/workspace/notes/note-1",
-      "/workspace/folders/c-1", "/workspace/trash", "/workspace/archive",
+      "/workspace/folders/c-1", "/workspace/trash", "/workspace/archive", "/workspace/shared", "/workspace/shared/version-1", "/reports",
       "/admin"];
     for (const path of paths) expect(workspacePath(parseWorkspacePath(path)!)).toBe(path);
     expect(parseWorkspacePath("/ask/")).toEqual({ view: "ask-arden", conversationId: null });
@@ -133,58 +134,117 @@ afterEach(() => {
 });
 
 describe("ArdenShell browser history", () => {
-  it("shows folder notes in the Notes overview and opens older uploads from the sidebar", async () => {
+  it("reloads a Shared publication and returns to the workspace branch in Strict Mode", async () => {
+    vi.spyOn(apiClient, "loadPublishedKnowledge").mockResolvedValue(departmentPublication);
+    window.history.replaceState(null, "", "/workspace/shared/restricted-policy");
+    render(createElement(StrictMode, null, createElement(ArdenShell, { platform: "web" })));
+    await screen.findByRole("heading", { name: departmentPublication.title });
+    expect(window.location.pathname).toBe("/workspace/shared/restricted-policy");
+    fireEvent.click(within(screen.getByRole("main")).getByRole("button", { name: "Workspace" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/workspace"));
+  });
+
+  it("opens both kinds of shares directly from the Workspace tree", async () => {
+    const published = { ...departmentPublication, responsibleDepartmentId: "dept-1", responsibleDepartmentName: "Engineering" };
+    const selected = { ...departmentPublication, id: "selected-policy", title: "Selected member guide",
+      targetReaders: { mode: "SELECTED_MEMBERS" as const, departmentId: null } };
+    const otherDepartment = { ...published, id: "finance-policy", title: "Finance guide",
+      targetReaders: { mode: "DEPARTMENT" as const, departmentId: "finance" } };
+    const direct = { id: "direct-note", kind: "note" as const, title: "Workshop notes", ownerName: "Maya Chen",
+      sharedAt: "2026-11-26T00:00:00Z", updatedAt: "2026-11-26T00:00:00Z", reviewed: false as const };
+    vi.mocked(apiClient.listPublishedKnowledge).mockImplementation(async (_platform, _org, scope) =>
+      scope === "SHARED" ? [published, selected, otherDepartment] : [organizationPublication]);
+    const getPublished = vi.spyOn(apiClient, "loadPublishedKnowledge").mockResolvedValue(published);
+    const listDirect = vi.spyOn(directShareApi, "listSharedWithMe").mockResolvedValue([direct]);
+    const getDirect = vi.spyOn(directShareApi, "loadSharedItem").mockResolvedValue({ ...direct, body: "Workshop handover.", version: 1 });
+    try {
+      await enterWorkspace();
+      const branch = within(screen.getByRole("region", { name: "Shared items" }));
+      const department = await branch.findByRole("button", { name: published.title });
+      expect(department.dataset.tooltip).toBe("Shared in your department");
+      expect(branch.getByRole("button", { name: selected.title }).dataset.tooltip).toBeUndefined();
+      expect(branch.getByRole("button", { name: otherDepartment.title }).dataset.tooltip).toBeUndefined();
+      expect(branch.queryByText(organizationPublication.title)).toBeNull();
+      expect(branch.queryByRole("button", { name: "Shared with me" })).toBeNull();
+      fireEvent.click(department);
+      await screen.findByRole("heading", { name: published.title });
+      await waitFor(() => expect(window.location.pathname).toBe("/workspace/shared/restricted-policy"));
+      expect(getPublished).toHaveBeenCalledWith("web", "org-1", published.id);
+      const directShare = branch.getByRole("button", { name: direct.title });
+      expect(directShare.dataset.tooltip).toBe("Shared by Maya Chen");
+      expect(branch.queryByText("Shared by Maya Chen")).toBeNull();
+      fireEvent.click(directShare);
+      await screen.findByText("Workshop handover.");
+      await waitFor(() => expect(window.location.pathname).toBe("/shared/direct-note"));
+      expect(getDirect).toHaveBeenCalledWith("web", "org-1", direct.id, expect.any(AbortSignal));
+      fireEvent.click(screen.getByRole("button", { name: "Back to Workspace" }));
+      await waitFor(() => expect(window.location.pathname).toBe("/workspace"));
+    } finally {
+      listDirect.mockRestore();
+      getDirect.mockRestore();
+    }
+  });
+
+  it("rejects an Organization publication linked under Shared with me", async () => {
+    const load = vi.spyOn(apiClient, "loadPublishedKnowledge").mockResolvedValue(organizationPublication);
+    window.history.replaceState(null, "", "/workspace/shared/organization-policy");
+    await enterWorkspace();
+    await screen.findByText("This document is unavailable in Shared with me.");
+    expect(screen.queryByRole("heading", { name: organizationPublication.title })).toBeNull();
+    expect(load).toHaveBeenCalledWith("web", "org-1", organizationPublication.id);
+    await waitFor(() => expect(window.location.pathname).toBe("/workspace/shared"));
+  });
+
+  it("opens migrated PDFs through the same workspace tree and keeps older bookmarks working", async () => {
     const restoreDialogs = installTestDialogs();
     const createdAt = "2026-11-24T00:00:00Z";
     const nested = { ...privateNote("nested", "Nested note"), collectionId: "folder" };
     const workspacePdf = { ...privateNote("workspace-pdf", "Workspace file"), kind: "pdf" as const, collectionId: "folder" };
     const originals = Array.from({ length: 12 }, (_, i) => ({
-      id: `file-${i + 1}`, name: `Original ${i + 1}`, createdAt, sizeBytes: 600,
+      ...privateNote(`file-${i + 1}`, `Original ${i + 1}`), kind: "pdf" as const,
     }));
-    vi.mocked(privateApi.listPrivateNotes).mockResolvedValue({ items: [nested, workspacePdf], nextCursor: null });
-    vi.mocked(privateApi.loadPrivateNote).mockImplementation(async (_platform, _org, id) => id === nested.id ? nested : workspacePdf);
+    const items = [nested, workspacePdf, ...originals];
+    vi.mocked(privateApi.listPrivateNotes).mockResolvedValue({ items, nextCursor: null });
+    vi.mocked(privateApi.loadPrivateNote).mockImplementation(async (_platform, _org, id) => items.find(item => item.id === id)!);
     vi.mocked(privateApi.listPrivateCollections).mockResolvedValue([
       { id: "folder", title: "Onboarding", parentId: null, favoritedAt: null, createdAt, updatedAt: createdAt },
     ]);
-    vi.mocked(apiClient.listUploadedPdfs).mockResolvedValue(originals);
-    const loadPdf = vi.spyOn(apiClient, "loadUploadedPdf").mockResolvedValue({ ...originals[11]!, pdfBase64: "JVBERi0xLjQK" });
     try {
       await enterWorkspace();
       const nav = within(screen.getByRole("navigation", { name: "Workspace" }));
-      fireEvent.click(nav.getByRole("button", { name: "My Workspace" }));
-      const workspace = within(await screen.findByRole("main", { name: "My Workspace" }));
-      const nestedRow = await workspace.findByRole("button", { name: /^Nested note/ });
-      expect(within(nestedRow).getByText("Onboarding")).toBeTruthy();
+      fireEvent.click(nav.getByRole("button", { name: "Workspace" }));
+      const workspace = within(await screen.findByRole("main", { name: "Workspace" }));
+      expect(within(await workspace.findByRole("button", { name: /^Nested note/ })).getByText("Onboarding")).toBeTruthy();
       expect(workspace.queryByRole("button", { name: /Workspace file/ })).toBeNull();
       expect(nav.getByRole("button", { name: "Publishing" }).querySelector("svg text")?.textContent).toBe("\uf9f7");
+      expect(nav.queryByRole("group", { name: "Uploaded PDFs" })).toBeNull();
 
-      const uploadShortcuts = within(await nav.findByRole("group", { name: "Uploaded PDFs" }));
-      expect(uploadShortcuts.getAllByRole("button")).toHaveLength(9);
       fireEvent.click(nav.getByRole("button", { name: "View all" }));
-      const overflow = within(await screen.findByRole("dialog", { name: "My Workspace items" }));
+      const overflow = within(await screen.findByRole("dialog", { name: "Workspace items" }));
       fireEvent.change(overflow.getByRole("searchbox"), { target: { value: "original 12" } });
       expect(overflow.queryByRole("button", { name: "Original 1" })).toBeNull();
       fireEvent.click(overflow.getByRole("button", { name: "Original 12" }));
-      await screen.findByRole("dialog", { name: "Original 12" });
-      await waitFor(() => expect(window.location.pathname).toBe("/workspace/pdfs/file-12"));
-      expect(loadPdf).toHaveBeenCalledExactlyOnceWith("web", "org-1", "file-12");
+      await workspace.findByRole("heading", { name: "Original 12" });
+      await waitFor(() => expect(window.location.pathname).toBe("/workspace/notes/file-12"));
       window.history.back();
-      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       await waitFor(() => expect(window.location.pathname).toBe("/workspace"));
-      window.history.forward();
-      await screen.findByRole("dialog", { name: "Original 12" });
 
-      fireEvent.click(screen.getByRole("button", { name: "Close dialog" }));
-      const table = within(await screen.findByRole("table", { name: "PDFs" }));
+      fireEvent.click(workspace.getByRole("button", { name: "PDFs" }));
+      const table = within(await workspace.findByRole("table", { name: "PDFs" }));
       expect(table.getAllByRole("row")).toHaveLength(11);
       expect(table.getByRole("button", { name: "Open Workspace file" })).toBeTruthy();
-      fireEvent.click(within(screen.getByRole("navigation", { name: "PDFs pages" })).getByRole("button", { name: "Next page" }));
+      fireEvent.click(within(workspace.getByRole("navigation", { name: "PDFs pages" })).getByRole("button", { name: "Next page" }));
       expect(table.getAllByRole("row")).toHaveLength(4);
       expect(table.getByRole("button", { name: "Open Original 12" })).toBeTruthy();
-      fireEvent.change(screen.getByRole("searchbox", { name: "Search PDFs" }), { target: { value: "original 2" } });
+      fireEvent.change(workspace.getByRole("searchbox", { name: "Search PDFs" }), { target: { value: "original 2" } });
       expect(table.getAllByRole("row")).toHaveLength(2);
       expect(table.getByRole("button", { name: "Open Original 2" })).toBeTruthy();
-      expect(apiClient.listUploadedPdfs).toHaveBeenCalledTimes(1);
+
+      window.history.pushState(null, "", "/workspace/pdfs/file-12");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      await workspace.findByRole("heading", { name: "Original 12" });
+      await waitFor(() => expect(window.location.pathname).toBe("/workspace/notes/file-12"));
+      expect(apiClient.listUploadedPdfs).not.toHaveBeenCalled();
     } finally {
       cleanup();
       restoreDialogs();
@@ -226,7 +286,7 @@ describe("ArdenShell browser history", () => {
     expect(screen.getByText("No matching submissions")).toBeTruthy();
   });
 
-  it("opens a Home type shortcut as the active Master List page and returns to Home", async () => {
+  it("opens a Home type shortcut in Master List with the Type filter applied", async () => {
     const guide: apiClient.PublishedKnowledge = { ...organizationPublication,
       management: { type: "Guide", version: "1.0", expirationDate: null, changeNote: "" } };
     vi.mocked(apiClient.listPublishedKnowledge).mockImplementation(async (_platform, _org, scope) =>
@@ -234,13 +294,12 @@ describe("ArdenShell browser history", () => {
     await enterWorkspace();
     const nav = within(screen.getByRole("navigation", { name: "Workspace" }));
     fireEvent.click(await screen.findByRole("button", { name: /^Guide$/ }));
-    await waitFor(() => expect(window.location.pathname).toBe("/master-list"));
-    expect(nav.getByRole("button", { name: "Master List" }).getAttribute("aria-current")).toBe("page");
-    expect(nav.getByRole("button", { name: "Home" }).hasAttribute("aria-current")).toBe(false);
+    expect(window.location.pathname).toBe("/master-list");
+    expect(screen.getByRole("heading", { name: "Master List" })).toBeTruthy();
     expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Type" }).value).toBe("Guide");
-    window.history.back();
+    fireEvent.click(nav.getByRole("button", { name: "Home" }));
     await screen.findByRole("heading", { name: "Handbooks" });
-    await waitFor(() => expect(nav.getByRole("button", { name: "Home" }).getAttribute("aria-current")).toBe("page"));
+    expect(nav.getByRole("button", { name: "Home" }).getAttribute("aria-current")).toBe("page");
   });
 
   it("searches only Organization publications in Master List and returns to the filtered results", async () => {
@@ -249,13 +308,11 @@ describe("ArdenShell browser history", () => {
       scope === "ORGANIZATION" ? [organizationPublication, travel] : [departmentPublication]);
     const load = vi.spyOn(apiClient, "loadPublishedKnowledge").mockResolvedValue(organizationPublication);
     await enterWorkspace();
-    await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(list).toHaveBeenCalledWith("web", "org-1", "ORGANIZATION"));
+    expect(list.mock.calls.filter(call => call[2] === "ORGANIZATION")).toHaveLength(1);
     list.mockClear();
-    const nav = within(screen.getByRole("navigation", { name: "Workspace" }));
-    fireEvent.click(nav.getByRole("button", { name: "Master List" }));
-    await waitFor(() => expect(window.location.pathname).toBe("/master-list"));
+    fireEvent.click(screen.getByRole("button", { name: "Master List" }));
     const table = within(await screen.findByRole("table", { name: "Master List" }));
-    expect(list).toHaveBeenCalledExactlyOnceWith("web", "org-1", "ORGANIZATION");
     expect(table.queryByText(departmentPublication.title)).toBeNull();
     const search = screen.getByRole("searchbox", { name: "Search organization documents" });
     fireEvent.change(search, { target: { value: "annual leave" } });
@@ -264,13 +321,75 @@ describe("ArdenShell browser history", () => {
     await screen.findByRole("heading", { name: organizationPublication.title });
     await waitFor(() => expect(window.location.pathname).toBe("/master-list/organization-policy"));
     expect(load).toHaveBeenCalledWith("web", "org-1", organizationPublication.id);
-    expect(nav.getByRole("button", { name: "Master List" }).getAttribute("aria-current")).toBe("page");
-    fireEvent.click(within(screen.getByRole("main")).getByRole("button", { name: /^Master List$/ }));
+    fireEvent.click(within(screen.getByRole("main")).getByRole("button", { name: "Master List" }));
     expect(await screen.findByDisplayValue("annual leave")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Read Business travel/ })).toBeNull();
   });
 
-  it("refuses a Master List link to a publication that is readable only by the department", async () => {
+  it.each([
+    { publication: organizationPublication, isAuthor: true, readerPath: "/master-list/organization-policy", back: "Master List", backPath: "/master-list" },
+    { publication: organizationPublication, isAuthor: false, readerPath: "/master-list/organization-policy", back: "Master List", backPath: "/master-list" },
+    { publication: departmentPublication, isAuthor: true, readerPath: "/workspace/shared/restricted-policy", back: "Workspace", backPath: "/workspace" },
+    { publication: { ...organizationPublication, id: "earlier-policy", earlier: true }, isAuthor: false,
+      readerPath: "/documents/earlier-policy", back: "Home", backPath: "/" },
+  ])("opens Ask Arden sources in the right reader (author: $isAuthor, publication: $publication.id)", async ({ publication, isAuthor, readerPath, back, backPath }) => {
+    const load = vi.spyOn(apiClient, "loadPublishedKnowledge").mockResolvedValue({ ...publication, isAuthor });
+    vi.spyOn(apiClient, "askArden").mockResolvedValue({
+      status: "ANSWERED", answer: "Twelve days.", conversationId: "conversation-source", revision: 1, turnId: "turn-source",
+      citations: [{ documentId: publication.draftId, versionId: publication.id, blockId: "b1", page: 2,
+        excerpt: "Leave policy excerpt.", title: publication.title, version: "1.0", scope: "Company", classification: "INTERNAL" }],
+    });
+    window.history.replaceState(null, "", "/ask");
+    await enterWorkspace();
+    const ask = within(await screen.findByRole("main", { name: "Ask Arden" }));
+    fireEvent.change(ask.getByRole("textbox", { name: "Ask Arden" }), { target: { value: "How many leave days?" } });
+    fireEvent.click(ask.getByRole("button", { name: "Send message" }));
+    fireEvent.click(await ask.findByRole("button", { name: "View sources" }));
+    fireEvent.click(ask.getByRole("button", { name: "Open " + publication.title + " at this passage" }));
+    await screen.findByRole("heading", { name: publication.title });
+    await waitFor(() => expect(window.location.pathname).toBe(readerPath));
+    expect(load).toHaveBeenCalledWith("web", "org-1", publication.id);
+    fireEvent.click(within(screen.getByRole("main")).getByRole("button", { name: back }));
+    await waitFor(() => expect(window.location.pathname).toBe(backPath));
+  });
+
+  it("opens an answer's primary source in Master List reader even without a passage anchor", async () => {
+    const documentId = "00000000-0000-4000-8000-000000000001";
+    const versionId = "00000000-0000-4000-8000-000000000002";
+    const publication = { ...organizationPublication, id: versionId, draftId: documentId, isAuthor: true };
+    const load = vi.spyOn(apiClient, "loadPublishedKnowledge").mockResolvedValue(publication);
+    vi.spyOn(apiClient, "askArden").mockResolvedValue({
+      status: "ANSWERED", answer: "Twelve days.", citations: [],
+      conversationId: "conversation-primary", revision: 1, turnId: "turn-primary",
+      uiSurface: {
+        schemaVersion: 1, rootId: "root",
+        nodes: {
+          root: { kind: "stack", gap: "sm", childIds: ["answer", "source"] },
+          answer: { kind: "prose", markdown: "Twelve days." },
+          source: { kind: "open_reader", label: "Open primary source", documentId, publishedVersionId: versionId },
+        },
+        bindings: { documents: [{ documentId, publishedVersionId: versionId }], citationIndexes: [] },
+      },
+      hydratedDocuments: { [versionId]: {
+        documentId, publishedVersionId: versionId, title: publication.title, type: "Policy & Standard", version: "1.0",
+        ownerDepartmentId: "hr", ownerDepartmentName: "People Operations", authorDisplayName: null,
+        publishedAt: publication.publishedAt, validUntil: null, validityStatus: "Current", daysUntilExpiry: null,
+        readerScope: "ORGANIZATION", collectionName: null, openMaintenanceCaseCount: null,
+        openTarget: "READER", canReportIssue: false, canOpenMaintenance: false, canRenew: false,
+      } },
+    });
+    window.history.replaceState(null, "", "/ask");
+    await enterWorkspace();
+    const ask = within(await screen.findByRole("main", { name: "Ask Arden" }));
+    fireEvent.change(ask.getByRole("textbox", { name: "Ask Arden" }), { target: { value: "How many leave days?" } });
+    fireEvent.click(ask.getByRole("button", { name: "Send message" }));
+    fireEvent.click(await ask.findByRole("button", { name: "Open primary source" }));
+    await screen.findByRole("heading", { name: publication.title });
+    await waitFor(() => expect(window.location.pathname).toBe(`/master-list/${versionId}`));
+    expect(load).toHaveBeenCalledWith("web", "org-1", versionId);
+  });
+
+  it("refuses a legacy Master List link to a publication that is readable only by the department", async () => {
     const load = vi.spyOn(apiClient, "loadPublishedKnowledge").mockResolvedValue(departmentPublication);
     window.history.replaceState(null, "", "/master-list/restricted-policy");
     await enterWorkspace();
@@ -278,10 +397,10 @@ describe("ArdenShell browser history", () => {
     expect(screen.queryByRole("heading", { name: departmentPublication.title })).toBeNull();
     expect(load).toHaveBeenCalledWith("web", "org-1", "restricted-policy");
     await waitFor(() => expect(window.location.pathname).toBe("/master-list"));
-    expect(apiClient.listPublishedKnowledge).toHaveBeenCalledExactlyOnceWith("web", "org-1", "ORGANIZATION");
+    expect(vi.mocked(apiClient.listPublishedKnowledge).mock.calls.filter(call => call[2] !== "SHARED")).toEqual([["web", "org-1", "ORGANIZATION"]]);
   });
 
-  it("opens and reopens an owned draft through My Workspace and Publishing", async () => {
+  it("opens and reopens an owned draft through Workspace and Publishing", async () => {
     const document = { id: "draft-1", organizationId: "org-1", title: "Equipment handover",
       classification: "INTERNAL" as const, responsibleDepartmentId: "dept-1", targetScopeType: null,
       hasPendingSubmission: false, createdAt: "2026-11-24T00:00:00Z", updatedAt: "2026-11-24T00:00:00Z" };
@@ -291,25 +410,26 @@ describe("ArdenShell browser history", () => {
     const load = vi.spyOn(apiClient, "loadKnowledgeDraft").mockResolvedValue({
       ...document, currentVersion: version, status: "ACTIVE", body: "Return the equipment to the store.",
     });
-    vi.mocked(apiClient.listUploadedPdfs).mockResolvedValue([{ id: "file", name: document.title, sizeBytes: 100, createdAt: document.createdAt }]);
+    const pdf = { ...privateNote("file", document.title), kind: "pdf" as const };
+    vi.mocked(privateApi.listPrivateNotes).mockResolvedValue({ items: [pdf], nextCursor: null });
+    vi.mocked(privateApi.loadPrivateNote).mockResolvedValue(pdf);
     await enterWorkspace();
     const nav = screen.getByRole("navigation", { name: "Workspace" });
     expect(screen.queryByRole("tab", { name: /My Contributions/ })).toBeNull();
     expect(apiClient.listKnowledgeDrafts).not.toHaveBeenCalled();
-    fireEvent.click(within(nav).getByRole("button", { name: "My Workspace" }));
-    const workspace = within(await screen.findByRole("main", { name: "My Workspace" }));
+    fireEvent.click(within(nav).getByRole("button", { name: "Workspace" }));
+    const workspace = within(await screen.findByRole("main", { name: "Workspace" }));
     fireEvent.click(workspace.getByRole("button", { name: "PDFs" }));
     await waitFor(() => expect(window.location.pathname).toBe("/workspace/pdfs"));
     const documents = within(await screen.findByRole("table", { name: "PDFs" }));
     expect(documents.getByRole("columnheader", { name: "Uploaded at" })).toBeTruthy();
     const fileActions = documents.getByRole("button", { name: "Actions for Equipment handover" });
-    fireEvent.keyDown(fileActions, { key: "ArrowDown" });
+    fireEvent.click(fileActions);
     const menu = within(documents.getByRole("menu", { name: "Actions for Equipment handover" }));
-    expect(menu.getAllByRole("menuitem")).toEqual(
-      ["Rename", "Share", "Create review draft", "Download", "Delete"].map(name => menu.getByRole("menuitem", { name })));
-    expect(window.document.activeElement).toBe(menu.getByRole("menuitem", { name: "Rename" }));
+    expect(menu.getByRole("menuitem", { name: "Rename" })).toBeTruthy();
+    expect(window.document.activeElement).toBe(menu.getAllByRole("menuitem")[0]);
     fireEvent.keyDown(window.document.activeElement!, { key: "End" });
-    expect(window.document.activeElement).toBe(menu.getByRole("menuitem", { name: "Delete" }));
+    expect(window.document.activeElement).toBe(menu.getAllByRole("menuitem").at(-1));
     fireEvent.keyDown(window.document.activeElement!, { key: "Escape" });
     expect(documents.queryByRole("menu")).toBeNull();
     expect(window.document.activeElement).toBe(fileActions);
@@ -341,10 +461,10 @@ describe("ArdenShell browser history", () => {
   it("routes an old My Documents bookmark to workspace PDFs", async () => {
     window.history.replaceState(null, "", "/release-document");
     await enterWorkspace();
-    await screen.findByRole("heading", { name: "My Workspace" });
+    await screen.findByRole("heading", { name: "Workspace" });
     expect(window.location.pathname).toBe("/workspace/pdfs");
     const nav = screen.getByRole("navigation", { name: "Workspace" });
-    await waitFor(() => expect(within(nav).getByRole("button", { name: "My Workspace" }).getAttribute("aria-current")).toBe("page"));
+    await waitFor(() => expect(within(nav).getByRole("button", { name: "Workspace" }).getAttribute("aria-current")).toBe("page"));
     expect(await screen.findByText("No PDFs yet")).toBeTruthy();
   });
 
@@ -363,6 +483,8 @@ describe("ArdenShell browser history", () => {
     const startLength = window.history.length;
 
     fireEvent.click(screen.getAllByRole("button", { name: "Ask Arden" })[0]);
+    const askPanel = await screen.findByRole("complementary", { name: "Ask Arden" });
+    fireEvent.click(within(askPanel).getByRole("button", { name: "Open Ask Arden" }));
     await waitFor(() => expect(window.location.pathname).toBe("/ask"));
     expect(window.history.length).toBe(startLength + 1);
     expect(visibleSlot()).toBe("ask");
@@ -430,9 +552,9 @@ describe("ArdenShell browser history", () => {
   it("steps back through Private notes to Home without rewriting earlier entries", async () => {
     await enterWorkspace();
     const nav = within(screen.getByRole("navigation", { name: "Workspace" }));
-    fireEvent.click(nav.getByRole("button", { name: "My Workspace" }));
+    fireEvent.click(nav.getByRole("button", { name: "Workspace" }));
     await waitFor(() => expect(window.location.pathname).toBe("/workspace"));
-    const workspace = within(screen.getByRole("main", { name: "My Workspace" }));
+    const workspace = within(screen.getByRole("main", { name: "Workspace" }));
     fireEvent.click(workspace.getByRole("button", { name: /Note A/ }));
     await waitFor(() => expect(window.location.pathname).toBe("/workspace/notes/note-a"));
     window.history.back();
@@ -477,6 +599,8 @@ describe("ArdenShell browser history", () => {
   it("leaves the desktop file address alone", async () => {
     await enterWorkspace("desktop");
     fireEvent.click(screen.getAllByRole("button", { name: "Ask Arden" })[0]);
+    const askPanel = await screen.findByRole("complementary", { name: "Ask Arden" });
+    fireEvent.click(within(askPanel).getByRole("button", { name: "Open Ask Arden" }));
     await waitFor(() => expect(visibleSlot()).toBe("ask"));
     expect(window.location.pathname).toBe("/");
   });
@@ -530,13 +654,15 @@ describe("ArdenShell entry addresses", () => {
     await waitFor(() => expect(window.location.pathname).toBe("/workspaces"));
   });
 
-  it("clears uploaded PDF shortcuts while the next organization is loading", async () => {
+  it("clears Workspace PDFs while the next organization is loading", async () => {
     twoOrganizations();
-    const createdAt = "2026-11-24T00:00:00Z";
-    let finish: (files: apiClient.UploadedPdf[]) => void = () => {};
-    const otherUploads = new Promise<apiClient.UploadedPdf[]>(resolve => { finish = resolve; });
-    vi.mocked(apiClient.listUploadedPdfs).mockImplementation(async (_platform, id) => id === "org-1"
-      ? [{ id: "first-pdf", name: "First private PDF", createdAt, sizeBytes: 600 }] : otherUploads);
+    const firstPdf = { ...privateNote("first-pdf", "First private PDF"), kind: "pdf" as const };
+    const otherPdf = { ...privateNote("other-pdf", "Other private PDF"), kind: "pdf" as const };
+    let finish: (files: { items: (typeof firstPdf)[]; nextCursor: null }) => void = () => {};
+    const otherItems = new Promise<{ items: (typeof firstPdf)[]; nextCursor: null }>(resolve => { finish = resolve; });
+    vi.mocked(privateApi.listPrivateNotes).mockImplementation(async (_platform, id) => id === "org-1"
+      ? { items: [firstPdf], nextCursor: null } : otherItems);
+    vi.mocked(privateApi.loadPrivateNote).mockImplementation(async (_platform, _org, id) => id === firstPdf.id ? firstPdf : otherPdf);
     render(createElement(ArdenShell, { platform: "web" }));
     fireEvent.click(await screen.findByRole("button", { name: /^Test Org/ }));
     expect(await screen.findByRole("button", { name: "First private PDF" })).toBeTruthy();
@@ -545,7 +671,7 @@ describe("ArdenShell entry addresses", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Other Org/ }));
     await screen.findByRole("button", { name: /Workspace: Other Org/i });
     expect(screen.queryByRole("button", { name: "First private PDF" })).toBeNull();
-    finish([{ id: "other-pdf", name: "Other private PDF", createdAt, sizeBytes: 600 }]);
+    finish({ items: [otherPdf], nextCursor: null });
     expect(await screen.findByRole("button", { name: "Other private PDF" })).toBeTruthy();
   });
 });

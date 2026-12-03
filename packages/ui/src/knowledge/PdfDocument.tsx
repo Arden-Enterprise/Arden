@@ -54,9 +54,13 @@ export function downloadPdf(base64: string, title: string): void {
  * `readerChrome` hides the browser viewer's own toolbar (its duplicate download, print and annotation tools)
  * in the governed reader, which offers a single Download action. Zoom and scrolling still work.
  */
-export function PdfViewer({ url, title, page, readerChrome = false }: { url: string; title: string; page?: number; readerChrome?: boolean }) {
-  const fragment = [page ? `page=${page}` : "", readerChrome ? "toolbar=0&navpanes=0&view=FitH" : ""].filter(Boolean).join("&");
-  return <object key={`${url}:${page ?? 1}:${readerChrome}`} data={fragment ? `${url}#${fragment}` : url} type="application/pdf" aria-label={`PDF preview: ${title}${page ? `, page ${page}` : ""}`}>
+export function PdfViewer({ url, title, page, readerChrome = false, fitPage = false }: {
+  url: string; title: string; page?: number; readerChrome?: boolean; fitPage?: boolean;
+}) {
+  const viewer = readerChrome ? "toolbar=0&navpanes=0&view=FitH" : fitPage ? "navpanes=0&view=Fit" : "";
+  const fragment = [page ? `page=${page}` : "", viewer].filter(Boolean).join("&");
+  const source = fragment ? `${url}#${fragment}` : url;
+  return <object key={source} data={source} type="application/pdf" aria-label={`PDF preview: ${title}${page ? `, page ${page}` : ""}`}>
     <p>PDF preview is unavailable here. Use Download PDF to open the original file.</p>
   </object>;
 }

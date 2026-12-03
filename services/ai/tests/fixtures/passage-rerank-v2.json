@@ -1,0 +1,17 @@
+{
+  "request": {
+    "contractVersion": 2,
+    "requestId": "10000000-0000-4000-8000-000000000001",
+    "query": "Nhân viên thử việc có được nghỉ phép năm không?",
+    "passages": [
+      { "id": "p01", "text": "Quy định nghỉ phép năm áp dụng với nhân viên chính thức." },
+      { "id": "p02", "text": "Nhân viên thử việc được nghỉ phép theo chính sách thử việc." }
+    ],
+    "timeoutMs": 10000
+  },
+  "response": {
+    "contractVersion": 2,
+    "requestId": "10000000-0000-4000-8000-000000000001",
+    "scores": { "p01": 0.24, "p02": 0.91 }
+  }
+}

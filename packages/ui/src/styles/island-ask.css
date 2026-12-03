@@ -39,6 +39,20 @@
 }
 .ask-empty-state > :not(.ask-brand-watermark) { position: relative; z-index: 1; }
 .ask-examples { display: grid; gap: 7px; }
+.ask-document-results-title { margin: 0 0 10px; font-weight: 600; }
+.arden-surface-doc.is-search-result { padding: 14px; border: 1px solid var(--arden-border); border-radius: 10px; background: var(--arden-surface-raised); }
+.ask-document-focus { display: flex; min-width: 0; padding: 3px 4px; }
+.ask-document-focus .ask-context-chip { max-width: 100%; }
+.ask-document-focus .ask-context-chip-label { max-width: 320px; }
+.ask-document-focus .ask-context-chip > svg { flex: 0 0 auto; color: var(--arden-text-secondary); }
+.ask-document-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.ask-document-actions > button { display: inline-flex; align-items: center; gap: 6px; }
+.knowledge-dialog.ask-arden-help { width: min(520px, calc(100% - 32px)); }
+.ask-arden-help-steps { display: grid; gap: 16px; margin-bottom: 0; padding-inline-start: 22px; }
+.ask-arden-help-steps li { padding-inline-start: 4px; }
+.ask-arden-help-steps li::marker { color: var(--arden-text-secondary); }
+.ask-arden-help-steps strong { display: block; margin-bottom: 4px; font-size: 14px; }
+.ask-arden-help-steps p { font-size: 13px; line-height: 1.5; }
 .ask-examples-heading { display: flex; align-items: center; justify-content: space-between; color: var(--arden-text-muted); font-size: 11px; }
 .ask-examples-heading button {
   display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px;
@@ -179,6 +193,29 @@
 .ask-message-body { max-width: 680px; color: #dedde6; font-size: 14px; line-height: 1.72; }
 .ask-message-body p { margin: 0; white-space: pre-wrap; }
 .ask-message-body :is(p, ul, ol) + :is(p, ul, ol) { margin-top: .85em; }
+
+@media (prefers-reduced-motion: no-preference) {
+  /* The completed answer stays in the DOM. Reveal its first blocks in reading order. */
+  .ask-message.is-revealing .ask-message-body > :not(.arden-ui-surface, .ask-answer-list),
+  .ask-message.is-revealing .ask-message-body :is(
+    .ask-answer-list > li, .arden-surface-prose > :not(.ask-answer-list),
+    .arden-ui-surface > :not(.arden-surface-stack, .arden-surface-prose),
+    .arden-ui-surface > .arden-surface-stack > :not(.arden-surface-prose)),
+  .ask-message.is-revealing .ask-response-actions {
+    animation: ask-answer-block-in 220ms var(--arden-motion-ease) var(--ask-reveal-delay, 0ms) both;
+  }
+  .ask-message.is-revealing .ask-message-body :nth-child(2) { --ask-reveal-delay: 55ms; }
+  .ask-message.is-revealing .ask-message-body :nth-child(3) { --ask-reveal-delay: 110ms; }
+  .ask-message.is-revealing .ask-message-body :nth-child(4) { --ask-reveal-delay: 165ms; }
+  .ask-message.is-revealing .ask-message-body :nth-child(n+5),
+  .ask-message.is-revealing .ask-response-actions { --ask-reveal-delay: 220ms; }
+  .ask-message.is-revealing:focus-within :is(.ask-message-body *, .ask-response-actions) { animation: none; }
+}
+
+@keyframes ask-answer-block-in {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: none; }
+}
 /* Answers keep the Markdown structure models write: headings, lists and emphasis, never the raw characters. */
 :is(.ask-message-body, .reader-ai-answer-text) :is(ul, ol) { margin: 0; padding-left: 1.35em; white-space: normal; }
 :is(.ask-message-body, .reader-ai-answer-text) li { white-space: pre-wrap; }

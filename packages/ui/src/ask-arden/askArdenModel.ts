@@ -5,6 +5,7 @@ import {
   type TurnHydration,
 } from "@arden/domain";
 import type { AnswerFeedback, AskArdenAnswer } from "../shared/api-client";
+import { isControlAnswer } from "../shared/question-context";
 
 export type AskArdenMessage = {
   id: string;
@@ -18,16 +19,30 @@ export type AskArdenMessage = {
   privateFeedbackToken?: string;
   noteCoverage?: "FULL" | "PARTIAL";
   insufficientEvidence?: boolean;
+  control?: boolean;
   unavailable?: boolean;
   requestId?: string;
   /** The request failed before an answer was saved; sending the same text retries it. */
   unsent?: boolean;
 };
 
-export const starterPrompts = [
-  "How does knowledge approval work?",
-  "Summarize our published onboarding guidance",
-  "Which policy covers external sharing?",
+export function isAskArdenHelpQuestion(question: string): boolean {
+  const text = question.normalize("NFC").toLowerCase().replace(/\s+/gu, " ").trim().replace(/[.?!]+$/u, "").trim();
+  const englishHelp = /^(?:how (?:do i use|can i use|to use) ask arden|how does ask arden work|what can ask arden do|help (?:me )?(?:use|with) ask arden)$/u;
+  const vietnameseHelp = /^(?:(?:cách|hướng dẫn(?: mình)?|chỉ mình cách) (?:dùng|sử dụng) ask arden|(?:dùng|sử dụng) ask arden (?:như thế nào|thế nào)|ask arden (?:dùng|sử dụng|hoạt động) (?:như thế nào|thế nào)|ask arden làm được gì)$/u;
+  return englishHelp.test(text) || vietnameseHelp.test(text);
+}
+
+export const companyStarterPrompts = [
+  { label: "How do I use Ask Arden?", icon: "book-open", draft: null },
+  { label: "Find a document", icon: "search", draft: "Find a document about " },
+  { label: "What is the process for…?", icon: "rectangle-list", draft: "What is the process for " },
+] as const;
+
+export const privateNoteStarterPrompts = [
+  { label: "Summarize this note", icon: "review", draft: "Summarize this note" },
+  { label: "What are the key points?", icon: "search", draft: "What are the key points?" },
+  { label: "What action items are listed?", icon: "rectangle-list", draft: "What action items are listed?" },
 ] as const;
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -73,6 +88,7 @@ export function parseTurnHydration(raw: unknown): TurnHydration | null {
 }
 
 export function answerMessage(answer: AskArdenAnswer, id: string): AskArdenMessage {
+  if (isControlAnswer(answer.status)) return { id, role: "assistant", body: answer.answer, control: true };
   const uiSurface = isPlainRecord(answer.uiSurface) ? (answer.uiSurface as unknown as BoundUiSurface) : null;
   const turnHydration = parseTurnHydration(answer.turnHydration);
   return {
