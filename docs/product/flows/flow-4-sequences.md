@@ -12,9 +12,9 @@
 
 **Runtime checkpoint, 2026-11-19** — The sequence below is unchanged. On disposable PostgreSQL, a reader pins the current published version without reading the author-only draft. An administrator reassignment sets the existing admin flag inside the maintenance transaction. Removing the current publication pointer, not a validity date, is what hides the reporter's detail and history. Signed-in screens remain unverified.
 
-## 2026-12-02 revision — Root/IAM alignment, expiry checks, hybrid case linking & department handoff ([ADR 0045](../../decisions/0045-flow4-governance-alignment-and-hybrid-case-linking.md))
+## 2026-12-02 revision — Root/IAM alignment, expiry checks, hybrid case linking & department handoff ([ADR 0046](../../decisions/0046-flow4-governance-alignment-and-hybrid-case-linking.md))
 
-Accepted on 2026-12-02 (implementation not started; supersedes conflicting intake, routing, and handoff steps below once implemented):
+Accepted on 2026-12-02 and implemented/live on `staging` (`PR #163` / migration `0112`, `PR #165` / migration `0114`, `PR #171`; supersedes conflicting intake, routing, and handoff steps below):
 
 ```mermaid
 flowchart TD
@@ -34,7 +34,7 @@ flowchart TD
     SIM -->|"1-click Confirm"| CM["Update pair to MANUAL + ACTIVE"]
     SIM -->|"1-click Dismiss"| DM["Update pair to DISMISSED across all reviewers (log LINK_UPDATED)"]
     CMP --> HO{"Decision?"}
-    HO -->|"Needs update"| H2["F4-05b · Request update from Owner Department (ADR 0044 -> Publishing draft)"]
+    HO -->|"Needs update"| H2["F4-05b · Request update from Owner Department (ADR 0045 -> Publishing draft)"]
     H2 --> P{"F4-06a · Verify unexpired replacement (UTC-inclusive) or applied withdrawal; bar remedy-author self-close"}
     HO -->|"No change needed"| P2["Confirm NO_CHANGE_NEEDED (refused if expired & unrenewed; requires renewal or WITHDRAWN)"]
     P -->|"Confirmed"| DONE["F4-07 · Close case, audit (selfApproved: true when ADR 0043 applies), notify reporter"]
