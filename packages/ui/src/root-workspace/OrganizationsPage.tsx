@@ -123,7 +123,7 @@ function OrganizationCard({ organization, onOpen, onDelete, onViewDeletion }: { 
       <div><dd>{organization.unreadNoticeCount}</dd><dt>Unread notices</dt></div>
       <div><dd className={organization.iamAdminCount === 0 && openable ? "is-warn" : ""}>{organization.iamAdminCount}</dd><dt>IAM admins</dt></div>
     </dl>
-    <div className="root-org-foot"><span title={footnote(organization)}>{footnote(organization)}</span>
+    <div className="root-org-foot"><span className="root-org-note" title={footnote(organization)}>{footnote(organization)}</span>
       <OrganizationActions organization={organization} onDelete={onDelete} onViewDeletion={onViewDeletion} />
       <button type="button" className="root-org-open" disabled={!openable} onClick={() => onOpen(organization)}>Open</button>
     </div>

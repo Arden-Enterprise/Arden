@@ -198,7 +198,8 @@
 .root-org-stats dd.is-warn { color: var(--arden-warning); }
 .root-org-stats dt { color: var(--arden-text-muted); font-size: 11px; line-height: 1.35; overflow-wrap: anywhere; }
 .root-org-foot { display: flex; gap: 8px; align-items: center; color: var(--arden-text-muted); font-size: 12px; }
-.root-org-foot span { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Only the footnote truncates: a broader `span` rule clipped the Actions menu, which opens above its button. */
+.root-org-note { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .root-org-open { padding: 6px 12px; border: 1px solid var(--arden-border-strong); border-radius: var(--arden-radius-sm); color: var(--arden-text-primary); background: transparent; font-weight: 650; cursor: pointer; }
 .root-org-open:not(:disabled):hover { border-color: var(--arden-violet); }
 .root-org-open:disabled { color: var(--arden-text-muted); cursor: not-allowed; }

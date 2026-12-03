@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type OrganizationDeletionPreview, type RootOrganization } from "../src/shared/api-client";
@@ -66,6 +68,24 @@ describe("Root organization deletion (ADR 0044 slice 1)", () => {
     fireEvent.keyDown(menu, { key: "Escape" });
     expect(screen.queryByRole("menu")).toBeNull();
     expect(document.activeElement).toBe(trigger);
+  });
+
+  it("keeps the open Actions menu outside any clipping box in the real stylesheet", () => {
+    // The menu opens above its button; a `span` rule in the card footer once clipped it, so a click showed nothing.
+    const style = document.createElement("style");
+    style.textContent = readFileSync(resolve(__dirname, "../src/styles/system-console.css"), "utf8");
+    document.head.append(style);
+    try {
+      renderPage();
+      fireEvent.click(screen.getByRole("button", { name: "Actions for Acme" }));
+      const menu = screen.getByRole("menu", { name: "Actions for Acme" });
+      const card = menu.closest("li")!;
+      for (let element = menu.parentElement; element && element !== card; element = element.parentElement) {
+        expect(getComputedStyle(element).overflow, element.className).not.toBe("hidden");
+      }
+    } finally {
+      style.remove();
+    }
   });
 
   it("shows pending organizations under the Deletion filter with a closed Open button", () => {
