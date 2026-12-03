@@ -1,6 +1,6 @@
 # 0045: Department-maintained published documents and multi-contributor provenance
 
-Status: accepted
+Status: accepted (UI refined on 2026-12-04: `Publishing → Department` tab removed; backend maintenance, provenance, and `Update document` flows preserved)
 Date: 2026-12-02
 Decision owner/approval: Project maintainer, explicitly confirmed in the `grill-with-docs` design session on 2026-12-02 after reviewing the conflict comparison with [0014](0014-author-owns-shared-drafts.md) (originated by the repository user on 2026-10-26, confirmed by the requesting maintainer on 2026-10-29) and [0032](0032-expired-documents-renewal-and-home-columns.md) §D, and reconciled against both single-model and cross-model adversarial reviews. Team consultation: not yet recorded; the maintainer should inform contributors relying on ADR 0014's single-author draft lock.
 Brainstorm originator / record author: Project maintainer; record written by coding agent.
@@ -28,7 +28,7 @@ Published department materials must remain maintainable by eligible teammates in
 ## Decision
 
 1. **Unpublished initial drafts stay Original-author-private:** Before a document's first publication (`NOT EXISTS (SELECT 1 FROM published_version ...)`), only its **Original author** (`company_document.author_id`) may read, edit, submit, or delete the draft, and `owner_department_id` derives from the Original author's primary department (or Root's chosen department per [0041](0041-root-and-iam-administration.md)).
-2. **Target Readers confidentiality gate for department updates:** Once a document has an **active `current_publication`**, another member may read/edit its update draft, see it under **Publishing → Department**, or gain contributor Monitor access **only** if **both** conditions hold:
+2. **Target Readers confidentiality gate for department updates:** Once a document has an **active `current_publication`**, another member may read/edit its update draft, query department-maintainable drafts via the API, or gain contributor Monitor access **only** if **both** conditions hold: *(2026-12-04 maintainer UI refinement: the separate `Publishing → Department` UI tab was removed because published department documents are browsed in `Knowledge Base` and `Workspace → Shared`, while active updates by the acting editor appear in their own `Publishing → Drafts`; backend `GET /knowledge/drafts?scope=DEPARTMENT` and `actor_can_maintain_published_document` remain enforced.)*
    - The member has an active `department_membership` (primary or secondary) in `company_document.owner_department_id` (or is Root); **and**
    - The member is **currently authorized to read `current_publication` under Target Readers** (`actor_in_reader_selection(...)` over an active, unexpired `current_publication`; Root satisfies read authority per ADR 0041).
    - **Confidential & withdrawn protection:** Excluded teammates on a `SELECTED_MEMBERS` document, teammates on a `DEPARTMENT` document targeting another department, and non-reader teammates after withdrawal or expiration never gain draft, `working_version`, `Publishing → Department`, or Monitor access. Any proposed `reader_policy` change during an update remains visible in Flow 2 review and subject to reviewer narrowing.

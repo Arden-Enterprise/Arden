@@ -19,17 +19,19 @@ vi.mock("../src/knowledge/ArdenRichTextEditor", () => import("./richEditorStub")
 
 describe("workspace routes", () => {
   it("round-trips every workspace screen through its path", () => {
-    const paths = ["/", "/master-list", "/master-list/version-1", "/publishing", "/publishing/submissions", "/publishing/new", "/documents/version-1", "/publishing/drafts/draft-1", "/reports/case-1",
+    const paths = ["/", "/knowledge-base", "/knowledge-base/version-1", "/publishing", "/publishing/submissions", "/publishing/new", "/documents/version-1", "/publishing/drafts/draft-1", "/reports/case-1",
       "/reviews", "/reviews/submission-1", "/reviews/maintenance", "/reviews/maintenance/case-1",
       "/ask", "/ask/chat-1", "/workspace", "/workspace/pdfs", "/workspace/pdfs/file-1", "/workspace/notes/note-1",
       "/workspace/folders/c-1", "/workspace/trash", "/workspace/archive", "/workspace/shared", "/workspace/shared/version-1", "/reports",
       "/admin"];
     for (const path of paths) expect(workspacePath(parseWorkspacePath(path)!)).toBe(path);
+    expect(workspacePath(parseWorkspacePath("/master-list")!)).toBe("/knowledge-base");
+    expect(workspacePath(parseWorkspacePath("/master-list/version-1")!)).toBe("/knowledge-base/version-1");
     expect(parseWorkspacePath("/ask/")).toEqual({ view: "ask-arden", conversationId: null });
   });
 
   it("rejects addresses that are not workspace screens", () => {
-    for (const path of ["/invite/abc", "/reset-password", "/documents", "/documents/a/b", "/master-list/a/b", "/new/x", "/admin/x",
+    for (const path of ["/invite/abc", "/reset-password", "/documents", "/documents/a/b", "/knowledge-base/a/b", "/master-list/a/b", "/new/x", "/admin/x",
       "/private/notes", "/private/other", "/reviews/maintenance/a/b", "/documents/a%2Fb", "/unknown"]) {
       expect(parseWorkspacePath(path)).toBeNull();
     }
@@ -269,6 +271,10 @@ describe("ArdenShell browser history", () => {
     vi.mocked(apiClient.listKnowledgeSubmissions).mockResolvedValue(submissions);
     await enterWorkspace();
     fireEvent.click(within(screen.getByRole("navigation", { name: "Workspace" })).getByRole("button", { name: "Publishing" }));
+    const publishingNav = within(await screen.findByRole("navigation", { name: "Publishing" }));
+    expect(publishingNav.getAllByRole("button").map(button => button.textContent)).toEqual(["Drafts", "Submissions"]);
+    expect(publishingNav.queryByRole("button", { name: "Department" })).toBeNull();
+    expect(vi.mocked(apiClient.listKnowledgeDrafts).mock.calls.every(call => call[2] !== "DEPARTMENT")).toBe(true);
     const draftTable = within(await screen.findByRole("table", { name: "Drafts" }));
     expect(draftTable.getAllByRole("row")).toHaveLength(11);
     fireEvent.click(within(screen.getByRole("navigation", { name: "Drafts pages" })).getByRole("button", { name: "Next page" }));
@@ -286,23 +292,29 @@ describe("ArdenShell browser history", () => {
     expect(screen.getByText("No matching submissions")).toBeTruthy();
   });
 
-  it("opens a Home type shortcut in Master List with the Type filter applied", async () => {
+  it("opens a Home type shortcut in Knowledge Base as its own top-level page with the Type filter applied", async () => {
     const guide: apiClient.PublishedKnowledge = { ...organizationPublication,
       management: { type: "Guide", version: "1.0", expirationDate: null, changeNote: "" } };
     vi.mocked(apiClient.listPublishedKnowledge).mockImplementation(async (_platform, _org, scope) =>
       scope === "ORGANIZATION" ? [guide] : []);
     await enterWorkspace();
     const nav = within(screen.getByRole("navigation", { name: "Workspace" }));
+    expect(nav.getByRole("button", { name: "Home" }).getAttribute("aria-current")).toBe("page");
+    expect(nav.getByRole("button", { name: "Knowledge Base" }).getAttribute("aria-current")).toBeNull();
     fireEvent.click(await screen.findByRole("button", { name: /^Guide$/ }));
-    expect(window.location.pathname).toBe("/master-list");
-    expect(screen.getByRole("heading", { name: "Master List" })).toBeTruthy();
+    expect(window.location.pathname).toBe("/knowledge-base");
+    expect(screen.getByRole("heading", { name: "Knowledge Base" })).toBeTruthy();
+    expect(nav.getByRole("button", { name: "Knowledge Base" }).getAttribute("aria-current")).toBe("page");
+    expect(nav.getByRole("button", { name: "Home" }).getAttribute("aria-current")).toBeNull();
     expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Type" }).value).toBe("Guide");
     fireEvent.click(nav.getByRole("button", { name: "Home" }));
     await screen.findByRole("heading", { name: "Handbooks" });
+    await waitFor(() => expect(window.location.pathname).toBe("/"));
     expect(nav.getByRole("button", { name: "Home" }).getAttribute("aria-current")).toBe("page");
+    expect(nav.getByRole("button", { name: "Knowledge Base" }).getAttribute("aria-current")).toBeNull();
   });
 
-  it("searches only Organization publications in Master List and returns to the filtered results", async () => {
+  it("searches only Organization publications in Knowledge Base and returns to the filtered results", async () => {
     const travel = { ...organizationPublication, id: "travel-policy", draftId: "travel", title: "Business travel procedure" };
     const list = vi.mocked(apiClient.listPublishedKnowledge).mockImplementation(async (_platform, _org, scope) =>
       scope === "ORGANIZATION" ? [organizationPublication, travel] : [departmentPublication]);
@@ -311,24 +323,27 @@ describe("ArdenShell browser history", () => {
     await waitFor(() => expect(list).toHaveBeenCalledWith("web", "org-1", "ORGANIZATION"));
     expect(list.mock.calls.filter(call => call[2] === "ORGANIZATION")).toHaveLength(1);
     list.mockClear();
-    fireEvent.click(screen.getByRole("button", { name: "Master List" }));
-    const table = within(await screen.findByRole("table", { name: "Master List" }));
+    const nav = within(screen.getByRole("navigation", { name: "Workspace" }));
+    fireEvent.click(nav.getByRole("button", { name: "Knowledge Base" }));
+    const table = within(await screen.findByRole("table", { name: "Knowledge Base" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/knowledge-base"));
+    expect(nav.getByRole("button", { name: "Knowledge Base" }).getAttribute("aria-current")).toBe("page");
     expect(table.queryByText(departmentPublication.title)).toBeNull();
     const search = screen.getByRole("searchbox", { name: "Search organization documents" });
     fireEvent.change(search, { target: { value: "annual leave" } });
     expect(table.queryByText(travel.title)).toBeNull();
     fireEvent.click(table.getByRole("button", { name: /Read Annual leave policy/ }));
     await screen.findByRole("heading", { name: organizationPublication.title });
-    await waitFor(() => expect(window.location.pathname).toBe("/master-list/organization-policy"));
+    await waitFor(() => expect(window.location.pathname).toBe("/knowledge-base/organization-policy"));
     expect(load).toHaveBeenCalledWith("web", "org-1", organizationPublication.id);
-    fireEvent.click(within(screen.getByRole("main")).getByRole("button", { name: "Master List" }));
+    fireEvent.click(within(screen.getByRole("main")).getByRole("button", { name: "Knowledge Base" }));
     expect(await screen.findByDisplayValue("annual leave")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Read Business travel/ })).toBeNull();
   });
 
   it.each([
-    { publication: organizationPublication, isAuthor: true, readerPath: "/master-list/organization-policy", back: "Master List", backPath: "/master-list" },
-    { publication: organizationPublication, isAuthor: false, readerPath: "/master-list/organization-policy", back: "Master List", backPath: "/master-list" },
+    { publication: organizationPublication, isAuthor: true, readerPath: "/knowledge-base/organization-policy", back: "Knowledge Base", backPath: "/knowledge-base" },
+    { publication: organizationPublication, isAuthor: false, readerPath: "/knowledge-base/organization-policy", back: "Knowledge Base", backPath: "/knowledge-base" },
     { publication: departmentPublication, isAuthor: true, readerPath: "/workspace/shared/restricted-policy", back: "Workspace", backPath: "/workspace" },
     { publication: { ...organizationPublication, id: "earlier-policy", earlier: true }, isAuthor: false,
       readerPath: "/documents/earlier-policy", back: "Home", backPath: "/" },
@@ -353,7 +368,7 @@ describe("ArdenShell browser history", () => {
     await waitFor(() => expect(window.location.pathname).toBe(backPath));
   });
 
-  it("opens an answer's primary source in Master List reader even without a passage anchor", async () => {
+  it("opens an answer's primary source in Knowledge Base reader even without a passage anchor", async () => {
     const documentId = "00000000-0000-4000-8000-000000000001";
     const versionId = "00000000-0000-4000-8000-000000000002";
     const publication = { ...organizationPublication, id: versionId, draftId: documentId, isAuthor: true };
@@ -385,7 +400,7 @@ describe("ArdenShell browser history", () => {
     fireEvent.click(ask.getByRole("button", { name: "Send message" }));
     fireEvent.click(await ask.findByRole("button", { name: "Open primary source" }));
     await screen.findByRole("heading", { name: publication.title });
-    await waitFor(() => expect(window.location.pathname).toBe(`/master-list/${versionId}`));
+    await waitFor(() => expect(window.location.pathname).toBe(`/knowledge-base/${versionId}`));
     expect(load).toHaveBeenCalledWith("web", "org-1", versionId);
   });
 
@@ -393,10 +408,10 @@ describe("ArdenShell browser history", () => {
     const load = vi.spyOn(apiClient, "loadPublishedKnowledge").mockResolvedValue(departmentPublication);
     window.history.replaceState(null, "", "/master-list/restricted-policy");
     await enterWorkspace();
-    await screen.findByText("This document is unavailable in Master List.");
+    await screen.findByText("This document is unavailable in Knowledge Base.");
     expect(screen.queryByRole("heading", { name: departmentPublication.title })).toBeNull();
     expect(load).toHaveBeenCalledWith("web", "org-1", "restricted-policy");
-    await waitFor(() => expect(window.location.pathname).toBe("/master-list"));
+    await waitFor(() => expect(window.location.pathname).toBe("/knowledge-base"));
     expect(vi.mocked(apiClient.listPublishedKnowledge).mock.calls.filter(call => call[2] !== "SHARED")).toEqual([["web", "org-1", "ORGANIZATION"]]);
   });
 

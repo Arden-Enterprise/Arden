@@ -28,7 +28,6 @@ function OrganizationOverview({ items, catalog, catalogError, catalogLoading, on
     <section className="km-browse-types" aria-labelledby="km-types">
       <header className="km-section-heading">
         <h2 id="km-types">Browse by type</h2>
-        <button type="button" className="secondary-button" onClick={() => onBrowse(emptyLibraryFilters())}>Master List</button>
       </header>
       <div className="km-types">
         {knowledgeTypes.map(type => <button key={type} type="button" onClick={() => onBrowse({ ...emptyLibraryFilters(), type })}>

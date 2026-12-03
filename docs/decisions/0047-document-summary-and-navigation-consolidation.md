@@ -1,6 +1,6 @@
 # 0047: AI-generated author-editable Document summary and workspace navigation consolidation
 
-Status: accepted
+Status: accepted (navigation split refined on 2026-12-04: `Knowledge Base` restored as its own top-level sidebar page and `Publishing → Department` tab removed)
 Date: 2026-12-02
 Decision owner/approval: Project maintainer, explicitly confirmed in the `grill-with-docs` design session on 2026-12-02 (summary recorded below) against `origin/staging` `a5fce7d` (incorporating [0042](0042-workspace-publishing.md), PR `#156`) and reconciled against both single-model and cross-model adversarial reviews. Team consultation: not yet recorded; the maintainer should inform teammates touching Home, Master List, Ask Arden, or `KnowledgeMetadataFields`.
 Brainstorm originator / record author: Project maintainer; record written by coding agent.
@@ -61,6 +61,14 @@ Captured directly in-repo per [specifications.md](../engineering/rules/specifica
 | Editable Document summary (Q4, Q11, Q15) | Authoring-time optional `metadata.summary` (max 600 code points) + 1-click `Summarize with AI` frozen through Flow 2 review under `0011`; `Edit summary` opens standard Flow 2 update draft; rename `Arden AI (Ctrl J)` tab to `Key takeaways`. | [0047](0047-document-summary-and-navigation-consolidation.md) |
 | Button & navigation consolidation (Q5, Q12, Q16, Q17) | Preserve `0042` (`Workspace` + `Publishing`), merge `Master List` into `Home`, move `Ask Arden` to Topbar-only, unify `Report an issue`, trim duplicate `Manage handbooks` / `Closed reports` / per-row `View in Graph`, keep legacy redirects. | [0047](0047-document-summary-and-navigation-consolidation.md) |
 | Branching & review workflow (Q17, Q18) | Reconcile with [0042](0042-workspace-publishing.md) (`a5fce7d`) and [0043](0043-self-approval-permission.md) (merged in PR `#157`, `a4a3619`), author docs packet on `docs/flow4-provenance-summary-consolidation`, run single-model + cross-model adversarial review before implementation. | [0045](0045-department-maintained-documents-and-provenance.md), [0046](0046-flow4-governance-alignment-and-hybrid-case-linking.md), [0047](0047-document-summary-and-navigation-consolidation.md) |
+
+## 2026-12-04 Navigation Refinement
+
+- **Decision owner/approval:** Project maintainer, explicitly requested on 2026-12-04 against `origin/staging` (`9177ffc8`, after the Workspace/Home refresh in `ebe0d064`/`3b0d4e09` removed `KnowledgeHomeNavigation` while keeping the separate register screen).
+- **Changes accepted:**
+  1. **Standalone `Knowledge Base` sidebar page (renamed from `Master List`):** Add **`Knowledge Base`** (`WORK`: `Home`, `Knowledge Base`, `Workspace`, `Publishing`, `Graph`) as its own top-level destination at `/knowledge-base` (and `/knowledge-base/:id`), keeping `/master-list` and `/master-list/:id` as backwards-compatible aliases. Clicking a Type tile or Handbook card on `Home` enters `Knowledge Base` with that filter applied and switches active sidebar state cleanly from `Home` to `Knowledge Base`; clicking a `Newly published` document on `Home` opens the reader with `← Home` returning directly to `Home`.
+  2. **Remove `Publishing → Department` tab:** Keep **`Drafts`** and **`Submissions`** in `Publishing` (`ServerKnowledgeFeaturePage.tsx`). Department-owned published documents are already browsed in `Knowledge Base` (and `Workspace → Shared`), where eligible `Owner Department` teammates start updates via `Update document` / `Edit summary` (and active edits appear in the editor's own `Publishing → Drafts`). Backend `GET /knowledge/drafts?scope=DEPARTMENT`, `actor_can_maintain_published_document`, single-editor lock, `discardUpdateDraft`, provenance, and ownership transfer under [ADR 0045](0045-department-maintained-documents-and-provenance.md) remain unchanged.
+  3. **Preserved from 2026-12-02:** Topbar-only **Ask Arden**, unified **`Report an issue`**, Document summary (`metadata.summary`), `Key takeaways`, and single `Manage handbooks` / no per-row `View in Graph` remain unchanged.
 
 ## Verification and rollout
 

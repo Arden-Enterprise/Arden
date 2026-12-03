@@ -93,5 +93,7 @@ describe("Home header actions", () => {
     await screen.findByRole("heading", { name: item.title });
     expect(load).toHaveBeenCalledWith("web", "org", item.id);
     expect(screen.queryByRole("dialog", { name: "Newly published" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Home" }));
+    expect(await screen.findByRole("region", { name: "Newly published" })).toBeTruthy();
   });
 });
