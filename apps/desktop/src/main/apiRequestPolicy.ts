@@ -249,17 +249,29 @@ function summaryBody(body: string | undefined): boolean {
   } catch { return false; }
 }
 
+function questionText(value: unknown, limit: number): boolean {
+  return typeof value === "string" && Boolean(value.trim()) && Array.from(value).length <= limit;
+}
+
+function questionContext(value: unknown): boolean {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    && Object.keys(value).every(key => key === "question" || key === "clarification")
+    && "question" in value && questionText(value.question, 4_000)
+    && (!("clarification" in value) || questionText(value.clarification, 500));
+}
+
 function questionBody(body: string | undefined, versioned = false): boolean {
-  if (!body || body.length > 25_000) return false;
+  if (!body || body.length > 51_100) return false;
   try {
     const value: unknown = JSON.parse(body);
     return typeof value === "object" && value !== null && !Array.isArray(value)
-      && Object.keys(value).sort().join() === (versioned ? "expectedVersion,query,requestId" : "query,requestId")
+      && Object.keys(value).every(key => ["query", "requestId", "context"].includes(key) || (versioned && key === "expectedVersion"))
+      && (!("context" in value) || questionContext(value.context))
       && (!versioned || ("expectedVersion" in value && typeof value.expectedVersion === "number"
         && Number.isInteger(value.expectedVersion) && value.expectedVersion >= 1 && value.expectedVersion <= 2_147_483_647))
       && "requestId" in value && "query" in value
       && typeof value.requestId === "string" && uuidPattern.test(value.requestId)
-      && typeof value.query === "string" && Boolean(value.query.trim()) && Array.from(value.query).length <= 4_000;
+      && questionText(value.query, 4_000);
   } catch { return false; }
 }
 

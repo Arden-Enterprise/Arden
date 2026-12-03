@@ -103,7 +103,7 @@ export function DocumentItemBlock({
   ctx: SurfaceRenderContext;
 }) {
   const doc = safeGetOwn(ctx.hydratedDocuments, node.publishedVersionId);
-  if (!doc) {
+  if (!doc || doc.documentId !== node.documentId || doc.publishedVersionId !== node.publishedVersionId) {
     return (
       <div className="arden-surface-doc is-unavailable" role="status">
         <Icon name="document" size={15} />
@@ -112,8 +112,10 @@ export function DocumentItemBlock({
     );
   }
 
+  const isResult = ctx.surface.display === "DOCUMENT_RESULTS";
+  const summarizing = ctx.summarizingVersionId === doc.publishedVersionId;
   return (
-    <div className="arden-surface-doc">
+    <div className={isResult ? "arden-surface-doc is-search-result" : "arden-surface-doc"}>
       <div className="arden-surface-doc-facts">
         <div className="arden-surface-doc-head">
           <span className="arden-surface-doc-icon">
@@ -131,6 +133,23 @@ export function DocumentItemBlock({
           <span className="arden-surface-meta-pill">{formatReaderScope(doc.readerScope)}</span>
         </div>
       </div>
+      {isResult && <div className="ask-document-actions">
+        {ctx.onAction && <button type="button" className="secondary-button" aria-label={"Open document · " + doc.title}
+          onClick={(event) => ctx.onAction?.({ kind: "open_reader", label: "Open document",
+            documentId: doc.documentId, publishedVersionId: doc.publishedVersionId }, event.currentTarget)}>
+          <Icon name="open-external" size={13} /> Open document
+        </button>}
+        {ctx.onSummarizeDocument && <button type="button" className="secondary-button"
+          aria-label={(summarizing ? "Summarizing · " : "Summarize · ") + doc.title}
+          disabled={ctx.documentActionsBusy} onClick={() => ctx.onSummarizeDocument?.(doc)}>
+          <Icon name="rectangle-list" size={13} /> {summarizing ? "Summarizing…" : "Summarize"}
+        </button>}
+        {ctx.onAskAboutDocument && <button type="button" className="secondary-button"
+          aria-label={"Ask about this document · " + doc.title}
+          disabled={ctx.documentActionsBusy} onClick={() => ctx.onAskAboutDocument?.(doc)}>
+          <Icon name="chat" size={13} /> Ask about this document
+        </button>}
+      </div>}
       {node.highlightNote && (
         <aside
           className="arden-surface-ai-note"

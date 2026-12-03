@@ -13,6 +13,7 @@ import { createSmtpMailer, smtpConfigurationFromEnvironment } from "./email/smtp
 import { LocalFlow1TestInvitationMailer } from "./email/local-flow1-test-mailer.js";
 import { isKietLocalFlow1TestTarget, kietLocalFlow1TestActor } from "./auth/remote-flow1-test.js";
 import { HttpAskArdenClient } from "./answers/ai-client.js";
+import { readJevRerankConfig } from "./answers/jev-rerank.js";
 import { HttpArdenAiClient } from "./indexing/ai-client.js";
 import { PgIndexGenerationStore } from "./indexing/store.js";
 import { IndexingWorker, indexWorkerLeaseSeconds } from "./indexing/worker.js";
@@ -235,6 +236,7 @@ const app = buildApp({
   storage: contentStorage,
   invitationMailer,
   askArden,
+  jevRerank: readJevRerankConfig(process.env),
   useUiSurfaceV3,
   privateNoteAiOrganizations,
   reviewerAiOrganizations,

@@ -1,5 +1,6 @@
 %% Flow 3 — Knowledge Graph, Governed Discovery, Conversations & AI Telemetry (11 Flow 3 tables + anchors).
 %% Derived visual reference from SQL migrations 0001-0092 (staging 57b09d8, 2026-11-29).
+%% Migration 0115 expands conversation_turn.status for routing and retrieval outcomes.
 %% Specs and SQL migrations are the source of truth; this ERD is a derived view.
 %% Render monochrome PNG/SVG with ../mermaid-erd-style.json.
 erDiagram
@@ -51,7 +52,7 @@ erDiagram
         uuid organization_id FK
         integer sequence
         uuid request_id
-        text status
+        text status "grounded or routing outcome"
         jsonb surface "nullable"
     }
     turn_evidence {

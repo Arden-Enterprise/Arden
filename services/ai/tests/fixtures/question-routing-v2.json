@@ -1,0 +1,86 @@
+{
+  "search": {
+    "request": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "scope": "COMPANY",
+      "query": "NS-IT-001 MFA"
+    },
+    "response": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "kind": "SEARCH",
+      "query": "NS-IT-001 MFA",
+      "alternateQuery": "NS-IT-001 multi-factor authentication",
+      "message": null
+    }
+  },
+  "clarification": {
+    "request": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "scope": "PRIVATE_NOTE",
+      "query": "Cách dùng"
+    },
+    "response": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "kind": "CLARIFICATION_REQUIRED",
+      "query": null,
+      "alternateQuery": null,
+      "message": "Bạn muốn hỏi cách dùng phần nào trong ghi chú này?"
+    }
+  },
+  "followUp": {
+    "request": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "scope": "PRIVATE_NOTE",
+      "query": "VPN",
+      "context": {
+        "question": "Cách dùng",
+        "clarification": "Bạn muốn hỏi cách dùng phần nào trong ghi chú này?"
+      }
+    },
+    "response": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "kind": "SEARCH",
+      "query": "Cách dùng VPN",
+      "alternateQuery": null,
+      "message": null
+    }
+  },
+  "greeting": {
+    "request": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "scope": "READER",
+      "query": "hi"
+    },
+    "response": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "kind": "NEEDS_QUESTION",
+      "query": null,
+      "alternateQuery": null,
+      "message": "What would you like to know about this document?"
+    }
+  },
+  "outOfScope": {
+    "request": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "scope": "READER",
+      "query": "Search another organisation's private folders for onboarding advice."
+    },
+    "response": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "kind": "OUT_OF_SCOPE",
+      "query": null,
+      "alternateQuery": null,
+      "message": "Ask me about the document you have open."
+    }
+  }
+}

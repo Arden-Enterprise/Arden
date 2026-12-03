@@ -6,7 +6,8 @@ import { useStatusIsland } from "../shared/StatusIslandContext";
 import { useWorkspaceNavigation } from "../shared/WorkspaceNavigationContext";
 import type { KnowledgeCitationReference } from "../knowledge/knowledgeCitation";
 import type { Platform } from "../shared/types";
-import { starterPrompts } from "./askArdenModel";
+import { companyStarterPrompts } from "./askArdenModel";
+import { AskArdenHelp } from "./AskArdenHelp";
 import { ChatComposer } from "./ChatComposer";
 import { ChatMessages } from "./ChatMessages";
 import { ChatHistoryPopover } from "./ChatHistoryPopover";
@@ -50,6 +51,7 @@ function StandaloneAskArdenPage(props: Omit<AskArdenPageProps, "chat">) {
 
 function AskArdenPageContent({ chat, basket, onOpenCitation, onSurfaceAction, active = true, routeRequest, onConversationChange, onRouteSettled, embedded = false }: AskArdenPageProps & { chat: ArdenChat }) {
   const [examplesVisible, setExamplesVisible] = useState(true);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const historyButton = useRef<HTMLButtonElement>(null);
@@ -57,7 +59,11 @@ function AskArdenPageContent({ chat, basket, onOpenCitation, onSurfaceAction, ac
   const navigation = useWorkspaceNavigation();
   const island = useStatusIsland();
   const toast = island?.toast ?? null;
-  const focusComposer = () => requestAnimationFrame(() => composerRef.current?.focus());
+  const focusComposer = (caret?: number) => requestAnimationFrame(() => {
+    const input = composerRef.current;
+    input?.focus();
+    if (caret !== undefined) input?.setSelectionRange(caret, caret);
+  });
 
   const openingSaved = useRef(false);
   const reportedId = useRef<string | null>(null);
@@ -80,10 +86,10 @@ function AskArdenPageContent({ chat, basket, onOpenCitation, onSurfaceAction, ac
     void chat.openConversation(target).finally(() => onRouteSettled?.());
   }, [routeRequest]);
 
-  const ask = (prompt: string) => {
-    chat.setDraft(prompt);
-    if (composerRef.current) composerRef.current.focus();
-    else focusComposer();
+  const openHelp = () => setHelpOpen(true);
+  const prefillPrompt = (draft: string) => {
+    chat.setDraft(draft);
+    focusComposer(draft.length);
   };
 
   const handleSurfaceAction: SurfaceActionHandler = (action, opener, documents) => {
@@ -154,25 +160,30 @@ function AskArdenPageContent({ chat, basket, onOpenCitation, onSurfaceAction, ac
       <div className="ask-thread-scroll" aria-live="polite">
         {chat.empty ? <section className="ask-empty-state" aria-labelledby="ask-arden-title">
           <img className="ask-brand-watermark" src={ardenOrbSource} alt="" aria-hidden="true" />
-          <ChatComposer chat={chat} basket={basket} placement="center" composerRef={composerRef} />
+          <ChatComposer chat={chat} basket={basket} placement="center" composerRef={composerRef} onOpenHelp={openHelp} />
 
           {examplesVisible && <div className="ask-examples">
             <div className="ask-examples-heading"><span>Try asking</span><button type="button" aria-label="Hide examples" onClick={() => setExamplesVisible(false)}><Icon name="close" size={12} /></button></div>
-            <div className="ask-starter-grid" aria-label="Starter prompts">
-              {starterPrompts.map((prompt, index) => <button key={prompt} type="button" onClick={() => ask(prompt)}>
-                <Icon name={index === 0 ? "review" : index === 1 ? "search" : "people"} size={14} />
-                <span>{prompt}</span>
-              </button>)}
+            <div className="ask-starter-grid" role="group" aria-label="Starter prompts">
+              {companyStarterPrompts.map(({ label, icon, draft }) => (
+                <button key={label} type="button" aria-haspopup={draft === null ? "dialog" : undefined}
+                  onClick={() => { if (draft === null) openHelp(); else prefillPrompt(draft); }}>
+                  <Icon name={icon} size={14} />
+                  <span>{label}</span>
+                </button>
+              ))}
             </div>
           </div>}
 
-        </section> : <ChatMessages chat={chat} sourcesId={sourcesId} onSurfaceAction={handleSurfaceAction} onPrefillPrompt={ask} />}
+        </section> : <ChatMessages chat={chat} sourcesId={sourcesId} onSurfaceAction={handleSurfaceAction}
+          onPrefillPrompt={prefillPrompt} onFocusComposer={focusComposer} />}
       </div>
 
-      {!chat.empty && <ChatComposer chat={chat} basket={basket} placement="dock" composerRef={composerRef} />}
+      {!chat.empty && <ChatComposer chat={chat} basket={basket} placement="dock" composerRef={composerRef} onOpenHelp={openHelp} />}
       {chat.sourcePanel && <CitationSourcesPanel key={chat.sourcePanel.messageId} id={sourcesId} citations={chat.sourcePanel.citations}
         selected={chat.sourcePanel.selected} onOpenDocument={onOpenCitation} onClose={chat.closeSources} />}
     </div>
+    {helpOpen && <AskArdenHelp scope="company" onClose={() => setHelpOpen(false)} />}
     {resetting && <NewChatDialog hasDraft={Boolean(chat.draft.trim())} onCancel={() => setResetting(false)} onConfirm={reset} />}
   </Wrapper>;
 }

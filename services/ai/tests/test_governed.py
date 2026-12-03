@@ -124,6 +124,23 @@ def generation() -> GenerationRequest:
     )
 
 
+def test_candidates_return_sixteen_rrf_seeds_and_preserve_baseline() -> None:
+    documents = [document(f"MFA rule {index}", f"{index:064x}") for index in range(1, 21)]
+    search = Search(dense=documents, lexical=documents)
+    service = GovernedAnswerer(HybridRetriever(search), Generator())
+    client = TestClient(create_api(service_token=SecretStr("test-only"), governed=service))
+    body = request().model_dump(mode="json", by_alias=True)
+    headers = {"Authorization": "Bearer test-only"}
+    result = client.post("/v2/retrieval-candidates", json=body, headers=headers)
+    assert result.status_code == 200
+    candidate_result = result.json()
+    assert [chunk["chunkId"] for chunk in candidate_result.pop("candidates")] == [
+        f"{index:064x}" for index in range(1, 17)
+    ]
+    assert len(search.calls) == 2
+    assert client.post("/v2/retrievals", json=body, headers=headers).json() == candidate_result
+
+
 def test_lexical_codes_unicode_and_deterministic_fusion() -> None:
     assert "ns-it-001" in lexical_tokens("\uff2e\uff33-IT-001")
     assert lexical_tokens("QUYỀN truy cập") == ["quyền", "truy", "cập"]

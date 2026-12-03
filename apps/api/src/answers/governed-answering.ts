@@ -10,7 +10,9 @@ import {
 } from "@arden/domain";
 import type { ArdenDataRepository, AuthorizedAiSource } from "../db/repository.js";
 import { canRead } from "../target-readers/policy.js";
+import type { ReaderSummary, ReaderSummaryResult } from "../reader-ai/summary.js";
 import type { AskArdenClient } from "./ai-client.js";
+import { rankWithJev, retrieveForJev, type JevRerankConfig, type RerankObserver } from "./jev-rerank.js";
 import type {
   AnswerFeedback,
   Conversation,
@@ -19,6 +21,8 @@ import type {
   ConversationTurn,
   SurfaceBinding,
 } from "./conversation-store.js";
+import { isEvidenceAnswer, measureQuestionStage, noMatchAnswer, routeQuestion, routingAnswer,
+  type QuestionRoute, type QuestionStage, type QuestionStageObserver } from "./question-routing.js";
 import { citationPage } from "./citation-page.js";
 import { recordUsageBestEffort, type ProviderUsageEvent, type UsageTelemetryFailure } from "./usage-contracts.js";
 import {
@@ -26,7 +30,6 @@ import {
   GovernedAnswerError,
   parseGenerationResponse,
   parseGenerationV3Response,
-  parseRetrievalResponse,
   sourceLabel,
   type DialogueTurn,
   type Evidence,
@@ -39,9 +42,12 @@ import {
   buildSourceCatalogAndHandleMap,
   computeTurnHydration,
   stripUnauthorizedHandoffs,
+  documentResultsSurface,
   synthesizeFallbackSurface,
   type TurnSurfaceInput,
 } from "./ui-surface-hydrator.js";
+
+export type SummarySource = { sourceRequestId: string; documentId: string; publishedVersionId: string };
 
 export type AnswerInput = {
   conversationId: string;
@@ -49,6 +55,9 @@ export type AnswerInput = {
   expectedRevision: number;
   query: string;
   scopeFilter?: AnswerScopeFilter;
+  summarySource?: SummarySource;
+  focusSource?: SummarySource;
+  signal?: AbortSignal;
 };
 
 type AnswerRepository = Pick<
@@ -57,7 +66,7 @@ type AnswerRepository = Pick<
 
 export type PublicConversationTurn = Omit<
   ConversationTurn,
-  "evidence" | "status" | "surfaceBindings" | "scopeFilterHash"
+  "evidence" | "status" | "surfaceBindings" | "scopeFilterHash" | "documentFocus"
 > & {
   status: ConversationTurn["status"] | "UNAVAILABLE";
   uiSurface: BoundUiSurface | null;
@@ -71,6 +80,7 @@ export type ConversationView = Omit<Conversation, "turns" | "hasMore"> & {
 };
 
 export type AnswerResult = StoredAnswer & {
+  documentFocusCleared?: boolean;
   conversationId: string;
   revision: number;
   turnId: string;
@@ -87,9 +97,38 @@ export interface GovernedAnsweringOptions {
   onSurfaceFallback?: (reasonCode: string) => void;
   onUsageFailure?: UsageTelemetryFailure;
   onResultFailure?: UsageTelemetryFailure;
+  onQuestionStage?: QuestionStageObserver;
+  jevRerank?: JevRerankConfig;
+  readerSummary?: Pick<ReaderSummary, "summarize"> | null;
+  onRerankAttempt?: RerankObserver;
 }
 
 const unavailable = () => new GovernedAnswerError("ACCESS_CHANGED");
+const documentLookup = (question: string) =>
+  /^(?:please\s+)?(?:find|locate|search for|show me)\s+[^?!.]*\b(?:documents?|polic(?:y|ies)|guides?|procedures?|forms?)\b/iu.test(question.trim())
+  || /^(?:tìm(?: giúp mình)?|cho mình xem)\s+(?:(?:các|một)\s+)?(?:tài liệu|chính sách|quy định|quy trình|hướng dẫn|biểu mẫu)(?:\s|$)/iu.test(question.trim());
+
+function documentSummaryAnswer(summary: ReaderSummaryResult): StoredAnswer {
+  const citations: PublicCitation[] = [];
+  const points = summary.points.slice(0, 12).map((point) => {
+    citations.push(point.citations[0]!);
+    return "- " + point.text.replace(/\s+/gu, " ").replace(/\s*\[\d+\]/gu, "") + " [" + citations.length + "]";
+  });
+  return { status: "ANSWERED", answer: points.join("\n"), citations };
+}
+
+const sourceScopeHash = (source: SummarySource) =>
+  createHash("sha256").update(JSON.stringify([source.sourceRequestId, source.documentId, source.publishedVersionId])).digest("hex");
+
+function endFocusedTopic(question: string): string | null {
+  const text = question.normalize("NFC").trim().toLowerCase().replace(/[.!,?]+$/u, "").trim();
+  if (/^(?:đủ rồi|thôi đủ rồi|cảm ơn(?: bạn| arden)?|cám ơn(?: bạn| arden)?|xong rồi)$/u.test(text)) {
+    return "Được, mình dừng chủ đề này.";
+  }
+  return /^(?:thanks(?: arden)?|thank you(?: arden)?|that's (?:enough|all)|done)$/u.test(text) ? "Okay, we can leave that topic here." : null;
+}
+
+const CLARIFICATION_LIFETIME_MS = 15 * 60_000;
 const MAX_EVIDENCE_LOCATIONS = 64;
 const CONVERSATION_RESPONSE_BYTES = 2 * 1024 * 1024;
 const identity = (reference: EvidenceReference) => `${reference.generationId}:${reference.chunkId}`;
@@ -189,8 +228,10 @@ export class GovernedAnswering {
   }
 
   private recordAnswer(user: string, organization: string, turn: ConversationTurn) {
+    const status = turn.status;
+    if (!isEvidenceAnswer(status)) return;
     return recordUsageBestEffort(() => this.repository.recordAiAnswerResult?.(
-      user, organization, turn.requestId, "CHAT", turn.status, turn.citations.length,
+      user, organization, turn.requestId, "CHAT", status, turn.citations.length,
     ) ?? Promise.resolve(), this.options?.onResultFailure);
   }
 
@@ -325,7 +366,7 @@ export class GovernedAnswering {
     for (const turn of conversation.turns) {
       if (!initiallyAvailable.has(turn.id)) continue;
       const validatedSurface = validateStoredOrNull(turn.uiSurface, turn.citations.length);
-      if (validatedSurface) {
+      if (validatedSurface && isEvidenceAnswer(turn.status)) {
         hydrationInputs.push({
           id: turn.id,
           status: turn.status,
@@ -345,6 +386,7 @@ export class GovernedAnswering {
         evidence: _evidence,
         surfaceBindings: _surfaceBindings,
         scopeFilterHash: _scopeFilterHash,
+        documentFocus: _documentFocus,
         uiSurface: _rawSurface,
         ...visible
       } = turn;
@@ -378,6 +420,7 @@ export class GovernedAnswering {
     const history: DialogueTurn[] = [], references: EvidenceReference[] = [];
     let characters = 0;
     for (const turn of conversation.turns.slice(-4).reverse()) {
+      if (turn.status !== "ANSWERED") continue;
       if (allowedVersions && (turn.evidence.length === 0
         || turn.evidence.some((reference) => !allowedVersions.has(reference.publishedVersionId))
         || collectTurnBindingVersionIds(turn).some((versionId) => !allowedVersions.has(versionId)))) continue;
@@ -418,16 +461,38 @@ export class GovernedAnswering {
     });
   }
 
+  private async resolveDocumentResult(user: string, organization: string, conversation: Conversation, target: SummarySource) {
+    const original = conversation.turns.find((turn) => turn.requestId === target.sourceRequestId)
+      ?? await this.store.findTurnByRequestId?.(user, organization, conversation.id, target.sourceRequestId);
+    const surface = original && validateStoredOrNull(original.uiSurface, original.citations.length);
+    const matchesTarget = (doc: SurfaceDocumentHandle) => doc.documentId === target.documentId
+      && doc.publishedVersionId === target.publishedVersionId;
+    if (!original || surface?.display !== "DOCUMENT_RESULTS" || !surface.bindings.documents.some(matchesTarget)
+      || !original.surfaceBindings?.some(matchesTarget)) throw unavailable();
+    const references = original.evidence.filter((ref) => ref.publishedVersionId === target.publishedVersionId);
+    if (!references.length || !await this.referencesAvailable(user, organization, references)
+      || !await this.publishedVersionsAvailable(user, organization, [target.publishedVersionId])) throw unavailable();
+    const source = (await this.sources(user, organization, references))
+      .find((entry) => entry.draftId === target.documentId && entry.publishedVersionId === target.publishedVersionId);
+    if (!source) throw unavailable();
+    return { source, references };
+  }
+
   async answer(user: string, organization: string, input: AnswerInput): Promise<AnswerResult> {
     const ai = this.ai;
-    if (!ai && !input.scopeFilter) throw new Error("AI provider is unavailable");
+    const signal = input.signal;
+    signal?.throwIfAborted();
     const scopeDocumentIds = input.scopeFilter
       ? [...new Set(input.scopeFilter.documentIds)].sort()
       : undefined;
-    const currentScopeHash = scopeDocumentIds
-      ? createHash("sha256").update(scopeDocumentIds.join(",")).digest("hex")
-      : null;
-    await this.store.ensure(user, organization, input.conversationId, input.query);
+    const target = input.summarySource;
+    const focus = input.focusSource;
+    const sourceHash = target || focus ? sourceScopeHash((target ?? focus)!) : null;
+    const companyHash = scopeDocumentIds ? createHash("sha256").update(scopeDocumentIds.join(",")).digest("hex") : null;
+    const focusRequestHash = focus
+      ? createHash("sha256").update(JSON.stringify(["follow-up", sourceHash, companyHash])).digest("hex") : null;
+    const requestScopeHash = focusRequestHash ?? sourceHash ?? companyHash;
+    if (!target && !focus) await this.store.ensure(user, organization, input.conversationId, input.query);
     const conversation = await this.store.load(user, organization, input.conversationId);
     if (!conversation) throw new GovernedAnswerError("NOT_FOUND");
     const replay = conversation.turns.find((turn) => turn.requestId === input.requestId)
@@ -436,12 +501,12 @@ export class GovernedAnswering {
         : null);
     if (replay) {
       if (replay.question !== input.query
-        || (replay.scopeFilterHash ?? null) !== currentScopeHash
+        || (replay.documentFocus?.requestScopeHash ?? replay.scopeFilterHash ?? null) !== requestScopeHash
         || replay.sequence !== input.expectedRevision + 1) throw new GovernedAnswerError("CONFLICT");
       if (!await this.turnAvailable(user, organization, replay)) throw unavailable();
       await this.recordAnswer(user, organization, replay);
       const validatedSurface = validateStoredOrNull(replay.uiSurface, replay.citations.length);
-      const hydrated = validatedSurface
+      const hydrated = validatedSurface && isEvidenceAnswer(replay.status)
         ? await this.hydrateSurfaces(user, organization, [{
           id: replay.id,
           status: replay.status,
@@ -460,42 +525,132 @@ export class GovernedAnswering {
         revision: conversation.revision,
         turnId: replay.id,
         feedback: replay.feedback,
+        ...(replay.documentFocus?.cleared ? { documentFocusCleared: true } : {}),
         uiSurface: hydratedTurn?.surface ?? null,
         hydratedDocuments: hydrated.hydratedDocuments,
         turnHydration: hydratedTurn?.turnHydration ?? null,
       };
     }
     if (conversation.revision !== input.expectedRevision) throw new GovernedAnswerError("CONFLICT");
-    const before = await this.sources(user, organization, undefined, scopeDocumentIds);
-    const context = scopeDocumentIds && before.length === 0
-      ? { history: [], references: [] }
-      : await this.context(user, organization, conversation,
-        scopeDocumentIds ? new Set(before.map((source) => source.publishedVersionId)) : undefined);
-    let answer: StoredAnswer = {
-      status: "INSUFFICIENT_EVIDENCE",
-      answer: scopeDocumentIds && before.length === 0
-        ? "None of the selected documents are currently eligible for Ask Arden in this scope."
-        : "I could not find enough authorized knowledge in this scope to answer that question.",
-      citations: [],
+    const previous = conversation.turns.at(-1);
+    const observe = this.options?.onQuestionStage;
+    const stopMessage = focus ? endFocusedTopic(input.query) : null;
+    let focused: Awaited<ReturnType<GovernedAnswering["resolveDocumentResult"]>> | undefined;
+    let routedFocus: QuestionRoute | undefined;
+    let focusedHistory: Awaited<ReturnType<GovernedAnswering["context"]>> | undefined;
+    let focusCleared = Boolean(stopMessage);
+    if (focus && !stopMessage) {
+      focused = await this.resolveDocumentResult(user, organization, conversation, focus);
+      focusedHistory = await this.context(user, organization, conversation, new Set([focus.publishedVersionId]));
+      const lastQuestion = previous?.scopeFilterHash === sourceHash && previous.status === "CLARIFICATION_REQUIRED"
+        && Date.now() - Date.parse(conversation.updatedAt) <= CLARIFICATION_LIFETIME_MS
+        ? { question: previous.question, clarification: previous.answer }
+        : focusedHistory.history.at(-1) ? { question: focusedHistory.history.at(-1)!.question } : undefined;
+      const sourceTitle = Array.from(focused.source.title).slice(0, 800).join("");
+      routedFocus = await measureQuestionStage(observe, "ROUTING", () => routeQuestion(ai, {
+        requestId: input.requestId, scope: "READER", query: input.query, context: lastQuestion, sourceTitle,
+      }));
+      if (routedFocus.kind === "OUT_OF_SCOPE") {
+        focusCleared = true;
+        focused = undefined;
+        routedFocus = undefined;
+        focusedHistory = undefined;
+      }
+    }
+    const currentScopeHash = target || focused ? sourceHash : companyHash;
+    const before = target || stopMessage ? [] : focused ? [focused.source]
+      : await this.sources(user, organization, undefined, scopeDocumentIds);
+    // Summary receipts use the exact source hash. Focused questions also hash the Company scope.
+    const isSummary = (turn: ConversationTurn) => turn.documentFocus !== undefined
+      && turn.documentFocus.requestScopeHash === turn.scopeFilterHash;
+    const lastFocusedOffset = [...conversation.turns].reverse().findIndex((turn) =>
+      turn.documentFocus && !turn.documentFocus.cleared && !isSummary(turn));
+    const companyConversation = {
+      ...conversation,
+      turns: conversation.turns.slice(lastFocusedOffset < 0 ? 0 : conversation.turns.length - lastFocusedOffset)
+        .filter((turn) => !isSummary(turn)),
     };
-    let boundSurface: BoundUiSurface = synthesizeFallbackSurface(answer.status, answer.answer, [], []);
-    let allReferences = context.references;
-    if (before.length) {
+    const context = focusedHistory ?? (target || focusCleared || (scopeDocumentIds && before.length === 0)
+      ? { history: [], references: [] }
+      : await this.context(user, organization, companyConversation,
+        scopeDocumentIds ? new Set(before.map((source) => source.publishedVersionId)) : undefined));
+    const sameScope = !focusCleared && (previous?.scopeFilterHash ?? null) === currentScopeHash;
+    const canResumeClarification = sameScope && previous?.status === "CLARIFICATION_REQUIRED"
+      && Date.now() - Date.parse(conversation.updatedAt) <= CLARIFICATION_LIFETIME_MS
+      && await this.turnAvailable(user, organization, previous);
+    const previousQuestion = canResumeClarification
+      ? { question: previous.question, clarification: previous.answer }
+      : sameScope && previous?.status === "ANSWERED" && context.history.at(-1)?.question === previous.question
+        ? { question: previous.question }
+        : undefined;
+    const route: QuestionRoute | null = target ? null
+      : stopMessage ? { kind: "NEEDS_QUESTION", message: stopMessage }
+      : routedFocus ?? await measureQuestionStage(observe, "ROUTING", () => routeQuestion(ai, {
+        requestId: input.requestId, scope: "COMPANY", query: input.query, context: previousQuestion,
+      }));
+
+    let answer: StoredAnswer;
+    let boundSurface: BoundUiSurface | null = null;
+    let allReferences: EvidenceReference[] = focused ? focused.references : canResumeClarification
+      ? previous.evidence
+      : previousQuestion ? context.references : [];
+    if (target) {
+      allReferences = (await this.resolveDocumentResult(user, organization, conversation, target)).references;
+      const summaryEngine = this.options?.readerSummary;
+      if (!summaryEngine) throw new Error("Reader summary is unavailable");
+      signal?.throwIfAborted();
+      const summary = await measureQuestionStage(observe, "GENERATION",
+        () => summaryEngine.summarize(user, organization, target.publishedVersionId, input.requestId));
+      signal?.throwIfAborted();
+      if (summary.documentId !== target.documentId || summary.versionId !== target.publishedVersionId
+        || !summary.points.length || summary.points.some((point) => !point.citations.length || point.citations.some((citation) =>
+          citation.documentId !== target.documentId || citation.versionId !== target.publishedVersionId))) throw unavailable();
+      await this.recordUsage(user, organization, summary.usageRequestId, summary.usageEvents);
+      answer = documentSummaryAnswer(summary);
+    } else if (!route) {
+      throw new GovernedAnswerError("INVALID_EVIDENCE");
+    } else if (route.kind !== "SEARCH") {
+      answer = routingAnswer(route);
+    } else if (before.length === 0) {
+      answer = {
+        status: "NO_ELIGIBLE_SOURCE",
+        answer: scopeDocumentIds
+          ? "None of the selected documents are currently eligible for Ask Arden in this scope."
+          : "There are no company documents available to Ask Arden in this scope.",
+        citations: [],
+      };
+    } else {
       if (!ai) throw new Error("AI provider is unavailable");
-      // The adapter parses HTTP; parsing here also protects injected/local service ports.
-      const retrieval = parseRetrievalResponse(await ai.retrieve({
-        contractVersion: 2,
-        purpose: "PUBLISHED_CHAT",
-        requestId: input.requestId,
-        organizationId: organization,
-        query: input.query,
-        allowedGenerationIds: before.map((source) => source.generationId),
-        history: context.history,
-        sourceHints: before.map((source) => ({ generationId: source.generationId, label: sourceLabel(source) })),
-      }), input.requestId);
-      await this.recordUsage(user, organization, input.requestId, retrieval.usageEvents);
-      const references: EvidenceReference[] = retrieval.evidence.map((chunk) => {
-        const source = before.find((entry) => entry.generationId === chunk.generationId);
+      const retrieve = async (query: string, sources: AuthorizedAiSource[], history: DialogueTurn[],
+        stage: QuestionStage) => {
+        const requestId = input.requestId;
+        const result = await measureQuestionStage(observe, stage, () => retrieveForJev(ai, {
+          contractVersion: 2,
+          purpose: "PUBLISHED_CHAT",
+          requestId,
+          organizationId: organization,
+          query,
+          allowedGenerationIds: sources.map((source) => source.generationId),
+          history,
+          sourceHints: sources.map((source) => ({ generationId: source.generationId, label: sourceLabel(source) })),
+        }, this.options?.jevRerank, signal));
+        signal?.throwIfAborted();
+        await this.recordUsage(user, organization, requestId, result.usageEvents);
+        return result;
+      };
+      let retrieval = await retrieve(route.query, before, route.resolved ? [] : context.history, "RETRIEVAL");
+      const generationQuery = retrieval.standaloneQuery;
+      let retrievedFrom = before;
+      if (retrieval.evidence.length === 0 && route.alternateQuery) {
+        const generations = new Set(before.map((source) => source.generationId));
+        retrievedFrom = (await this.sources(user, organization, focused?.references, focused ? undefined : scopeDocumentIds))
+          .filter((source) => generations.has(source.generationId));
+        if (!retrievedFrom.length) throw unavailable();
+        retrieval = await retrieve(route.alternateQuery, retrievedFrom, [], "REFORMULATED_RETRIEVAL");
+      }
+      answer = noMatchAnswer(route.query, focused ? "READER" : "COMPANY");
+      const referenceFor = (chunk: Evidence): EvidenceReference => {
+        const source = retrievedFrom.find((entry) => entry.generationId === chunk.generationId);
         if (!source) throw unavailable();
         if (source.snapshotVersionId !== chunk.snapshotVersionId
           || source.snapshotContentHash !== chunk.snapshotContentHash) throw new GovernedAnswerError("INVALID_EVIDENCE");
@@ -506,11 +661,25 @@ export class GovernedAnswering {
           snapshotContentHash: chunk.snapshotContentHash,
           chunkId: chunk.chunkId,
         };
-      });
-      allReferences = uniqueReferences([...context.references, ...references]);
+      };
+      const selected = retrieval.candidates && retrieval.candidates.length >= 2
+        ? await measureQuestionStage(observe, "RERANK", () => rankWithJev(
+          ai, retrieval, generationQuery, this.options?.jevRerank, async (candidates) => {
+            const refs = candidates.map(referenceFor);
+            const authorized = await this.sources(user, organization, refs, focused ? undefined : scopeDocumentIds);
+            for (const [index, chunk] of candidates.entries()) {
+              const source = authorized.find((entry) => entry.generationId === chunk.generationId
+                && entry.publishedVersionId === refs[index]!.publishedVersionId);
+              if (!source || !evidenceMatchesManifest(chunk, source)) throw unavailable();
+            }
+          }, signal, this.options?.onRerankAttempt,
+        ))
+        : retrieval.evidence;
+      const references = selected.map(referenceFor);
+      allReferences = uniqueReferences([...allReferences, ...context.references, ...references]);
       if (allReferences.length > 64 || !await this.referencesAvailable(user, organization, allReferences)) throw unavailable();
       const current = await this.sources(user, organization, references);
-      const evidence = retrieval.evidence.map((chunk): Evidence => {
+      const evidence = selected.map((chunk): Evidence => {
         const source = current.find((entry) => entry.generationId === chunk.generationId);
         if (!source || !evidenceMatchesManifest(chunk, source)) throw unavailable();
         return { ...chunk, label: sourceLabel(source) };
@@ -531,71 +700,85 @@ export class GovernedAnswering {
         }));
         const allowedEvidenceKeys = new Set(evidenceDocs.map((d) => `${d.documentId}:${d.publishedVersionId}`));
 
-        const useV3 = typeof ai.generateV3 === "function" && this.options?.useUiSurfaceV3 !== false;
-        if (useV3) {
-          const catalogMetadata = this.repository.uiSurfaceHydrator
-            ? await this.repository.uiSurfaceHydrator.loadCatalogMetadata(
-              user,
-              organization,
-              orderedEvidenceSources.map((s) => s.publishedVersionId),
-            )
-            : new Map();
-          const { sourceCatalog, handleMap } = buildSourceCatalogAndHandleMap(orderedEvidenceSources, catalogMetadata);
-          const v3Request: GenerationV3Request = {
-            contractVersion: 3,
-            purpose: "PUBLISHED_CHAT",
-            requestId: input.requestId,
-            organizationId: organization,
-            query: retrieval.standaloneQuery,
-            history: context.history,
-            evidence,
-            sourceCatalog,
-            uiSurfaceMode: "AUTO",
-          };
-          const generatedV3 = parseGenerationV3Response(await ai.generateV3!(v3Request), v3Request);
-          await this.recordUsage(user, organization, input.requestId, generatedV3.usageEvents);
-          if (!await this.referencesAvailable(user, organization, allReferences)) throw unavailable();
-          const citations = this.buildCitations(generatedV3.citations, evidence, current);
-          answer = { status: generatedV3.status, answer: generatedV3.answer, citations };
+        const isLookup = !focused && (documentLookup(input.query) || (canResumeClarification && documentLookup(previous.question)));
+        if (isLookup) {
+          const matches = evidenceDocs.slice(0, 5);
+          const ids = new Set(matches.map((doc) => doc.publishedVersionId));
+          allReferences = uniqueReferences([...context.references, ...references.filter((ref) => ids.has(ref.publishedVersionId))]);
+          const titles = orderedEvidenceSources.slice(0, matches.length).map((source) => "- " + source.title);
+          answer = { status: "ANSWERED", answer: ["Documents found", ...titles].join("\n"), citations: [] };
+          boundSurface = documentResultsSurface(matches);
+        } else {
+          const useV3 = typeof ai.generateV3 === "function" && this.options?.useUiSurfaceV3 !== false;
+          if (useV3) {
+            const catalogMetadata = this.repository.uiSurfaceHydrator
+              ? await this.repository.uiSurfaceHydrator.loadCatalogMetadata(
+                user,
+                organization,
+                orderedEvidenceSources.map((s) => s.publishedVersionId),
+              )
+              : new Map();
+            const { sourceCatalog, handleMap } = buildSourceCatalogAndHandleMap(orderedEvidenceSources, catalogMetadata);
+            const v3Request: GenerationV3Request = {
+              contractVersion: 3,
+              purpose: "PUBLISHED_CHAT",
+              requestId: input.requestId,
+              organizationId: organization,
+              query: generationQuery,
+              history: context.history,
+              evidence,
+              sourceCatalog,
+              uiSurfaceMode: "AUTO",
+            };
+            signal?.throwIfAborted();
+            const generatedV3 = parseGenerationV3Response(await measureQuestionStage(observe, "GENERATION",
+              () => ai.generateV3!(v3Request, signal)), v3Request);
+            await this.recordUsage(user, organization, input.requestId, generatedV3.usageEvents);
+            if (!await this.referencesAvailable(user, organization, allReferences)) throw unavailable();
+            const citations = this.buildCitations(generatedV3.citations, evidence, current);
+            answer = { status: generatedV3.status, answer: generatedV3.answer, citations };
 
-          if (generatedV3.status === "INSUFFICIENT_EVIDENCE") {
-            boundSurface = synthesizeFallbackSurface("INSUFFICIENT_EVIDENCE", generatedV3.answer, [], []);
-          } else if (generatedV3.uiSurfaceStatus === "GENERATED" && generatedV3.uiSurface !== null) {
-            const normalized = normalizeAndValidateSurface(generatedV3.uiSurface, handleMap, citations.length);
-            const bindingsWithinEvidence = normalized.ok && normalized.surface.bindings.documents.every(
-              (doc) => allowedEvidenceKeys.has(`${doc.documentId}:${doc.publishedVersionId}`),
-            );
-            if (normalized.ok && bindingsWithinEvidence) {
-              boundSurface = normalized.surface;
+            if (generatedV3.status === "INSUFFICIENT_EVIDENCE") {
+              boundSurface = synthesizeFallbackSurface("INSUFFICIENT_EVIDENCE", generatedV3.answer, [], []);
+            } else if (generatedV3.uiSurfaceStatus === "GENERATED" && generatedV3.uiSurface !== null) {
+              const normalized = normalizeAndValidateSurface(generatedV3.uiSurface, handleMap, citations.length);
+              const bindingsWithinEvidence = normalized.ok && normalized.surface.bindings.documents.every(
+                (doc) => allowedEvidenceKeys.has(`${doc.documentId}:${doc.publishedVersionId}`),
+              );
+              if (normalized.ok && bindingsWithinEvidence) {
+                boundSurface = normalized.surface;
+              } else {
+                this.options?.onSurfaceFallback?.(normalized.ok ? "BINDINGS_OUTSIDE_EVIDENCE" : normalized.error.code);
+                boundSurface = synthesizeFallbackSurface("ANSWERED", generatedV3.answer, citations, evidenceDocs);
+              }
             } else {
-              this.options?.onSurfaceFallback?.(normalized.ok ? "BINDINGS_OUTSIDE_EVIDENCE" : normalized.error.code);
+              this.options?.onSurfaceFallback?.(generatedV3.uiSurfaceStatus);
               boundSurface = synthesizeFallbackSurface("ANSWERED", generatedV3.answer, citations, evidenceDocs);
             }
           } else {
-            this.options?.onSurfaceFallback?.(generatedV3.uiSurfaceStatus);
-            boundSurface = synthesizeFallbackSurface("ANSWERED", generatedV3.answer, citations, evidenceDocs);
+            const request = {
+              contractVersion: 2 as const,
+              purpose: "PUBLISHED_CHAT" as const,
+              requestId: input.requestId,
+              organizationId: organization,
+              query: generationQuery,
+              history: context.history,
+              evidence,
+            };
+            signal?.throwIfAborted();
+            const generated = parseGenerationResponse(await measureQuestionStage(observe, "GENERATION",
+              () => ai.generate(request, signal)), request);
+            await this.recordUsage(user, organization, input.requestId, generated.usageEvents);
+            if (!await this.referencesAvailable(user, organization, allReferences)) throw unavailable();
+            const citations = this.buildCitations(generated.citations, evidence, current);
+            answer = { status: generated.status, answer: generated.answer, citations };
+            boundSurface = synthesizeFallbackSurface(generated.status, generated.answer, citations, evidenceDocs);
           }
-        } else {
-          const request = {
-            contractVersion: 2 as const,
-            purpose: "PUBLISHED_CHAT" as const,
-            requestId: input.requestId,
-            organizationId: organization,
-            query: retrieval.standaloneQuery,
-            history: context.history,
-            evidence,
-          };
-          const generated = parseGenerationResponse(await ai.generate(request), request);
-          await this.recordUsage(user, organization, input.requestId, generated.usageEvents);
-          if (!await this.referencesAvailable(user, organization, allReferences)) throw unavailable();
-          const citations = this.buildCitations(generated.citations, evidence, current);
-          answer = { status: generated.status, answer: generated.answer, citations };
-          boundSurface = synthesizeFallbackSurface(generated.status, generated.answer, citations, evidenceDocs);
         }
       }
     }
 
-    const surfaceBindings: SurfaceBinding[] = boundSurface.bindings.documents.map((doc) => ({
+    const surfaceBindings: SurfaceBinding[] = (boundSurface?.bindings.documents ?? []).map((doc) => ({
       documentId: doc.documentId,
       publishedVersionId: doc.publishedVersionId,
     }));
@@ -606,6 +789,7 @@ export class GovernedAnswering {
       throw unavailable();
     }
 
+    signal?.throwIfAborted();
     const saved = await this.store.append(user, organization, input.conversationId, input.expectedRevision, {
       ...answer,
       id: randomUUID(),
@@ -615,21 +799,23 @@ export class GovernedAnswering {
       uiSurface: boundSurface,
       surfaceBindings,
       scopeFilterHash: currentScopeHash,
+      ...(requestScopeHash && (target || focus) ? { documentFocus: { requestScopeHash, cleared: focusCleared } } : {}),
     });
     await this.recordAnswer(user, organization, saved);
 
-    const hydrated = await this.hydrateSurfaces(user, organization, [{
+    const hydrated = await this.hydrateSurfaces(user, organization, boundSurface && isEvidenceAnswer(answer.status) ? [{
       id: saved.id,
       status: answer.status,
       answer: answer.answer,
       citations: answer.citations,
       surface: boundSurface,
-    }]);
+    }] : []);
     if (!await this.turnAvailable(user, organization, saved)) throw unavailable();
     const hydratedTurn = hydrated.turnsById.get(saved.id);
 
     return {
       ...answer,
+      ...(focusCleared ? { documentFocusCleared: true } : {}),
       conversationId: input.conversationId,
       revision: saved.sequence,
       turnId: saved.id,

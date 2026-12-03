@@ -565,6 +565,33 @@ describe.skipIf(!databaseUrl)("UiSurface v3 persistence, hydration & 4-path revo
     }
   });
 
+  it("stores a clarification for its owner, replays it, and resumes retrieval on the next turn", async () => {
+    if (!repository) throw new Error("Database unavailable");
+    const ai = stubAiClient();
+    const retrieve = vi.spyOn(ai, "retrieve");
+    ai.routeQuestion = async input => input.context
+      ? { contractVersion: 2, requestId: input.requestId, kind: "SEARCH",
+        query: "What is the MFA policy?", alternateQuery: null, message: null }
+      : { contractVersion: 2, requestId: input.requestId, kind: "CLARIFICATION_REQUIRED",
+        query: null, alternateQuery: null, message: "Which policy?" };
+    const engine = new GovernedAnswering(repository, ai);
+    const input = { conversationId: id(), requestId: id(), expectedRevision: 0, query: "How does it work?" };
+    const first = await engine.answer(ids.reader, ids.org, input);
+    expect(first).toMatchObject({ status: "CLARIFICATION_REQUIRED", answer: "Which policy?", citations: [], uiSurface: null });
+    expect(await engine.answer(ids.reader, ids.org, input)).toMatchObject({ turnId: first.turnId, status: first.status });
+    expect(await repository.conversations.setFeedback(ids.reader, ids.org, first.conversationId, first.turnId, "GOOD")).toBe(false);
+    expect(retrieve).not.toHaveBeenCalled();
+    const second = await engine.answer(ids.reader, ids.org, {
+      ...input, requestId: id(), expectedRevision: 1, query: "MFA",
+    });
+    expect(second).toMatchObject({ status: "ANSWERED", revision: 2 });
+    expect(retrieve).toHaveBeenCalledWith(expect.objectContaining({ query: "What is the MFA policy?" }));
+    expect(await repository.conversations.setFeedback(ids.reader, ids.org, second.conversationId, second.turnId, "GOOD")).toBe(true);
+    expect(await repository.conversations.setFeedback(ids.reader, ids.org, second.conversationId, second.turnId, null)).toBe(true);
+    expect((await engine.load(ids.reader, ids.org, input.conversationId))?.turns.map(turn => turn.status))
+      .toEqual(["CLARIFICATION_REQUIRED", "ANSWERED"]);
+  });
+
   it("narrows retrieval and dialogue history to the selected eligible documents", async () => {
     if (!repository) throw new Error("Database unavailable");
     const ai = stubAiClient();
@@ -583,7 +610,7 @@ describe.skipIf(!databaseUrl)("UiSurface v3 persistence, hydration & 4-path revo
       conversationId, requestId: id(), expectedRevision: 1, query: "What about the rollout?",
       scopeFilter: { documentIds: [ids.docPeer, ids.docRestrictedPeer] },
     });
-    expect(peer.status).toBe("INSUFFICIENT_EVIDENCE");
+    expect(peer.status).toBe("NO_MATCH");
     const peerRequest = retrieve.mock.calls[1]?.[0];
     expect(peerRequest?.allowedGenerationIds).toHaveLength(1);
     expect(peerRequest?.sourceHints).toEqual([{
@@ -596,7 +623,7 @@ describe.skipIf(!databaseUrl)("UiSurface v3 persistence, hydration & 4-path revo
       conversationId, requestId, expectedRevision: 2, query: "Can you find guidance here?",
       scopeFilter: { documentIds: [ids.docRestrictedPeer, id()] },
     });
-    expect(gap).toMatchObject({ status: "INSUFFICIENT_EVIDENCE", citations: [] });
+    expect(gap).toMatchObject({ status: "NO_ELIGIBLE_SOURCE", citations: [] });
     expect(gap.answer).toContain("None of the selected documents");
     expect(retrieve).toHaveBeenCalledTimes(2);
     const persisted = await repository.conversations.load(ids.reader, ids.org, conversationId);

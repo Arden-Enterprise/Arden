@@ -13,7 +13,7 @@ Provenance: the public records identify project lead/task-owner decisions; exact
 
 ## F07 Creation and contribution
 
-**My Workspace** owns source content. Members create Notes from a blank page or a template and upload PDFs after reviewing the suggested name in a confirmation dialog. Its PDFs page also lists a member's existing uploaded originals. Members share an item with named people or choose **Create review draft** for a saved source.
+**My Workspace** owns source content. Members create blank Notes and can apply a template from the editor and upload PDFs after reviewing the suggested name in a confirmation dialog. Its PDFs page also lists a member's existing uploaded originals. Members share an item with named people or choose **Create review draft** for a saved source.
 
 **Publishing** owns the working copy and the review record. **New draft** lets the author choose a saved Note or PDF. Creating the draft copies the selected source and opens the working copy editor. **Drafts** lists editable working copies. **Submissions** lists a row per request, with the exact submitted version, reviewer notes and applicable lifecycle actions. Author notifications and Graph open the relevant request in Submissions.
 
@@ -38,6 +38,19 @@ Reviews background refresh, including window focus after Alt+Tab, shows its spin
 | F07-AC9 | My Workspace manages retained and new PDF originals in the same workspace tree and PDF list. The Notes overview includes notes in folders and shows their locations. Publishing opens the exact submitted version after its source is removed. | Verify access from the inventory and sidebar, original removal, and independent access to working, submitted and published copies. |
 | F07-AC10 | The owner can share an original with active named members, subject to the organization switch and limit. Shared with me provides read-only access. New Workspace grants follow the saved version. Existing pinned grants keep the exact title and PDF. Trashing an original revokes its direct shares. | Verify owner and organization isolation, share access before and after original deletion, and preservation of approved readers. |
 | F07-AC11 | My Workspace and Publishing lists apply search and filters directly and show 10 results per page. The workspace sidebar previews 10 root items and offers searchable View all when the threshold is reached. | Verify counts, first-page reset, hidden-item access, keyboard operation and scope isolation for both generations of PDFs. |
+
+### F07 Workspace Note starter actions
+
+**Accepted 3 December 2026.** The project maintainer requested a compact action row beneath the Note editor and confirmed that **New note** opens a blank Note directly. The **Templates** picker appears while the Note body is empty. It applies an existing Note Template to the current Note. The catalog and its editable Document Type suggestion at review-draft creation follow [ADR 0042](../decisions/0042-workspace-publishing.md). Templates use the predefined sections and are available independently of AI opt-in.
+
+- The top-right Ask Arden icon and the compact **Ask Arden** button below the Note open the same exact-Note sidebar. Use the existing sidebar and Note access rules.
+- Put **AI Writing** in the ellipsis menu. **More with AI** is the short tooltip on hover and focus. Keep supported selection actions accessible from the editor, with consistent keyboard and focus behavior.
+- Hide Templates once meaningful body content exists. Recheck the body when applying a template so a late click cannot overwrite newer edits. If creation fails, keep the user at the entry point with a retry. The action row is centered at the bottom of the Note pane, outside the scrollable text area. It follows the pane as Ask Arden docks. The row can be collapsed with its bottom handle. Hover over the handle to preview the tools, or activate it by keyboard or pointer to keep them open. The tray slides and fades with reduced-motion support, and remains available while its template dialog or writing popup has focus.
+- Verify that New note creates a single blank item in the selected folder or root. Verify existing templates render, applying one changes the same item, saved content survives reopening, the Publish Type suggestion still works, and keyboard interaction works on desktop Web and Electron.
+
+Implementation from staging source `69c8978c`. The template applies the original semantic-document starter body through the existing autosave path. The editor owns the Note's Ask Arden trigger and opens the current sidebar. The ellipsis opens the existing writing actions from the bottom action row, including an empty-state prompt until there is text to work with.
+
+Local verification covers blank creation, folder placement, stale template selection, saved template content, the Type suggestion and the exact-version Ask Arden request. Production Web and Electron builds were exercised locally with a synthetic HTTP fixture. The screenshots use synthetic content and responses.
 
 ## F08 Content versions and import
 

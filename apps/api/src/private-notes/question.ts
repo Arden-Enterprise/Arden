@@ -4,6 +4,8 @@ import { semanticBodyText } from "@arden/domain";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { ArdenAiAnswerError, type AskArdenClient } from "../answers/ai-client.js";
 import { parseGenerationResponse, type GenerationRequest, type StoredAnswer } from "../answers/governed-contracts.js";
+import { measureQuestionStage, noMatchAnswer, questionContextSchema, routeQuestion, routingAnswer,
+  type QuestionContext, type QuestionRouter, type QuestionStageObserver } from "../answers/question-routing.js";
 import type { ArdenDataRepository, PrivateDraft } from "../db/repository.js";
 import { ReaderAdmission } from "../reader-ai/admission.js";
 import { insufficientDocumentEvidence } from "../reader-ai/question.js";
@@ -92,13 +94,13 @@ function noteEvidence(note: PrivateDraft, body: string, points: string[], query:
 }
 
 export function registerPrivateNoteQuestion(app: FastifyInstance, repository: Pick<ArdenDataRepository, "getDraft">,
-  storage: Pick<PrivateContentStorage, "read" | "readPdf">, ai: Pick<AskArdenClient, "generate"> | null,
+  storage: Pick<PrivateContentStorage, "read" | "readPdf">, ai: (Pick<AskArdenClient, "generate"> & QuestionRouter) | null,
   actor: (request: FastifyRequest, reply: FastifyReply) => Promise<{ userId: string } | null>, uuidPattern: string,
   enabledOrganizations: ReadonlySet<string>, issueFeedbackTicket?: (userId: string, organizationId: string) => string) {
   const admission = new ReaderAdmission(Date.now, 10_000);
   const uuid = { type: "string", pattern: uuidPattern };
   app.post<{ Params: { organizationId: string; draftId: string };
-    Body: { requestId: string; query: string; expectedVersion: number } }>(
+    Body: { requestId: string; query: string; expectedVersion: number; context?: QuestionContext } }>(
     "/api/v1/organizations/:organizationId/private-workspace/drafts/:draftId/questions", {
       onRequest: async (_request, reply) => { reply.header("Cache-Control", "no-store"); },
       schema: {
@@ -107,13 +109,14 @@ export function registerPrivateNoteQuestion(app: FastifyInstance, repository: Pi
         body: { type: "object", additionalProperties: false, required: ["requestId", "query", "expectedVersion"], properties: {
           requestId: uuid, query: { type: "string", minLength: 1, maxLength: 4_000, pattern: "\\S" },
           expectedVersion: { type: "integer", minimum: 1, maximum: 2_147_483_647 },
+          context: questionContextSchema,
         } },
       },
     }, async (request, reply) => {
       const context = await actor(request, reply);
       if (!context) return;
       const { organizationId, draftId } = request.params;
-      const { requestId, query, expectedVersion } = request.body;
+      const { requestId, query, expectedVersion, context: questionContext } = request.body;
       const findNote = () => repository.getDraft(context.userId, organizationId, draftId, { forQuestion: true });
       const fail = (status: number, code: string, message: string) =>
         reply.code(status).send({ error: { code, message, requestId: request.id } });
@@ -121,6 +124,12 @@ export function registerPrivateNoteQuestion(app: FastifyInstance, repository: Pi
       const changed = () => fail(409, "NOTE_CHANGED", "This note changed. Open the current version and try again.");
       const answerWithFeedback = (answer: StoredAnswer) => issueFeedbackTicket
         ? { ...answer, feedbackToken: issueFeedbackTicket(context.userId, organizationId) } : answer;
+      const startedAt = Date.now();
+      const finish = <T extends { status: string }>(answer: T) => {
+        request.log.info({ requestId: request.id, scope: "PRIVATE_NOTE", outcome: answer.status,
+          latencyMs: Date.now() - startedAt }, "Ask Arden question completed");
+        return answer;
+      };
       try {
         const note = await findNote();
         if (!note) return unavailable();
@@ -130,7 +139,28 @@ export function registerPrivateNoteQuestion(app: FastifyInstance, repository: Pi
         }
         if (!ai) return fail(503, "DOCUMENT_QUESTION_UNAVAILABLE", "Private note Q&A is unavailable.");
         const lease = admission.reserve(context.userId, organizationId, draftId);
+        let releaseCooldown = false;
         try {
+          const recheck = async () => {
+            const current = await findNote();
+            if (!current) return "missing";
+            return current.currentVersion === expectedVersion && current.versionId === note.versionId
+              && current.contentHash === note.contentHash ? "current" : "changed";
+          };
+          const observe: QuestionStageObserver = (stage, elapsedMs) => {
+            request.log.info({ scope: "PRIVATE_NOTE", stage, elapsedMs }, "Ask Arden question stage");
+          };
+          if (ai.routeQuestion) lease.dispatch();
+          const route = await measureQuestionStage(observe, "ROUTING", () =>
+            routeQuestion(ai, { requestId, scope: "PRIVATE_NOTE", query: query.trim(), context: questionContext }));
+          const routed = await recheck();
+          if (routed !== "current") return routed === "missing" ? unavailable() : changed();
+          if (route.kind !== "SEARCH") {
+            releaseCooldown = true;
+            return finish(routingAnswer(route));
+          }
+
+          const retrievalStartedAt = performance.now();
           let body: string | null = null;
           if (note.mimeType === "text/plain") {
             body = semanticBodyText(await storage.read(note.sourceUri, note.contentHash));
@@ -148,7 +178,8 @@ export function registerPrivateNoteQuestion(app: FastifyInstance, repository: Pi
           if (body === null) return fail(422, "DOCUMENT_QUESTION_UNSUPPORTED", note.mimeType === "application/pdf"
             ? "AI is unavailable for this file because it has no text." : "This note format is unsupported.");
           const points = Array.from(body);
-          const evidence = noteEvidence(note, body, points, query);
+          const evidence = noteEvidence(note, body, points, route.query);
+          observe("RETRIEVAL", performance.now() - retrievalStartedAt);
           let coveredUntil = 0;
           let partial = false;
           for (const passage of evidence) {
@@ -156,30 +187,31 @@ export function registerPrivateNoteQuestion(app: FastifyInstance, repository: Pi
             coveredUntil = Math.max(coveredUntil, passage.endOffset);
           }
           if (points.slice(coveredUntil).join("").trim()) partial = true;
-          const recheck = async () => {
-            const current = await findNote();
-            if (!current) return "missing";
-            return current.currentVersion === expectedVersion && current.versionId === note.versionId
-              && current.contentHash === note.contentHash ? "current" : "changed";
-          };
           const before = await recheck();
           if (before !== "current") return before === "missing" ? unavailable() : changed();
-          if (!evidence.length) return answerWithFeedback(insufficient);
+          if (!evidence.length) {
+            return finish({ status: "NO_ELIGIBLE_SOURCE", answer: "This note has no text to answer from.", citations: [] });
+          }
           lease.dispatch();
           const input: GenerationRequest = { contractVersion: 2, purpose: "READER_QUESTION", organizationId,
-            requestId, query: query.trim(), history: [], evidence };
-          const result = parseGenerationResponse(await ai.generate(structuredClone(input)), input);
+            requestId, query: route.query, history: [], evidence };
+          const result = parseGenerationResponse(await measureQuestionStage(observe, "GENERATION",
+            () => ai.generate(structuredClone(input))), input);
           const after = await recheck();
           if (after !== "current") return after === "missing" ? unavailable() : changed();
-          if (result.status === "INSUFFICIENT_EVIDENCE") return { ...answerWithFeedback(insufficient), noteCoverage: partial ? "PARTIAL" : "FULL" };
-          return { ...answerWithFeedback({ status: result.status, answer: result.answer, citations: result.citations.map(({ chunkId, quote }) => {
+          const noteCoverage = partial ? "PARTIAL" : "FULL";
+          if (result.status === "INSUFFICIENT_EVIDENCE") {
+            const answer = route.resolved ? { ...insufficient, answer: noMatchAnswer(route.query, "PRIVATE_NOTE").answer } : insufficient;
+            return finish({ ...answerWithFeedback(answer), noteCoverage });
+          }
+          return finish({ ...answerWithFeedback({ status: result.status, answer: result.answer, citations: result.citations.map(({ chunkId, quote }) => {
             const passage = evidence.find(item => item.chunkId === chunkId)!;
             const startOffset = passage.startOffset + Array.from(passage.content.slice(0, passage.content.indexOf(quote))).length;
             return { documentId: draftId, versionId: note.versionId, title: note.title, version: `Version ${expectedVersion}`,
               scope: "Private note", classification: "INTERNAL", documentCode: null, excerpt: quote,
               startOffset, endOffset: startOffset + Array.from(quote).length };
-          }) }), noteCoverage: partial ? "PARTIAL" : "FULL" };
-        } finally { lease.release(); }
+          }) }), noteCoverage });
+        } finally { lease.release(releaseCooldown); }
       } catch (error) {
         if (error instanceof ReaderSummaryError && error.code === "BUSY") {
           reply.header("Retry-After", String(error.retryAfterSeconds ?? 10));
@@ -188,7 +220,8 @@ export function registerPrivateNoteQuestion(app: FastifyInstance, repository: Pi
         if (error instanceof ArdenAiAnswerError && error.code === "AI_SERVICE_HTTP_422") {
           return fail(422, "DOCUMENT_QUESTION_UNSUPPORTED", "This question cannot be answered here.");
         }
-        request.log.warn({ requestId: request.id, errorType: error instanceof Error ? error.name : "Unknown" }, "Private note question failed");
+        request.log.warn({ requestId: request.id, scope: "PRIVATE_NOTE", latencyMs: Date.now() - startedAt,
+          errorType: error instanceof Error ? error.name : "Unknown" }, "Private note question failed");
         return fail(503, "DOCUMENT_QUESTION_UNAVAILABLE", "Private note Q&A is unavailable.");
       }
     });

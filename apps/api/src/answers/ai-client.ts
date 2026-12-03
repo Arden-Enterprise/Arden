@@ -1,16 +1,33 @@
+import type { ServerResponse } from "node:http";
 import type { ReaderSourceRequest, ReaderSourceResponse } from "../reader-ai/contracts.js";
 import { parseGenerationResponse, parseGenerationV3Response, parseRetrievalResponse, type GenerationRequest,
   type GenerationResponse, type GenerationV3Request, type GenerationV3Response, type RetrievalRequest,
   type RetrievalResponse } from "./governed-contracts.js";
 
+import type { PassageRerankRequest } from "./jev-rerank.js";
+import type { QuestionRouteInput, QuestionRouter } from "./question-routing.js";
+
 const maxResponseBytes = 2 * 1024 * 1024;
 const generationV3TimeoutMs = 120_000;
 
+/** Cancel downstream AI work when the caller closes the response early. */
+export function watchRequestDisconnect(response: ServerResponse) {
+  const controller = new AbortController();
+  const closed = () => {
+    if (!response.writableEnded) controller.abort();
+  };
+  response.once("close", closed);
+  if (response.destroyed) closed();
+  return { signal: controller.signal, dispose: () => response.removeListener("close", closed) };
+}
+
 /** Governed answering v2/v3 only (decision 0021 / ADR 0036): there is no one-call v1 answer fallback. */
-export interface AskArdenClient {
-  retrieve(request: RetrievalRequest): Promise<RetrievalResponse>;
-  generate(request: GenerationRequest): Promise<GenerationResponse>;
-  generateV3?(request: GenerationV3Request): Promise<GenerationV3Response>;
+export interface AskArdenClient extends QuestionRouter {
+  retrieve(request: RetrievalRequest, signal?: AbortSignal): Promise<RetrievalResponse>;
+  retrieveCandidates?(request: RetrievalRequest, signal?: AbortSignal): Promise<unknown>;
+  rerankPassages?(request: PassageRerankRequest, signal?: AbortSignal): Promise<unknown>;
+  generate(request: GenerationRequest, signal?: AbortSignal): Promise<GenerationResponse>;
+  generateV3?(request: GenerationV3Request, signal?: AbortSignal): Promise<GenerationV3Response>;
   writing?(request: unknown): Promise<unknown>;
   reviewSubmission?(request: unknown): Promise<unknown>;
   summarizeDraft?(request: unknown): Promise<unknown>;
@@ -33,9 +50,27 @@ export class HttpAskArdenClient implements AskArdenClient {
     this.endpoint = new URL(parsed.origin);
   }
 
-  async retrieve(request: RetrievalRequest): Promise<RetrievalResponse> {
+  async routeQuestion(request: QuestionRouteInput): Promise<unknown> {
+    try {
+      return await this.post("/v2/question-routing", { contractVersion: 2, ...request }, 20 * 1024, 7_000);
+    } catch (error) {
+      if (error instanceof ArdenAiAnswerError && error.code === "AI_SERVICE_HTTP_404") return null;
+      throw error;
+    }
+  }
+
+  async retrieve(request: RetrievalRequest, signal?: AbortSignal): Promise<RetrievalResponse> {
     return parseRetrievalResponse(await this.post("/v2/retrievals", request, maxResponseBytes,
-      request.purpose === "READER_QUESTION" ? 75_000 : this.timeoutMs), request.requestId, request.purpose);
+      request.purpose === "READER_QUESTION" ? 75_000 : this.timeoutMs, signal), request.requestId, request.purpose);
+  }
+
+  retrieveCandidates(request: RetrievalRequest, signal?: AbortSignal): Promise<unknown> {
+    return this.post("/v2/retrieval-candidates", request, maxResponseBytes,
+      request.purpose === "READER_QUESTION" ? 75_000 : this.timeoutMs, signal);
+  }
+
+  rerankPassages(request: PassageRerankRequest, signal?: AbortSignal): Promise<unknown> {
+    return this.post("/v2/passage-reranks", request, 8 * 1024, request.timeoutMs, signal);
   }
 
   async prepareReaderSource(request: ReaderSourceRequest): Promise<unknown> {
@@ -46,14 +81,14 @@ export class HttpAskArdenClient implements AskArdenClient {
     return this.post("/v1/reader-summaries", source, maxResponseBytes, 200_000);
   }
 
-  async generate(request: GenerationRequest): Promise<GenerationResponse> {
+  async generate(request: GenerationRequest, signal?: AbortSignal): Promise<GenerationResponse> {
     return parseGenerationResponse(await this.post("/v2/generations", request, maxResponseBytes,
-      request.purpose === "READER_QUESTION" ? 125_000 : this.timeoutMs), request);
+      request.purpose === "READER_QUESTION" ? 125_000 : this.timeoutMs, signal), request);
   }
 
-  async generateV3(request: GenerationV3Request): Promise<GenerationV3Response> {
+  async generateV3(request: GenerationV3Request, signal?: AbortSignal): Promise<GenerationV3Response> {
     return parseGenerationV3Response(
-      await this.post("/v3/generations", request, maxResponseBytes, generationV3TimeoutMs),
+      await this.post("/v3/generations", request, maxResponseBytes, generationV3TimeoutMs, signal),
       request,
     );
   }
@@ -70,13 +105,17 @@ export class HttpAskArdenClient implements AskArdenClient {
     return this.post("/v1/draft-summaries", request, 64 * 1024, 45_000);
   }
 
-  private async post(path: string, payload: unknown, responseLimit = maxResponseBytes, timeoutMs = this.timeoutMs): Promise<unknown> {
+  private async post(path: string, payload: unknown, responseLimit = maxResponseBytes, timeoutMs = this.timeoutMs,
+    signal?: AbortSignal): Promise<unknown> {
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const transportSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
     let response: Response;
     try {
       response = await fetch(new URL(path, this.endpoint), { method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${this.serviceToken}` },
-        body: JSON.stringify(payload), signal: AbortSignal.timeout(timeoutMs) });
+        body: JSON.stringify(payload), signal: transportSignal });
     } catch (error) {
+      signal?.throwIfAborted();
       throw new ArdenAiAnswerError(path === "/v1/reader-summaries" && error instanceof Error && error.name === "TimeoutError"
         ? "AI_SUMMARY_TIMEOUT" : "AI_SERVICE_UNAVAILABLE");
     }

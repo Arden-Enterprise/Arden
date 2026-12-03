@@ -3,6 +3,18 @@
   "chromaServerVersion": "1.5.9",
   "fixturePairs": [
     {
+      "name": "passage-rerank-v2",
+      "core": "apps/api/src/answers/fixtures/passage-rerank-v2.json",
+      "ai": "services/ai/tests/fixtures/passage-rerank-v2.json",
+      "ignoreKeys": []
+    },
+    {
+      "name": "question-routing-v2",
+      "core": "apps/api/src/answers/fixtures/question-routing-v2.json",
+      "ai": "services/ai/tests/fixtures/question-routing-v2.json",
+      "ignoreKeys": []
+    },
+    {
       "name": "draft-summary-v1",
       "core": "apps/api/src/knowledge/fixtures/draft-summary-v1.json",
       "ai": "services/ai/tests/fixtures/draft-summary-v1.json",

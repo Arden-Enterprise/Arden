@@ -106,6 +106,43 @@ describe("agent panel", () => {
     expect(screen.queryByRole("button", { name: /at this passage/ })).toBeNull();
   });
 
+  it("asks for clarification in the same private note session and preserves context on retry", async () => {
+    const source = { kind: "private-note" as const, id: "note-a", version: 1, title: "Handover notes" };
+    const send = vi.spyOn(privateApi, "askPrivateNote")
+      .mockResolvedValueOnce({ status: "CLARIFICATION_REQUIRED", answer: "Which process?", citations: [] })
+      .mockRejectedValueOnce(new api.ApiError(503, "Retry later"))
+      .mockResolvedValue({ status: "ANSWERED", answer: "Return the badge.", citations: [] });
+    const view = render(<AgentPanel open {...panelProps} source={source} />);
+    const panel = screen.getByRole("complementary", { name: "Ask Arden" });
+    ask(panel, "How do I do it?");
+    await screen.findByText("Which process?");
+    expect(screen.queryByRole("button", { name: "Copy answer" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Good response" })).toBeNull();
+    ask(panel, "Badge return.");
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    await screen.findByText("Return the badge.");
+    expect(send.mock.calls[1][6]).toEqual({ question: "How do I do it?", clarification: "Which process?" });
+    expect(send.mock.calls[2]).toEqual(send.mock.calls[1]);
+    view.rerender(<AgentPanel open={false} {...panelProps} source={source} />);
+    view.rerender(<AgentPanel open {...panelProps} source={source} />);
+    ask(screen.getByRole("complementary", { name: "Ask Arden" }), "And the keys?");
+    expect(send.mock.calls[3][6]).toBeUndefined();
+  });
+
+  it("keeps Company clarification in the current conversation without answer actions", async () => {
+    const send = vi.spyOn(api, "askArden")
+      .mockResolvedValueOnce({ ...answer, status: "CLARIFICATION_REQUIRED", answer: "Which policy?" })
+      .mockResolvedValueOnce({ ...answer, revision: 2 });
+    render(<AgentPanel open {...panelProps} />);
+    const panel = screen.getByRole("complementary", { name: "Ask Arden" });
+    ask(panel, "How to use?");
+    await screen.findByText("Which policy?");
+    expect(screen.queryByRole("button", { name: "Copy answer" })).toBeNull();
+    ask(panel, "Travel policy.");
+    await screen.findByText("Use bin B.");
+    expect(send.mock.calls[1][3]).toMatchObject({ conversationId: "chat", expectedRevision: 1 });
+  });
+
   it("ignores late replies after switching notes and clears the transcript after a save", async () => {
     let finish!: (value: api.AskArdenAnswer) => void;
     const send = vi.spyOn(privateApi, "askPrivateNote")

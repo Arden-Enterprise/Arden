@@ -35,7 +35,8 @@ describe("ArdenShell Private sidebar", () => {
     const privatePage = within(screen.getByRole("main", { name: "Workspace" }));
     fireEvent.click(await privatePage.findByRole("button", { name: /Personal handover/ }));
     const privateRoot = await privatePage.findByRole("button", { name: "Workspace", exact: true });
-    fireEvent.click(within(screen.getByRole("main", { name: "Workspace" })).getByRole("button", { name: "Ask Arden", exact: true }));
+    const noteEditor = within(privatePage.getByRole("region", { name: "Private note editor" }));
+    fireEvent.click(await noteEditor.findByRole("button", { name: "Ask Arden", exact: true }));
     const ready = screen.getByRole("complementary", { name: "Ask Arden" });
     expect(within(ready).getByText("Personal handover")).toBeTruthy();
     fireEvent.change(within(ready).getByRole("textbox", { name: "Ask Arden" }), { target: { value: "When?" } });

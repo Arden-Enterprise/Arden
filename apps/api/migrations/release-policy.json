@@ -684,6 +684,12 @@
       "filename": "0114_department_maintained_documents_and_provenance.sql",
       "sha256": "30d86462923dad37a8c9bdeda6b53120b9318ea9544de9a7768e4c8a30ce6636",
       "rollout": "operator"
+    },
+    {
+      "id": "0115",
+      "filename": "0115_ask_arden_question_outcomes.sql",
+      "sha256": "7dd4b5db69e065fc03486f02a56d893b5ad88dbfa35ba774777cd762c16ee07c",
+      "rollout": "operator"
     }
   ]
 }

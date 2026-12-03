@@ -527,10 +527,14 @@ earlier development sequencing condition, not those tests, privacy rules or rele
 authority. No push/deployment, paid requests or shared DB/index writes are authorized.
 
 POST `/api/v1/organizations/:organizationId/knowledge/published/:publishedVersionId/questions`
-accepts only `{requestId, query}` (UUID, 1–4,000 nonblank characters). The current
+accepts `{requestId, query}` (UUID, 1–4,000 nonblank characters) and optional
+`context: {question, clarification?}` from the current exact-version session. The current
 actor and exact eligible publication are resolved through the same Reader source
 gate, including authorized upcoming versions. Never substitute the current default,
-take source/generation IDs or text from the client, or use general-chat history.
+take source/generation IDs or document text from the client, or use general-chat history.
+[Ask Arden Phase 2](../product/graph-ai-and-work.md#ask-arden-orchestration-behavior)
+resolves or clarifies the question before retrieval and clears the continuation
+when the source identity changes or the question panel closes.
 
 Reuse the existing two-stage hybrid v2 retrieval/generation with additive purpose
 `READER_QUESTION`. Its retrieval allow-list contains exactly one Core-resolved

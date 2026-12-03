@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createElement } from "react";
+import { suggestedKnowledgeType } from "@arden/domain";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "../src/shared/api-client";
 import { AppSidebar } from "../src/app/AppSidebar";
@@ -255,9 +256,19 @@ describe("Private tree in demo mode", () => {
     expect(within(page).getAllByRole("button").map(textOf)).toEqual(
       expect.arrayContaining(["SprintsFolder", "DashboardNote", "New note"]));
     await act(async () => fireEvent.click(within(page).getByRole("button", { name: "New note" })));
-    const create = within(screen.getByRole("dialog", { name: "New note" })).getByRole("button", { name: "Create note" });
-    await act(async () => fireEvent.click(create));
+    expect(screen.queryByRole("dialog", { name: "New note" })).toBeNull();
     expect(controllerRef.selectedNote?.collectionId).toBe("c1");
+    expect(controllerRef.draft.body).toBe("");
+    const templates = await screen.findByRole("button", { name: "Templates" });
+    fireEvent.click(templates);
+    const picker = screen.getByRole("dialog", { name: "Templates" });
+    expect(within(picker).getByRole("button", { name: "FAQ" })).toBeTruthy();
+    const createdId = controllerRef.selectedNote?.id;
+    fireEvent.click(within(picker).getByRole("button", { name: "Incident review" }));
+    expect(controllerRef.selectedNote?.id).toBe(createdId);
+    expect(controllerRef.draft.body).toContain("Follow-up actions");
+    expect(suggestedKnowledgeType(controllerRef.draft.body)).toBe("Lessons Learned");
+    expect(screen.queryByRole("button", { name: "Templates" })).toBeNull();
   });
 });
 

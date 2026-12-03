@@ -6,6 +6,7 @@ import type {
   ConversationStore,
   ConversationTurn,
 } from "./conversation-store.js";
+import { isEvidenceAnswer } from "./question-routing.js";
 import { GovernedAnswerError } from "./governed-contracts.js";
 
 export const evidenceText = "All team members must use MFA.";
@@ -50,7 +51,7 @@ export class MemoryConversationStore implements ConversationStore {
     const record = this.records.get(id);
     if (record?.owner !== user || record.organization !== organization) return false;
     const turn = record.value.turns.find(entry => entry.id === turnId);
-    if (!turn) return false;
+    if (!turn || !isEvidenceAnswer(turn.status)) return false;
     turn.feedback = feedback;
     return true;
   }
@@ -65,6 +66,7 @@ export class MemoryConversationStore implements ConversationStore {
     const saved: ConversationTurn = structuredClone({ ...turn, sequence: expectedRevision + 1 });
     current.turns.push(saved);
     current.revision++;
+    current.updatedAt = new Date().toISOString();
     return structuredClone(saved);
   }
 }

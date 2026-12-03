@@ -3,9 +3,11 @@ import hmac
 import json
 import logging
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import asynccontextmanager
 from typing import Annotated
 
+import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
@@ -38,6 +40,7 @@ from arden_ai.contracts.draft_summary import (
     DraftSummaryResponse,
 )
 from arden_ai.contracts.governed import (
+    CandidateRetrievalResponse,
     GenerationRequest,
     GenerationResponse,
     RetrievalRequest,
@@ -60,6 +63,12 @@ from arden_ai.contracts.maintenance_similarity import (
     MaintenanceSimilarityResponse,
     MaintenanceSimilaritySuggestions,
 )
+from arden_ai.contracts.passage_reranking import PassageRerankRequest, PassageRerankResponse
+from arden_ai.contracts.question_routing import (
+    QuestionRoutingDecision,
+    QuestionRoutingRequest,
+    QuestionRoutingResponse,
+)
 from arden_ai.contracts.reader import ReaderSourceRequest, ReaderSourceResponse
 from arden_ai.contracts.reader_summary import ReaderSummaryResponse
 from arden_ai.contracts.submission_review import (
@@ -81,6 +90,32 @@ MaintenanceSimilarityMatch = Callable[
     [MaintenanceSimilarityRequest], Awaitable[tuple[object, UsageEvent]]
 ]
 DraftSummarize = Callable[[DraftSummaryRequest], Awaitable[tuple[object, UsageEvent]]]
+RouteQuestion = Callable[[QuestionRoutingRequest], Awaitable[QuestionRoutingDecision]]
+ScorePassages = Callable[[PassageRerankRequest], Awaitable[PassageRerankResponse]]
+
+
+async def wait_for_disconnect(request: Request) -> None:
+    while (await request.receive())["type"] != "http.disconnect":
+        pass
+
+
+async def score_until_disconnect(
+    request: Request, work: Callable[[], Awaitable[PassageRerankResponse]]
+) -> PassageRerankResponse:
+    async def score() -> PassageRerankResponse:
+        return await work()
+
+    scoring = asyncio.create_task(score())
+    disconnected = asyncio.create_task(wait_for_disconnect(request))
+    try:
+        done, _ = await asyncio.wait((scoring, disconnected), return_when=asyncio.FIRST_COMPLETED)
+        if disconnected in done:
+            raise HTTPException(status_code=499, detail="Rerank request was cancelled")
+        return scoring.result()
+    finally:
+        for task in (scoring, disconnected):
+            task.cancel()
+        await asyncio.gather(scoring, disconnected, return_exceptions=True)
 
 
 def create_api(
@@ -94,6 +129,7 @@ def create_api(
     governed_factory: Callable[[], GovernedAnswerer] | None = None,
     governed_v3: GovernedV3Answerer | None = None,
     governed_v3_factory: Callable[[], GovernedV3Answerer] | None = None,
+    question_router_factory: Callable[[], RouteQuestion] | None = None,
     summaries: ReaderSummarizer | None = None,
     summaries_factory: Callable[[], ReaderSummarizer] | None = None,
     writer: Writer | None = None,
@@ -104,16 +140,34 @@ def create_api(
     maintenance_v3_factory: Callable[[], MaintenanceAnalyzeV3] | None = None,
     maintenance_similarity_factory: Callable[[], MaintenanceSimilarityMatch] | None = None,
     draft_summary_factory: Callable[[], DraftSummarize] | None = None,
+    passage_reranker_factory: Callable[[httpx.AsyncClient], ScorePassages] | None = None,
 ) -> FastAPI:
+    score_passages: ScorePassages | None = None
+
+    @asynccontextmanager
+    async def lifespan(_application: FastAPI) -> AsyncIterator[None]:
+        nonlocal score_passages
+        if passage_reranker_factory is None:
+            yield
+            return
+        async with httpx.AsyncClient(trust_env=False) as client:
+            score_passages = passage_reranker_factory(client)
+            try:
+                yield
+            finally:
+                score_passages = None
+
     application = FastAPI(
         title="Arden AI",
         summary="Internal permission-aware retrieval and generation service",
         version=__version__,
+        lifespan=lifespan,
     )
     application.state.generation_indexer = indexer
     application.state.permission_aware_answerer = answerer
     application.state.governed_answerer = governed
     application.state.governed_v3_answerer = governed_v3
+    application.state.question_router = None
     application.state.reader_summarizer = summaries
     application.state.writer = writer
     application.state.submission_reviewer = submission_reviewer
@@ -192,6 +246,12 @@ def create_api(
         if request.url.path == "/v1/draft-summaries":
             return JSONResponse(
                 status_code=422, content={"detail": "Invalid draft summary request"}
+            )
+        if request.url.path == "/v2/passage-reranks":
+            return JSONResponse(status_code=422, content={"detail": "Invalid rerank request"})
+        if request.url.path == "/v2/question-routing":
+            return JSONResponse(
+                status_code=422, content={"detail": "Invalid question routing request"}
             )
         return await request_validation_exception_handler(request, error)
 
@@ -667,6 +727,55 @@ def create_api(
             )
             raise HTTPException(status_code=422, detail="Reader source unavailable") from error
 
+    def runtime_question_router() -> RouteQuestion:
+        route: RouteQuestion | None = application.state.question_router
+        if route is None:
+            if question_router_factory is None:
+                raise HTTPException(status_code=503, detail="Question routing is unavailable")
+            try:
+                route = question_router_factory()
+            except ValueError:
+                raise HTTPException(
+                    status_code=503, detail="Question routing is unavailable"
+                ) from None
+            application.state.question_router = route
+        return route
+
+    @application.post(
+        "/v2/question-routing",
+        response_model=QuestionRoutingResponse,
+        dependencies=[Depends(authorize_service)],
+        tags=["answers-v2"],
+    )
+    async def route_question(
+        request: QuestionRoutingRequest,
+        route: Annotated[RouteQuestion, Depends(runtime_question_router)],
+    ) -> QuestionRoutingResponse:
+        try:
+            decision = await route(request)
+            query = decision.query
+            alternate = decision.alternate_query
+            if decision.kind == "SEARCH":
+                query = query or request.query
+                if alternate is not None and alternate.casefold() == query.casefold():
+                    alternate = None
+            return QuestionRoutingResponse.model_validate(
+                {
+                    "contractVersion": request.contract_version,
+                    "requestId": request.request_id,
+                    "kind": decision.kind,
+                    "query": query,
+                    "alternateQuery": alternate,
+                    "message": decision.message,
+                }
+            )
+        except Exception as error:
+            logger.warning(
+                "Question routing failed",
+                extra={"request_id": str(request.request_id), "error_type": type(error).__name__},
+            )
+            raise HTTPException(status_code=502, detail="Question routing failed") from None
+
     @application.post(
         "/v2/retrievals",
         response_model=RetrievalResponse,
@@ -687,6 +796,47 @@ def create_api(
                 extra={"request_id": str(request.request_id), "error_type": type(error).__name__},
             )
             raise HTTPException(status_code=502, detail="Authorized retrieval failed") from error
+
+    @application.post(
+        "/v2/retrieval-candidates",
+        response_model=CandidateRetrievalResponse,
+        dependencies=[Depends(authorize_service)],
+        tags=["answers-v2"],
+    )
+    async def retrieve_candidates(
+        request: RetrievalRequest, service: Annotated[GovernedAnswerer, Depends(runtime_governed)]
+    ) -> CandidateRetrievalResponse:
+        try:
+            async with asyncio.timeout(60 if request.purpose == "READER_QUESTION" else None):
+                return await service.retrieve_candidates(request)
+        except Exception as error:
+            logger.warning(
+                "Governed candidate retrieval failed",
+                extra={"request_id": str(request.request_id), "error_type": type(error).__name__},
+            )
+            raise HTTPException(status_code=502, detail="Authorized retrieval failed") from None
+
+    @application.post(
+        "/v2/passage-reranks",
+        response_model=PassageRerankResponse,
+        dependencies=[Depends(authorize_service)],
+        tags=["answers-v2"],
+    )
+    async def rerank_passages(
+        request: PassageRerankRequest, transport: Request
+    ) -> PassageRerankResponse:
+        scorer = score_passages
+        if scorer is None:
+            raise HTTPException(status_code=503, detail="Passage reranking is unavailable")
+        try:
+            return await score_until_disconnect(transport, lambda: scorer(request))
+        except HTTPException:
+            raise
+        except (TimeoutError, httpx.TimeoutException):
+            raise HTTPException(status_code=504, detail="Passage reranking timed out") from None
+        except (httpx.HTTPError, ValueError) as error:
+            logger.warning("Passage rerank failed", extra={"error_type": type(error).__name__})
+            raise HTTPException(status_code=502, detail="Passage reranking failed") from None
 
     @application.post(
         "/v2/generations",
