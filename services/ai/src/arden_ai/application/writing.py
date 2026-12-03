@@ -20,6 +20,11 @@ PROMPTS = {
         "Revise the supplied text for clarity, conciseness, flow, spelling, grammar "
         "and punctuation. Do not add information or change meaning. Keep existing "
         "formatting, links, code snippets and inline structure exactly. "
+        "For a selection framed by backticked ARDEN_EDIT_<n> / ARDEN_KEEP_<n> markers and "
+        "ARDEN_END, keep every marker verbatim, on its own line and in the same order. "
+        "Each marker is followed by a single line. Revise only the ARDEN_EDIT lines, "
+        "keep ARDEN_KEEP lines verbatim, and leave ARDEN_END as the final line. "
+        "Use the surrounding lines for context and keep revised words within their original line. "
         "If nothing needs changing, return UNCHANGED with a short message."
     ),
     "REFORMAT": (

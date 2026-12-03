@@ -60,7 +60,7 @@ it("keeps Organize note available when page formatting prevents a safe text repl
   expect((screen.getByRole("button", { name: "Improve Writing" }) as HTMLButtonElement).disabled).toBe(true);
   expect((screen.getByRole("button", { name: "Reformat" }) as HTMLButtonElement).disabled).toBe(true);
   expect((screen.getByRole("button", { name: "Organize note" }) as HTMLButtonElement).disabled).toBe(false);
-  expect(screen.getByRole("status").textContent).toContain("select text in one paragraph with a single style");
+  expect(screen.getByRole("status").textContent).toContain("Select the passage");
 });
 
 it("shows the formatting row with its active state, also without AI writing", () => {

@@ -122,6 +122,27 @@ UI, Core, Electron bridge and Arden-AI tests cover stale responses, cancellation
 invalid scope, request bounds and multiline output. Live inference remains a
 staging acceptance check.
 
+## December 4 refinement · Improve Writing across blocks
+
+The requesting maintainer reported that **Improve Writing** was unavailable on a
+selection spanning separate blocks or inline styles and requested support for
+those selections. This refines the Revision 5 selection restriction for
+**Improve Writing** in Workspace Notes and Publishing text drafts. The source
+baseline is Arden staging `0caa0b28` and main `fdaba40c`.
+
+- Send the selected passages in a single Improve Writing request. The payload
+  uses ordered boundaries for the eligible passages and keeps selected links
+  and inline code locked. The editor retains the block structure, marks and
+  selection offsets. Text outside the selection stays intact.
+- Show a readable suggestion before replacement. Validate the returned
+  boundaries and locked text, confirm the source document still matches, and
+  enforce the document limit. Apply selected changes in one editor transaction
+  so a single undo restores the original. Invalid output leaves the note intact.
+- **More with AI** displays the writing actions applicable to the current note
+  or selection, with brief action descriptions. The contextual selection menu
+  retains its formatting controls. The existing Reformat and instruction-guided
+  Rewrite constraints still apply.
+
 ## Delivery
 
 The original Arden UI and Core integration reached `staging` in PR #76. Revision 3 updates the menu and clipboard commands on `fix/editor-action-menu`, based on `staging` `6c9a93d`. Revision 4 adds the Private note formatting row and Notion-style menu on `feat/notion-selection-menu`, based on `staging` `c62b2f6`. Revision 5 moves Private notes to the rich editor on `feat/private-note-rich-editor`, based on `main` `b4fcd49`.
