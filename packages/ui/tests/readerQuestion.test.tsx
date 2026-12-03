@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createElement } from "react";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KnowledgeDocumentDetail } from "../src/knowledge/KnowledgeDocumentDetail";
 import type { ReaderSummaryOptions } from "../src/knowledge/useReaderSummary";
@@ -148,7 +148,7 @@ describe("Ask this document reader", () => {
     expect(screen.queryByLabelText("Rate this answer")).toBeNull();
     expect(screen.queryByRole("button", { name: /View answer source/ })).toBeNull();
     const input = screen.getByRole("textbox", { name: "Your question" }) as HTMLTextAreaElement;
-    expect(input.value).toBe("");
+    await waitFor(() => expect(input.value).toBe(""));
     fireEvent.change(input, { target: { value: "The HR team." } });
     fireEvent.click(screen.getByRole("button", { name: "Send question" }));
     fireEvent.click(await screen.findByRole("button", { name: "Retry" }));

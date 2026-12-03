@@ -30,6 +30,10 @@ export interface ConversationStore {
     turn: Omit<ConversationTurn, "sequence">): Promise<ConversationTurn>;
 }
 type ActorTransaction = <T>(user: string, organization: string, work: (client: PoolClient) => Promise<T>) => Promise<T>;
+const evidenceRows = `jsonb_to_recordset($1::jsonb) AS incoming(
+  "generationId" uuid, "publishedVersionId" uuid, "snapshotVersionId" uuid,
+  "snapshotContentHash" text, "chunkId" text)`;
+const bindingRows = `jsonb_to_recordset($1::jsonb) AS incoming("documentId" uuid, "publishedVersionId" uuid)`;
 type ConversationRow = { conversation_id: string; title: string; revision: number; updated_at: Date };
 type TurnRow = {
   turn_id: string;
@@ -214,28 +218,29 @@ export class PgConversationStore implements ConversationStore {
         throw new GovernedAnswerError("CONFLICT");
       }
       if (locked.revision !== expectedRevision) throw new GovernedAnswerError("CONFLICT");
-      for (const reference of turn.evidence) {
-        const current = await client.query(`SELECT 1 FROM index_generation g JOIN published_version pv
-          ON pv.review_submission_id = g.review_submission_id WHERE g.id = $1 AND g.organization_id = $2
-          AND g.status = 'READY' AND pv.id = $3 AND g.snapshot_version_id = $4
-          AND g.snapshot_content_hash = $5 AND pv.id IN (SELECT eligible_ai_publications())
-          AND EXISTS (SELECT 1 FROM jsonb_array_elements(g.manifest->'chunks') c WHERE c->>'chunkId' = $6)`,
-        [reference.generationId, organization, reference.publishedVersionId, reference.snapshotVersionId,
-          reference.snapshotContentHash, reference.chunkId]);
-        if (!current.rowCount) throw new GovernedAnswerError("ACCESS_CHANGED");
+      const evidence = JSON.stringify(turn.evidence);
+      if (turn.evidence.length) {
+        const current = await client.query(`SELECT 1 FROM ${evidenceRows}
+          WHERE EXISTS (SELECT 1 FROM index_generation g
+            JOIN published_version pv ON pv.review_submission_id = g.review_submission_id
+            WHERE g.id = incoming."generationId" AND g.organization_id = $2 AND g.status = 'READY'
+              AND pv.id = incoming."publishedVersionId" AND pv.id IN (SELECT eligible_ai_publications())
+              AND g.snapshot_version_id = incoming."snapshotVersionId"
+              AND g.snapshot_content_hash = incoming."snapshotContentHash"
+              AND EXISTS (SELECT 1 FROM jsonb_array_elements(g.manifest->'chunks') c
+                WHERE c->>'chunkId' = incoming."chunkId"))`, [evidence, organization]);
+        if (current.rowCount !== turn.evidence.length) throw new GovernedAnswerError("ACCESS_CHANGED");
       }
       const surfaceBindings = turn.surfaceBindings ?? [];
-      for (const binding of surfaceBindings) {
-        const current = await client.query(`SELECT 1 FROM current_publication cp
-          JOIN published_version pv
-            ON pv.id = cp.published_version_id
-           AND pv.document_id = cp.document_id
-         WHERE cp.organization_id = $1
-           AND cp.document_id = $2
-           AND pv.id = $3
-           AND pv.id IN (SELECT eligible_ai_publications())`,
-        [organization, binding.documentId, binding.publishedVersionId]);
-        if (!current.rowCount) throw new GovernedAnswerError("ACCESS_CHANGED");
+      const bindings = JSON.stringify(surfaceBindings);
+      if (surfaceBindings.length) {
+        const current = await client.query(`SELECT 1 FROM ${bindingRows}
+          WHERE EXISTS (SELECT 1 FROM current_publication cp
+            JOIN published_version pv ON pv.id = cp.published_version_id AND pv.document_id = cp.document_id
+            WHERE cp.organization_id = $2 AND cp.document_id = incoming."documentId"
+              AND pv.id = incoming."publishedVersionId" AND pv.id IN (SELECT eligible_ai_publications()))`,
+        [bindings, organization]);
+        if (current.rowCount !== surfaceBindings.length) throw new GovernedAnswerError("ACCESS_CHANGED");
       }
       const sequence = expectedRevision + 1;
       const surface = turnSurface(turn);
@@ -245,16 +250,18 @@ export class PgConversationStore implements ConversationStore {
       [turn.id, id, organization, sequence, turn.requestId, turn.question, turn.answer, turn.status,
         JSON.stringify(turn.citations), surface === null ? null : JSON.stringify(surface),
         turn.scopeFilterHash ?? null]);
-      for (const reference of turn.evidence) {
+      if (turn.evidence.length) {
         await client.query(`INSERT INTO turn_evidence(turn_id, organization_id, generation_id, published_version_id,
-          snapshot_version_id, snapshot_content_hash, chunk_id) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-        [turn.id, organization, reference.generationId, reference.publishedVersionId,
-          reference.snapshotVersionId, reference.snapshotContentHash, reference.chunkId]);
+          snapshot_version_id, snapshot_content_hash, chunk_id)
+          SELECT $3, $2, incoming."generationId", incoming."publishedVersionId", incoming."snapshotVersionId",
+            incoming."snapshotContentHash", incoming."chunkId"
+          FROM ${evidenceRows}`, [evidence, organization, turn.id]);
       }
-      for (const binding of surfaceBindings) {
+      if (surfaceBindings.length) {
         try {
           await client.query(`INSERT INTO turn_display_source(turn_id, organization_id, document_id, published_version_id)
-            VALUES ($1,$2,$3,$4)`, [turn.id, organization, binding.documentId, binding.publishedVersionId]);
+            SELECT $3, $2, incoming."documentId", incoming."publishedVersionId" FROM ${bindingRows}`,
+          [bindings, organization, turn.id]);
         } catch (error) {
           if (sqlStateOf(error) === "42501") throw new GovernedAnswerError("ACCESS_CHANGED");
           throw error;

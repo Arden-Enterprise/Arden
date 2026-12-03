@@ -42,6 +42,7 @@ const userIds = [ids.admin, ids.author, ids.reader, ids.reviewer];
 const membershipIds = [ids.adminM, ids.authorM, ids.readerM, ids.reviewerM];
 let fixtureReady = false;
 let primaryRef: EvidenceReference;
+let peerRef: EvidenceReference;
 let primaryText = "MFA is required for all production accounts.";
 let primaryVersionId = "";
 let peerVersionId = "";
@@ -287,7 +288,7 @@ describe.skipIf(!databaseUrl)("UiSurface v3 persistence, hydration & 4-path revo
       });
       primaryVersionId = primaryRef.publishedVersionId;
 
-      const peerRef = await seedIndexedPublication(client, {
+      peerRef = await seedIndexedPublication(client, {
         documentId: ids.docPeer,
         title: "MFA Rollout Guide",
         readerSelectionId: ids.selOrg,
@@ -467,6 +468,33 @@ describe.skipIf(!databaseUrl)("UiSurface v3 persistence, hydration & 4-path revo
     const readerPeers = (readerLineages.get(ids.docPrimary) ?? []).map((e) => e.peerPublishedVersionId);
     expect(readerPeers).not.toContain(restrictedPeerVersionId);
     expect(peerVersionId).toBeTruthy();
+  });
+
+  it("persists a source batch atomically and rejects a single invalid row", async () => {
+    if (!repository) throw new Error("Database unavailable");
+    const conversationId = id();
+    const turn = {
+      id: id(), requestId: id(), question: "What do the two policies say?", answer: "Two policy sources.",
+      status: "ANSWERED" as const, citations: [], evidence: [primaryRef, peerRef],
+      surfaceBindings: [
+        { documentId: ids.docPrimary, publishedVersionId: primaryVersionId },
+        { documentId: ids.docPeer, publishedVersionId: peerVersionId },
+      ],
+    };
+    const store = repository.conversations;
+    await store.ensure(ids.reader, ids.org, conversationId, turn.question);
+    await expect(store.append(ids.reader, ids.org, conversationId, 0, {
+      ...turn, evidence: [primaryRef, { ...peerRef, chunkId: "0".repeat(64) }],
+    })).rejects.toMatchObject({ code: "ACCESS_CHANGED" });
+    await expect(store.append(ids.reader, ids.org, conversationId, 0, {
+      ...turn, surfaceBindings: [turn.surfaceBindings[0]!, { documentId: ids.docPrimary, publishedVersionId: peerVersionId }],
+    })).rejects.toMatchObject({ code: "ACCESS_CHANGED" });
+    expect(await store.load(ids.reader, ids.org, conversationId)).toMatchObject({ revision: 0, turns: [] });
+
+    await store.append(ids.reader, ids.org, conversationId, 0, turn);
+    expect(await store.load(ids.reader, ids.org, conversationId)).toMatchObject({ revision: 1, turns: [
+      { evidence: expect.arrayContaining(turn.evidence), surfaceBindings: expect.arrayContaining(turn.surfaceBindings) },
+    ] });
   });
 
   it("persists ui_surface + turn_display_source and enforces 4-path fail-closed revocation on real PostgreSQL", async () => {
