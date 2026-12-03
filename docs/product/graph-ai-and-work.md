@@ -272,6 +272,11 @@ steps or multiple parts keep model-generated structured blocks. Both paths use
 the same retrieval, Jev ordering and exact source checks. An older routing
 response without a style keeps the standard structured path. No migration is required.
 
+Company verifies and saves evidence locations and document bindings in batches
+inside the existing conversation transaction. Each location must still match
+the authorized publication, snapshot hash and manifest chunk. An invalid
+location or binding aborts the entire turn.
+
 ### F13 Ask Arden starters and product help
 
 **Accepted, 3 December 2026.** The requesting maintainer selected the three
