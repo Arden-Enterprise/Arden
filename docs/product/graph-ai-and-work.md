@@ -240,6 +240,12 @@ and model abstentions. Routing, unavailable scope and retrieval misses are
 observable as separate outcomes. Question content is omitted from stage and
 outcome logs.
 
+When the router supplies an alternate query, Company and Reader try it once
+after either an empty retrieval or an answer with insufficient evidence. Core
+rechecks current access against the initial source boundary, reranks the new
+passages, and asks the original resolved question when generating the answer.
+Only the final result is delivered.
+
 **Phase 2 Jev reranking, approved 3 December 2026.** For enabled organizations, Company and Reader run the Jev relevance stage after hybrid RRF. Core checks
 live access and exact passage identities before each attempt. Arden-AI batch
 scores up to 16 passages with `noul`. Successful scores order up to eight
@@ -254,6 +260,17 @@ idempotent replay, access revocation and search retry. Desktop Web and Electron
 exercise the three surfaces with synthetic responses. The 5–7 second target
 for clear answerable questions is a live-provider benchmark. Release acceptance
 includes measuring its p50/p95 alongside the first clarification latency.
+
+**Reader topic changes and Company latency, 3 December 2026.** The maintainer
+requested the Reader continuation fix and a 5–7 second target for clear Company
+questions with Jev and validated citations. Reader sends the exact publication
+title as a routing hint. A complete question about a new provision takes
+precedence over the previous turn. An incomplete follow-up can still use the
+current question context. Company uses a concise v3 response for a direct fact
+question, with a Core-rendered cited answer. Questions needing a comparison,
+steps or multiple parts keep model-generated structured blocks. Both paths use
+the same retrieval, Jev ordering and exact source checks. An older routing
+response without a style keeps the standard structured path. No migration is required.
 
 ### F13 Ask Arden starters and product help
 
