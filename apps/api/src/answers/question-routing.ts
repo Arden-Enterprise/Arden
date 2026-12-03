@@ -15,8 +15,9 @@ export type QuestionScope = "COMPANY" | "PRIVATE_NOTE" | "READER";
 export type QuestionContext = { question: string; clarification?: string };
 export type QuestionRouteInput = { requestId: string; scope: QuestionScope; query: string; context?: QuestionContext;
   sourceTitle?: string };
+type AnswerStyle = "DIRECT" | "STRUCTURED";
 export type QuestionRoute =
-  | { kind: "SEARCH"; query: string; alternateQuery: string | null; resolved?: boolean }
+  | { kind: "SEARCH"; query: string; alternateQuery: string | null; resolved?: boolean; answerStyle?: AnswerStyle }
   | { kind: QuestionControlKind; message: string };
 export type QuestionRouter = { routeQuestion?(input: QuestionRouteInput): Promise<unknown> };
 
@@ -47,11 +48,15 @@ export async function routeQuestion(ai: QuestionRouter | null | undefined, input
     if (!boundedText(value.query, 4_000) || value.message !== null
       || (value.alternateQuery !== null && !boundedText(value.alternateQuery, 4_000))) throw invalidRoute();
     const alternate = typeof value.alternateQuery === "string" ? value.alternateQuery.trim() : null;
+    const style = value.answerStyle;
+    if (style != null && style !== "DIRECT" && style !== "STRUCTURED") throw invalidRoute();
     return { kind: "SEARCH", query: value.query.trim(),
-      alternateQuery: alternate?.toLowerCase() === value.query.trim().toLowerCase() ? null : alternate, resolved: true };
+      alternateQuery: alternate?.toLowerCase() === value.query.trim().toLowerCase() ? null : alternate, resolved: true,
+      ...(style ? { answerStyle: style } : {}) };
   }
   const kind = questionControlKinds.find(candidate => candidate === value.kind);
-  if (!kind || value.query !== null || value.alternateQuery !== null || !boundedText(value.message, 500)) throw invalidRoute();
+  if (!kind || value.query !== null || value.alternateQuery !== null || value.answerStyle != null
+    || !boundedText(value.message, 500)) throw invalidRoute();
   return { kind, message: value.message.trim() };
 }
 

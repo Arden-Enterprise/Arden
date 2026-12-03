@@ -209,7 +209,7 @@ their return destination.
 | 1 · Note actions | A blank editor on New note. Existing Templates while the Note is empty, an Ask Arden badge and **More with AI** under the editor. [F07](knowledge-lifecycle.md#f07-workspace-note-starter-actions) | Desktop Web and Electron open the correct Note context. Template application preserves title, folder and Type suggestion. Selection actions still work. |
 | 2 · Ask Arden orchestration | Shared decision flow for Company page and sidebar, Private Note sidebar and published Reader Q&A. Each surface keeps its authorized source boundary. | All three surfaces pass the same intent and evidence matrix on their respective sources. Test interrupted or expired clarification, access revocation, retry, citations and latency. Release these surfaces together after acceptance. |
 | 3 · Organize note | Preview a structured version of a rough Note. Remove Explain from Workspace Note and Publishing text-draft writing menus. [F22](writing-actions.md#workspace-note-writing-update) | Preview leaves the Note untouched. Apply preserves structure and supports undo. Changes made after the preview trigger regeneration. |
-| 4 · Rewrite | Instruction-guided editing of a selected passage, using the F22 preview and apply safeguards. | Verify selected ranges, formatting retention, stale responses, clipboard and keyboard operation. |
+| 4 · Rewrite | Instruction-guided editing of a selected passage, using the [F22 inline preview and apply safeguards](writing-actions.md#phase-4--rewrite-a-selection). | Verify selected ranges, formatting retention, stale responses, clipboard and keyboard operation. |
 | 5 · Guided form completion | Find an authorized form in chat, launch the structured form from its document block, collect missing fields together, and generate a copy after confirmation. Guided form completion (approved design checkpoint) | 5A template and discovery, 5B prefill and review, 5C generate and download. The proposed pilot uses a fillable PDF under Reference. |
 | Follow-on proposal | Draft with AI for blank Notes from user-provided facts. | Requires separate scope approval. |
 
@@ -240,6 +240,12 @@ and model abstentions. Routing, unavailable scope and retrieval misses are
 observable as separate outcomes. Question content is omitted from stage and
 outcome logs.
 
+When the router supplies an alternate query, Company and Reader try it once
+after either an empty retrieval or an answer with insufficient evidence. Core
+rechecks current access against the initial source boundary, reranks the new
+passages, and asks the original resolved question when generating the answer.
+Only the final result is delivered.
+
 **Phase 2 Jev reranking, approved 3 December 2026.** For enabled organizations, Company and Reader run the Jev relevance stage after hybrid RRF. Core checks
 live access and exact passage identities before each attempt. Arden-AI batch
 scores up to 16 passages with `noul`. Successful scores order up to eight
@@ -254,6 +260,22 @@ idempotent replay, access revocation and search retry. Desktop Web and Electron
 exercise the three surfaces with synthetic responses. The 5–7 second target
 for clear answerable questions is a live-provider benchmark. Release acceptance
 includes measuring its p50/p95 alongside the first clarification latency.
+
+**Reader topic changes and Company latency, 3 December 2026.** The maintainer
+requested the Reader continuation fix and a 5–7 second target for clear Company
+questions with Jev and validated citations. Reader sends the exact publication
+title as a routing hint. A complete question about a new provision takes
+precedence over the previous turn. An incomplete follow-up can still use the
+current question context. Company uses a concise v3 response for a direct fact
+question, with a Core-rendered cited answer. Questions needing a comparison,
+steps or multiple parts keep model-generated structured blocks. Both paths use
+the same retrieval, Jev ordering and exact source checks. An older routing
+response without a style keeps the standard structured path. No migration is required.
+
+Company verifies and saves evidence locations and document bindings in batches
+inside the existing conversation transaction. Each location must still match
+the authorized publication, snapshot hash and manifest chunk. An invalid
+location or binding aborts the entire turn.
 
 ### F13 Ask Arden starters and product help
 

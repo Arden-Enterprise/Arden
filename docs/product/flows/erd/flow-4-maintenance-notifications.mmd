@@ -1,6 +1,5 @@
 %% Flow 4 — Knowledge Maintenance, Unified Notifications & Audit (8 Flow 4 tables + anchors).
-%% Derived visual reference from SQL migrations 0001-0092 (staging 57b09d8, 2026-11-29).
-%% 0113 (ADR 0044) adds the email-only ORGANIZATION_DELETION_SCHEDULED/CANCELLED notification types (resource ORGANIZATION_DELETION); no table or column changes.
+%% Derived visual reference from SQL migrations through 0115 (staging 21629260, 2026-12-03; 0112 added ADR 0046 case_link columns & LINK_UPDATED event; 0113 added ADR 0044 email-only ORGANIZATION_DELETION_SCHEDULED/CANCELLED notices; 0 new tables).
 %% Specs and SQL migrations are the source of truth; this ERD is a derived view.
 %% Render monochrome PNG/SVG with ../mermaid-erd-style.json.
 erDiagram
@@ -44,8 +43,11 @@ erDiagram
         uuid review_department_id FK
         uuid author_id FK
         uuid assignee_id FK "nullable"
-        text reporter_status
-        text outcome "nullable"
+        text classification
+        integer anchor_page "nullable"
+        text anchor_passage "nullable"
+        text reporter_status "Submitted, In Progress, Resolved"
+        text outcome "nullable; NO_CHANGE_NEEDED, UPDATED, WITHDRAWN"
         uuid remedy_version_id FK "nullable"
         uuid remedy_request_id FK "nullable"
         integer revision
@@ -56,7 +58,7 @@ erDiagram
         uuid case_id FK
         bigint sequence
         uuid actor_id FK "nullable"
-        text event_type
+        text event_type "0112 (ADR 0046) added LINK_UPDATED"
         text visibility
         uuid source_report_id "nullable"
     }
@@ -73,6 +75,14 @@ erDiagram
         uuid organization_id PK, FK
         uuid left_case_id PK, FK
         uuid right_case_id PK, FK
+        timestamptz created_at
+        text link_origin "0112 (ADR 0046); MANUAL or SYSTEM_SUGGESTED"
+        text state "0112 (ADR 0046); ACTIVE or DISMISSED"
+        real similarity_score "0112 (ADR 0046); nullable"
+        uuid confirmed_by_id FK "0112 (ADR 0046); tenant FK membership; nullable"
+        timestamptz confirmed_at "0112 (ADR 0046); nullable"
+        uuid dismissed_by_id FK "0112 (ADR 0046); tenant FK membership; nullable"
+        timestamptz dismissed_at "0112 (ADR 0046); nullable"
     }
     case_intake_key {
         uuid organization_id PK, FK
@@ -120,6 +130,7 @@ erDiagram
     membership |o--o{ case_event : "acts in"
     maintenance_case ||--o{ case_analysis : "runs analysis"
     maintenance_case ||--o{ case_link : "links related cases"
+    membership |o--o{ case_link : "confirms or dismisses"
     maintenance_case ||--o{ case_intake_key : "deduplicates intake"
     membership ||--o{ case_intake_key : "submits"
     organization ||--o{ notification : "scopes"

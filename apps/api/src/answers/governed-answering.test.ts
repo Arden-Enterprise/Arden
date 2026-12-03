@@ -518,12 +518,13 @@ describe("question orchestration", () => {
   it("accepts Arden-AI's shared routing requests and responses", async () => {
     const file = new URL("./fixtures/question-routing-v2.json", import.meta.url);
     const pairs = JSON.parse(readFileSync(file, "utf8")) as Record<string, {
-      request: QuestionRouteInput; response: { kind: string; query: string | null; message: string | null };
+      request: QuestionRouteInput;
+      response: { kind: string; query: string | null; message: string | null; answerStyle?: string };
     }>;
     for (const { request, response } of Object.values(pairs)) {
       const route = await routeQuestion({ routeQuestion: async () => response }, request);
       expect(route).toMatchObject(response.kind === "SEARCH"
-        ? { kind: response.kind, query: response.query }
+        ? { kind: response.kind, query: response.query, ...(response.answerStyle ? { answerStyle: response.answerStyle } : {}) }
         : { kind: response.kind, message: response.message });
     }
   });
@@ -572,6 +573,28 @@ describe("question orchestration", () => {
       ["multi-factor authentication mandatory", [f.source.generationId]],
     ]);
     expect(f.generate.mock.calls[0]![0].query).toBe("Is MFA required?");
+  });
+
+  it.each([false, true])("tries one reformulation after abstention (second abstains=%s)", async (secondAbstains) => {
+    const f = fixture();
+    f.ai.routeQuestion = async input => decision(input, {
+      kind: "SEARCH", query: "Is MFA required?", alternateQuery: "multi-factor authentication mandatory",
+    });
+    const abstain = async (input: GenerationRequest): Promise<GenerationResponse> => ({
+      contractVersion: 2, usageContractVersion: 1, usageEvents: [], requestId: input.requestId,
+      status: "INSUFFICIENT_EVIDENCE", answer: "Insufficient evidence.", citations: [],
+      usedEvidence: input.evidence.map(chunk => chunk.chunkId),
+    });
+    f.generate.mockImplementationOnce(abstain);
+    if (secondAbstains) f.generate.mockImplementationOnce(abstain);
+    const result = await f.engine.answer(f.user, f.org, f.input);
+    expect(result.status).toBe(secondAbstains ? "INSUFFICIENT_EVIDENCE" : "ANSWERED");
+    expect(f.retrieve.mock.calls.map(([input]) => [input.query, input.allowedGenerationIds])).toEqual([
+      ["Is MFA required?", [f.source.generationId]],
+      ["multi-factor authentication mandatory", [f.source.generationId]],
+    ]);
+    expect(f.generate.mock.calls.map(([input]) => input.query)).toEqual(["Is MFA required?", "Is MFA required?"]);
+    expect(result.citations).toHaveLength(secondAbstains ? 0 : 1);
   });
 
   it("distinguishes punctuation, out-of-scope, clean misses, and provider errors", async () => {
@@ -778,6 +801,32 @@ function v3Fixture() {
 }
 
 describe("v3 modular UiSurface orchestration, fallback, 4-path revocation & paging", () => {
+  it("keeps the same citation checks and uses the concise v3 response for a direct answer", async () => {
+    const f = v3Fixture();
+    f.ai.routeQuestion = vi.fn(async input => ({
+      contractVersion: 2, requestId: input.requestId, kind: "SEARCH", query: input.query,
+      alternateQuery: null, message: null, answerStyle: "DIRECT",
+    }));
+    f.generateV3.mockImplementationOnce(async (request) => ({
+      contractVersion: 3, requestId: request.requestId, status: "ANSWERED",
+      answer: "MFA is required [1].",
+      citations: [{ chunkId: f.evidence.chunkId, quote: "All team members must use MFA." }],
+      usedEvidence: request.evidence.map((chunk) => chunk.chunkId),
+      uiSurfaceStatus: "DISABLED", uiSurface: null,
+    }));
+
+    const result = await f.engine.answer(f.user, f.org, f.input);
+
+    expect(f.generateV3).toHaveBeenCalledWith(expect.objectContaining({
+      uiSurfaceMode: "DISABLED", evidence: [expect.objectContaining({ chunkId: f.evidence.chunkId })],
+    }), undefined);
+    expect(f.hydrator.loadCatalogMetadata).not.toHaveBeenCalled();
+    expect(result.citations).toEqual([expect.objectContaining({
+      versionId: f.source.publishedVersionId, excerpt: "All team members must use MFA.",
+    })]);
+    expect(validateStoredBoundSurface(result.uiSurface, { citationCount: 1 }).ok).toBe(true);
+  });
+
   it("calls /v3/generations with opaque handles, strips unauthorized workflow_handoff, persists bindings, and returns hydrated surface", async () => {
     const f = v3Fixture();
     const res = await f.engine.answer(f.user, f.org, f.input);

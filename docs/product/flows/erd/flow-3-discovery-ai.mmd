@@ -1,6 +1,5 @@
 %% Flow 3 — Knowledge Graph, Governed Discovery, Conversations & AI Telemetry (11 Flow 3 tables + anchors).
-%% Derived visual reference from SQL migrations 0001-0092 (staging 57b09d8, 2026-11-29).
-%% Migration 0115 expands conversation_turn.status for routing and retrieval outcomes.
+%% Derived visual reference from SQL migrations through 0115 (staging 21629260, 2026-12-03; 0112 added MAINTENANCE_SIMILARITY & DRAFT_SUMMARY ai_usage ops; 0114 added provenance; 0115 expanded conversation_turn.status; 0 new tables).
 %% Specs and SQL migrations are the source of truth; this ERD is a derived view.
 %% Render monochrome PNG/SVG with ../mermaid-erd-style.json.
 erDiagram
@@ -16,9 +15,11 @@ erDiagram
     company_document {
         uuid id PK
         uuid organization_id FK
+        uuid author_id FK "Original author anchor; immutable (ADR 0045, 0114)"
     }
     published_version {
         uuid id PK
+        uuid author_id FK "nullable; version author anchor; immutable (ADR 0045, 0114)"
     }
     index_generation {
         uuid id PK
@@ -87,7 +88,7 @@ erDiagram
         uuid id PK
         uuid organization_id FK
         uuid request_id
-        text operation
+        text operation "0112 (ADR 0046/0047) added MAINTENANCE_SIMILARITY, DRAFT_SUMMARY"
         text provider
         text model
         boolean is_complete
@@ -106,6 +107,8 @@ erDiagram
     }
 
     company_document ||--o{ document_relationship : "source or target"
+    membership ||--o{ company_document : "Original author (ADR 0045)"
+    membership |o--o{ published_version : "authors published version (ADR 0045)"
     membership ||--o{ document_relationship : "creates"
     membership ||--o{ relationship_request_key : "deduplicates"
     organization ||--o{ conversation : "contains"

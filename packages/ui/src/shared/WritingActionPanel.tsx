@@ -17,10 +17,9 @@ const formatButtons: { format: InlineFormat; label: string; shortcut: string; gl
   { format: "code", label: "Inline code", shortcut: "Ctrl+E", glyph: "</>" },
 ];
 
-const aiIcons: Record<"IMPROVE" | "REFORMAT" | "EXPLAIN", string> = {
+const aiIcons = {
   IMPROVE: "M8 1.5l1.4 3.6 3.6 1.4-3.6 1.4L8 11.5 6.6 7.9 3 6.5l3.6-1.4L8 1.5zM12.5 10l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7.7-1.8z",
   REFORMAT: "M2.5 4h11M2.5 8h7M2.5 12h9",
-  EXPLAIN: "M8 14.5A6.5 6.5 0 1 0 8 1.5a6.5 6.5 0 0 0 0 13zM6.2 6.2a1.9 1.9 0 1 1 2.6 1.8c-.5.2-.8.6-.8 1.1v.4M8 11.6v.1",
 };
 
 function AiIcon({ action }: { action: keyof typeof aiIcons }) {
@@ -33,7 +32,7 @@ function AiIcon({ action }: { action: keyof typeof aiIcons }) {
 
 export function WritingActionPanel({
   platform, organizationId, text, scope, onApply, onClose, canApply = true,
-  anchor, source, focusOnOpen, clipboard, formatting, aiEnabled = true, emptyMessage,
+  anchor, source, focusOnOpen, clipboard, formatting, aiEnabled = true, emptyMessage, onOrganize, onRewrite,
 }: {
   platform: Platform; organizationId: string; text: string; scope: "SELECTION" | "PAGE";
   onApply: (replacement: string, action: WritingAction) => void; onClose: (restoreFocus: boolean) => void;
@@ -46,6 +45,8 @@ export function WritingActionPanel({
   formatting?: { active: Record<InlineFormat, boolean>; onToggle: (format: InlineFormat) => void };
   aiEnabled?: boolean;
   emptyMessage?: string;
+  onOrganize?: () => void;
+  onRewrite?: () => void;
 }) {
   const [pending, setPending] = useState<WritingAction | null>(null);
   const [result, setResult] = useState<(WritingResult & { action: WritingAction }) | null>(null);
@@ -114,7 +115,7 @@ export function WritingActionPanel({
     };
   }, [onClose, source]);
 
-  const run = async (action: WritingAction) => {
+  const run = async (action: keyof typeof aiIcons) => {
     controller.current?.abort();
     const next = new AbortController();
     controller.current = next;
@@ -164,21 +165,24 @@ export function WritingActionPanel({
         disabled={Boolean(pending) || clipboardPending} onClick={() => formatting.onToggle(format)}>{glyph}</button>)}
     </div>}
     {emptyMessage && !text.trim() && <p>{emptyMessage}</p>}
-    {canWrite && <div className="writing-action-options writing-action-ai" role="group" aria-label="Writing actions">
+    {(canWrite || onOrganize) && <div className="writing-action-options writing-action-ai" role="group" aria-label="Writing actions">
       {!expanded && <span className="writing-action-label" aria-hidden="true">Arden AI</span>}
-      <button type="button" disabled={Boolean(pending) || clipboardPending || !editable("IMPROVE")} onClick={() => void run("IMPROVE")}><AiIcon action="IMPROVE" />Improve Writing</button>
-      <button type="button" disabled={Boolean(pending) || clipboardPending || !editable("REFORMAT")} onClick={() => void run("REFORMAT")}><AiIcon action="REFORMAT" />Reformat</button>
-      <button type="button" disabled={Boolean(pending) || clipboardPending} onClick={() => void run("EXPLAIN")}><AiIcon action="EXPLAIN" />Explain</button>
+      {onOrganize && <button type="button" disabled={Boolean(pending) || clipboardPending} onClick={onOrganize}>
+        <AiIcon action="REFORMAT" />Organize note
+      </button>}
+      {canWrite && <>
+        <button type="button" disabled={Boolean(pending) || clipboardPending || !editable("IMPROVE")} onClick={() => void run("IMPROVE")}><AiIcon action="IMPROVE" />Improve Writing</button>
+        {onRewrite && <button type="button" disabled={Boolean(pending) || clipboardPending}
+          onClick={onRewrite}><AiIcon action="IMPROVE" />Rewrite…</button>}
+        <button type="button" disabled={Boolean(pending) || clipboardPending || !editable("REFORMAT")} onClick={() => void run("REFORMAT")}><AiIcon action="REFORMAT" />Reformat</button>
+      </>}
     </div>}
     {canWrite && scope === "PAGE" && !editable("IMPROVE") && !editable("REFORMAT")
       && <p role="status">To edit with AI, select text in one paragraph with a single style and no links.</p>}
     {aiEnabled && text.length > 12_000 && <p role="status">Select up to 12,000 characters to use AI writing.</p>}
-    {pending && <p role="status">{pending === "EXPLAIN" ? "Explaining…" : "Preparing suggestion…"}</p>}
+    {pending && <p role="status">Preparing suggestion…</p>}
     {error && <p role="alert">{error}</p>}
     {result?.status === "UNCHANGED" && <p role="status">{result.text}</p>}
-    {result?.status === "EXPLAINED" && <div className="writing-action-chat" role="status" aria-label="AI explanation">
-      <span>Arden AI</span><p>{result.text}</p>
-      {result.sourceQuote && <small>From this note: “{result.sourceQuote}”</small>}</div>}
     {result?.status === "CHANGED" && <div className="writing-action-suggestion"><span>Suggested text</span>
       <pre>{result.text}</pre><div className="writing-action-result-actions">
         <button type="button" className="primary-button" disabled={!editable(result.action)}

@@ -1,9 +1,33 @@
 # Flow 4 implementation status
 
-- Last updated — 2026-11-22
-- Integration baseline — Arden staging `611092903c22e8dc85d8c02361254441ca5286e5`, fetched 2026-11-22.
-- Branches — `feat/knowledge-maintenance-cases` (schema, API, desktop IPC and documentation) and the stacked `feat/knowledge-maintenance-screens` (Flow 4 screens, Ask Arden panel and screenshots), pushed for review on 2026-11-22. Neither is merged or deployed.
-- Current checkpoint — **Pre-merge review done, 2026-11-22.** See [review corrections](#review-corrections-2026-11-22) and [known limitations](#known-limitations-and-follow-ups). Shared rollout follows the [Flow 4 runbook](../../engineering/operations.md#knowledge-maintenance-flow-4-rollout). The reconciled 2026-11-20 candidate is now split into those two branches. The earlier worktree and evidence below remain historical snapshots.
+- Last updated — 2026-12-03
+- Integration baseline — Arden `origin/staging` `21629260` (54-table schema, migrations `0001`–`0115`), Arden-AI live on staging at `4e8d1e7`.
+- Delivered PRs — [PR #163](https://github.com/Arden-Enterprise/Arden/pull/163) (`d11aa99`, Batch 1 `T-19`–`T-21`, migration `0112`), [PR #165](https://github.com/Arden-Enterprise/Arden/pull/165) (`1c9d407`, Batch 2 `T-22`–`T-23`, migration `0114`), [PR #171](https://github.com/Arden-Enterprise/Arden/pull/171) (`4e8d1e7`, Batch 3 `T-24`–`T-25`, 0 migrations).
+- Current checkpoint — **All 2026-12-02 revision batches (`T-19`–`T-25`, ADRs `0045`–`0047`) merged to `staging` and live on staging.** Remaining gates: signed-in Web + Electron interactive walkthrough, optional `ARDEN_DRAFT_SUMMARY_AI_ORGANIZATIONS` per-org opt-in on staging, and production (`main`) operator cutover & promotion. Earlier 2026-11-22 and 2026-11-20 checkpoints below remain preserved as historical snapshots.
+
+## Batches 1–3 delivery & staging rollout, 2026-12-03
+
+All three batches of [PLAN.md](PLAN.md) (`T-19`–`T-25`) implementing [ADR 0045](../../decisions/0045-department-maintained-documents-and-provenance.md), [ADR 0046](../../decisions/0046-flow4-governance-alignment-and-hybrid-case-linking.md), and [ADR 0047](../../decisions/0047-document-summary-and-navigation-consolidation.md) were implemented, reviewed by Greptile and CodeRabbit (all 50 review threads across the 3 PRs resolved), verified green on GitHub CI (including `Disposable PostgreSQL authorization tests`, `AI service checks and container scan`, `Image build and security checks`, and Ubuntu/Windows suites), squash-merged to `staging`, and deployed to `https://staging.ardenai.tech`.
+
+| Batch | Scope & owning ADR | Staging PR / SHA / migration | Verification & rollout status |
+| --- | --- | --- | --- |
+| **Batch 1 (`T-19`–`T-21`)** | Root/IAM Flow 4 governance, ADR 0043 self-decision, UTC-inclusive expiry, RLS hardening, cursor pagination, Core PDF text diff & `VH-08` version labels, `/v3/maintenance-analyses` + worker, hybrid `case_link` + `/v1/maintenance-similarities`, retirement of `POST /maintenance/imports` ([ADR 0046](../../decisions/0046-flow4-governance-alignment-and-hybrid-case-linking.md)) | PR `#163` · `d11aa99` · `0112_flow4_governance_expiry_and_case_links.sql` (0 new tables) | 10/10 CI checks green, 23 review threads resolved, live on staging |
+| **Batch 2 (`T-22`–`T-23`)** | Target-Readers-gated department-maintained published documents, single-editor lock & `discardUpdateDraft`, sticky Owner Department transfer, `RENEWAL`/`READER_CHANGE`/`WITHDRAWAL` alignment, F4-05b Owner Department handoff & searchable Flow 4 pickers, multi-contributor provenance in Document Info/Version History, Graph provenance + Author/Contributor filter + opt-in `People` overlay ([ADR 0045](../../decisions/0045-department-maintained-documents-and-provenance.md)) | PR `#165` · `1c9d407` · `0114_department_maintained_documents_and_provenance.sql` (0 new tables) | 8/8 CI checks green, 12 review threads resolved; `0114` rehearsed on disposable staging DB clone, backed up (`staging-0114-live-20261203T025041Z-7754a0f1`), applied atomically with `78` `arden` + `15` `arden_system` `SECURITY DEFINER` routines verified under `postgres` and `valid_migration_role_probe = True`; live on staging |
+| **Batch 3 (`T-24`–`T-25`)** | Author-editable 600 code-point Document summary + `/v1/draft-summaries` (`DRAFT_SUMMARY` telemetry, fail-closed `ARDEN_DRAFT_SUMMARY_AI_ORGANIZATIONS`), `Key takeaways` rename, unified `Report an issue` dialog, and workspace navigation consolidation ([ADR 0047](../../decisions/0047-document-summary-and-navigation-consolidation.md)) | PR `#171` · `4e8d1e7` · 0 migrations (Arden-AI live at `4e8d1e7`) | 10/10 CI checks green, 15 review threads resolved; Core & AI live on staging (`https://staging.ardenai.tech/release.json`, `/api/health/ready` 200, anonymous `/api/v1/me` 401) |
+
+- **Resolved from the 2026-11-22 limitations table below:** `#1` (Core bounded PDF text diff now ships in `Version changes`; visual/page-by-page diff remains a separate future enhancement), `#2` (batched queries + cursor pagination on `listCases`), `#4` (pre-claim `case_event` RLS isolation), `#5` (Root full Flow 4 authority + `IAM_DOCUMENT_GOVERNANCE` triage/reassignment), `#6` (SQL RLS hardening on `maintenance_case`, `case_event`, `case_analysis`, `case_link`), and `#7` (20,000-char analysis evidence budget and `/v3` contract). `#3` (`IMPORTED` cutover notices) is historical after `0088` legacy cutover and `POST /maintenance/imports` retirement.
+- **Remaining before production promotion:**
+  1. Signed-in Web + Electron interactive walkthrough on live staging across all 5 revision branches.
+  2. Optional staging per-org opt-in for `ARDEN_DRAFT_SUMMARY_AI_ORGANIZATIONS` (currently unset / fail-closed on staging).
+  3. Production (`main`) operator migration cutover (`0112`, `0114`, and any other pending operator migrations) and staging-to-main promotion.
+
+---
+
+## Historical snapshot — 2026-11-22 pre-merge review
+
+- Historical baseline — Arden staging `611092903c22e8dc85d8c02361254441ca5286e5`, fetched 2026-11-22.
+- Historical branches — `feat/knowledge-maintenance-cases` (schema, API, desktop IPC and documentation) and the stacked `feat/knowledge-maintenance-screens` (Flow 4 screens, Ask Arden panel and screenshots), pushed for review on 2026-11-22.
+- Historical checkpoint — **Pre-merge review done, 2026-11-22.** See [review corrections](#review-corrections-2026-11-22) and [known limitations](#known-limitations-and-follow-ups). Shared rollout follows the [Flow 4 runbook](../../engineering/operations.md#knowledge-maintenance-flow-4-rollout). The reconciled 2026-11-20 candidate is now split into those two branches. The earlier worktree and evidence below remain historical snapshots.
 
 ## Review corrections, 2026-11-22
 

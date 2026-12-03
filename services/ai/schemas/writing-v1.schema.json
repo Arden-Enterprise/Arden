@@ -1,5 +1,189 @@
 {
   "$defs": {
+    "OrganizationSection": {
+      "additionalProperties": false,
+      "properties": {
+        "heading": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Heading"
+        },
+        "layout": {
+          "enum": [
+            "KEEP",
+            "BULLETS"
+          ],
+          "title": "Layout",
+          "type": "string"
+        },
+        "sourceIds": {
+          "items": {
+            "pattern": "^S[1-9][0-9]{0,2}$",
+            "type": "string"
+          },
+          "maxItems": 160,
+          "minItems": 1,
+          "title": "Sourceids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "heading",
+        "layout",
+        "sourceIds"
+      ],
+      "title": "OrganizationSection",
+      "type": "object"
+    },
+    "OrganizationSource": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^S[1-9][0-9]{0,2}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 12000,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text"
+      ],
+      "title": "OrganizationSource",
+      "type": "object"
+    },
+    "OrganizeNoteRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "const": "ORGANIZE",
+          "title": "Action",
+          "type": "string"
+        },
+        "contractVersion": {
+          "const": 1,
+          "default": 1,
+          "title": "Contractversion",
+          "type": "integer"
+        },
+        "requestId": {
+          "format": "uuid",
+          "title": "Requestid",
+          "type": "string"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/OrganizationSource"
+          },
+          "maxItems": 160,
+          "minItems": 1,
+          "title": "Sources",
+          "type": "array"
+        }
+      },
+      "required": [
+        "requestId",
+        "action",
+        "sources"
+      ],
+      "title": "OrganizeNoteRequest",
+      "type": "object"
+    },
+    "OrganizeNoteResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "const": "ORGANIZE",
+          "title": "Action",
+          "type": "string"
+        },
+        "contractVersion": {
+          "const": 1,
+          "default": 1,
+          "title": "Contractversion",
+          "type": "integer"
+        },
+        "requestId": {
+          "format": "uuid",
+          "title": "Requestid",
+          "type": "string"
+        },
+        "sections": {
+          "items": {
+            "$ref": "#/$defs/OrganizationSection"
+          },
+          "maxItems": 24,
+          "title": "Sections",
+          "type": "array"
+        }
+      },
+      "required": [
+        "sections",
+        "requestId",
+        "action"
+      ],
+      "title": "OrganizeNoteResponse",
+      "type": "object"
+    },
+    "RewriteRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "const": "REWRITE",
+          "title": "Action",
+          "type": "string"
+        },
+        "contractVersion": {
+          "const": 1,
+          "default": 1,
+          "title": "Contractversion",
+          "type": "integer"
+        },
+        "instruction": {
+          "maxLength": 1000,
+          "minLength": 1,
+          "title": "Instruction",
+          "type": "string"
+        },
+        "requestId": {
+          "format": "uuid",
+          "title": "Requestid",
+          "type": "string"
+        },
+        "scope": {
+          "const": "SELECTION",
+          "title": "Scope",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 12000,
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "requestId",
+        "action",
+        "scope",
+        "text",
+        "instruction"
+      ],
+      "title": "RewriteRequest",
+      "type": "object"
+    },
     "WritingRequest": {
       "additionalProperties": false,
       "properties": {
@@ -51,13 +235,21 @@
       "additionalProperties": false,
       "properties": {
         "action": {
-          "enum": [
-            "IMPROVE",
-            "REFORMAT",
-            "EXPLAIN"
+          "anyOf": [
+            {
+              "enum": [
+                "IMPROVE",
+                "REFORMAT",
+                "EXPLAIN"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "REWRITE",
+              "type": "string"
+            }
           ],
-          "title": "Action",
-          "type": "string"
+          "title": "Action"
         },
         "contractVersion": {
           "const": 1,

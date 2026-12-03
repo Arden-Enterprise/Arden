@@ -78,7 +78,13 @@ from arden_ai.contracts.submission_review import (
     SubmissionReviewResponseV2,
 )
 from arden_ai.contracts.usage import ProviderOutputRejectedError, UsageEvent
-from arden_ai.contracts.writing import WritingRequest, WritingResponse
+from arden_ai.contracts.writing import (
+    OrganizeNoteRequest,
+    OrganizeNoteResponse,
+    RewriteRequest,
+    WritingRequest,
+    WritingResponse,
+)
 from arden_ai.presentation.summary_failures import summary_failure
 
 logger = logging.getLogger(__name__)
@@ -643,17 +649,19 @@ def create_api(
 
     @application.post(
         "/v1/writing-actions",
-        response_model=WritingResponse,
+        response_model=WritingResponse | OrganizeNoteResponse,
         dependencies=[Depends(authorize_service)],
         tags=["writing-v1"],
     )
     async def writing_action(
-        request: WritingRequest,
+        request: WritingRequest | OrganizeNoteRequest | RewriteRequest,
         service: Annotated[Writer, Depends(runtime_writer)],
-    ) -> WritingResponse:
+    ) -> WritingResponse | OrganizeNoteResponse:
         started = time.monotonic()
         try:
             async with asyncio.timeout(60):
+                if isinstance(request, OrganizeNoteRequest):
+                    return await service.organize(request)
                 return await service.run(request)
         except InvalidWritingOutput:
             code = "INVALID_OUTPUT"
@@ -744,6 +752,7 @@ def create_api(
     @application.post(
         "/v2/question-routing",
         response_model=QuestionRoutingResponse,
+        response_model_exclude_unset=True,
         dependencies=[Depends(authorize_service)],
         tags=["answers-v2"],
     )
@@ -759,6 +768,7 @@ def create_api(
                 query = query or request.query
                 if alternate is not None and alternate.casefold() == query.casefold():
                     alternate = None
+            style = decision.answer_style
             return QuestionRoutingResponse.model_validate(
                 {
                     "contractVersion": request.contract_version,
@@ -767,6 +777,7 @@ def create_api(
                     "query": query,
                     "alternateQuery": alternate,
                     "message": decision.message,
+                    **({"answerStyle": style} if style is not None else {}),
                 }
             )
         except Exception as error:
