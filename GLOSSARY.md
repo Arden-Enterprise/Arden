@@ -125,6 +125,16 @@ A strictly typed, non-mutating user interaction attached to a UI Surface that ma
 
 The rule that if any evidence chunk or Surface Binding referenced by a saved conversation turn is no longer authorized, current, or unexpired, the entire turn—including prose, citations, and UI Surface—is withheld as unavailable.
 
+## Workspace and Ask Arden
+
+**Note Template**
+
+A predefined set of sections for recording knowledge in a Workspace Note. It can suggest a Document Type when the author prepares a review draft.
+
+**Clarification turn**
+
+A turn in which Ask Arden asks for a missing detail needed to interpret the user's request before looking for evidence.
+
 ## Root and IAM administration
 
 **Root**

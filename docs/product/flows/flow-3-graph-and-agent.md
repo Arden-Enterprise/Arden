@@ -1,10 +1,10 @@
 # Flow 3 · Knowledge Graph and Modular Agent UI diagrams
 
-[Flow index](README.md) · [Capability Map](../../features/graph-and-agent-ui/CAPABILITY-MAP.md) · [ADR 0036](../../decisions/0036-knowledge-graph-and-modular-typed-ui-blocks.md) · [Glossary](../../../GLOSSARY.md)
+[Flow index](README.md) · [Flow 3 end-to-end](../graph-ai-and-work.md#flow-3-end-to-end) · [Capability Map](../../features/graph-and-agent-ui/CAPABILITY-MAP.md) · [ADR 0036](../../decisions/0036-knowledge-graph-and-modular-typed-ui-blocks.md) · [Glossary](../../../GLOSSARY.md)
 
 The `v1-accepted` flow is implemented in local feature worktrees. The specifications record each path's observed checks and remaining acceptance work. [Graph](../../features/graph-and-agent-ui/SPEC-knowledge-graph.md#8-acceptance--evidence-matrix) · [Typed UI](../../features/graph-and-agent-ui/SPEC-typed-chat-ui-blocks.md#7-acceptance--evidence-matrix) · [Graph and Agent bridge](../../features/graph-and-agent-ui/SPEC-graph-agent-bridge.md#6-acceptance--evidence-matrix)
 
-The 2026-11-27 integration worktrees build on `Arden` `staging` `b4c6ef0` (migrations `0001`–`0074`, adding `0075`–`0077`) and `Arden-AI` `main` `5060291` with uncommitted feature changes ready for authorized commit, review, and paired staging rollout.
+The 2026-11-27 integration checkpoint used Arden staging `b4c6ef0` and Arden-AI main `5060291`. For the current monorepo baseline, Company answer presentation, staging reasoning setting and release evidence, see the [F13 workflow revision](../graph-ai-and-work.md#f13-grounded-agent).
 
 ---
 
@@ -91,6 +91,7 @@ sequenceDiagram
         UI->>UI: F3A-01b Reconcile against reader-visible IDs and show a removal count when pins disappear
     end
     UI->>C: F3A-02 POST /ai/answers (query, conversationId, requestId, expectedRevision, optional scopeFilter)
+    UI->>U: Show pending state while Core prepares the complete response
     C->>DB: F3A-03 Check conversation revision and requestId + scope_filter_hash replay, then query listAuthorizedAiSources(scopeDocumentIds) for a new turn
     alt Revision conflict or requestId scope_filter_hash mismatch
         C-->>UI: 409 CONVERSATION_CONFLICT
@@ -120,8 +121,8 @@ sequenceDiagram
             C->>DB: F3A-10 Batch-hydrate live metadata (exact versions, case counts, lineages)
             C->>DB: F3A-10a Recheck exact evidence and surface bindings
             alt Access still current
-                C-->>UI: Return answer, citations, BoundUiSurface, hydratedDocuments, turnHydration
-                UI->>U: Render modular blocks (@container <440px split collapse; Stop waiting discards local wait only)
+                C-->>UI: Return one complete JSON response with answer, citations and optional typed UI data
+                UI->>U: Reveal the new answer visually after arrival, or render immediately under Reduce Motion
             else Access changed during hydration
                 C-->>UI: 409 KNOWLEDGE_ACCESS_CHANGED (prompt to ask again)
             end

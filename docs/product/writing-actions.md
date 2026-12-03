@@ -19,6 +19,15 @@ The UI sends only the selected text or current note body to Arden Core. Core che
 
 Improve Writing preserves meaning, formatting, links, code and inline structures while improving clarity and correctness. Reformat changes structure without changing source words. Explain returns a short chat response and never edits the page; page explanations include an exact quote from the supplied note. Improve and Reformat display a suggestion and require an explicit Replace. A stale editor body cannot receive the replacement. In the rich editor, edits to marked text or selections spanning blocks are disabled when exact safe replacement is unavailable; Explain remains available. No AI action runs simply from opening the menu.
 
+## Workspace Note writing update
+
+**Accepted 3 December 2026.** The project maintainer confirmed removing **Explain** from both Workspace Note and Publishing text-draft writing menus and delivering **Organize note** before **Rewrite**. The legacy writing actions above document the baseline. Organize note and Rewrite are scoped to Workspace Notes in this plan. The Publishing scope of this decision covers removal of the Explain entry points. The [phased rollout](graph-ai-and-work.md#workspace-and-ask-arden-delivery-phases) records implementation order.
+
+- **Organize note.** Work from the current editable Note. Use Incident review as the proposed first acceptance fixture. Turn rough input into headings, paragraphs and lists. Preserve facts and flag gaps such as an unconfirmed cause or a missing assignee. Render a preview, with **Insert** or **Replace** as explicit user actions. The result becomes ordinary editable Note content when applied.
+- **Rewrite.** Add a follow-on action for a selected range, with a short instruction such as “Make this shorter and keep the deadlines.” It is intended to cover the existing Improve Writing and Reformat use cases. Keep a preview and explicit **Replace**. Validate rich-text handling and exporter compatibility before retiring the legacy edit commands.
+- Snapshot the targeted body or range when requesting a preview. If it changes during inference, require a fresh preview before applying. Preserve the user's input on failure, keep standard undo after applying a result, and verify headings, lists, supported formatting, limits and unsupported combinations.
+- Sidebar Ask Arden is the place to ask for clarification about a passage, get a summary or find action items. **Draft with AI** on an empty Note remains a follow-on proposal. It would preview text from user-supplied facts before **Insert**.
+
 ## Acceptance and evidence
 
 | ID | Observable requirement | Current evidence | Remaining |

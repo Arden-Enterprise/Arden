@@ -1,6 +1,6 @@
 # Mainflow 2 — current workflow and verification boundary
 
-This is the current Flow 2 contract: how an organization member turns knowledge into a reviewed, published snapshot. It describes what the code on this branch does, and names what the decisions describe but the code does not yet implement.
+Start with the [end-to-end Flow 2 product specification](../product/knowledge-lifecycle.md#flow-2-end-to-end) for the current member, reviewer and reader journeys, plus the source and release checkpoints. This guide records the engineering contracts and incremental implementation evidence for turning a contribution into a reviewed, published snapshot.
 
 Earlier `mainflow-2-group-0.md`, `mainflow-2-group-1-create.md` and `mainflow-2-group-2-review-queue.md` document incremental slices. Their statements about absent routes and the ARD-29 worktree are historical. Indexing and activation after approval belong to Mainflow 3; see the [Mainflow 3 Phase 0 contract](mainflow-3-phase-0-contract.md).
 

@@ -1,10 +1,33 @@
 # Graph, agent and work-context coverage
 
-Read the [feature index](README.md), especially G1/G2/G4. Sources: [blueprint journeys](../../ARDEN_BLUEPRINT.md#core-journeys), [current design](../../DESIGN.md), main technology/status guides, ARD-50/ARD-52 through ARD-61, the pinned branch ADR 0011/0012 and [Arden-AI at the inspected revision](https://github.com/Arden-Enterprise/Arden-AI/blob/405023927b0256122989da3339e89027934086e5/README.md).
+Start with the [feature index](README.md), the [blueprint journeys](../../ARDEN_BLUEPRINT.md#core-journeys) and the [design](../../DESIGN.md). The current AI runtime lives in the monorepo [services/ai](../../services/ai/README.md) under [ADR 0037](../decisions/0037-monorepo-ai-service-and-release-pipeline.md). ARD-50 and ARD-52–61 track related delivery work.
 
 Provenance: ARD-50 records the project lead's graph/chat request and UI ownership; public ADR 0012 records project-lead approval of a separate AI service on a branch. Exact historical individuals beyond recorded evidence are not inferred. Blueprint-only future scope remains proposed, not a new commitment. Delivery owners remain in existing Linear work. The following cases describe evidence to obtain, not a passing implementation report.
 
+## Flow 3 end-to-end
+
+The goal is to help members find, understand and verify knowledge they are currently allowed to read. [Flow 2](knowledge-lifecycle.md#flow-2-end-to-end) supplies the approved current publication and its policy. [Flow 1](identity-and-access.md) supplies current membership and direct shares. A report from the published reader enters [Flow 4](flows/flow-4-maintenance.md). Work handover, external sources and external actions remain covered by F15–F17.
+
+| Entry point | What the member can do | Source boundary |
+| --- | --- | --- |
+| Home, Master List and search | Browse types and Handbooks, find documents by filters or query, then open the reader. | Master List lists current Organization publications. Other discovery surfaces apply their own scope and reader checks. |
+| Workspace | Open an owned Note or PDF, or open a document shared with the user. | Private access follows ownership. Direct shares and restricted publications use their respective policies. See the [navigation rollout](knowledge-lifecycle.md#home-and-workspace-navigation-refinement) for the pending Shared and Private tree. |
+| Knowledge Graph | Navigate readable publications, inspect links, open the selected reader or pin sources before asking Arden. | The readable graph and its evidence respect the current publication and both endpoints of each relationship. |
+| Ask Arden Company | Ask from the full chat or Company sidebar, inspect the sources and resume a conversation. | Current, permitted Company publications with eligible index generations. Pinned sources narrow that set. |
+| Reader and Private Ask Arden | Ask about the open document. Use Summary in the published reader and source links when provided. | Reader actions use the open eligible published version. Private Ask Arden uses the open saved item and requires the organization opt-in. |
+
+1. **Discover and open.** Start from Home, Master List, an authorized shared entry, search or Graph. Opening the result rechecks current access. The reader shows the exact permitted version, with [authorized version history](knowledge-lifecycle.md#published-version-history-and-update-comparison) available from the current publication. [F11](#f11-library-and-search) · [F12](#f12-graph-and-context)
+2. **Ask within the selected context.** Company uses the current member's eligible published sources. Reader starts from one available published version. Private starts from the one item already open. Core authorizes the context before retrieval and validates the result before it reaches the member. Arden-AI runs retrieval and generation inside the monorepo's separate Python service. [F13](#f13-grounded-agent)
+3. **Check the answer.** Use View sources to open a cited version and its PDF page or text passage. When a valid PDF anchor resolves, the reader highlights the matching text in place. If highlighting fails, it still opens the valid page and shows a short status. The author of a Company source gets the same reader route as any member with the same access. [F13](#f13-grounded-agent)
+4. **Continue, give feedback or recover.** Company history reopens under current authorization. Copy uses the displayed answer. Feedback is saved where the answer supports it. On a recoverable failure, Retry preserves the question and request identity. When evidence is insufficient the answer says so. Revoked or unavailable material is withheld. [F13](#f13-grounded-agent) · [F14](#f14-conversation-history)
+
+**Handoff baseline, 3 December 2026.** The maintainer requested the complete workflow and Codex updated the existing owning specification. This uses monorepo staging source `969601d4` and main `fdaba40c`. See the [Flow 2 handoff](knowledge-lifecycle.md#flow-2-end-to-end) and [F13 delivery evidence](#acceptance-and-delivery-evidence) for the distinction between source integration, the observed staging runtime and the pending release. The [Flow 3 diagrams](flows/flow-3-graph-and-agent.md) describe the Graph and Company service boundaries in more detail.
+
 ## F11 Library and search
+
+The Master List is the Organization publication register. Its search, type, owner department and Handbook filters use the current authorized catalog. A Handbook organizes publications and conveys no access grant. A member with narrower Read access finds eligible publications through the shared discovery paths. Directly shared workspace items open through the share reader. Personal items remain in Workspace.
+
+A result hands off an exact document or version identity to the matching reader. Core checks the member, publication visibility, validity and readership on open. A stale result or revoked grant gives the appropriate unavailable state. Empty search, loading, and request failure have distinct UI states. When the reader returns to Master List, the preceding filters and search remain available within the session. See [F10](knowledge-lifecycle.md#f10-publication-and-activation) for the catalog, Home layouts and pending navigation checkpoint.
 
 Accepted refinement, requested by the maintainer on **29 November 2026**:
 Home `SHARED` excludes the caller's own authored publications at the API using
@@ -16,6 +39,8 @@ sources open in the reader according to the cited version and reader scope. See
 [the KM2-P1-AUTH-3 revision](../engineering/knowledge-organization-phases.md#citation-routing-refinement--2-december-2026).
 
 ### Knowledge organization restructuring (KM2, 19 November 2026)
+
+This record preserves the earlier proposal, phase evidence and terminology. F10 and the current F11 text above describe the implemented Handbook model and current journeys.
 
 At the requesting maintainer's explicit direction, keep Home, defer naming and
 implement in independently tested/evidenced phases. The accepted target removes
@@ -74,6 +99,8 @@ Live mapping, physical contraction and signed-in/native release acceptance remai
 unfinished. These local checkpoints are not deployment receipts.
 
 ### Knowledge management refinement (KM-v1, accepted 12 November 2026)
+
+This historical record preserves the approved direction and original evidence. Use F10 and the current F11 text for the implemented catalog and screen names.
 
 Decision owner: requesting project maintainer. Origin: maintainer's QMS-informed
 Library review and approved interactive reference. Recorded by Codex. The maintainer
@@ -141,13 +168,13 @@ Path: permitted reader opens current published library → searches/filters → 
 
 | Acceptance ID | Complete path to verify | Evidence / remaining |
 | --- | --- | --- |
-| F11-AC1 | List/detail/search return only current eligible content with provenance; hidden titles, snippets, totals and suggestions do not leak. | Main published-list/detail slices exist; complete search/index integration is not established. |
-| F11-AC2 | Search and agent retrieval use the selected current-publication policy, including immediate access revalidation after revocation. | Depends on F04/F10 and G1/G2. |
+| F11-AC1 | List/detail/search return only current eligible content with provenance; hidden titles, snippets, totals and suggestions do not leak. | Master List scope and reader routing are implemented. Verify signed-in results and unavailable states with Organization, Department, selected members and direct-share fixtures. |
+| F11-AC2 | Search and agent retrieval use the selected current-publication policy, including immediate access revalidation after revocation. | F04 defines reader authorization and F10 defines the publication pointer. Exercise visibility after narrowing, expiry, withdrawal and membership revocation. |
 | F11-AC3 | Empty/error/stale/outage states, accessible filtering and exact-version navigation work without synthetic fallback pretending to be live results. | Link real UI/API evidence for the implemented slice. |
 
 ## F12 Graph and context
 
-The local V1 worktree for ARD-50 adds Graph under Work. Members can search, pan, zoom and select a publication, then pin readable documents to the Company Ask Arden panel. Home remains the default landing screen. [ADR 0022](../decisions/0022-home-start-page-and-reader-validity.md)
+Graph is available under Work. Graph V1 and the governed agent bridge entered staging source in [#102](https://github.com/Arden-Enterprise/Arden/pull/102). Members can search the graph, pan or zoom, open a document's details, follow readable links and open its reader. The outline supports navigation alongside the canvas. Pinning documents supplies an explicit scope for the next Company question, and Core revalidates those IDs on send. Closing the chat preserves the graph context. The Governance Monitor has its own permission and lifecycle actions. Home remains the default landing screen. [ADR 0022](../decisions/0022-home-start-page-and-reader-validity.md)
 
 V1 uses `@xyflow/react` and `d3-hierarchy`, with ELK loaded on demand for cross-links. It adds opt-in Governance Monitor, dual-endpoint relationship authorization, and modular answers over `/v3/generations`. Flow 3 records local evidence and pending rollout gates. [ADR 0036](../decisions/0036-knowledge-graph-and-modular-typed-ui-blocks.md) · [Capability Map](../features/graph-and-agent-ui/CAPABILITY-MAP.md) · [Flow 3](flows/flow-3-graph-and-agent.md)
 
@@ -159,34 +186,96 @@ V1 uses `@xyflow/react` and `d3-hierarchy`, with ELK loaded on demand for cross-
 
 ## F13 Grounded agent
 
-The [Company/Personal context contract](../engineering/knowledge-source-contexts.md)
-records the 24 November refinement. Ask Arden uses permitted Company publications.
+**Workflow revision 2026-12-03.** Decision accepted by the requesting project maintainer, who requested the gradual presentation and approved publication of the UI change in [PR #172](https://github.com/Arden-Enterprise/Arden/pull/172). The coding agent recorded this follow-up. ARD-52 remains the umbrella issue. The source baseline is Arden monorepo `origin/staging` at `969601d4`, inspected against main `fdaba40c`. The presentation refinement replaces the one-step display of new Company answers.
 
-New Company answers reveal their content in reading order once the complete response arrives. Saved answers and reduced-motion sessions display the complete content immediately.
-In Private, the right sidebar answers from the saved note currently open and resets
-when the note or its revision changes. PDF imports participate via the text already
-saved in the note. Private questions require organization opt-in for the configured
-inference destination.
+### Workspace and Ask Arden delivery phases
 
-Path: user asks with explicit permitted context → Core calculates allowed versions → retrieval → permitted evidence/context → generation → validated answer/citations with final access recheck. ARD-52 is the umbrella; later branch ADR 0012 changes its older architecture wording.
+**Decision checkpoint, 3 December 2026.** Originator and decision owner: requesting project maintainer. Record author: Codex. The maintainer confirmed opening a blank Note with Templates in the editor, removing Explain and delivering Organize note before Rewrite, and including **Company, Private Note and Reader** together in the first orchestration release. The maintainer also confirmed session-only clarification for Private Note and Reader and retiring Explain from both Workspace Notes and Publishing text drafts. Baseline inspected: Arden monorepo staging source `969601d4` and main `fdaba40c`. The order below is an implementation proposal. Phase 2 and Phase 3 can be developed independently after Phase 1. This checkpoint records design and acceptance work.
 
-| Acceptance ID | Complete path to verify | Evidence / remaining |
+| Phase | Deliverable | Exit check |
 | --- | --- | --- |
-| F13-AC1 | Indexing and retrieval apply Core-owned organization/version allow-lists, exclude incomplete generations and never broaden access in the AI service. | Arden-AI service/source exists; paired Core integration and G1/G2 remain unverified here. |
-| F13-AC2 | Answers cite exact permitted versions/source blocks, validate structured references and clearly report missing/conflicting evidence; forged citations and injected document instructions grant no authority. | Source tests are not a complete integrated browser-to-provider acceptance result. |
-| F13-AC3 | Provider timeout, partial batch, revoked access and observability outage fail safely; external-provider consent/data-flow policy is explicitly reconciled with current Core before changing it. | ADR 0012 is branch-only; do not silently override main's private-inference boundary. |
+| 1 · Note actions | A blank editor on New note. Existing Templates while the Note is empty, an Ask Arden badge and **More with AI** under the editor. [F07](knowledge-lifecycle.md#f07-workspace-note-starter-actions) | Desktop Web and Electron open the correct Note context. Template application preserves title, folder and Type suggestion. Selection actions still work. |
+| 2 · Ask Arden orchestration | Shared decision flow for Company page and sidebar, Private Note sidebar and published Reader Q&A. Each surface keeps its authorized source boundary. | All three surfaces pass the same intent and evidence matrix on their respective sources. Test interrupted or expired clarification, access revocation, retry, citations and latency. Release these surfaces together after acceptance. |
+| 3 · Organize note | Preview a structured version of a rough Note. Remove Explain from Workspace Note and Publishing text-draft writing menus. [F22](writing-actions.md#workspace-note-writing-update) | Preview leaves the Note untouched. Apply preserves structure and supports undo. Changes made after the preview trigger regeneration. |
+| 4 · Rewrite | Instruction-guided editing of a selected passage, using the F22 preview and apply safeguards. | Verify selected ranges, formatting retention, stale responses, clipboard and keyboard operation. |
+| 5 · Guided form completion | Find an authorized form in chat, launch the structured form from its document block, collect missing fields together, and generate a copy after confirmation. [Guided form completion](#guided-form-completion) | 5A template and discovery, 5B prefill and review, 5C generate and download. The proposed pilot uses a fillable PDF under Reference. |
+| Follow-on proposal | Draft with AI for blank Notes from user-provided facts. | Requires separate scope approval. |
 
-Reader-on-request Summary, Ask this document and Explain selection are the next
-ordered slice after the local citation correction. See the [Reader AI implementation
-plan](../engineering/reader-ai.md) for exact-version/coverage/source ownership and
-verification requirements. Exact-source preparation and Summary backend are locally
-implemented/verified through RA-03. RA-04 adds the Summary reader UI/adapters locally,
-with browser and boundary tests; genuine Electron and signed-in paired-service
-acceptance remain mandatory before release under the maintainer's sequencing
-refinement. RA-05 stateless exact-document Q&A is implemented locally through the
-purpose-restricted hybrid path and reader UI; source identity and current access
-are rechecked. Selection explanation is not delivered. No general-chat history is
-imported into reader Q&A; no live-provider/release acceptance is implied.
+### Ask Arden orchestration behavior
+
+Use the same bounded decision flow on the three included surfaces. Company queries use currently authorized eligible Company publications and any user-selected narrowing. Private Note uses the exact saved Note. Reader Q&A uses the exact readable published version. Existing Summary, action item and citation behavior follows the relevant surface. Core owns authorization, permitted scope and turn progression. Arden-AI can resolve language or propose a reformulated query within those bounds.
+
+| Input or result | Observable behavior |
+| --- | --- |
+| Meaningful request missing a subject, such as “How to use?” | Ask one focused question about what the user means, before retrieval. Offer likely choices only when the authorized context supports them. |
+| Follow-up with a clear reference, such as “What about interns?” after a leave-policy question | Resolve the follow-up to the known subject and proceed to evidence selection. |
+| Input with no recognizable request | Prompt the user briefly to ask a question appropriate for the current surface. Skip retrieval. |
+| Clear request outside the current source scope | Explain the surface's scope briefly. Skip retrieval and wait for the user to initiate a different search. |
+| Scope unavailable, or temporary retrieval/provider failure | Use the appropriate availability response. Retry a recoverable failure with the original question and context. |
+| Search succeeds without relevant evidence | Where the surface has a retriever, try one useful reformulation at most in the same authorized scope. If evidence is still missing, name the subject and say no supporting material was found in the accessible scope. |
+| Some parts are supported | Answer the supported parts with citations and identify the missing fact. Reject invalid evidence instead of asserting a conclusion from it. |
+
+**Clarification lifetime.** A Company clarification belongs to the current conversation and its source scope. Private Note and Reader keep the pending question and reply in the current client session, bound to the exact item and revision. A change of document or version, a fresh session or leaving the surface clears the pending context and drops late results. The first replayable Company clarification and the short-lived exact-document clarification must each resume in their original scope. They carry no citations before retrieval. Verify that a reply such as “time tracking” resumes “How to use?” in place, and that starting a different topic abandons the pending clarification.
+
+**Integration and contracts.** The current Company handler initializes an insufficient-evidence result before retrieval and may also receive that outcome from generation. Introduce a distinct clarification outcome and handle it before retrieving. Separate routing, no eligible source, retrieval miss, insufficient evidence and service failure in typed outcomes and telemetry. Confirm response and history compatibility across generation contracts, conversation storage, release-supported Electron and System Admin analytics. Existing storage and analytics status checks currently accept only answered and insufficient-evidence outcomes. Decide representation and any migration explicitly when the contract is designed.
+
+Reuse a cheap intent and query-resolution path where possible. Carry only the context needed to clarify, and reauthorize on resume and answer. Measure Send to displayed result and the intent, search and generation stages independently. Use the 5–7 second target for clear answerable questions as a benchmark and report p50/p95 by path. Measure the first clarification response separately from the user's reply interval.
+
+### Guided form completion
+
+**Checkpoint, 3 December 2026.** The requesting maintainer confirmed that Arden groups missing fields into one request and waits for the user to review and explicitly select **Create file**. The Phase 5 design uses the existing typed UI surface for discovery and handoff and an Arden-managed form for editing and confirmation. The proposed pilot uses one fillable business-travel PDF cataloged as **Reference**. Fillability and file layout belong to the exact published template version, independently of Document Type.
+
+#### Workflow
+
+1. The user asks in Company chat for an organizational form. Arden retrieves the readable source and displays a document card with **Open form**. For an eligible, configured version, also show **Fill form**. This opens the form workflow. A search result or a request to find a form starts no file generation.
+2. Load the approved field definitions for that exact version. Arden-AI can suggest values from information the user explicitly provided. The form shows those values for editing and presents all remaining required fields together. Unknown values stay blank. Validation flags invalid and missing values in place and retains the other entries.
+3. Once the values are valid, show a review with the template name and version and the values to be written. The user may edit or cancel. Selecting **Create file** confirms the reviewed values and starts generation.
+4. Core rechecks current access, template eligibility and field validity at generation time. It fills the original configured PDF fields and returns an authorized downloadable copy. Leave signature and approval fields blank. The generated copy has no publishing, submission or approval side effect.
+
+#### Blocks and field definitions
+
+Use the typed document card and reader action for discovery. Extend the allowlisted `workflow_handoff` pattern with a fill-form action bound to the exact readable document and published version. The current renderer displays cards and dispatches known actions. Its model-generated tree has no input controls or validated, editable submission state. The client host opens an Arden-owned form in chat, with a modal for long forms if needed. Core supplies the field IDs, labels, types, required flags, allowed values and bindings to the source PDF fields. Text, dates, amounts and constrained choices are candidate pilot field types, subject to the selected PDF's actual fields.
+
+A model may propose a field mapping when configuring a new template. A human verifies that mapping once for the specific published version before it can be used. At fill time the model proposes values for approved IDs. The model cannot add fields, change requirements, approve values or dispatch generation. Keep values entered into the form out of saved chat blocks and telemetry. The pilot does not need to persist a form submission in Publishing.
+
+#### Implementation order within Phase 5
+
+| Slice | Deliverable | Exit check |
+| --- | --- | --- |
+| 5A · Template and discovery | Configure the pilot PDF version and its field bindings. Add the authorized document card and fill handoff. | The correct version opens. Read-only or unsupported formats offer Open form. Unreadable versions appear in neither path. |
+| 5B · Prefill and review | Bind suggested values to the trusted field definitions. Render the editable form, grouped missing fields, validation and review. | Missing or invalid fields are marked in place. The user can edit and cancel. The final review matches the values selected for generation. |
+| 5C · Generate and download | Wire **Create file** to the current reviewed values. Recheck permissions and produce the filled copy. | No file is created during the search, form or review steps. Retry uses the same confirmed request. Permission revocation, stale template versions and changed reviewed values prevent generation. The downloaded PDF matches the source layout and keeps signature and approval fields untouched. |
+
+Phase 5 depends on Phase 2 for governed intent handling and source selection. It can use the existing typed surface and operates independently of Organize note and Rewrite. Verify the complete path on desktop Web and Electron using the configured form and an account with current read access.
+
+### Company question and answer
+
+1. An active member submits a question in the full Ask Arden page or the Company sidebar. Both use eligible current Company publications that Core authorizes for the member. An explicit Context Basket narrows that selection. [Company and Private source policy](../engineering/knowledge-source-contexts.md)
+2. The UI shows the question and a pending indicator. It sends one request to `POST /api/v1/organizations/:organizationId/ai/answers`, with the question, conversation identity, request identity, expected revision and optional scope. The Company chat uses one complete JSON response.
+3. Core resolves the conversation and authorized source versions. Arden-AI rewrites a question when usable dialogue history is supplied, then performs hybrid retrieval constrained by Core's generation allow-list. Core validates returned evidence against approved versions and manifests. Chroma stores the derived chunks and embeddings for approved generations. Core owns the publication state and reader authority. When evidence can proceed to generation, Arden-AI returns a grounded answer and citations, with optional structured UI. Core validates the result, persists the turn and rechecks access before responding. [Flow 3 sequence](flows/flow-3-graph-and-agent.md#3-scoped-modular-agent-answering-and-bidirectional-actions-f3a) · [ADR 0012](../decisions/0012-separate-python-ai-service-and-chromadb.md) · [Typed UI spec](../features/graph-and-agent-ui/SPEC-typed-chat-ui-blocks.md)
+4. The renderer mounts the complete answer when the current request succeeds. The first blocks fade in in reading order, including prose, list items and supported structured blocks. Each fade lasts 220 ms with stagger delays capped at 220 ms per sibling group. Response actions appear as part of the same sequence. Keyboard focus inside the answer or the system's Reduce Motion preference makes the complete answer visible immediately. Opening saved history or loading earlier turns displays the authorized result immediately.
+5. A failed request keeps the question available for Retry where permitted. Retry reuses its request identity and source scope. Stop waiting dismisses the local wait and restores the question to the composer. Core may still finish and save an in-flight turn, which can be retrieved through history subject to access checks. Switching context discards late client results from the previous view.
+
+**Exact-document paths.** Private sidebar questions use the exact saved document currently open and require organization opt-in. The context resets when the source or its saved revision changes. Private PDF answering uses extracted text under the [Workspace PDF contract](../decisions/0042-workspace-publishing.md#storage-cutover). The Company presentation change applies to the full Company chat and its sidebar. Reader question, Reader Summary, Reviewer AI and AI Writing have their own presentation flows.
+
+### Acceptance and delivery evidence
+
+| Acceptance ID | Complete path to verify | Evidence and remaining work |
+| --- | --- | --- |
+| F13-AC1 | Core owns the organization and version allow-list. Retrieval excludes incomplete generations and applies the same restriction when the user narrows the scope. | Existing governed retrieval contract. Staging diagnostics exercised hybrid search over five allowed Company publications. |
+| F13-AC2 | Answers cite exact permitted versions and passages. Core validates citations and structured references. Missing evidence produces a safe answer. | Existing governed source checks. Local desktop Web verified available citations with structured and plain answers using synthetic responses. |
+| F13-AC3 | Provider failures and access changes preserve safe error and retry behavior. Saved history suppresses a turn if its evidence or bindings lose access. | Existing Core and F14 contracts. The presentation rollout has a separate signed-in staging check. |
+| F13-AC4 | A new Company reply begins its visual reveal after the full response arrives. Paragraphs and list items become readable in order, with citation and answer actions usable. | Verified in desktop Chromium locally with synthetic JSON. PR CI passed. |
+| F13-AC5 | Saved and paged-in turns display without replay. Reduce Motion and keyboard focus skip the reveal. | Local Chromium covered saved history and Reduce Motion. Native Electron and signed-in staging acceptance remain open. |
+
+- **Source integration.** PR [#172](https://github.com/Arden-Enterprise/Arden/pull/172) merged at `969601d4`. Client code lives in `packages/ui/src/ask-arden/useArdenChat.ts`, `ChatMessages.tsx` and `packages/ui/src/styles/island-ask.css`. The change uses existing API and database contracts.
+- **Staging application.** On 2026-12-03 the Web runtime was healthy on `4161abfa`. The [release for #172](https://github.com/Arden-Enterprise/Arden/actions/runs/47004011338) stopped at `REQUIRES_OPERATOR` for `0114` from [PR #165](https://github.com/Arden-Enterprise/Arden/pull/165). The staging ledger was at `0113`. Operator approval and a successful release are still needed before claiming staging UI acceptance.
+- **Staging inference configuration.** The runtime was healthy on `4e8d1e75` with `ARDEN_AI_OPENAI_REASONING_EFFORT=low`, approved as a direct Coolify change. This is the shared setting for staging inference adapters that consume it. The Company presentation change ships separately from that configuration.
+- **Response-time evidence.** The probe measured 0.24–0.69 s for hybrid search against five authorized staging publications. In two paired synthetic generation tests, `low` took 3.29–3.96 s and `high` took 5.19–7.39 s. The 7-second p95 target covers the time from Send to the fully displayed answer and citations. It still needs signed-in end-to-end measurements across lookup, follow-up, multi-document and insufficient-evidence questions.
+
+**Published reader.** In an eligible current publication, the member can open Reader AI and request Summary or ask about the document. Summary uses bounded extraction of that version and provides cited coverage when available. Reader Q&A searches only that version and can abstain when it lacks evidence. Core rechecks access before returning the result. These reader operations are separate from Company history. The author-editable Summary shown with published metadata is a separate field from Reader Summary. Explain selection remains a future slice in the [Reader AI contract](../engineering/reader-ai.md). The contract also records platform acceptance for the exact-document paths.
+
+**Workspace assistance.** With organization opt-in, the member can ask about an open saved Note or PDF. Summary, key points and action items use the same exact-item boundary. Note overviews use the whole text when it fits the evidence budget. Longer notes sample across the note and show that the answer uses selected passages. Topic-specific questions select passages by relevance. A retained PDF can use bounded extraction when no saved text sidecar exists. An unavailable or unextractable item yields an explicit failure or insufficient-evidence state. See the [exact-source and coverage contract](../engineering/knowledge-source-contexts.md). The editable Note also offers [F22 AI Writing](writing-actions.md). An author can preview a supported transformation and explicitly apply it to the editor. Reviewer AI is governed by [F09](knowledge-lifecycle.md#f09-submission-and-review) and reads the exact submitted snapshot.
 
 In the published reader, citations from Ask Arden and Reader AI open the source
 and highlight the passage in place. The reader toolbar shows a brief status only
@@ -224,19 +313,17 @@ earlier versions open the exact readable version and return to Home.
 
 ## F14 Conversation history
 
-The maintainer-approved combined F13/F14 implementation is specified by
-[GA-v2](../engineering/governed-hybrid-answering.md), including hybrid retrieval,
-staged evidence authorization, current-publication selection and owner-private
-history. It is in progress, not a deployment receipt. ADR 0021 records the explicit
-current-publication default; ADR0030 retires its temporal modes and lineage.
+Company chat starts a new conversation or reopens an existing one under the current organization's membership. Core stores conversations and paged turns for the owner, along with evidence, display sources and any good/bad response vote. Reopening a conversation, loading older turns and reusing context all recheck the applicable evidence. If saved evidence or a bound display source is no longer available, the affected turn is withheld as required by the history contract. Another member cannot load it by ID. Concurrent sends use the expected conversation revision and uncertain retries reuse the request identity.
 
-Path: start conversation → exchange grounded messages → reopen history → revalidate changed access/version availability → continue or show unavailable evidence. Related work: ARD-59.
+The Private sidebar keeps its transcript in the current client context. Private good/bad votes use a separate capability and persist an aggregate-ready record without the private question, answer or document. Reader questions are exact-version operations outside Company conversation history. Copy and View sources operate on the currently displayed answer and available source references.
+
+See [GA-v2](../engineering/governed-hybrid-answering.md) for the history and revalidation contract and [ADR 0030](../decisions/0030-published-date-ai-sources.md) for the current-publication default. Related work: ARD-59.
 
 | Acceptance ID | Complete path to verify | Evidence / remaining |
 | --- | --- | --- |
-| F14-AC1 | Core persists only authorized actor/organization conversation state; another member cannot access history through guessed IDs. | Planned; integrated implementation not established by this audit. |
-| F14-AC2 | Current access revalidates stored messages/evidence; revoked material cannot leak through old messages, citations or context reuse. | Needs an accepted retention/deletion and redaction contract. |
-| F14-AC3 | Retry/cancel, interrupted streaming, lost session and web/desktop resumption have explicit consistent outcomes. | Specify supported behavior rather than inferring it from a chat component. |
+| F14-AC1 | Core persists only authorized actor/organization conversation state; another member cannot access history through guessed IDs. | Core conversation-store and governed answering integration cover owner-scoped history. |
+| F14-AC2 | Current access revalidates stored messages/evidence; revoked material cannot leak through old messages, citations or context reuse. | Governed-answering and UI-surface tests cover current-source revalidation. Verify denial after revocation on the release target. |
+| F14-AC3 | Retry, Stop waiting, a lost session and reopening a saved conversation have explicit outcomes. The visual reveal applies to a new received Company response. | See F13. Signed-in staging and native Electron checks remain open for the new reveal. |
 
 ## F15 Work context and handover
 
