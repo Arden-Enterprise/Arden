@@ -503,6 +503,10 @@ describe.skipIf(!databaseUrl)("Root user with real PostgreSQL roles (decision 00
     await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, ["MEMBERS", "SELF_APPROVAL"], "root-iam-self");
     expect(await store!.listIamAdmins(rootId, organizationId)).toEqual([expect.objectContaining({
       membershipId: iamAdmin.membership, permissions: ["MEMBERS", "SELF_APPROVAL"] })]);
+    // Decision 0048: and Review all submissions.
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, ["MEMBERS", "REVIEW_ALL"], "root-iam-review-all");
+    expect(await store!.listIamAdmins(rootId, organizationId)).toEqual([expect.objectContaining({
+      membershipId: iamAdmin.membership, permissions: ["MEMBERS", "REVIEW_ALL"] })]);
     const rootMembership = (await repository!.requireActiveMembership(rootId, organizationId))!.membershipId;
     await expect(store!.setIamAdminPermissions(rootId, organizationId, rootMembership, [], "root-self")).resolves.toBe(false);
     // Root administers the organization without appearing among its members.

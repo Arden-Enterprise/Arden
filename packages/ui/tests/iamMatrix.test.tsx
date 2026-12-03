@@ -36,13 +36,15 @@ async function renderMatrix() {
 const cell = (permission: string, name: string) => screen.getByRole("switch", { name: `${permission} for ${name}` });
 
 describe("IAM admins matrix (RW-AC8, G12)", () => {
-  it("shows every admin against the six permissions as labelled switches", async () => {
+  it("shows every admin against the seven permissions as labelled switches", async () => {
     await renderMatrix();
     expect(cell("Members", "Ivy Tran").getAttribute("aria-checked")).toBe("true");
     expect(cell("Document governance", "Ivy Tran").getAttribute("aria-checked")).toBe("true");
     expect(cell("Sharing configuration", "Max Le").getAttribute("aria-checked")).toBe("false");
     expect(cell("Self-approval", "Ivy Tran").getAttribute("aria-checked")).toBe("false");
-    expect(screen.getAllByRole("switch")).toHaveLength(12);
+    // Decision 0048: Review all submissions is the seventh switch and starts off.
+    expect(cell("Review all submissions", "Ivy Tran").getAttribute("aria-checked")).toBe("false");
+    expect(screen.getAllByRole("switch")).toHaveLength(14);
   });
 
   it("stages changes, saves each changed admin once, and discards on request", async () => {

@@ -1099,7 +1099,8 @@ export async function apiRequest<T>(platform: Platform, path: string, init: Requ
   return request<T>(platform, path, init, timeoutMs);
 }
 
-export type IamPermission = "MEMBERS" | "DEPARTMENTS" | "REVIEWER_GRANTS" | "DOCUMENT_GOVERNANCE" | "SHARING" | "SELF_APPROVAL";
+export type IamPermission = "MEMBERS" | "DEPARTMENTS" | "REVIEWER_GRANTS" | "DOCUMENT_GOVERNANCE" | "SHARING" | "SELF_APPROVAL"
+  | "REVIEW_ALL";
 export const iamPermissionOptions: ReadonlyArray<{ id: IamPermission; label: string; description: string }> = [
   { id: "MEMBERS", label: "Members", description: "Invite and deactivate members, assign departments" },
   { id: "DEPARTMENTS", label: "Departments", description: "Create, edit and delete departments" },
@@ -1107,10 +1108,11 @@ export const iamPermissionOptions: ReadonlyArray<{ id: IamPermission; label: str
   { id: "DOCUMENT_GOVERNANCE", label: "Document governance", description: "Catalog, audited inspection, direct withdrawal" },
   { id: "SHARING", label: "Sharing configuration", description: "Direct-share settings" },
   { id: "SELF_APPROVAL", label: "Self-approval", description: "Approve or reject their own submissions without a reviewer grant" },
+  { id: "REVIEW_ALL", label: "Review all submissions", description: "See, approve and reject other members' submissions in every department without a reviewer grant" },
 ];
-/** Decision 0043: a new IAM admin receives every permission except Self-approval, which Root enables separately. */
+/** Decisions 0043 and 0048: a new IAM admin receives every permission except Self-approval and Review all submissions. */
 export const defaultIamPermissions: readonly IamPermission[] = iamPermissionOptions
-  .map((option) => option.id).filter((id) => id !== "SELF_APPROVAL");
+  .map((option) => option.id).filter((id) => id !== "SELF_APPROVAL" && id !== "REVIEW_ALL");
 export type RootOrganization = { id: string; name: string; status: string; createdAt: string; memberCount: number; departmentCount: number; pendingReviewCount: number;
   unreadNoticeCount: number; iamAdminCount: number };
 export type IamAdmin = { membershipId: string; fullName: string; email: string; permissions: IamPermission[] };

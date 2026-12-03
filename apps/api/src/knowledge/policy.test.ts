@@ -108,6 +108,25 @@ describe("submission and review policy", () => {
       grant: null })).toBe(false);
   });
 
+  it("lets an IAM admin with Review all submissions decide others' submissions in every department, never their own (decision 0048)", () => {
+    const submission = { organizationId: "org", submittedByMembershipId: "author", departmentId: "dept",
+      status: "PENDING_REVIEW" as const, classification: "RESTRICTED" as const, policyVersion: 1,
+      readerBreadth: "LIMITED" as const, reviewRule: "GRANT_SCOPE" as const };
+    const admin = { ...actor, membershipId: "admin", isOrganizationAdmin: true, canReviewAll: true };
+    const input = { submission, grant: null, effectivePolicyVersion: 1, now };
+    expect(canRespondToSubmission({ ...input, actor: admin })).toBe(true);
+    expect(canRespondToSubmission({ ...input, actor: admin,
+      submission: { ...submission, departmentId: "other", readerBreadth: "ORGANIZATION_WIDE" } })).toBe(true);
+    expect(canReviewSnapshot({ ...input, actor: admin, readersEnforceable: true })).toBe(true);
+    // The permission counts only for an IAM admin, only in their organization and only while the submission is pending.
+    expect(canRespondToSubmission({ ...input, actor: { ...admin, isOrganizationAdmin: false } })).toBe(false);
+    expect(canRespondToSubmission({ ...input, actor: { ...admin, organizationId: "other-org" } })).toBe(false);
+    expect(canRespondToSubmission({ ...input, actor: admin, submission: { ...submission, status: "APPROVED" } })).toBe(false);
+    // It never covers their own submission: that still needs Self-approval (decision 0043).
+    expect(canRespondToSubmission({ ...input, actor: { ...admin, membershipId: "author" } })).toBe(false);
+    expect(canRespondToSubmission({ ...input, actor: { ...admin, membershipId: "author", canSelfApprove: true } })).toBe(true);
+  });
+
   describe("reviewer grant scope derived from frozen readers (decision 0015)", () => {
     const submission = { organizationId: "org", submittedByMembershipId: "author", departmentId: "dept",
       status: "PENDING_REVIEW" as const, classification: "INTERNAL" as const, policyVersion: 1,

@@ -1102,14 +1102,15 @@ export class ArdenRepository implements ArdenDataRepository {
        GROUP BY o.id, o.name, om.id, om.status
        ORDER BY o.name, o.id`, [userId, "PRIVATE_WORKSPACE_READ"]);
 
-    // Reviews is for Root, IAM admins holding Document governance or Self-approval, and members with an active
-    // reviewer grant (ADR 0041, ADR 0043, ADR 0045). Grants are readable only inside their organization's context.
+    // Reviews is for Root, IAM admins holding Document governance, Self-approval or Review all submissions, and members
+    // with an active reviewer grant (ADR 0041, 0043, 0045, 0048). Grants are readable only inside their organization's context.
     const reviewers = new Set<string>();
     for (const row of result.rows) {
       if (row.status !== "ACTIVE") continue;
       const roles = row.role_codes ?? [];
       if (roles.includes("ROOT") || (roles.includes("ORG_ADMIN")
-        && (roles.includes("IAM_DOCUMENT_GOVERNANCE") || roles.includes("IAM_SELF_APPROVAL")))) {
+        && (roles.includes("IAM_DOCUMENT_GOVERNANCE") || roles.includes("IAM_SELF_APPROVAL")
+          || roles.includes("IAM_REVIEW_ALL")))) {
         reviewers.add(row.organization_id);
         continue;
       }
@@ -2725,9 +2726,10 @@ export class ArdenRepository implements ArdenDataRepository {
       if (!actor) return null;
       const { membershipId } = actor;
       const grants = await this.loadActorReviewerGrants(client, membershipId, organizationId);
-      if (!actor.isRoot && !actor.canSelfApprove && grants.length === 0) return [];
+      if (!actor.isRoot && !actor.canSelfApprove && !actor.canReviewAll && grants.length === 0) return [];
       if (submissionIds !== null && submissionIds.length === 0) return [];
       // Decision 0043: own submissions are listed only for Root and IAM admins with Self-approval; the policy decides.
+      // Decision 0048: an IAM admin with Review all submissions sees every department's pending submissions.
       const resourceFilter = submissionIds === null ? "" : "AND s.id = ANY($2::uuid[])";
       const listLimit = submissionIds === null ? "LIMIT 100" : "";
       const values = submissionIds === null ? [organizationId] : [organizationId, submissionIds];
@@ -3616,14 +3618,16 @@ export class ArdenRepository implements ArdenDataRepository {
         AND (ra.valid_until IS NULL OR ra.valid_until > now())`, [membershipId, organizationId]);
     const isOrganizationAdmin = admin.rowCount !== 0;
     await client.query("SELECT set_config('arden.org_admin', $1, true)", [isOrganizationAdmin ? "true" : "false"]);
-    const held = await client.query<{ root: boolean; self_approval: boolean }>(`SELECT
+    const held = await client.query<{ root: boolean; self_approval: boolean; review_all: boolean }>(`SELECT
         ${iamPermissionHeldSql("$1::uuid", "$2::uuid", "'ROOT'")} AS root,
-        ${iamPermissionHeldSql("$1::uuid", "$2::uuid", "$3::text")} AS self_approval`,
-      [membershipId, organizationId, iamPermissionRoleCodes.SELF_APPROVAL]);
+        ${iamPermissionHeldSql("$1::uuid", "$2::uuid", "$3::text")} AS self_approval,
+        ${iamPermissionHeldSql("$1::uuid", "$2::uuid", "$4::text")} AS review_all`,
+      [membershipId, organizationId, iamPermissionRoleCodes.SELF_APPROVAL, iamPermissionRoleCodes.REVIEW_ALL]);
     return { membershipId, organizationId, status: "ACTIVE" as const, isOrganizationAdmin,
       isRoot: held.rows[0]?.root === true,
-      // Decision 0043: Self-approval counts only for an IAM admin, the holder of the ORG_ADMIN marker.
-      canSelfApprove: isOrganizationAdmin && held.rows[0]?.self_approval === true };
+      // Decisions 0043 and 0048: both permissions count only for an IAM admin, the holder of the ORG_ADMIN marker.
+      canSelfApprove: isOrganizationAdmin && held.rows[0]?.self_approval === true,
+      canReviewAll: isOrganizationAdmin && held.rows[0]?.review_all === true };
   }
 
   private async loadActorReviewerGrants(client: PoolClient, membershipId: string, organizationId: string) {

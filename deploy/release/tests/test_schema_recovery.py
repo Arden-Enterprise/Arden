@@ -42,7 +42,8 @@ class SchemaRecoveryInventoryTests(unittest.TestCase):
         self.assertIn("0112_flow4_governance_expiry_and_case_links.sql", migration_names)
         self.assertIn("0113_organization_deletion_notices.sql", migration_names)
         self.assertIn("0114_department_maintained_documents_and_provenance.sql", migration_names)
-        self.assertEqual(self.paths[-1].name, "0115_ask_arden_question_outcomes.sql")
+        self.assertIn("0115_ask_arden_question_outcomes.sql", migration_names)
+        self.assertEqual(self.paths[-1].name, "0116_iam_review_all_submissions.sql")
         module.validate_migration_inventory(self.paths)
 
     def test_previous_inventory_missing_catalog_is_rejected(self):

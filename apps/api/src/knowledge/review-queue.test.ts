@@ -65,6 +65,21 @@ describe("listAssignedReviews", () => {
     expect(listAssignedReviews({ actor: { ...admin, canSelfApprove: true }, now, candidates: [other] })).toEqual([]);
   });
 
+  it("lists every department's pending submissions for an IAM admin with Review all submissions (decision 0048)", () => {
+    const admin = { membershipId: "admin", organizationId: "org", status: "ACTIVE" as const, isOrganizationAdmin: true };
+    const candidates = [
+      { ...candidate, reviewerGrants: [] },
+      { ...candidate, submissionId: "hr", reviewerGrants: [], submission: { ...candidate.submission, departmentId: "hr" } },
+      { ...candidate, submissionId: "org-wide", reviewerGrants: [],
+        submission: { ...candidate.submission, departmentId: "hr", readerBreadth: "ORGANIZATION_WIDE" as const } },
+      { ...candidate, submissionId: "own", reviewerGrants: [],
+        submission: { ...candidate.submission, submittedByMembershipId: "admin" } },
+    ];
+    expect(listAssignedReviews({ actor: admin, now, candidates })).toEqual([]);
+    expect(listAssignedReviews({ actor: { ...admin, canReviewAll: true }, now, candidates })
+      .map((item) => item.submissionId).sort()).toEqual(["hr", "org-wide", "submission-1"]);
+  });
+
   it("accepts a live grant that matches the classification and frozen scope", () => {
     const matching = { ...grant, classifications: ["CONFIDENTIAL" as const] };
     const item: ReviewQueueCandidate = {
