@@ -585,7 +585,9 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
     if (contextOpen || !returnContextFocus.current) return;
     returnContextFocus.current = false;
     const opener = contextOpener.current;
-    (opener?.isConnected && opener.offsetParent !== null ? opener : document.getElementById("arden-main"))?.focus();
+    const main = document.getElementById("arden-main");
+    if (opener?.isConnected && opener.offsetParent !== null && !opener.closest("[inert]")) opener.focus();
+    else (main?.querySelector<HTMLElement>(".workspace-topbar .context-toggle") ?? main)?.focus();
   }, [contextOpen]);
 
   // While the floating panel or phone sheet covers the workspace, keep keyboard focus out of what it covers.

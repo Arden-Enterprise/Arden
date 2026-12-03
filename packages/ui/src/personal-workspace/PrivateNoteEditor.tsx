@@ -1,7 +1,11 @@
-import { lazy, Suspense, useRef, type ReactNode } from "react";
+import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 import { useAutosizeTextarea } from "../shared/useAutosizeTextarea";
+import { knowledgeNoteTemplates, type KnowledgeNoteTemplateId } from "@arden/domain";
 import { Icon } from "../shared/Icon";
+import { KnowledgeDialog } from "../knowledge/KnowledgeDialog";
+import type { ContextControlProps } from "../shared/WorkspaceTopbar";
 import type { Platform, PrivateNote } from "../shared/types";
+import { NoteToolsDock } from "./NoteToolsDock";
 import { NOTE_BODY_MAX_BYTES } from "./pdfImport";
 import { isRichNoteBody, noteEditorBody, noteText, utf8Bytes } from "./noteDocument";
 
@@ -17,13 +21,17 @@ type PrivateNoteEditorProps = {
   toolbar: ReactNode;
   onTitleChange: (value: string) => void;
   onBodyChange: (value: string) => void;
+  onApplyTemplate: (id: string, expectedBody: string, template: KnowledgeNoteTemplateId) => void;
   entering?: boolean;
   platform: Platform;
   assistantEnabled: boolean;
   organizationId: string;
   /** Location trail shown above the title. */
   header?: ReactNode;
-};
+} & ContextControlProps;
+
+const ardenMark = new URL("../assets/arden-logo-white.png", import.meta.url).href;
+const templateIds = Object.keys(knowledgeNoteTemplates) as KnowledgeNoteTemplateId[];
 
 /**
  * The rich editor keeps its own document while the owner types. A body that changes from outside
@@ -59,9 +67,23 @@ export function PrivateNoteEditor({
   assistantEnabled,
   organizationId,
   header,
+  contextOpen,
+  onToggleContext,
+  onApplyTemplate,
 }: PrivateNoteEditorProps) {
+  const [templatesOpen, setTemplatesOpen] = useState(false);
   const titleRef = useAutosizeTextarea(draftTitle, 40);
   const instance = useEditorInstance(selectedNote?.id ?? "", draftBody);
+
+  const canApplyTemplate = instance.editorBody !== null && !noteText(draftBody).trim();
+  const actions = <>
+    <button type="button" className="secondary-button note-ask-button" aria-controls="arden-agent-panel"
+      aria-expanded={contextOpen} onClick={onToggleContext}>
+      <img src={ardenMark} alt="" width={13} height={13} />Ask Arden
+    </button>
+    {canApplyTemplate && <button type="button" className="secondary-button note-templates-button" aria-haspopup="dialog"
+      onClick={() => setTemplatesOpen(true)}><Icon name="document" size={14} />Templates</button>}
+  </>;
 
   return (
     <section className={`note-editor-card island${entering ? " is-entering" : ""}`} aria-label="Private note editor">
@@ -96,10 +118,24 @@ export function PrivateNoteEditor({
               </> : <Suspense fallback={<p className="island-meta" role="status">Loading editor…</p>}>
                   <ArdenRichTextEditor key={instance.key} instanceKey={instance.key} body={instance.editorBody} selectionFormatting
                     maxLength={NOTE_BODY_MAX_BYTES} measure={utf8Bytes} pageWriting
-                    platform={assistantEnabled ? platform : undefined} organizationId={assistantEnabled ? organizationId : undefined}
+                    noteActions={{ content: actions, dialogOpen: templatesOpen && canApplyTemplate }} platform={assistantEnabled ? platform : undefined} organizationId={assistantEnabled ? organizationId : undefined}
                     onChange={(next) => { instance.accept(next); onBodyChange(next); }} />
                 </Suspense>}
             </div>
+            {instance.editorBody === null && <NoteToolsDock>{actions}</NoteToolsDock>}
+            {templatesOpen && canApplyTemplate && <KnowledgeDialog title="Templates" icon="document" compact
+              onClose={() => setTemplatesOpen(false)}>
+              <ul className="note-template-list">
+                {templateIds.map((id, index) => <li key={id}>
+                  <button type="button" className="secondary-button" data-autofocus={index === 0 ? true : undefined}
+                    onClick={() => {
+                      onApplyTemplate(selectedNote.id, draftBody, id);
+                      setTemplatesOpen(false);
+                      requestAnimationFrame(() => titleRef.current?.focus());
+                    }}>{knowledgeNoteTemplates[id].title}</button>
+                </li>)}
+              </ul>
+            </KnowledgeDialog>}
           </div>
           <footer className="editor-footer" aria-live="polite">
             {savedMessage && <span>{savedMessage}</span>}

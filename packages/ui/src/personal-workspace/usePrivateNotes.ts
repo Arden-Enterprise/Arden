@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useRef, useState } from "react";
-import { createKnowledgeNoteBody, knowledgeNoteTemplates, type KnowledgeNoteTemplateId } from "@arden/domain";
+import { createKnowledgeNoteBody, type KnowledgeNoteTemplateId } from "@arden/domain";
 import type { Platform, PrivateCollection, PrivateNote } from "../shared/types";
 import { ApiError } from "../shared/api-client";
 import type { PrivateArchivedNote, PrivateTrashEntry } from "../shared/private-workspace-api";
@@ -322,21 +322,26 @@ export function usePrivateNotes(initialNotes: PrivateNote[], initialCollections:
     }
   };
 
-  /** Creates a saved note straight away (titled "Untitled private note") and opens its inline rename. */
-  const addNote = (collectionId: string | null = null, where: RenameTarget["where"] = "tree", template?: KnowledgeNoteTemplateId) => run("create-note",
-    (service) => service.createNote({
-      title: template ? knowledgeNoteTemplates[template].title : UNTITLED_NOTE,
-      body: template ? createKnowledgeNoteBody(template) : "",
-      collectionId,
-    }), (note) => {
-      rememberVersions([note]);
-      dispatch({ type: "upsert", notes: [withoutVersion(note)] });
-      dispatch({ type: "select", id: note.id });
-      setFocus({ kind: "note" });
-      setTreeOpen(true);
-      if (collectionId) expandPath(collectionId, collectionId);
-      setRenaming(where === "tree" ? { kind: "note", id: note.id, where } : null);
-    }, "The note couldn’t be created.");
+  const creatingNote = useRef<number | null>(null);
+  const addNote = async (collectionId: string | null = null, where: RenameTarget["where"] = "tree") => {
+    const generation = loadGeneration.current;
+    if (creatingNote.current === generation) return false;
+    creatingNote.current = generation;
+    try {
+      return await run("create-note",
+        service => service.createNote({ title: UNTITLED_NOTE, body: "", collectionId }), note => {
+          rememberVersions([note]);
+          dispatch({ type: "upsert", notes: [withoutVersion(note)] });
+          dispatch({ type: "select", id: note.id });
+          setFocus({ kind: "note" });
+          setTreeOpen(true);
+          if (collectionId) expandPath(collectionId, collectionId);
+          setRenaming(where === "tree" ? { kind: "note", id: note.id, where } : null);
+        }, "The note couldn’t be created.");
+    } finally {
+      if (creatingNote.current === generation) creatingNote.current = null;
+    }
+  };
 
   /**
    * Spec F03-PDF revision 2: reads a PDF's text in this browser and adds it to the note `noteId`, which opens.
@@ -713,6 +718,10 @@ export function usePrivateNotes(initialNotes: PrivateNote[], initialCollections:
     },
     editTitle: (value: string) => editDraft("title", value),
     editBody: (value: string) => editDraft("body", value),
+    applyTemplate: (id: string, expectedBody: string, template: KnowledgeNoteTemplateId) => {
+      setSaveMessage("");
+      dispatch({ type: "edit", field: "body", value: createKnowledgeNoteBody(template), ifCurrent: { id, body: expectedBody } });
+    },
     save,
     connectServer,
     reset,

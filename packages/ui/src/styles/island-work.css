@@ -93,7 +93,7 @@
 .note-toolbar-spacer { flex: 1; }
 .arden-app-shell .private-editor-toolbar .primary-button { min-height: 32px; }
 .arden-app-shell .note-back-button { display: none; }
-.note-editor-page { display: flex; flex: 1; flex-direction: column; align-content: stretch; gap: 6px; width: 100%; max-width: none; min-height: 0; margin: 0; padding: 28px 36px 20px; overflow: auto; }
+.note-editor-page { display: flex; flex: 1; flex-direction: column; align-content: stretch; gap: 6px; width: 100%; max-width: none; min-height: 0; margin: 0; padding: 28px 36px 10px; overflow: auto; }
 .arden-app-shell .note-editor-page .editor-title-label, .arden-app-shell .note-editor-page .editor-body-label { display: block; min-height: 0; padding: 0; }
 .arden-app-shell .editor-title-label textarea {
   width: 100%; min-height: 0; padding: 0 0 4px; border: 0; color: var(--arden-text-primary); background: transparent;
@@ -134,7 +134,9 @@
 }
 
 /* F22 revision 5: the Private note body is the rich editor, borderless and full width like the textarea it replaced. */
-.arden-app-shell .note-editor-page .note-rich-body { flex-direction: column; }
-.arden-app-shell .note-rich-body .arden-rich-text-shell { flex: 1; width: 100%; }
-.arden-app-shell .note-rich-body .arden-blocknote-editor { min-height: 240px; }
-.arden-app-shell .note-rich-body .bn-editor { padding-inline: 0; color: #dcdbe3; font-size: 15px; line-height: 1.75; background: transparent; }
+.arden-app-shell .note-editor-page .note-rich-body { display: flex; flex-direction: column; min-height: 0; }
+.arden-app-shell .note-rich-body .arden-rich-text-shell { display: flex; flex: 1; flex-direction: column; width: 100%; min-height: 0; }
+.arden-app-shell .note-rich-body .arden-format-toolbar { flex: none; }
+.arden-app-shell .note-rich-body .arden-editor-surface { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
+.arden-app-shell .note-rich-body > textarea { min-height: 0; }
+.arden-app-shell .note-rich-body .bn-editor { min-height: 48px; padding: 12px 0 4px; color: #dcdbe3; font-size: 15px; line-height: 1.75; background: transparent; }

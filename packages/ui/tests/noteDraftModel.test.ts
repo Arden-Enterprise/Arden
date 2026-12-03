@@ -31,6 +31,17 @@ describe("private note preview drafts", () => {
     expect(state.savedMessage).toContain("preview session");
   });
 
+  it("ignores a template selection after the note changes or another note opens", () => {
+    const notes = [{ ...sampleNotes[0], body: "" }, sampleNotes[1]];
+    const state = createNotePreview(notes);
+    const apply = { type: "edit", field: "body", value: "Template headings", ifCurrent: { id: "review", body: "" } } as const;
+    expect(getNoteDraft(notePreviewReducer(state, apply), notes[0]).body).toBe("Template headings");
+    const edited = notePreviewReducer(state, { type: "edit", field: "body", value: "New user text" });
+    expect(notePreviewReducer(edited, apply)).toBe(edited);
+    const switched = notePreviewReducer(state, { type: "select", id: "handover" });
+    expect(notePreviewReducer(switched, apply)).toBe(switched);
+  });
+
   it("does not mark a reverted edit as dirty", () => {
     let state = createNotePreview(sampleNotes);
     state = notePreviewReducer(state, { type: "edit", field: "title", value: "Changed title" });

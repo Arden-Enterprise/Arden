@@ -12,7 +12,6 @@ import { WorkspacePdfs } from "./WorkspacePdfs";
 import { IslandPagination } from "../shared/IslandPagination";
 import { SearchField } from "../shared/SearchField";
 import { useListPage } from "../shared/useListPage";
-import { NewWorkspaceNoteDialog } from "./NewWorkspaceNoteDialog";
 import { WorkspacePdfUpload } from "./WorkspacePdfUpload";
 import type { PrivateNotesController } from "./usePrivateNotes";
 import type { Platform } from "../shared/types";
@@ -92,7 +91,7 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, au
   onCreateReviewDraft: (sourceKey: string) => void;
 } & ContextControlProps) {
   const [shareOpen, setShareOpen] = useState(false);
-  const [newItem, setNewItem] = useState<{ kind: "note" | "pdf"; folderId: string | null } | null>(null);
+  const [upload, setUpload] = useState<{ folderId: string | null } | null>(null);
   const selectedId = controller.selectedNote?.id;
   // The Share panel belongs to one item; opening another item closes it.
   useEffect(() => { setShareOpen(false); }, [selectedId]);
@@ -148,12 +147,15 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, au
       data-tooltip={!createReviewDraft ? "Save your changes before creating a draft" : undefined}>Create review draft</button>
   </>;
   const renamingPage = (id: string) => controller.renaming?.where === "page" && controller.renaming.id === id;
-  const openNewItem = (kind: "note" | "pdf", folderId: string | null) => {
+  const openUpload = (folderId: string | null) => {
     controller.dismissActionError();
-    setNewItem({ kind, folderId });
+    setUpload({ folderId });
+  };
+  const createNote = async (folderId: string | null) => {
+    if (await controller.addNote(folderId, "page")) requestAnimationFrame(focusNoteTitle);
   };
   const uploadPdfButton = (collectionId: string | null) => <button type="button" className="secondary-button"
-    disabled={loading || busyAction === "upload-pdf"} onClick={() => openNewItem("pdf", collectionId)}>
+    disabled={loading || busyAction === "upload-pdf"} onClick={() => openUpload(collectionId)}>
     <Icon name="pdf" size={14} />{busyAction === "upload-pdf" ? "Adding PDF…" : "Upload PDF"}
   </button>;
 
@@ -207,6 +209,7 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, au
                 onClick={() => void controller.save(platform, organizationId)}>{saving ? "Saving…" : "Try again"}</button>}
             </>}
             platform={platform} organizationId={organizationId} assistantEnabled={serverBacked}
+            contextOpen={contextOpen} onToggleContext={onToggleContext} onApplyTemplate={controller.applyTemplate}
             onTitleChange={controller.editTitle} onBodyChange={controller.editBody} />}
 
           {view === "collection" && collection && current && <section className="pn-page" aria-labelledby="private-collection-title">
@@ -242,8 +245,8 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, au
                 </>;
               })()}
               <div className="pn-page-actions">
-                <button type="button" className="secondary-button" disabled={busyAction === "create-note"} onClick={() => openNewItem("note", collection.id)}>
-                  <Icon name="plus" size={14} />New note
+                <button type="button" className="secondary-button" disabled={busyAction === "create-note"} onClick={() => void createNote(collection.id)}>
+                  <Icon name="plus" size={14} />{busyAction === "create-note" ? "Creating…" : "New note"}
                 </button>
                 {serverBacked && uploadPdfButton(collection.id)}
               </div>
@@ -264,7 +267,7 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, au
                       <Icon name="folder-add" size={14} />New folder
                     </button>
                     <button type="button" className="primary-button pn-root-new-note" disabled={loading || busyAction === "create-note"}
-                      onClick={() => openNewItem("note", null)}><Icon name="plus" size={14} />New note</button>
+                      onClick={() => void createNote(null)}><Icon name="plus" size={14} />{busyAction === "create-note" ? "Creating…" : "New note"}</button>
                   </div>
                 </div>
                 {(() => {
@@ -280,7 +283,7 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, au
                     : !loading && <p className="pn-empty-page">No notes yet.</p>;
                 })()}
               </> : <WorkspacePdfs sections={sections} controller={controller}
-                onUpload={serverBacked ? () => openNewItem("pdf", null) : undefined} />}
+                onUpload={serverBacked ? () => openUpload(null) : undefined} />}
             </div>
           </div>}
 
@@ -288,14 +291,8 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, au
           {view === "archive" && <PrivateNotesArchive controller={controller} />}
         </div>
       </WorkspacePageContent>
-      {newItem?.kind === "note" && <NewWorkspaceNoteDialog creationError={actionError}
-        onClose={() => setNewItem(null)} onCreate={async template => {
-          const created = await controller.addNote(newItem.folderId, "page", template);
-          if (created) requestAnimationFrame(focusNoteTitle);
-          return created;
-        }} />}
-      {newItem?.kind === "pdf" && <WorkspacePdfUpload uploadError={actionError} onClose={() => setNewItem(null)}
-        onUpload={(file, name) => controller.uploadPdf(file, name, newItem.folderId)} />}
+      {upload && <WorkspacePdfUpload uploadError={actionError} onClose={() => setUpload(null)}
+        onUpload={(file, name) => controller.uploadPdf(file, name, upload.folderId)} />}
       {shareOpen && view === "note" && selectedNote && <KnowledgeDialog key={selectedNote.id} compact title="Share with people"
         subtitle={selectedNote.title} onClose={() => setShareOpen(false)}>
         <SharePeoplePanel platform={platform} organizationId={organizationId} item={{ id: selectedNote.id, title: selectedNote.title }}

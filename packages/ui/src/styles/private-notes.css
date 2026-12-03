@@ -288,3 +288,64 @@
 .arden-app-shell .pn-pdf-frame > object { display: block; width: 100%; height: 100%; min-height: 0; border: 0; }
 .arden-app-shell .pn-pdf-frame > .pdf-reader { width: 100%; height: 100%; min-width: 0; min-height: 0; }
 .arden-app-shell .pn-pdf-frame > :is([role="status"], [role="alert"]) { align-self: start; margin: 16px; }
+
+
+.arden-app-shell .note-tools-dock {
+  flex: none; align-self: center; width: max-content; max-width: 100%; margin: auto auto 0;
+  padding-top: 10px;
+}
+.arden-app-shell .note-starter-actions {
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px;
+}
+.arden-app-shell .note-tools-dock[data-visible="false"] .note-starter-actions {
+  opacity: 0; transform: translateY(14px);
+}
+.arden-app-shell .note-tools-toggle {
+  display: grid; place-items: center; width: 34px; height: 22px; margin: 1px auto 0; padding: 0;
+  border: 0; border-radius: 6px; background: transparent; color: var(--arden-text-secondary); opacity: 0;
+}
+.arden-app-shell .note-tools-dock:hover .note-tools-toggle,
+.arden-app-shell .note-tools-dock[data-collapsed="true"] .note-tools-toggle,
+.arden-app-shell .note-tools-toggle:focus-visible { opacity: 1; }
+.arden-app-shell .note-tools-toggle:hover { background: var(--arden-surface-hover); color: var(--arden-text-primary); }
+.arden-app-shell .note-tools-toggle .arden-icon { transform: rotate(90deg); }
+.arden-app-shell .note-tools-dock[data-collapsed="true"] .note-tools-toggle .arden-icon { transform: rotate(-90deg); }
+.arden-app-shell:has(.note-tools-dock):not(.is-context-collapsed) .workspace-topbar .context-toggle { display: inline-flex; }
+@media (min-width: 900px) {
+  /* Keep the same track count on both sides of the dock transition so the Note tools move with their pane. */
+  .arden-app-shell:has(.note-starter-actions):not(.is-context-overlay) {
+    --note-nav-track: 256px;
+    --note-panel-track: var(--arden-context-width, 360px);
+    grid-template-columns: var(--note-nav-track) minmax(0, 1fr) var(--note-panel-track);
+  }
+  .arden-app-shell.is-nav-collapsed:has(.note-starter-actions) { --note-nav-track: 56px; }
+  .arden-app-shell.is-context-collapsed:has(.note-starter-actions) { --note-panel-track: 0px; }
+}
+@media (min-width: 900px) and (max-width: 1199px) {
+  .arden-app-shell:not(.is-nav-collapsed):has(.note-starter-actions) { --note-nav-track: 224px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .arden-app-shell .note-tools-dock {
+    animation: arden-rise-in var(--arden-motion-calm) var(--arden-motion-ease) both;
+  }
+  .arden-app-shell .note-starter-actions,
+  .arden-app-shell .note-tools-toggle,
+  .arden-app-shell .note-tools-toggle .arden-icon {
+    transition: opacity var(--arden-motion-quick) ease, transform var(--arden-motion-calm) var(--arden-motion-ease);
+  }
+  .arden-app-shell .note-templates-button {
+    animation: arden-fade-in var(--arden-motion-quick) ease both;
+  }
+}
+.arden-app-shell .note-starter-actions .secondary-button { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; }
+.arden-app-shell .note-starter-actions .note-ask-button {
+  min-height: 28px; gap: 6px; padding: 0 9px; border-color: var(--arden-line); background: transparent;
+  color: var(--arden-text-secondary); font-size: 12px; font-weight: 500;
+}
+.arden-app-shell .note-starter-actions .note-ask-button:hover,
+.arden-app-shell .note-starter-actions .note-ask-button[aria-expanded="true"] {
+  background: var(--arden-surface-hover); color: var(--arden-text-primary);
+}
+.arden-app-shell .note-starter-actions .note-more-ai { justify-content: center; width: 34px; padding: 0; }
+.note-template-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; list-style: none; margin: 0; padding: 16px; }
+.note-template-list .secondary-button { width: 100%; min-height: 38px; text-align: left; }

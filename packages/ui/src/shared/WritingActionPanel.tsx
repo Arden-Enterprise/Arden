@@ -33,7 +33,7 @@ function AiIcon({ action }: { action: keyof typeof aiIcons }) {
 
 export function WritingActionPanel({
   platform, organizationId, text, scope, onApply, onClose, canApply = true,
-  anchor, source, focusOnOpen, clipboard, formatting, aiEnabled = true,
+  anchor, source, focusOnOpen, clipboard, formatting, aiEnabled = true, emptyMessage,
 }: {
   platform: Platform; organizationId: string; text: string; scope: "SELECTION" | "PAGE";
   onApply: (replacement: string, action: WritingAction) => void; onClose: (restoreFocus: boolean) => void;
@@ -45,6 +45,7 @@ export function WritingActionPanel({
   /** Formatting for the selected text, shown above the AI actions. */
   formatting?: { active: Record<InlineFormat, boolean>; onToggle: (format: InlineFormat) => void };
   aiEnabled?: boolean;
+  emptyMessage?: string;
 }) {
   const [pending, setPending] = useState<WritingAction | null>(null);
   const [result, setResult] = useState<(WritingResult & { action: WritingAction }) | null>(null);
@@ -71,6 +72,7 @@ export function WritingActionPanel({
       const above = Math.max(0, anchor.top - gap - margin);
       const fullHeight = element.scrollHeight + element.offsetHeight - element.clientHeight;
       const openAbove = fullHeight > below && above > below;
+      element.dataset.placement = openAbove ? "above" : "below";
       element.style.maxHeight = `${Math.min(openAbove ? above : below, 440)}px`;
       const rightLimit = window.innerWidth - margin - element.offsetWidth;
       element.style.left = `${Math.max(margin, Math.min(anchor.left, rightLimit))}px`;
@@ -84,7 +86,7 @@ export function WritingActionPanel({
   }, [anchor, expanded, pending, result, error]);
 
   useLayoutEffect(() => {
-    if (focusOnOpen) panel.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+    if (focusOnOpen) (panel.current?.querySelector<HTMLButtonElement>("button:not(:disabled)") ?? panel.current)?.focus({ preventScroll: true });
   }, [focusOnOpen]);
 
   useEffect(() => () => controller.current?.abort(), []);
@@ -146,7 +148,7 @@ export function WritingActionPanel({
 
   return <section ref={panel} popover={typeof source.showPopover === "function" ? "manual" : undefined}
     className={`writing-action-panel${expanded ? " is-expanded" : ""}`}
-    aria-label="Writing assistant"
+    aria-label="Writing assistant" tabIndex={focusOnOpen ? -1 : undefined}
     onMouseDown={event => { if ((event.target as Element).closest("button")) event.preventDefault(); }}>
     {expanded && <div className="writing-action-head"><strong>Writing assistant</strong><button type="button" aria-label="Close writing assistant"
       onClick={() => close(true)}>×</button></div>}
@@ -161,6 +163,7 @@ export function WritingActionPanel({
         aria-label={label} aria-pressed={formatting.active[format]} data-tooltip={`${label} (${shortcut})`}
         disabled={Boolean(pending) || clipboardPending} onClick={() => formatting.onToggle(format)}>{glyph}</button>)}
     </div>}
+    {emptyMessage && !text.trim() && <p>{emptyMessage}</p>}
     {canWrite && <div className="writing-action-options writing-action-ai" role="group" aria-label="Writing actions">
       {!expanded && <span className="writing-action-label" aria-hidden="true">Arden AI</span>}
       <button type="button" disabled={Boolean(pending) || clipboardPending || !editable("IMPROVE")} onClick={() => void run("IMPROVE")}><AiIcon action="IMPROVE" />Improve Writing</button>
