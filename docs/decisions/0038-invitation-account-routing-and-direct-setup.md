@@ -5,7 +5,8 @@ Date: 2026-11-27
 Decision owner/approval: requesting project maintainer, who approved the replacement in the task conversation on 2026-11-27 after reviewing the comparison below and its consequences.
 Brainstorm originator / record author: requesting project maintainer (originator); record drafted by the implementing coding agent.
 Approval evidence and exact source/spec revision: maintainer approval on 2026-11-27 against Arden `main` `b4fcd495847760dc88351f540bf670ce14dfb651` and `staging` `06e2ae0dc945b0bf7e8c19b1bfc2cbef225e785e`. The maintainer accepted the three open points as recommended: a server-only Supabase secret key, the forwarded-link risk, and routing existing unconfirmed accounts to sign-in.
-Implementation: partial — API, UI and focused tests on `feat/invitation-direct-account-setup`; live Supabase admin calls and staging configuration are not verified.
+Implementation: partial — first implemented on `feat/invitation-direct-account-setup` (PR #109, closed without merging on 2026-12-02); replayed with the 2026-12-04 refinement on `feat/invitation-account-routing`. API, UI and focused tests only; live Supabase admin calls are not verified.
+Refinement: on 2026-12-04 the maintainer chose sign-in after registration instead of automatic sign-in and acceptance (see Decision).
 Supersedes / superseded by: supersedes the account-nonenumeration and Supabase-only confirmation bullets of [0005](0005-mainflow-1-organization-membership.md) for invitation entry only, and the service-role prohibition of [0001](0001-supabase-and-hybrid-development.md) for the narrow capability described here.
 
 ## Context and requirement
@@ -20,7 +21,7 @@ The invitation link is a 256-bit random, single-use, expiring bearer token deliv
 | --- | --- | --- |
 | Entry screen | One screen with a sign-in/create-account switch | Sign-in when the invited email has an account; registration otherwise |
 | Account disclosure | None | Only to a holder of a valid pending invitation token, and only about that invitation's address |
-| Registration confirmation | Supabase confirmation email, then sign-in and acceptance | No email; the account is created confirmed, signed in and the invitation accepted in one request |
+| Registration confirmation | Supabase confirmation email, then sign-in and acceptance | No email; the account is created confirmed, then the page moves to sign-in, which accepts the invitation |
 | Email on registration | Typed by the person, checked client-side | Taken from the invitation server-side; the person cannot choose another |
 | Supabase credentials | Publishable key only | Publishable key, plus an optional server-only secret key for two admin calls |
 
@@ -29,8 +30,8 @@ Keeping 0005 with only UI cleanup was considered. It avoids a privileged key but
 ## Decision
 
 - `GET /api/v1/invitations/:token` adds `accountStatus: "existing" | "new"` for a valid pending invitation when the server account capability is configured and the lookup succeeds. It omits the field otherwise, and the page falls back to the combined screen.
-- `POST /api/v1/invitations/:token/account` with `{ fullName, password }` validates the token, name and password rules and creates a confirmed Supabase account for the invitation's address. It then signs in, sets the normal 24-hour session cookies and accepts the invitation through the existing transaction. An existing account, including an unconfirmed one, returns `409 ACCOUNT_ALREADY_EXISTS` and is never confirmed or changed by this path.
-- If acceptance fails after the account is created, the response still signs the person in and reports `accepted: false`. Signing in later accepts the invitation; the token is never used twice.
+- `POST /api/v1/invitations/:token/account` with `{ fullName, password }` validates the token, name and password rules and creates a confirmed Supabase account for the invitation's address and returns `201 { created: true }` without a session. The page then shows sign-in for that address, and signing in accepts the invitation through the existing transaction. An existing account, including an unconfirmed one or one just created through the same invitation, returns `409 ACCOUNT_ALREADY_EXISTS` and is never confirmed or changed by this path.
+- 2026-12-04 refinement: the 2026-11-27 version signed the person in and accepted in the same request. The maintainer replaced that with an explicit sign-in step, so the endpoint issues no session cookies and the desktop app does not treat it as a sign-in.
 - The capability uses `SUPABASE_SECRET_KEY` only inside the API's `InvitationAccountAdmin` adapter for the email lookup and confirmed creation. It never reaches clients, logs, responses or other routes. When it is unset, both additions are disabled and the previous combined flow remains.
 - Ordinary `/api/v1/auth/sign-up`, recovery and sign-in stay non-enumerating and unchanged.
 
