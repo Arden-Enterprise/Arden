@@ -935,7 +935,7 @@ describe("Ask Arden chat UI integration (AskArdenPage + AgentPanel)", () => {
   it("shares the fixed Company starters with the sidebar", () => {
     const askSpy = vi.spyOn(api, "askArden");
     render(<AgentPanel open platform="web" organizationId="org-1" source={{ kind: "company" }}
-      onClose={vi.fn()} onOpenAskArden={vi.fn()} />);
+      onClose={vi.fn()} />);
     expect(screen.getByRole("button", { name: "Find a document" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "What is the process for…?" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "How do I use Ask Arden?" }));
@@ -1049,7 +1049,6 @@ describe("Ask Arden chat UI integration (AskArdenPage + AgentPanel)", () => {
         organizationId="org-1"
         source={{ kind: "company" }}
         onClose={vi.fn()}
-        onOpenAskArden={vi.fn()}
         onSurfaceAction={onSurfaceAction}
       />,
     );
@@ -1152,14 +1151,14 @@ describe("Ask Arden chat UI integration (AskArdenPage + AgentPanel)", () => {
       return <>
         <AskArdenPage platform="web" organizationId="org-1" chat={chat} />
         <AgentPanel open platform="web" organizationId="org-1" source={{ kind: "company" }} companyChat={chat}
-          onClose={vi.fn()} onOpenAskArden={vi.fn()} />
+          onClose={vi.fn()} />
       </>;
     }
     try {
       render(<SharedChat />);
-      fireEvent.click(screen.getByRole("button", { name: "History" }));
-      fireEvent.click(await screen.findByRole("button", { name: /Saved chat/ }));
       const panel = within(screen.getByRole("complementary", { name: "Ask Arden" }));
+      fireEvent.click(panel.getByRole("button", { name: "History" }));
+      fireEvent.click(await panel.findByRole("button", { name: /Saved chat/ }));
       fireEvent.click(await panel.findByRole("button", { name: "Load earlier messages" }));
       expect(await panel.findByText("Referenced Policy")).toBeTruthy();
       const transcripts = screen.getAllByRole("region", { name: "Conversation" });

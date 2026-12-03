@@ -235,12 +235,16 @@ describe("ArdenShell Web URL query preservation and history navigation", () => {
   });
 });
 
-async function openAskArdenPage() {
+async function openAskArdenPage(conversationId?: string) {
+  window.history.pushState(null, "", conversationId ? `/ask/${conversationId}` : "/ask");
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  return screen.findByRole("main", { name: "Ask Arden" });
+}
+
+async function openAskArdenPanel() {
   const buttons = screen.getAllByRole("button", { name: "Ask Arden" });
   fireEvent.click(buttons[0]!);
-  const panel = await screen.findByRole("complementary", { name: "Ask Arden" });
-  fireEvent.click(within(panel).getByRole("button", { name: "Open Ask Arden" }));
-  return screen.findByRole("main", { name: "Ask Arden" });
+  return screen.findByRole("complementary", { name: "Ask Arden" });
 }
 
 describe("ArdenShell unified Company chat and Private isolation", () => {
@@ -283,7 +287,7 @@ describe("ArdenShell unified Company chat and Private isolation", () => {
     render(createElement(ArdenShell, { platform: "web", renderGraphView: (ctx) => createElement(GraphHarness, ctx) }));
     const primaryNav = within(await screen.findByRole("navigation", { name: "Workspace" }));
 
-    // 1. Start conversation on AskArdenPage via topbar Ask Arden -> Open Ask Arden and open Sources panel.
+    // 1. Start conversation on AskArdenPage (/ask) and open Sources panel.
     const askMain = await openAskArdenPage();
     fireEvent.change(within(askMain).getByRole("textbox", { name: "Ask Arden" }), { target: { value: "What is the travel policy?" } });
     fireEvent.click(within(askMain).getByRole("button", { name: "Send message" }));
@@ -343,9 +347,8 @@ describe("ArdenShell unified Company chat and Private isolation", () => {
     expect(within(restoredPanel).getByText("Submit receipts within 14 days.")).toBeTruthy();
     expect(within(restoredPanel).queryByText("Return the badge on Friday.")).toBeNull();
 
-    // And returning to AskArdenPage from the open AgentPanel shows both turns as well.
-    fireEvent.click(within(restoredPanel).getByRole("button", { name: "Open Ask Arden" }));
-    const askAgain = await screen.findByRole("main", { name: "Ask Arden" });
+    // And returning to AskArdenPage (/ask/conv-1) shows both turns as well.
+    const askAgain = await openAskArdenPage("conv-1");
     expect(within(askAgain).getByText("Manager sign-off is required.")).toBeTruthy();
     expect(within(askAgain).getByText("Submit receipts within 14 days.")).toBeTruthy();
     expect(privateMain).toBeTruthy();
@@ -382,10 +385,10 @@ describe("ArdenShell GraphIntentBus desktop parity and shell ReportIssueDialog h
         conversationId: "company-chat", revision: 2, turnId: "turn-2" });
     render(createElement(ArdenShell, { platform, renderGraphView: (ctx) => createElement(GraphHarness, ctx) }));
     await screen.findByRole("button", { name: /Workspace: Test Org/i });
-    const askMain = within(await openAskArdenPage());
-    fireEvent.change(askMain.getByRole("textbox", { name: "Ask Arden" }), { target: { value: "What is the policy?" } });
-    fireEvent.click(askMain.getByRole("button", { name: "Send message" }));
-    fireEvent.click(await askMain.findByRole("button", { name: "Show travel policy in Graph" }));
+    const askPanel = within(await openAskArdenPanel());
+    fireEvent.change(askPanel.getByRole("textbox", { name: "Ask Arden" }), { target: { value: "What is the policy?" } });
+    fireEvent.click(askPanel.getByRole("button", { name: "Send message" }));
+    fireEvent.click(await askPanel.findByRole("button", { name: "Show travel policy in Graph" }));
     await screen.findByRole("main", { name: "Knowledge Graph" });
     expect(window.location.pathname).toBe(platform === "web" ? "/graph" : "/");
     expect(screen.getByTestId("graph-intents").textContent).toContain(documentId);
@@ -433,11 +436,11 @@ describe("ArdenShell GraphIntentBus desktop parity and shell ReportIssueDialog h
     // Pre-session intents were cleared on org entry.
     expect(bus.peekPending()).toEqual([]);
 
-    // Start a Company conversation on AskArdenPage.
-    const askMain = await openAskArdenPage();
-    fireEvent.change(within(askMain).getByRole("textbox", { name: "Ask Arden" }), { target: { value: "Desktop check?" } });
-    fireEvent.click(within(askMain).getByRole("button", { name: "Send message" }));
-    expect(await within(askMain).findByText("Desktop thread stays alive.")).toBeTruthy();
+    // Start a Company conversation in the docked/floating AgentPanel.
+    const desktopPanel = await openAskArdenPanel();
+    fireEvent.change(within(desktopPanel).getByRole("textbox", { name: "Ask Arden" }), { target: { value: "Desktop check?" } });
+    fireEvent.click(within(desktopPanel).getByRole("button", { name: "Send message" }));
+    expect(await within(desktopPanel).findByText("Desktop thread stays alive.")).toBeTruthy();
 
     // Trigger dispatchGraphIntent from another screen (Admin) on Electron: buffers intent, mounts /graph,
     // delivers intent on subscribe, opens AgentPanel on the shared Company thread, never mutates URL.
@@ -616,5 +619,54 @@ describe("ArdenShell GraphIntentBus desktop parity and shell ReportIssueDialog h
 
     fireEvent.pointerUp(handle, { pointerId: 1, clientX: 980 });
     expect(shell.classList.contains("is-context-resizing")).toBe(false);
+  });
+
+  it("opens saved Company chats from the right sidebar History dropdown without leaving the current page and handles layered Escape", async () => {
+    vi.spyOn(apiClient, "listAiConversations").mockResolvedValue([
+      { id: "conv-saved", title: "Security review steps", revision: 2, updatedAt: new Date().toISOString() },
+    ]);
+    vi.spyOn(apiClient, "loadAiConversation").mockResolvedValue({
+      id: "conv-saved",
+      title: "Security review steps",
+      revision: 2,
+      updatedAt: new Date().toISOString(),
+      turns: [{
+        id: "turn-s1",
+        requestId: "req-s1",
+        sequence: 1,
+        question: "How do I request a security review?",
+        answer: "Submit the intake form at least five days ahead.",
+        status: "ANSWERED",
+        citations: [],
+      }],
+    });
+
+    render(createElement(ArdenShell, { platform: "web", renderGraphView: (ctx) => createElement(GraphHarness, ctx) }));
+    await screen.findByRole("button", { name: /Workspace: Test Org/i });
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Ask Arden" })[0]!);
+    const panel = await screen.findByRole("complementary", { name: "Ask Arden" });
+    expect(within(panel).queryByRole("button", { name: "Open Ask Arden" })).toBeNull();
+
+    const historyButton = within(panel).getByRole("button", { name: "History" });
+    fireEvent.click(historyButton);
+    const popover = within(panel).getByRole("dialog", { name: "Chat history" });
+
+    // First Escape closes only the History dropdown, keeping AgentPanel open with focus back on History.
+    fireEvent.keyDown(within(popover).getByRole("searchbox", { name: "Search chat titles" }), { key: "Escape" });
+    expect(within(panel).queryByRole("dialog", { name: "Chat history" })).toBeNull();
+    expect(panel.getAttribute("data-state")).toBe("open");
+    expect(document.activeElement).toBe(historyButton);
+
+    // Reopen History and load a saved chat directly in the right sidebar without changing the active route.
+    fireEvent.click(historyButton);
+    const reopened = within(panel).getByRole("dialog", { name: "Chat history" });
+    fireEvent.click(await within(reopened).findByRole("button", { name: /^Security review steps/ }));
+    expect(await within(panel).findByText("Submit the intake form at least five days ahead.")).toBeTruthy();
+    expect(window.location.pathname).toBe("/");
+
+    // Pressing Escape when History is closed dismisses AgentPanel.
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(panel.getAttribute("data-state")).toBe("closed"));
   });
 });

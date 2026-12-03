@@ -191,6 +191,8 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
 
   /** Shows an answer's sources beside the chat; Open in document stays the governed reader path. */
   const showSources = (messageId: string, opener: HTMLElement, citation: AnswerCitation | null = null) => {
+    setHistoryOpen(false);
+    setOpeningId(null);
     sourcesOpener.current = opener;
     setSources({ messageId, citation });
   };
@@ -319,7 +321,9 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
     requestGeneration.current++;
     earlierRequest.current = null;
     setPending(false);
+    setHistoryOpen(false);
     setHistoryLoading(false);
+    setOpeningId(null);
     setDraft("");
     setMessages([]);
     setRevealingAnswerId(null);

@@ -482,20 +482,19 @@ describe("ArdenShell browser history", () => {
     expect(window.location.pathname).toBe("/");
     const startLength = window.history.length;
 
-    fireEvent.click(screen.getAllByRole("button", { name: "Ask Arden" })[0]);
-    const askPanel = await screen.findByRole("complementary", { name: "Ask Arden" });
-    fireEvent.click(within(askPanel).getByRole("button", { name: "Open Ask Arden" }));
-    await waitFor(() => expect(window.location.pathname).toBe("/ask"));
+    const nav = within(screen.getByRole("navigation", { name: "Workspace" }));
+    fireEvent.click(nav.getByRole("button", { name: "Publishing" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/publishing"));
     expect(window.history.length).toBe(startLength + 1);
-    expect(visibleSlot()).toBe("ask");
+    expect(visibleSlot()).toBe("knowledge");
 
     window.history.back();
     await waitFor(() => expect(window.location.pathname).toBe("/"));
     await waitFor(() => expect(visibleSlot()).toBe("knowledge"));
 
     window.history.forward();
-    await waitFor(() => expect(window.location.pathname).toBe("/ask"));
-    await waitFor(() => expect(visibleSlot()).toBe("ask"));
+    await waitFor(() => expect(window.location.pathname).toBe("/publishing"));
+    await waitFor(() => expect(visibleSlot()).toBe("knowledge"));
   });
 
   it("opens the screen named by the address after a reload", async () => {
@@ -598,10 +597,9 @@ describe("ArdenShell browser history", () => {
 
   it("leaves the desktop file address alone", async () => {
     await enterWorkspace("desktop");
-    fireEvent.click(screen.getAllByRole("button", { name: "Ask Arden" })[0]);
-    const askPanel = await screen.findByRole("complementary", { name: "Ask Arden" });
-    fireEvent.click(within(askPanel).getByRole("button", { name: "Open Ask Arden" }));
-    await waitFor(() => expect(visibleSlot()).toBe("ask"));
+    const nav = within(screen.getByRole("navigation", { name: "Workspace" }));
+    fireEvent.click(nav.getByRole("button", { name: "Publishing" }));
+    expect(await screen.findByRole("heading", { name: "Publishing" })).toBeTruthy();
     expect(window.location.pathname).toBe("/");
   });
 });

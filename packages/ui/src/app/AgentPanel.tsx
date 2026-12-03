@@ -6,6 +6,7 @@ import type { Platform } from "../shared/types";
 import { companyStarterPrompts, privateNoteStarterPrompts } from "../ask-arden/askArdenModel";
 import { AskArdenHelp } from "../ask-arden/AskArdenHelp";
 import { ChatComposer } from "../ask-arden/ChatComposer";
+import { ChatHistoryPopover } from "../ask-arden/ChatHistoryPopover";
 import { ChatMessages } from "../ask-arden/ChatMessages";
 import type { SurfaceActionHandler } from "../ask-arden/surface/types";
 import { CitationSourcesPanel } from "../ask-arden/CitationSourcesPanel";
@@ -24,7 +25,6 @@ type AgentPanelProps = {
   companyChat?: ArdenChat;
   basket?: ContextBasket;
   onClose: () => void;
-  onOpenAskArden: () => void;
   onOpenCitation?: (citation: KnowledgeCitationReference) => void;
   /** Optional seam for dispatching UiSurface actions (e.g., SurfaceActionDispatcher). */
   onSurfaceAction?: SurfaceActionHandler;
@@ -47,14 +47,16 @@ function LocalAgentPanel(props: AgentPanelProps) {
   return <AgentPanelView {...props} chat={chat} />;
 }
 
-function AgentPanelView({ open, source, chat, basket, onClose, onOpenAskArden, onOpenCitation, onSurfaceAction, resize }: AgentPanelProps & { chat: ArdenChat }) {
+function AgentPanelView({ open, source, chat, basket, onClose, onOpenCitation, onSurfaceAction, resize }: AgentPanelProps & { chat: ArdenChat }) {
   const noteTitle = source.kind === "private-note" ? source.title : undefined;
   const prompts = chat.privateNote ? privateNoteStarterPrompts : companyStarterPrompts;
   const [resetting, setResetting] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
-  const openHelp = () => setHelpOpen(true);
+  const openHelp = () => { if (chat.historyOpen) chat.closeHistory(); setHelpOpen(true); };
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const historyButtonRef = useRef<HTMLButtonElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const historyId = useId();
   const sourcesId = useId();
   const focusComposer = (caret?: number) => requestAnimationFrame(() => {
     const input = composerRef.current;
@@ -65,6 +67,9 @@ function AgentPanelView({ open, source, chat, basket, onClose, onOpenAskArden, o
   useEffect(() => {
     if (open && !chat.privateNote) requestAnimationFrame(() => composerRef.current?.focus());
   }, [open, chat.privateNote]);
+  useEffect(() => {
+    if (!open && chat.historyOpen) chat.closeHistory();
+  }, [open, chat.historyOpen]);
   const lastMessageId = chat.messages.at(-1)?.id;
   useEffect(() => {
     const scroller = scrollRef.current;
@@ -107,9 +112,28 @@ function AgentPanelView({ open, source, chat, basket, onClose, onOpenAskArden, o
           <span data-tooltip={noteTitle}>{noteTitle ?? (chat.empty ? "New chat" : chat.threadTitle)}</span>
         </div>
         <button type="button" className="agent-panel-action" aria-label="New chat" data-tooltip="New chat" disabled={chat.empty && !chat.draft}
-          onClick={() => setResetting(true)}><Icon name="edit" size={15} /></button>
-        {!chat.privateNote && <button type="button" className="agent-panel-action" aria-label="Open Ask Arden" data-tooltip="Open Ask Arden" onClick={onOpenAskArden}>
-          <Icon name="open-external" size={15} /></button>}
+          onClick={() => { if (chat.historyOpen) chat.closeHistory(); setResetting(true); }}><Icon name="edit" size={15} /></button>
+        {!chat.privateNote && <span className="ask-history-anchor" onKeyDown={(event) => {
+          if (event.key === "Escape" && chat.historyOpen) {
+            event.stopPropagation();
+            chat.closeHistory();
+            historyButtonRef.current?.focus();
+          }
+        }}>
+          <button ref={historyButtonRef} type="button"
+            className={`agent-panel-action agent-panel-history-trigger${chat.historyOpen ? " is-open" : ""}`}
+            aria-label="History" data-tooltip="Chat history" aria-haspopup="dialog"
+            aria-expanded={chat.historyOpen} aria-controls={chat.historyOpen ? historyId : undefined}
+            disabled={!chat.canAsk || (chat.pending && !chat.historyOpen)}
+            onClick={chat.toggleHistory}>
+            <Icon name="history" size={15} />
+            <span className="agent-panel-history-caret" aria-hidden="true"><Icon name="expand" size={11} /></span>
+          </button>
+          {chat.historyOpen && <ChatHistoryPopover id={historyId} anchor={historyButtonRef} items={chat.history}
+            loading={chat.historyLoading} error={chat.historyError} currentId={chat.currentId} openingId={chat.openingId}
+            onOpen={(id) => { void chat.openConversation(id, true).then((opened) => { if (opened) focusComposer(); }); }}
+            onRetry={() => void chat.loadHistory()} onClose={chat.closeHistory} />}
+        </span>}
         <button type="button" className="agent-panel-action" aria-label="Close Ask Arden" data-tooltip="Close" onClick={close}>
           <Icon name="close" size={15} /></button>
       </header>
