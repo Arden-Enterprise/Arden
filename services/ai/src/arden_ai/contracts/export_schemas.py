@@ -40,6 +40,7 @@ from arden_ai.contracts.submission_review import (
 from arden_ai.contracts.writing import (
     OrganizeNoteRequest,
     OrganizeNoteResponse,
+    RewriteRequest,
     WritingRequest,
     WritingResponse,
 )
@@ -107,6 +108,7 @@ def build_schemas() -> dict[str, dict[str, object]]:
         "writing-v1.schema.json": models_json_schema(
             [
                 (WritingRequest, "validation"), (WritingResponse, "validation"),
+                (RewriteRequest, "validation"),
                 (OrganizeNoteRequest, "validation"), (OrganizeNoteResponse, "validation"),
             ],
             by_alias=True,

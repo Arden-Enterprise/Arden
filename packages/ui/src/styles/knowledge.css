@@ -227,6 +227,26 @@
 .organize-note-diff .bn-block > .bn-block-content[data-note-list-number]::before {
   content: attr(data-note-list-number) ".";
 }
+.rewrite-selection-tools {
+  align-items: end; padding: 10px; gap: 6px 12px;
+}
+.rewrite-instruction { display: grid; gap: 5px; min-width: min(260px, 100%); flex: 1; }
+.rewrite-instruction > span { color: var(--arden-text-primary); font-size: 13px; font-weight: 600; }
+.arden-app-shell .rewrite-selection-tools .rewrite-instruction textarea {
+  width: 100%; min-height: 54px; height: 54px; box-sizing: border-box; resize: vertical;
+  padding: 7px 9px; border: 1px solid var(--arden-control-border);
+  border-radius: 7px; background: var(--arden-canvas); color: var(--arden-text-primary); font: inherit;
+}
+.arden-app-shell .rewrite-selection-tools textarea:focus-visible { outline: 1px solid var(--arden-accent); outline-offset: 1px; }
+.rewrite-selection-tools > p { flex-basis: 100%; margin: 0; font-size: 12px; }
+.rewrite-selection-tools > [role="alert"] { color: var(--arden-danger); }
+.arden-blocknote-editor .bn-inline-content :is(.rewrite-removed, .rewrite-removed *) { color: var(--arden-danger); }
+.arden-blocknote-editor .bn-inline-content .rewrite-removed { text-decoration: line-through; }
+.arden-blocknote-editor .bn-inline-content .rewrite-inserted {
+  margin-inline-start: .3em; color: var(--arden-success); text-decoration: underline var(--arden-success-border);
+  text-underline-offset: .18em; white-space: pre-wrap;
+}
+.rewrite-undo { display: flex; justify-content: end; padding: 8px; }
 @media (prefers-reduced-motion: no-preference) {
   .organize-note-diff { animation: organize-note-enter 160ms ease-out both; }
   @keyframes organize-note-enter {

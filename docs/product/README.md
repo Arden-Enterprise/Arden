@@ -35,7 +35,7 @@ Each group document distinguishes current main, branch-only alternatives, observ
 | F19 | Developer environments and release promotion | [Platform and delivery](platform-and-delivery.md#f19-development-and-release-flow) | Tooling/runbooks exist; each target/version needs evidence |
 | F20 | Customer installation, recovery and support | [Platform and delivery](platform-and-delivery.md#f20-installation-and-recovery) | Release gates remain; no general production-readiness claim |
 | F21 | In-app notifications | [In-app notifications](in-app-notifications.md#f21-in-app-notifications) | Unified `notification` + `notification_outbox` on staging (`57b09d8`), including `DOCUMENT_SHARED_DIRECT` and `MAINTENANCE_CASE_UPDATED` (`0087`) routed in the global bell; native Electron acceptance remains open |
-| F22 | AI writing actions in editable text | [Writing actions](writing-actions.md) · [Organize note](writing-actions.md#workspace-note-writing-update) | Phase 3 verified on desktop Web and Electron with simulated inference. Live provider verification pending. |
+| F22 | AI writing actions in editable text | [Writing actions](writing-actions.md) · [Organize note](writing-actions.md#workspace-note-writing-update) · [Rewrite selection](writing-actions.md#phase-4--rewrite-a-selection) | Local Phase 3 and Phase 4 implementation. Live provider verification pending. |
 
 ## Known reconciliation gaps
 

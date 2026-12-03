@@ -8,6 +8,12 @@
       "ai": "services/ai/tests/fixtures/organize-note-v1.json",
       "ignoreKeys": []
     },
+      {
+        "name": "rewrite-v1",
+        "core": "apps/api/src/writing/fixtures/rewrite-v1.json",
+        "ai": "services/ai/tests/fixtures/rewrite-v1.json",
+        "ignoreKeys": []
+      },
     {
       "name": "passage-rerank-v2",
       "core": "apps/api/src/answers/fixtures/passage-rerank-v2.json",

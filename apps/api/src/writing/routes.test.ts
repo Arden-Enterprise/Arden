@@ -129,3 +129,20 @@ it.each([
     expect((await h.run({ payload: organizePayload })).statusCode).toBe(503);
   },
 );
+
+it("rewrites only a bounded selection with a separate instruction and validates inline output", async () => {
+  const fixture = JSON.parse(readFileSync(new URL("./fixtures/rewrite-v1.json", import.meta.url), "utf8"));
+  const { contractVersion: _version, ...payload } = fixture.request;
+  const h = harness();
+  for (const invalid of [{ ...payload, scope: "PAGE" }, { ...payload, instruction: "   " },
+    { ...payload, instruction: "📘".repeat(501) }, { ...payload, text: "Paragraph one.\nParagraph two." }]) {
+    expect([400, 422]).toContain((await h.run({ payload: invalid })).statusCode);
+  }
+  expect(h.writing).not.toHaveBeenCalled();
+  h.writing.mockResolvedValueOnce(fixture.response);
+  expect((await h.run({ payload })).json()).toEqual(fixture.response);
+  expect(h.writing).toHaveBeenCalledWith(fixture.request);
+  const badOutput = harness();
+  badOutput.writing.mockResolvedValueOnce({ ...fixture.response, text: "First line.\nSecond line." });
+  expect((await badOutput.run({ payload })).statusCode).toBe(503);
+});

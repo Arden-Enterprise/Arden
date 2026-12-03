@@ -15,7 +15,12 @@ from arden_ai.application.writing import (
     Writer,
     WritingTextOutput,
 )
-from arden_ai.contracts.writing import OrganizeNoteRequest, WritingRequest, WritingResponse
+from arden_ai.contracts.writing import (
+    OrganizeNoteRequest,
+    RewriteRequest,
+    WritingRequest,
+    WritingResponse,
+)
 from arden_ai.infrastructure.settings import Settings
 from arden_ai.infrastructure.writing import OpenAIWritingProvider
 from arden_ai.presentation.api import create_api
@@ -26,7 +31,7 @@ class Provider:
         self.output = output
         self.calls = 0
 
-    async def generate(self, request: WritingRequest) -> object:
+    async def generate(self, request: WritingRequest | RewriteRequest) -> object:
         self.calls += 1
         return {"source_quote": "", **self.output}
 
@@ -198,6 +203,26 @@ def test_writing_golden_fixture_matches_schema() -> None:
     request_value = WritingRequest.model_validate(fixture["request"])
     response_value = WritingResponse.model_validate(fixture["response"])
     assert request_value.request_id == response_value.request_id
+
+
+def test_rewrite_contract_checks_instruction_and_single_inline_output() -> None:
+    fixture_path = Path(__file__).parent / "fixtures/rewrite-v1.json"
+    fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+    provider = Provider({"status": "CHANGED", "text": fixture["response"]["text"]})
+    client = TestClient(create_api(service_token=SecretStr("secret"), writer=Writer(provider)))
+    headers = {"Authorization": "Bearer secret"}
+    for change in ({"scope": "PAGE"}, {"instruction": ""}, {"instruction": "📘" * 501}):
+        invalid = client.post(
+            "/v1/writing-actions", json={**fixture["request"], **change}, headers=headers
+        )
+        assert invalid.status_code == 422
+    assert provider.calls == 0
+    response = client.post("/v1/writing-actions", json=fixture["request"], headers=headers)
+    assert response.status_code == 200
+    assert response.json() == fixture["response"]
+    provider.output["text"] = "First line.\nSecond line."
+    invalid_output = client.post("/v1/writing-actions", json=fixture["request"], headers=headers)
+    assert invalid_output.status_code == 502
 
 
 def test_provider_keeps_document_in_human_data_and_disables_storage(monkeypatch) -> None:

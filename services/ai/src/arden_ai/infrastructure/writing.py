@@ -15,7 +15,12 @@ from arden_ai.application.writing import (
     WritingOutput,
     WritingTextOutput,
 )
-from arden_ai.contracts.writing import NoteOrganizationPlan, OrganizeNoteRequest, WritingRequest
+from arden_ai.contracts.writing import (
+    NoteOrganizationPlan,
+    OrganizeNoteRequest,
+    RewriteRequest,
+    WritingRequest,
+)
 from arden_ai.infrastructure.settings import Settings
 
 _ORGANIZE_PROMPT = (
@@ -96,15 +101,18 @@ class OpenAIWritingProvider:
         except OutputParserException as error:
             raise InvalidWritingOutput("provider output was invalid") from error
 
-    async def generate(self, request: WritingRequest) -> object:
+    async def generate(self, request: WritingRequest | RewriteRequest) -> object:
         instruction = PROMPTS[request.action]
         needs_quote = request.action == "EXPLAIN" and request.scope == "PAGE"
         passages = _page_passages(request.text) if needs_quote else None
-        payload = json.dumps(
-            {"scope": request.scope, "passages": passages} if passages is not None
-            else {"scope": request.scope, "text": request.text},
-            ensure_ascii=False,
-        )
+        data: dict[str, object] = {"scope": request.scope}
+        if passages is not None:
+            data["passages"] = passages
+        else:
+            data["text"] = request.text
+        if isinstance(request, RewriteRequest):
+            data["instruction"] = request.instruction
+        payload = json.dumps(data, ensure_ascii=False)
         output = self._page_explanation if needs_quote else self._text
         try:
             result = await output.ainvoke(

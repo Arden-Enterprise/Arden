@@ -318,6 +318,12 @@ function writingBody(body: string | undefined): boolean {
     if (data.action === "ORGANIZE") {
       return keys === "action,requestId,sources" && organizationSources(data.sources);
     }
+    if (data.action === "REWRITE") {
+      return keys === "action,instruction,requestId,scope,text" && data.scope === "SELECTION"
+        && typeof data.text === "string" && Boolean(data.text.trim()) && data.text.length <= 12_000
+        && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(data.text)
+        && typeof data.instruction === "string" && Boolean(data.instruction.trim()) && data.instruction.length <= 1_000;
+    }
     return body.length <= 25_000 && keys === "action,requestId,scope,text"
       && (data.action === "IMPROVE" || data.action === "REFORMAT" || data.action === "EXPLAIN")
       && (data.scope === "SELECTION" || data.scope === "PAGE")

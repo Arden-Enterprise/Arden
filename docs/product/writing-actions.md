@@ -84,6 +84,44 @@ the restored body.
 
 Live inference remains to be verified.
 
+## Phase 4 · Rewrite a selection
+
+The requesting maintainer confirmed Phase 4 as Rewrite on 3 December 2026.
+It follows Organize note and precedes guided form completion. The implementation
+uses Arden staging `21629260` and inspected main `fdaba40c`.
+
+1. In a Workspace Note or Publishing text draft, select a passage inside one
+   text block and choose **Rewrite…** from the writing menu. The selection must
+   have uniform inline formatting and contain no rich links or inline code.
+   Existing clipboard actions still work.
+2. Enter an instruction and choose **Preview rewrite**. Core accepts up to
+   12,000 UTF-16 units of selected text and 1,000 of instruction. The opt-in
+   writing route checks active membership before and after inference. The
+   provider receives the selected text and the instruction as separate fields.
+   It returns a single inline replacement or a short no-change response.
+3. Review the original with strikethrough and the proposed replacement next to
+   it directly in the editor. **Apply** rechecks the captured body and applies
+   the replacement with the original marks in one editor transaction.
+   **Cancel** or **Escape** discards the preview. A body edit invalidates the
+   pending rewrite and requires a fresh selection.
+4. **Undo rewrite** or the normal editor undo restores the original passage.
+   The editor uses the existing save behavior. The AI route does not store or
+   apply document content. The API addition needs no database migration.
+
+| ID | Observable requirement |
+| --- | --- |
+| F22-RW-AC1 | The author explicitly requests a rewrite using their instruction and sees an inline preview before any content edit. |
+| F22-RW-AC2 | Apply changes only the captured selection, preserves the selection's uniform marks, and leaves surrounding content intact. Undo restores it in one step. |
+| F22-RW-AC3 | Whole-page, malformed, over-limit and multiline replacement requests cannot alter the document. Cancellation, late responses, stale content and organization denial leave the current content intact. |
+| F22-RW-AC4 | The Web and Electron editors use the same route. The Rewrite affordance coexists with Improve Writing, Reformat and clipboard operations. |
+
+Local Web and Electron walkthroughs used a synthetic Workspace Note and a simulated
+provider response. They verified the exact selected payload, inline preview, Escape,
+Apply, unchanged surrounding text, retained bold formatting, Undo and autosave.
+UI, Core, Electron bridge and Arden-AI tests cover stale responses, cancellation,
+invalid scope, request bounds and multiline output. Live inference remains a
+staging acceptance check.
+
 ## Delivery
 
 The original Arden UI and Core integration reached `staging` in PR #76. Revision 3 updates the menu and clipboard commands on `fix/editor-action-menu`, based on `staging` `6c9a93d`. Revision 4 adds the Private note formatting row and Notion-style menu on `feat/notion-selection-menu`, based on `staging` `c62b2f6`. Revision 5 moves Private notes to the rich editor on `feat/private-note-rich-editor`, based on `main` `b4fcd49`.

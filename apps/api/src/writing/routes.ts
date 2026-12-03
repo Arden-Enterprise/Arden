@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { NOTE_ORGANIZATION_LIMITS, NOTE_ORGANIZATION_SOURCE_PATTERN, noteOrganizationWithinBudget,
-  parseNoteOrganizationResult, type NoteOrganizationRequest } from "@arden/domain";
+  parseNoteOrganizationResult, type NoteOrganizationRequest, REWRITE_INSTRUCTION_LIMIT, REWRITE_TEXT_LIMIT,
+  isInlineRewriteText } from "@arden/domain";
 import { ArdenAiAnswerError, type AskArdenClient } from "../answers/ai-client.js";
 import type { ArdenDataRepository } from "../db/repository.js";
 import { ReaderAdmission } from "../reader-ai/admission.js";
@@ -8,8 +9,9 @@ import { ReaderSummaryError } from "../reader-ai/summary-contracts.js";
 
 type Action = "IMPROVE" | "REFORMAT" | "EXPLAIN";
 type Scope = "SELECTION" | "PAGE";
-type Body = { requestId: string; action: Action; scope: Scope; text: string };
-type Result = { contractVersion: 1; requestId: string; action: Action;
+type Body = { requestId: string; action: Action; scope: Scope; text: string }
+  | { requestId: string; action: "REWRITE"; scope: "SELECTION"; text: string; instruction: string };
+type Result = { contractVersion: 1; requestId: string; action: Body["action"];
   status: "CHANGED" | "UNCHANGED" | "EXPLAINED"; text: string; sourceQuote: string };
 
 const protectedContent = /```[\s\S]*?```|`[^`\n]+`|!?\[[^\]]*\]\([^\n)]*\)|https?:\/\/[^\s)]+/g;
@@ -32,6 +34,7 @@ function validResult(value: unknown, input: Body): value is Result {
       || (Boolean(result.sourceQuote) && input.text.includes(result.sourceQuote as string)))
     && ((input.action === "EXPLAIN" && input.scope === "PAGE") || result.sourceQuote === "")
     && (result.status !== "CHANGED" || (result.text !== input.text
+      && (input.action !== "REWRITE" || isInlineRewriteText(result.text as string))
       && JSON.stringify(protectedSegments(result.text as string)) === JSON.stringify(protectedSegments(input.text))
       && (input.action !== "REFORMAT" || reformatSource(result.text as string) === reformatSource(input.text))));
 }
@@ -52,6 +55,11 @@ export function registerWritingRoutes(app: FastifyInstance,
           requestId: uuid, action: { type: "string", enum: ["IMPROVE", "REFORMAT", "EXPLAIN"] },
           scope: { type: "string", enum: ["SELECTION", "PAGE"] },
           text: { type: "string", minLength: 1, maxLength: 12_000, pattern: "\\S" },
+        } },
+        { type: "object", additionalProperties: false, required: ["requestId", "action", "scope", "text", "instruction"], properties: {
+          requestId: uuid, action: { type: "string", const: "REWRITE" }, scope: { type: "string", const: "SELECTION" },
+          text: { type: "string", minLength: 1, maxLength: REWRITE_TEXT_LIMIT, pattern: "\\S" },
+          instruction: { type: "string", minLength: 1, maxLength: REWRITE_INSTRUCTION_LIMIT, pattern: "\\S" },
         } },
         { type: "object", additionalProperties: false, required: ["requestId", "action", "sources"], properties: {
           requestId: uuid, action: { type: "string", const: "ORGANIZE" },
@@ -82,6 +90,9 @@ export function registerWritingRoutes(app: FastifyInstance,
       const input = request.body;
       if (input.action === "ORGANIZE" && !noteOrganizationWithinBudget(input.sources)) {
         return fail(422, "WRITING_UNSUPPORTED", "This note cannot be organized within the writing limits.");
+      }
+      if (input.action === "REWRITE" && (!isInlineRewriteText(input.text) || input.instruction.length > REWRITE_INSTRUCTION_LIMIT)) {
+        return fail(422, "WRITING_UNSUPPORTED", "Select a single passage and enter a shorter instruction.");
       }
       const lease = admission.reserve(context.userId, organizationId, "writing");
       try {

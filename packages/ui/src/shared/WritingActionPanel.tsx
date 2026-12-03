@@ -32,7 +32,7 @@ function AiIcon({ action }: { action: keyof typeof aiIcons }) {
 
 export function WritingActionPanel({
   platform, organizationId, text, scope, onApply, onClose, canApply = true,
-  anchor, source, focusOnOpen, clipboard, formatting, aiEnabled = true, emptyMessage, onOrganize,
+  anchor, source, focusOnOpen, clipboard, formatting, aiEnabled = true, emptyMessage, onOrganize, onRewrite,
 }: {
   platform: Platform; organizationId: string; text: string; scope: "SELECTION" | "PAGE";
   onApply: (replacement: string, action: WritingAction) => void; onClose: (restoreFocus: boolean) => void;
@@ -46,6 +46,7 @@ export function WritingActionPanel({
   aiEnabled?: boolean;
   emptyMessage?: string;
   onOrganize?: () => void;
+  onRewrite?: () => void;
 }) {
   const [pending, setPending] = useState<WritingAction | null>(null);
   const [result, setResult] = useState<(WritingResult & { action: WritingAction }) | null>(null);
@@ -171,6 +172,8 @@ export function WritingActionPanel({
       </button>}
       {canWrite && <>
         <button type="button" disabled={Boolean(pending) || clipboardPending || !editable("IMPROVE")} onClick={() => void run("IMPROVE")}><AiIcon action="IMPROVE" />Improve Writing</button>
+        {onRewrite && <button type="button" disabled={Boolean(pending) || clipboardPending}
+          onClick={onRewrite}><AiIcon action="IMPROVE" />Rewrite…</button>}
         <button type="button" disabled={Boolean(pending) || clipboardPending || !editable("REFORMAT")} onClick={() => void run("REFORMAT")}><AiIcon action="REFORMAT" />Reformat</button>
       </>}
     </div>}

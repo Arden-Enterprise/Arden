@@ -81,6 +81,7 @@ from arden_ai.contracts.usage import ProviderOutputRejectedError, UsageEvent
 from arden_ai.contracts.writing import (
     OrganizeNoteRequest,
     OrganizeNoteResponse,
+    RewriteRequest,
     WritingRequest,
     WritingResponse,
 )
@@ -653,7 +654,7 @@ def create_api(
         tags=["writing-v1"],
     )
     async def writing_action(
-        request: WritingRequest | OrganizeNoteRequest,
+        request: WritingRequest | OrganizeNoteRequest | RewriteRequest,
         service: Annotated[Writer, Depends(runtime_writer)],
     ) -> WritingResponse | OrganizeNoteResponse:
         started = time.monotonic()

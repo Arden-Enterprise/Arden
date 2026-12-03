@@ -111,6 +111,18 @@ describe("desktop API request allowlist", () => {
       assert.equal(validateDesktopApiRequest({ ...request, body: JSON.stringify(invalid) }), false);
     }
   });
+  it("permits only Rewrite requests for one selection with an instruction", () => {
+    const path = `/api/v1/organizations/${organizationId}/ai/writing-actions`;
+    const payload = { requestId: idempotencyKey, action: "REWRITE", scope: "SELECTION", text: "A sentence.",
+      instruction: "Make it shorter." };
+    const request = { path, method: "POST" as const, body: JSON.stringify(payload) };
+    assert.equal(validateDesktopApiRequest(request), true);
+    assert.equal(desktopApiTimeout(request), 90_000);
+    for (const invalid of [{ ...payload, scope: "PAGE" }, { ...payload, instruction: undefined },
+      { ...payload, instruction: "📘".repeat(501) }, { ...payload, text: "First.\nSecond." }]) {
+      assert.equal(validateDesktopApiRequest({ ...request, body: JSON.stringify(invalid) }), false);
+    }
+  });
   it("allows only versioned placement reads and mutations", () => {
     const path = `/api/v1/organizations/${organizationId}/knowledge/catalog/placements/${sourcePrivateVersionId}`;
     assert.equal(validateDesktopApiRequest({ path, method: "GET" }), true);

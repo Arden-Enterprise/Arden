@@ -1,12 +1,12 @@
-import { createExtension, type BlockNoteEditor } from "@blocknote/core";
+import { createExtension, docToBlocks, type BlockNoteEditor } from "@blocknote/core";
 import { en } from "@blocknote/core/locales";
 import { BlockNoteView } from "@blocknote/ariakit";
 import { useCreateBlockNote } from "@blocknote/react";
 import { closeHistory } from "@tiptap/pm/history";
-import { Plugin } from "@tiptap/pm/state";
+import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { markdownToSemanticDocument, semanticBodyText, serializeSemanticDocument } from "@arden/domain";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { isInlineRewriteText, markdownToSemanticDocument, semanticBodyText, serializeSemanticDocument } from "@arden/domain";
 import { parseArdenDocument, serializeArdenDocument } from "./ardenDocumentModel";
 import { ardenDocumentSchema } from "./ardenDocumentSchema";
 import type { Platform } from "../shared/types";
@@ -17,6 +17,7 @@ import { Icon } from "../shared/Icon";
 import { NoteToolsDock } from "../personal-workspace/NoteToolsDock";
 import { uniformSelectionMarks } from "./writingSelectionMarks";
 import { OrganizeNotePreview } from "./OrganizeNotePreview";
+import { RewriteSelectionTools } from "./RewriteSelectionTools";
 import { noteLayoutDiff } from "./noteLayoutDiff";
 import type { ArdenPartialDocumentBlock } from "./ardenDocumentSchema";
 
@@ -239,6 +240,7 @@ type EditorMark = ArdenEditor["_tiptapEditor"]["state"]["doc"]["marks"][number];
 /** `plain` means AI text can replace the selection safely; `marks` is the formatting the replacement keeps. */
 type WritingSelection = { text: string; from: number; to: number; body: string; plain: boolean; wholeBlock: boolean;
   page?: boolean; marks?: readonly EditorMark[] };
+const rewritePreviewKey = new PluginKey("rewriteSelectionPreview");
 
 function richTextAnchor(editor: ArdenEditor): EditorActionAnchor {
   const { view, state } = editor._tiptapEditor;
@@ -297,7 +299,9 @@ export function ArdenRichTextEditor({ body, instanceKey, disabled = false, maxLe
   const [selectionTooLong, setSelectionTooLong] = useState(false);
   const [writingSelection, setWritingSelection] = useState<WritingSelection | null>(null);
   const [organizeOpen, setOrganizeOpen] = useState(false);
-  const [organizedBody, setOrganizedBody] = useState<string | null>(null);
+  const [rewrite, setRewrite] = useState<WritingSelection | null>(null);
+  const [replacement, setReplacement] = useState<string | null>(null);
+  const [undoWriting, setUndoWriting] = useState<{ body: string; action: "organize" | "rewrite" } | null>(null);
   const moreAi = useRef<HTMLButtonElement>(null);
   const [popup, setPopup] = useState<{
     source: HTMLElement; anchor: EditorActionAnchor; keyboard?: boolean;
@@ -307,6 +311,29 @@ export function ArdenRichTextEditor({ body, instanceKey, disabled = false, maxLe
   const formatting = useRef(false);
 
   useEffect(() => { acceptedBody.current = body; }, [body]);
+
+  const rewriteStale = rewrite !== null && (disabled || serializeArdenDocument(editor.document) !== rewrite.body);
+  useLayoutEffect(() => {
+    if (!rewrite || !replacement || rewriteStale) return;
+    const tiptap = editor._tiptapEditor;
+    const source = tiptap.state.doc;
+    tiptap.registerPlugin(new Plugin({
+      key: rewritePreviewKey,
+      props: { decorations: ({ doc }) => {
+        if (!source.eq(doc)) return DecorationSet.empty;
+        return DecorationSet.create(doc, [
+          Decoration.inline(rewrite.from, rewrite.to, { nodeName: "del", class: "rewrite-removed" }),
+          Decoration.widget(rewrite.to, view => {
+            const proposed = view.dom.ownerDocument.createElement("ins");
+            proposed.className = "rewrite-inserted";
+            proposed.textContent = replacement;
+            return proposed;
+          }, { marks: rewrite.marks ? [...rewrite.marks] : [], side: -1 }),
+        ]);
+      } },
+    }));
+    return () => { if (!tiptap.isDestroyed) tiptap.unregisterPlugin(rewritePreviewKey); };
+  }, [editor, rewrite, replacement, rewriteStale]);
 
   if (initialDocument.status === "invalid") {
     return <p className="arden-document-error" role="alert">Couldn’t open document.</p>;
@@ -324,7 +351,7 @@ export function ArdenRichTextEditor({ body, instanceKey, disabled = false, maxLe
       return;
     }
     acceptedBody.current = encoded;
-    if (organizedBody && organizedBody !== encoded) setOrganizedBody(null);
+    if (undoWriting && undoWriting.body !== encoded) setUndoWriting(null);
     setLimitReached(false);
     setSelectionRevision((value) => value + 1);
     // A format toggled from the selection menu keeps the selection and its menu open.
@@ -359,7 +386,43 @@ export function ArdenRichTextEditor({ body, instanceKey, disabled = false, maxLe
     });
   };
 
-  return <div className={`arden-rich-text-shell${disabled ? " is-disabled" : ""}`}>
+  const closeRewrite = () => {
+    setRewrite(null);
+    setReplacement(null);
+    if (!rewriteStale && rewrite) editor._tiptapEditor.commands.setTextSelection({ from: rewrite.from, to: rewrite.to });
+    editor.focus();
+  };
+
+  const undoButton = undoWriting && <button type="button" className="secondary-button" onClick={() => {
+    if (serializeArdenDocument(editor.document) === undoWriting.body) editor.undo();
+    setUndoWriting(null);
+    editor.focus();
+  }}>{undoWriting.action === "organize" ? "Undo organization" : "Undo rewrite"}</button>;
+
+  return <div className={`arden-rich-text-shell${disabled ? " is-disabled" : ""}`} onKeyDown={event => {
+    if (!rewrite || event.key !== "Escape" || event.defaultPrevented) return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeRewrite();
+  }}>
+    {rewrite && platform && organizationId && <RewriteSelectionTools
+      platform={platform} organizationId={organizationId} text={rewrite.text} stale={rewriteStale}
+      replacement={replacement} onReplacement={setReplacement} onCancel={closeRewrite}
+      onApply={value => {
+        if (disabled || rewrite.body !== serializeArdenDocument(editor.document) || !isInlineRewriteText(value)) return false;
+        const { state, view } = editor._tiptapEditor;
+        const transaction = state.tr.replaceWith(rewrite.from, rewrite.to, state.schema.text(value, rewrite.marks));
+        const updated = serializeArdenDocument(docToBlocks<typeof ardenDocumentSchema.blockSchema,
+          typeof ardenDocumentSchema.inlineContentSchema, typeof ardenDocumentSchema.styleSchema>(transaction.doc));
+        if (measure(updated) > maxLength) return false;
+        view.dispatch(closeHistory(transaction));
+        editor.transact(closeHistory);
+        setUndoWriting({ body: serializeArdenDocument(editor.document), action: "rewrite" });
+        setRewrite(null);
+        setReplacement(null);
+        requestAnimationFrame(() => editor.focus());
+        return true;
+      }} />}
     {organizeOpen && platform && organizationId && !disabled && <OrganizeNotePreview
       platform={platform} organizationId={organizationId} body={serializeArdenDocument(editor.document)}
       maxLength={maxLength} measure={measure}
@@ -374,7 +437,7 @@ export function ArdenRichTextEditor({ body, instanceKey, disabled = false, maxLe
           editor.replaceBlocks(editor.document, parsed.blocks);
         });
         editor.transact(closeHistory);
-        setOrganizedBody(serializeArdenDocument(editor.document));
+        setUndoWriting({ body: serializeArdenDocument(editor.document), action: "organize" });
         setOrganizeOpen(false);
         requestAnimationFrame(() => editor.focus());
         return true;
@@ -390,7 +453,7 @@ export function ArdenRichTextEditor({ body, instanceKey, disabled = false, maxLe
     <div className="arden-editor-surface" onMouseDownCapture={() => { suppressSelection.current = false; }}
       onKeyDownCapture={(event) => {
         if (event.key === "Escape") return;
-        if (!disabled && platform && organizationId && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) {
+        if (!rewrite && !disabled && platform && organizationId && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) {
           event.preventDefault();
           openContext(undefined, true);
           return;
@@ -399,7 +462,7 @@ export function ArdenRichTextEditor({ body, instanceKey, disabled = false, maxLe
         if (popup?.clipboard) setPopup(null);
       }}
       onContextMenu={(event) => {
-        if (disabled || !platform || !organizationId || !editor._tiptapEditor.view.dom.contains(event.target as Node)) return;
+        if (rewrite || disabled || !platform || !organizationId || !editor._tiptapEditor.view.dom.contains(event.target as Node)) return;
         event.preventDefault();
         const keyboard = !event.clientX && !event.clientY && event.button === 0;
         openContext(keyboard ? undefined : pointAnchor(event.clientX, event.clientY), keyboard);
@@ -407,7 +470,7 @@ export function ArdenRichTextEditor({ body, instanceKey, disabled = false, maxLe
       onSelectionChange={() => {
         setSelectionRevision((value) => value + 1);
         setSelectionTooLong(editor.getSelectedText().length > writingLimit);
-        if (suppressSelection.current || !platform || !organizationId || disabled) return;
+        if (rewrite || suppressSelection.current || !platform || !organizationId || disabled) return;
         const captured = captureWritingSelection(editor);
         setWritingSelection(captured);
         setPopup(captured ? { source: editor._tiptapEditor.view.dom, anchor: richTextAnchor(editor) } : null);
@@ -415,10 +478,10 @@ export function ArdenRichTextEditor({ body, instanceKey, disabled = false, maxLe
       {...disabledBlockNoteUi} /></div>
     {limitReached && <p className="arden-document-limit" role="status">Edit not applied. Document limit: {maxLength.toLocaleString()} characters, including formatting.</p>}
     {selectionTooLong && <p className="arden-document-limit" role="status">Select up to 12,000 characters to use AI writing.</p>}
-    {noteActions && <NoteToolsDock interactionOpen={noteActions.dialogOpen || organizeOpen || popup?.source instanceof HTMLButtonElement}>
+    {noteActions && <NoteToolsDock interactionOpen={noteActions.dialogOpen || organizeOpen || Boolean(rewrite) || popup?.source instanceof HTMLButtonElement}>
       {noteActions.content}
       <button ref={moreAi} type="button" className="secondary-button note-more-ai" aria-label="More with AI" data-tooltip="More with AI"
-        aria-expanded={Boolean(popup?.source instanceof HTMLButtonElement)} disabled={disabled || organizeOpen || !platform || !organizationId}
+        aria-expanded={Boolean(popup?.source instanceof HTMLButtonElement)} disabled={disabled || organizeOpen || Boolean(rewrite) || !platform || !organizationId}
         onMouseDown={event => event.preventDefault()}
         onClick={event => {
           const source = event.currentTarget;
@@ -427,13 +490,10 @@ export function ArdenRichTextEditor({ body, instanceKey, disabled = false, maxLe
           setWritingSelection(writingTarget(editor, pageWriting));
           setPopup({ source, anchor: source.getBoundingClientRect(), keyboard: true });
         }}><Icon name="more" size={17} /></button>
-      {organizedBody && <button type="button" className="secondary-button" onClick={() => {
-        if (serializeArdenDocument(editor.document) === organizedBody) editor.undo();
-        setOrganizedBody(null);
-        editor.focus();
-      }}>Undo organization</button>}
+      {undoButton}
     </NoteToolsDock>}
-    {platform && organizationId && !disabled && popup && <WritingActionPanel
+    {!noteActions && undoButton && <div className="rewrite-undo">{undoButton}</div>}
+    {platform && organizationId && !disabled && !rewrite && popup && <WritingActionPanel
       key={`${popup.clipboard ? "context" : "selection"}:${writingSelection?.from}:${writingSelection?.to}`}
       platform={platform} organizationId={organizationId} text={writingSelection?.text ?? ""} scope={writingSelection?.page ? "PAGE" : "SELECTION"}
       anchor={popup.anchor} source={popup.source} focusOnOpen={popup.keyboard} clipboard={popup.clipboard}
@@ -441,6 +501,11 @@ export function ArdenRichTextEditor({ body, instanceKey, disabled = false, maxLe
         closePopup(false);
         setOrganizeOpen(true);
       } : undefined}
+      onRewrite={writingSelection?.plain && !writingSelection.page && isInlineRewriteText(writingSelection.text)
+        && !writingSelection.marks?.some(mark => mark.type.name === "code") ? () => {
+          closePopup(false);
+          setRewrite(writingSelection);
+        } : undefined}
       emptyMessage={noteActions && popup.source instanceof HTMLButtonElement
         ? (semanticBodyText(acceptedBody.current)?.trim() ? "Select up to 12,000 characters to use AI Writing." : "Add text to use AI Writing.")
         : undefined}

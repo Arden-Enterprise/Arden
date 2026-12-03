@@ -1,5 +1,6 @@
 """Internal, bounded writing actions. Core remains responsible for user access."""
 
+import re
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -9,6 +10,15 @@ from arden_ai.contracts.indexing import ContractModel
 
 WritingAction = Literal["IMPROVE", "REFORMAT", "EXPLAIN"]
 OrganizationSourceId = Annotated[str, Field(pattern=r"^S[1-9][0-9]{0,2}$")]
+_INLINE_BREAK = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+
+
+def is_inline_rewrite_text(value: str) -> bool:
+    return (
+        bool(value.strip())
+        and len(value.encode("utf-16-le")) <= 24_000
+        and not _INLINE_BREAK.search(value)
+    )
 
 
 class OrganizationSource(ContractModel):
@@ -62,10 +72,27 @@ class WritingRequest(ContractModel):
         return self
 
 
+class RewriteRequest(ContractModel):
+    contract_version: Literal[1] = 1
+    request_id: UUID
+    action: Literal["REWRITE"]
+    scope: Literal["SELECTION"]
+    text: Annotated[str, Field(min_length=1, max_length=12_000)]
+    instruction: Annotated[str, Field(min_length=1, max_length=1_000)]
+
+    @model_validator(mode="after")
+    def validate_selection(self) -> "RewriteRequest":
+        if not is_inline_rewrite_text(self.text):
+            raise ValueError("rewrite requires a single inline selection")
+        if not self.instruction.strip() or len(self.instruction.encode("utf-16-le")) > 2_000:
+            raise ValueError("rewrite instruction is outside the writing limits")
+        return self
+
+
 class WritingResponse(ContractModel):
     contract_version: Literal[1] = 1
     request_id: UUID
-    action: WritingAction
+    action: WritingAction | Literal["REWRITE"]
     status: Literal["CHANGED", "UNCHANGED", "EXPLAINED"]
     text: Annotated[str, Field(min_length=1, max_length=24_000)]
     source_quote: Annotated[str, Field(max_length=300)] = ""
