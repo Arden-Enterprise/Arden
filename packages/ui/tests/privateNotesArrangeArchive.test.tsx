@@ -109,7 +109,7 @@ describe("note order model", () => {
     ];
     const byArchive = arrangeArchived(items, "", "archived");
     expect(byArchive.map((group) => [group.title, group.items.map((item) => item.title)]))
-      .toEqual([["Capstone", ["Backlog", "Agenda"]], ["My Workspace", ["Budget"]]]);
+      .toEqual([["Capstone", ["Backlog", "Agenda"]], ["Workspace", ["Budget"]]]);
     expect(arrangeArchived(items, "", "title")[0]!.items.map((item) => item.title)).toEqual(["Agenda", "Backlog"]);
     expect(arrangeArchived(items, "", "updated")[0]!.items.map((item) => item.title)).toEqual(["Agenda", "Backlog"]);
     expect(arrangeArchived(items, "  BUD ", "archived").flatMap((group) => group.items.map((item) => item.id))).toEqual(["1"]);
@@ -190,7 +190,7 @@ describe("collection title on its page", () => {
     expect(screen.getByRole("heading", { name: "Thesis" })).toBeTruthy();
     expect(within(tree()).getByRole("button", { name: "Thesis" })).toBeTruthy();
     const crumbs = [...within(screen.getByRole("navigation", { name: "Breadcrumb" })).getAllByRole("listitem")].map(textOf);
-    expect(crumbs).toEqual(["My Workspace", "Thesis"]);
+    expect(crumbs).toEqual(["Workspace", "Thesis"]);
 
     fireEvent.click(within(screen.getByRole("heading", { name: "Thesis" })).getByRole("button", { name: "Thesis" }));
     input = screen.getByRole("textbox", { name: "Rename Thesis" }) as HTMLInputElement;
@@ -220,7 +220,7 @@ describe("archived notes", () => {
       .toEqual(["Settings", "Archived", "Trash", "Log out"]);
     await act(async () => fireEvent.click(menuItem("Archived")));
     const page = screen.getByRole("region", { name: "Archived notes" });
-    expect(within(page).getByRole("region", { name: "From My Workspace" })).toBeTruthy();
+    expect(within(page).getByRole("region", { name: "From Workspace" })).toBeTruthy();
     await act(async () => fireEvent.click(within(page).getByRole("button", { name: "Unarchive Loose" })));
     expect(within(page).getByText(/No archived notes\./)).toBeTruthy();
     expect(rowTitles()).toEqual(["Favorites", "Loose", "Collections & notes", "Capstone", "Reading", "Loose"]);

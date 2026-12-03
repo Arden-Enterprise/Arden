@@ -27,7 +27,7 @@ export function IslandPagination({ label, noun, page, pageSize, total, onPage, o
   /** Plural noun in the summary (e.g. "documents"). */
   noun: string;
   page: number;
-  pageSize: PageSize;
+  pageSize: number;
   total: number;
   onPage: (page: number) => void;
   onPageSize?: (pageSize: PageSize) => void;

@@ -303,8 +303,8 @@ describe("ArdenShell unified Company chat and Private isolation", () => {
     ]);
 
     // 4. Switch to Private: AgentPanel uses isolated Private note chat without destroying Company chat.
-    fireEvent.click(primaryNav.getByRole("button", { name: "My Workspace" }));
-    const privateMain = await screen.findByRole("main", { name: "My Workspace" });
+    fireEvent.click(primaryNav.getByRole("button", { name: "Workspace" }));
+    const privateMain = await screen.findByRole("main", { name: "Workspace" });
     fireEvent.click(await within(privateMain).findByRole("button", { name: /Personal handover/ }));
     await waitFor(() => {
       const privatePanel = screen.getByRole("complementary", { name: "Ask Arden" });

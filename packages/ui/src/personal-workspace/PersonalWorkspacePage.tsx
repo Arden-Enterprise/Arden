@@ -111,7 +111,7 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, au
   const view = focus.kind === "pdfs" ? "pdfs" : focus.kind === "trash" ? "trash" : focus.kind === "archive" ? "archive"
     : collection ? "collection" : focus.kind === "note" && selectedNote ? "note" : "root";
   const overview = view === "root" || view === "pdfs";
-  const sections = <nav className="island-seg workspace-section-tabs" aria-label="My Workspace">
+  const sections = <nav className="island-seg workspace-section-tabs" aria-label="Private item types">
     <button type="button" aria-current={view === "root" ? "page" : undefined} onClick={controller.openRoot}>Notes</button>
     <button type="button" aria-current={view === "pdfs" ? "page" : undefined} onClick={() => controller.openPdfs()}>PDFs</button>
   </nav>;
@@ -164,7 +164,7 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, au
         title={ROOT_LABEL}
         titleId="personal-workspace-title"
       />}>
-        {loading && <p className="island-meta pn-page-status" role="status">Loading My Workspace…</p>}
+        {loading && <p className="island-meta pn-page-status" role="status">Loading Workspace…</p>}
         {busyAction === "import-pdf" && <p className="island-meta pn-page-status" role="status">Reading the PDF…</p>}
         {error && <p className="admin-feedback is-error personal-feedback pn-page-status" role="alert">{error}</p>}
         {actionError && <p className="admin-feedback is-error personal-feedback pn-page-status" role="alert">{actionError}

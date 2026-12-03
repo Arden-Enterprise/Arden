@@ -1,17 +1,22 @@
-import { describe, expect, it } from "vitest";
+// @vitest-environment jsdom
+import { createElement } from "react";
+import { cleanup, render } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
 import { adminNavigation, AppSidebar, knowledgeNavigation, navigationDisabled, workNavigation } from "../src/app/AppSidebar";
 import { MobileTabIsland } from "../src/app/MobileTabIsland";
 
+afterEach(cleanup);
+
 describe("workspace navigation with Ask Arden", () => {
   it.each([false, true])("shows Ask Arden and governance destinations (admin: %s)", (showAdmin) => {
-    const sidebar = AppSidebar({
+    const sidebar = createElement(AppSidebar, {
       activeView: "knowledge", platform: "web", authenticated: true, showAdmin,
       onNavigate: () => undefined, onSignOut: () => undefined,
     });
-    const markup = JSON.stringify(sidebar);
+    const markup = render(sidebar).container.innerHTML;
     expect(markup).toContain("Ask Arden");
     expect(workNavigation).toContainEqual(expect.objectContaining({ label: "Ask Arden", view: "ask-arden" }));
-    for (const label of ["Home", "Master List", "My Workspace", "Publishing", "Ask Arden", "Reviews"]) {
+    for (const label of ["Home", "Master List", "Workspace", "Publishing", "Ask Arden", "Reviews"]) {
       expect(markup).toContain(label);
     }
     // Home replaced the sample My Work dashboard and the Library label (15 Nov 2026).
@@ -22,8 +27,10 @@ describe("workspace navigation with Ask Arden", () => {
 
   it("shows Administration only to organization admins", () => {
     const base = { activeView: "knowledge" as const, platform: "web" as const, authenticated: true, onNavigate: () => undefined, onSignOut: () => undefined };
-    expect(JSON.stringify(AppSidebar(base))).not.toContain("Administration");
-    expect(JSON.stringify(AppSidebar({ ...base, showAdmin: true }))).toContain("Administration");
+    const view = render(createElement(AppSidebar, base));
+    expect(view.container.innerHTML).not.toContain("Administration");
+    view.rerender(createElement(AppSidebar, { ...base, showAdmin: true }));
+    expect(view.container.innerHTML).toContain("Administration");
   });
 });
 
@@ -31,8 +38,10 @@ describe("Reviews visibility", () => {
   it("hides the REVIEW section and the phone tab for members without review authority", () => {
     const base = { activeView: "knowledge" as const, platform: "web" as const, previewRole: "member" as const, organization: null,
       authenticated: true, onNavigate: () => undefined, onSignOut: () => undefined };
-    expect(JSON.stringify(AppSidebar({ ...base, showReviews: false }))).not.toContain("Reviews");
-    expect(JSON.stringify(AppSidebar({ ...base, showReviews: true }))).toContain("Reviews");
+    const view = render(createElement(AppSidebar, { ...base, showReviews: false }));
+    expect(view.container.innerHTML).not.toContain("Reviews");
+    view.rerender(createElement(AppSidebar, { ...base, showReviews: true }));
+    expect(view.container.innerHTML).toContain("Reviews");
     const tabs = (showReviews: boolean) => JSON.stringify(MobileTabIsland({ activeView: "knowledge", authenticated: true, showAdmin: false,
       showReviews, onNavigate: () => undefined }));
     expect(tabs(false)).not.toContain("Reviews");
@@ -44,7 +53,7 @@ describe("server-backed navigation availability", () => {
   it("keeps only connected destinations enabled for signed-in sessions", () => {
     const enabled = [...workNavigation, ...knowledgeNavigation, adminNavigation]
       .filter((item) => !navigationDisabled(item, true)).map((item) => item.label);
-    expect(enabled).toEqual(["Home", "Master List", "My Workspace", "Publishing", "Graph", "Ask Arden", "Reviews", "Administration"]);
+    expect(enabled).toEqual(["Home", "Master List", "Workspace", "Publishing", "Graph", "Ask Arden", "Reviews", "Administration"]);
   });
 
   it("shows no unavailable Integrations destination", () => {

@@ -335,6 +335,9 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
 
   const currentRoutePath = entryView === "workspace"
     ? workspacePath(routeForView(activeView, { knowledge: knowledgeRoute, conversationId, private: privateLocation, graphSearch })) : null;
+  // The same view can host several pages. Query and conversation changes already have their own motion.
+  const pagePath = activeView === "knowledge" || activeView === "review-queue" || activeView === "personal-workspace"
+    ? currentRoutePath : null;
   useEffect(() => {
     if (reportedSinceRender.current) return;
     // Private choosing its first note is part of opening Private, not a page of its own.
@@ -611,13 +614,15 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
   }, [activeView, entryView]);
 
   useLayoutEffect(() => {
-    if (entryView !== "workspace") return;
+    if (entryView !== "workspace" || window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return;
     const page = shellRef.current?.querySelector<HTMLElement>("#arden-main");
-    if (!page) return;
-    page.classList.remove("is-page-enter");
-    void page.offsetWidth;
-    page.classList.add("is-page-enter");
-  }, [activeView, entryView]);
+    if (!page?.animate) return;
+    const motion = getComputedStyle(page);
+    const duration = Number.parseFloat(motion.getPropertyValue("--arden-motion-quick"));
+    const easing = motion.getPropertyValue("--arden-motion-ease").trim();
+    const animation = page.animate([{ opacity: 0.72 }, { opacity: 1 }], { duration, easing });
+    return () => animation.cancel();
+  }, [activeView, entryView, pagePath]);
 
   /** Clears protected workspace state when the user signs out or the session expires. */
   const finishSignOut = () => {
@@ -847,7 +852,8 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
    *
    * @param view Target workspace view
    */
-  const navigate = (view: WorkspaceView, section?: KnowledgeSection, focusDocumentId?: string, draftSource?: string) => {
+  const navigate = (view: WorkspaceView, section?: KnowledgeSection | KnowledgeRoute["home"], focusDocumentId?: string, draftSource?: string) => {
+    const location = typeof section === "string" ? { kind: section } as const : section;
     historyTarget.current = null;
     setNavOpen(false);
     // Links to Reviews (for example from Home) do nothing for members without review authority.
@@ -859,13 +865,13 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
     if (view !== "knowledge" || section) setKnowledgeCitationTarget(null);
     if (view === "ask-arden") setContextOpen(false);
     if (organizationDirty && activeView === "organization-access" && view !== activeView) {
-      if (section) routeAfterDiscard.current = { route: { view: "knowledge", at: { kind: section } }, history: "push", focusDocumentId };
+      if (location) routeAfterDiscard.current = { route: { view: "knowledge", at: location }, history: "push", focusDocumentId };
       setPendingAction(view);
       return;
     }
     setOrganizationDirty(false);
     setActiveView(view);
-    if (section) requestRouteLocation({ view: "knowledge", at: { kind: section } }, "push", focusDocumentId, draftSource);
+    if (location) requestRouteLocation({ view: "knowledge", at: location }, "push", focusDocumentId, draftSource);
   };
 
   /** Restores the address of the screen still shown after a Back or Forward that was refused. */
@@ -1011,9 +1017,11 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
   const knowledgeSection: KnowledgeSection = knowledgeLocation === "create" ? "create"
     : knowledgeLocation === "submissions" ? "submissions"
       : knowledgeLocation === "draft" || knowledgeLocation === "drafts" ? "drafts"
-      : knowledgeLocation === "master-list" || knowledgeLocation === "master-document" ? "master-list" : "home";
+      : knowledgeLocation === "master-list" || knowledgeLocation === "master-document" ? "master-list"
+      : knowledgeLocation === "shared" || knowledgeLocation === "shared-publication" || knowledgeLocation === "shared-list" ? "shared-list"
+      : knowledgeLocation === "reports" || knowledgeLocation === "report" ? "reports" : "home";
   const openMyWorkspace = () => {
-    if (!canUsePrivateNotes) return;
+    if (!canUsePrivateNotes) { navigate("knowledge", "shared-list"); return; }
     privateNotes.openRoot();
     navigate("personal-workspace");
   };
@@ -1205,6 +1213,13 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
         onOpenSettings={() => setSettingsOpen(true)}
         privateNotes={canUsePrivateNotes ? { controller: privateNotes, pageVisible: activeView === "personal-workspace",
           onOpen: () => navigate("personal-workspace") } : undefined}
+        sharedItems={serverOrganizationId && activeMembership ? {
+          organizationId: serverOrganizationId,
+          departmentId: activeMembership.departmentId,
+          selected: activeView === "knowledge" && (knowledgeRoute.home.kind === "shared" || knowledgeRoute.home.kind === "shared-publication")
+            ? knowledgeRoute.home : undefined,
+          onOpen: location => navigate("knowledge", location),
+        } : undefined}
         trashCount={canUsePrivateNotes ? privateNotes.trash.length : undefined}
         onOpenTrash={canUsePrivateNotes ? () => { privateNotes.openTrash(); navigate("personal-workspace"); } : undefined}
         onOpenArchive={canUsePrivateNotes ? () => { privateNotes.openArchive(); navigate("personal-workspace"); } : undefined}
