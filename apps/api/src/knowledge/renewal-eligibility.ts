@@ -42,8 +42,13 @@ export async function computeCanRenewByDocument(
   if (expiringCandidates.length === 0) return result;
 
   let hasOrgGrant = false;
+  let allDepartments = false;
   const deptGrantIds = new Set<string>();
   if (!input.isOrgAdmin) {
+    // Decision 0048: Review all submissions acts as every reviewer grant.
+    const reviewAll = await client.query<{ held: boolean }>("SELECT iam_review_all_held($2, $1) AS held",
+      [input.organizationId, input.actorMembershipId]);
+    if (reviewAll.rows[0]?.held === true) { hasOrgGrant = true; allDepartments = true; }
     const grantsResult = await client.query<{ scope: string; department_id: string | null }>(`
       SELECT g.scope, g.department_id
         FROM reviewer_grant g
@@ -63,7 +68,7 @@ export async function computeCanRenewByDocument(
     if (row.isAuthor || input.isOrgAdmin) return true;
     return row.governanceReaderMode === "ORGANIZATION"
       ? hasOrgGrant
-      : row.ownerDepartmentId !== null && deptGrantIds.has(row.ownerDepartmentId);
+      : row.ownerDepartmentId !== null && (allDepartments || deptGrantIds.has(row.ownerDepartmentId));
   });
   if (eligibleCandidates.length === 0) return result;
 

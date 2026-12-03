@@ -1225,7 +1225,9 @@ describe.skipIf(!databaseUrl)("Target Readers with real PostgreSQL (migration 00
 
   });
 
-  describe("decision 0032 expired visibility and renewal (migration 0068)", () => {
+  // Each case publishes and decides several real submissions; under the full parallel CI suite a few of them took
+  // 3 s of the 5 s default on staging, so this group uses the 30 s budget other real-database suites use.
+  describe("decision 0032 expired visibility and renewal (migration 0068)", { timeout: 30_000 }, () => {
     const createdGrants: string[] = [];
     afterEach(async () => {
       const pending = createdGrants.splice(0);
@@ -1678,6 +1680,98 @@ describe.skipIf(!databaseUrl)("Target Readers with real PostgreSQL (migration 00
       }, false)).rejects.toMatchObject({ code: "23514", message: "A member cannot decide their own submission" });
       expect(await decisionAudit(own.id)).toEqual([]);
       await repository.withdrawKnowledgeSubmission(ids.reviewer, ids.orgA, own.id, "self-cleanup");
+    });
+
+    it("lets an IAM admin with Review all submissions see and decide every department's submissions, never their own (decision 0048)", async () => {
+      if (!repository) throw new Error("Test database is unavailable");
+      // The engineer submits an Engineering-only document; the IAM admin belongs to Sales and holds no grant.
+      const draftId = await createDraft(ids.engineer, ids.orgA, ids.engineerM, "Engineering-only runbook");
+      const configured = await repository.updateKnowledgeDraft(ids.engineer, ids.orgA, draftId, 1, {
+        responsibleDepartmentId: ids.engineering,
+        targetReaders: { mode: "DEPARTMENT", departmentId: ids.engineering },
+      }, null, "review-all-configure");
+      if (configured.kind !== "updated") throw new Error(`Configure fixture failed: ${configured.kind}`);
+      await prepareKnowledgeFixture(pool!, ids.orgA, draftId, [], false);
+      const submitted = await repository.submitKnowledgeDraft(ids.engineer, ids.orgA, draftId, 2, randomUUID(), "review-all-submit");
+      if (submitted.kind !== "submitted") throw new Error(`Submit fixture failed: ${submitted.kind}`);
+      const other = submitted.submission;
+      const own = await submitSelectedDraft("IAM admin's own guide");
+      const ownSubmission = (await repository.listKnowledgeSubmissions(ids.author, ids.orgA))
+        ?.find((item) => item.id === own.submissionId);
+      if (!ownSubmission) throw new Error("Own submission fixture is missing");
+      const sqlDecision = (submissionId: string, decision: "APPROVED" | "REJECTED") => asSuperuser(async (client) => {
+        await client.query("SELECT set_config('arden.actor_id', $1, true), set_config('arden.organization_id', $2, true)",
+          [ids.author, ids.orgA]);
+        await client.query(`INSERT INTO review_decision (review_submission_id, reviewer_id,
+            decision, is_snapshot_review, decision_request_id, working_version_id, content_hash)
+          SELECT id, $2, $3, true, gen_random_uuid(), working_version_id, content_hash
+            FROM review_submission WHERE id = $1`, [submissionId, ids.authorM, decision]);
+      }, false);
+      const reviewAll = (status: "ACTIVE" | "REVOKED") => asSuperuser((client) => status === "ACTIVE"
+        ? client.query(`INSERT INTO role_assignment (membership_id, role_id, access_scope_id)
+            SELECT $1, id, $2 FROM role WHERE is_system AND organization_id IS NULL AND code = 'IAM_REVIEW_ALL'`,
+        [ids.authorM, ids.scopeA])
+        : client.query(`UPDATE role_assignment SET status = 'REVOKED' WHERE membership_id = $1 AND status = 'ACTIVE'
+            AND role_id = (SELECT id FROM role WHERE organization_id IS NULL AND code = 'IAM_REVIEW_ALL')`, [ids.authorM]));
+      let decided = false;
+      try {
+        // Without the permission the IAM admin is an ordinary member here: no grant, no queue item, no decision.
+        expect((await repository.listAssignedReviews(ids.author, ids.orgA))?.map((item) => item.submissionId)).not.toContain(other.id);
+        const refused = await decideAs(ids.author, other, "REJECT", "Outside my scope");
+        expect(refused.kind === "not-found" || (refused.kind === "denied" && refused.reason === "NOT_AUTHORIZED")).toBe(true);
+        await expect(sqlDecision(other.id, "REJECTED"))
+          .rejects.toMatchObject({ code: "23514", message: "Review authority does not cover this submission" });
+
+        await reviewAll("ACTIVE");
+        const queue = (await repository.listAssignedReviews(ids.author, ids.orgA))?.map((item) => item.submissionId) ?? [];
+        expect(queue).toContain(other.id);
+        // Review all submissions never covers the admin's own submission; that needs Self-approval (decision 0043).
+        expect(queue).not.toContain(own.submissionId);
+        await expect(repository.getAssignedReview(ids.author, ids.orgA, other.id)).resolves.toMatchObject({ submission: { id: other.id } });
+        await expect(decideAs(ids.author, ownSubmission, "REJECT", "Mine")).resolves.toEqual({ kind: "denied", reason: "NOT_AUTHORIZED" });
+        await expect(sqlDecision(own.submissionId, "REJECTED"))
+          .rejects.toMatchObject({ code: "23514", message: "A member cannot decide their own submission" });
+        await expect(decideAs(ids.author, other, "REJECT", "Needs a rollback section"))
+          .resolves.toMatchObject({ kind: "decided", submission: { status: "REJECTED" } });
+        decided = true;
+        expect(await decisionAudit(other.id)).toEqual([expect.objectContaining({ selfApproved: false })]);
+      } finally {
+        await reviewAll("REVOKED");
+        if (!decided) await repository.withdrawKnowledgeSubmission(ids.engineer, ids.orgA, other.id, "review-all-cleanup");
+        await repository.withdrawKnowledgeSubmission(ids.author, ids.orgA, own.submissionId, "review-all-cleanup");
+      }
+    });
+
+    it("treats Review all submissions as every reviewer grant for published documents, and only for an IAM admin (decision 0048)", async () => {
+      if (!repository) throw new Error("Test database is unavailable");
+      const { versionId } = await publish("Sales members-only policy", null);
+      const covers = (membershipId: string) => asSuperuser(async (client) => {
+        await client.query("SELECT set_config('arden.organization_id', $1, true)", [ids.orgA]);
+        return (await client.query<{ responsible: boolean; maintenance: boolean; held: boolean }>(`SELECT
+            governance_is_responsible_reviewer($1, $2, $3, 'DEPARTMENT') AS responsible,
+            maintenance_reviewer_covers($1, $4) AS maintenance,
+            iam_review_all_held($1, $2) AS held`, [membershipId, ids.orgA, ids.engineering, versionId])).rows[0];
+      });
+      const reviewAll = (membershipId: string, status: "ACTIVE" | "REVOKED") => asSuperuser((client) => status === "ACTIVE"
+        ? client.query(`INSERT INTO role_assignment (membership_id, role_id, access_scope_id)
+            SELECT $1, id, $2 FROM role WHERE is_system AND organization_id IS NULL AND code = 'IAM_REVIEW_ALL'`,
+        [membershipId, ids.scopeA])
+        : client.query(`UPDATE role_assignment SET status = 'REVOKED' WHERE membership_id = $1 AND status = 'ACTIVE'
+            AND role_id = (SELECT id FROM role WHERE organization_id IS NULL AND code = 'IAM_REVIEW_ALL')`, [membershipId]));
+      try {
+        // Neither the IAM admin nor the member holds a grant for Engineering or Sales here.
+        await expect(covers(ids.authorM)).resolves.toEqual({ responsible: false, maintenance: false, held: false });
+        await expect(covers(ids.outsiderM)).resolves.toEqual({ responsible: false, maintenance: false, held: false });
+        await reviewAll(ids.authorM, "ACTIVE");
+        await reviewAll(ids.outsiderM, "ACTIVE");
+        // The IAM admin now covers every department's published documents (responsible view, renewal, Flow 4).
+        await expect(covers(ids.authorM)).resolves.toEqual({ responsible: true, maintenance: true, held: true });
+        // The role means nothing without the IAM admin marker.
+        await expect(covers(ids.outsiderM)).resolves.toEqual({ responsible: false, maintenance: false, held: false });
+      } finally {
+        await reviewAll(ids.authorM, "REVOKED");
+        await reviewAll(ids.outsiderM, "REVOKED");
+      }
     });
 
     it("writes each 30/7-day reminder once and never for a document with no expiry", async () => {

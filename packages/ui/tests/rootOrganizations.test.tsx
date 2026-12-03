@@ -89,7 +89,7 @@ describe("Root organization management (decision 0041)", () => {
     fireEvent.click(within(await screen.findByRole("group", { name: /Ivy/ })).getByRole("button", { name: "Remove IAM admin" }));
     await waitFor(() => expect(api.setIamAdminPermissions).toHaveBeenLastCalledWith("web", organization.id, ivy.membershipId, []));
     // Only members who are not IAM admins yet are offered, and are added with every permission except
-    // Self-approval (decision 0043).
+    // Self-approval (decision 0043) and Review all submissions (decision 0048).
     const picker = screen.getByLabelText("Make a member an IAM admin") as HTMLSelectElement;
     expect([...picker.options].map((option) => option.text)).toEqual(["Choose an active member", "Max · max@example.test"]);
     fireEvent.change(picker, { target: { value: "33333333-3333-4333-8333-333333333333" } });

@@ -1,10 +1,11 @@
 /**
  * Decision 0041: an IAM admin holds the ORG_ADMIN marker role plus one system role per permission that
  * Root toggles. Migration 0096 seeds the roles; each role carries exactly one permission. Decision 0043 adds
- * Self-approval (migration 0109), which is never granted by default.
+ * Self-approval (migration 0109) and decision 0048 adds Review all submissions (migration 0116); neither is granted
+ * by default.
  */
 export const iamPermissions = ["MEMBERS", "DEPARTMENTS", "REVIEWER_GRANTS", "DOCUMENT_GOVERNANCE", "SHARING",
-  "SELF_APPROVAL"] as const;
+  "SELF_APPROVAL", "REVIEW_ALL"] as const;
 export type IamPermission = (typeof iamPermissions)[number];
 
 export const iamPermissionRoleCodes: Readonly<Record<IamPermission, string>> = {
@@ -14,11 +15,16 @@ export const iamPermissionRoleCodes: Readonly<Record<IamPermission, string>> = {
   DOCUMENT_GOVERNANCE: "IAM_DOCUMENT_GOVERNANCE",
   SHARING: "IAM_SHARING",
   SELF_APPROVAL: "IAM_SELF_APPROVAL",
+  REVIEW_ALL: "IAM_REVIEW_ALL",
 };
 
-/** Decision 0043: the permissions a new IAM admin receives by default. Self-approval stays off until Root enables it. */
+/**
+ * Decisions 0043 and 0048: the permissions a new IAM admin receives by default. Self-approval and Review all
+ * submissions stay off until Root enables them.
+ */
+const optInIamPermissions: ReadonlySet<IamPermission> = new Set(["SELF_APPROVAL", "REVIEW_ALL"]);
 export const defaultIamPermissionRoleCodes: readonly string[] = iamPermissions
-  .filter((permission) => permission !== "SELF_APPROVAL").map((permission) => iamPermissionRoleCodes[permission]);
+  .filter((permission) => !optInIamPermissions.has(permission)).map((permission) => iamPermissionRoleCodes[permission]);
 
 /** SQL predicate: the membership holds the active IAM permission role `roleCodeSql` on its organization scope. */
 export function iamPermissionHeldSql(membershipSql: string, organizationSql: string, roleCodeSql: string): string {

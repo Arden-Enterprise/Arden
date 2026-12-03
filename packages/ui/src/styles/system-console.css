@@ -270,7 +270,7 @@
 .root-status-tag.tone-danger { color: var(--arden-danger); border-color: var(--arden-danger-border); background: var(--arden-danger-subtle); }
 .root-notices-list .root-status-tag { margin-right: 8px; }
 .root-iam-matrix { overflow-x: auto; border: 1px solid var(--arden-border); border-radius: var(--arden-radius-md); background: var(--arden-surface-base); }
-.root-iam-row { display: grid; grid-template-columns: minmax(180px, 1.6fr) repeat(6, minmax(92px, 1fr)) 80px; gap: 6px; align-items: center; min-width: 860px; min-height: 54px; padding: 0 14px; border-top: 1px solid var(--arden-border); }
+.root-iam-row { display: grid; grid-template-columns: minmax(180px, 1.6fr) repeat(7, minmax(92px, 1fr)) 80px; gap: 6px; align-items: center; min-width: 960px; min-height: 54px; padding: 0 14px; border-top: 1px solid var(--arden-border); }
 .root-iam-row.is-head { min-height: 56px; border-top: 0; background: var(--arden-surface-raised); color: var(--arden-text-muted); font-size: 10.5px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
 .root-iam-row > span:not(.root-iam-who) { justify-self: center; text-align: center; }
 .root-iam-who { display: grid; min-width: 0; }

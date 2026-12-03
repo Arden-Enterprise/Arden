@@ -13,7 +13,9 @@ export type MembershipActor = { membershipId: string; organizationId: string;
   /** Decision 0041: the installation Root, acting through its hidden membership. */
   isRoot?: boolean;
   /** Decision 0043: an IAM admin for whom Root enabled the Self-approval permission. */
-  canSelfApprove?: boolean };
+  canSelfApprove?: boolean;
+  /** Decision 0048: an IAM admin for whom Root enabled Review all submissions. */
+  canReviewAll?: boolean };
 
 function activeInOrganization(actor: MembershipActor | null, organizationId: string): actor is MembershipActor {
   return actor !== null && actor.status === "ACTIVE" && actor.organizationId === organizationId;
@@ -131,8 +133,9 @@ export function canRespondToSubmission(input: Omit<Parameters<typeof canReviewSn
   if (submission.submittedByMembershipId === actor.membershipId) {
     return actor.isRoot === true || (actor.isOrganizationAdmin === true && actor.canSelfApprove === true);
   }
-  // Decision 0041: only Root decides other people's submissions without a grant; IAM admins need a matching grant.
-  if (actor.isRoot === true) return true;
+  // Decisions 0041 and 0048: Root, and an IAM admin with Review all submissions, decide other people's submissions
+  // in every department without a grant; every other IAM admin or reviewer needs a matching grant.
+  if (actor.isRoot === true || (actor.isOrganizationAdmin === true && actor.canReviewAll === true)) return true;
   return grant !== null && grant.status === "ACTIVE"
     && grant.membershipId === actor.membershipId && grant.organizationId === submission.organizationId
     && grantMatchesFrozenSubmission(input, grant)
