@@ -212,7 +212,8 @@
 .knowledge-dialog .knowledge-notice p { font-size: 13px; }
 .organize-note-preview { display: flex; min-height: 0; flex-direction: column; gap: 10px; }
 .organize-note-preview[data-showing-diff="true"] { flex: 1; }
-.organize-note-preview[data-showing-diff="true"] ~ :is(.arden-format-toolbar, .arden-editor-surface) { display: none; }
+.organize-note-preview[data-showing-diff="true"] ~ :is(.arden-format-toolbar, .arden-editor-surface),
+.improve-note-diff ~ :is(.arden-format-toolbar, .arden-editor-surface) { display: none; }
 .organize-note-bar {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
   padding: 0 0 8px; border-bottom: 1px solid var(--arden-control-border); color: var(--arden-text-secondary);

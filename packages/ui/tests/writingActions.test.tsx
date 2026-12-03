@@ -34,6 +34,16 @@ it("shows a suggestion and changes the text only after explicit Replace", async 
   expect(onApply).toHaveBeenCalledWith("revised", "IMPROVE");
 });
 
+it("hands off Note Improve Writing to the document preview instead of starting a popup request", () => {
+  const run = vi.spyOn(api, "runWritingAction");
+  const onImprove = vi.fn();
+  panel({ onImprove });
+  fireEvent.click(screen.getByRole("button", { name: "Improve Writing" }));
+  expect(onImprove).toHaveBeenCalledOnce();
+  expect(run).not.toHaveBeenCalled();
+  expect(screen.queryByText("Preparing suggestion…")).toBeNull();
+});
+
 it("offers Organize note only when the note menu supplies the action", () => {
   const sharedDraft = panel();
   expect(screen.queryByRole("button", { name: "Explain" })).toBeNull();

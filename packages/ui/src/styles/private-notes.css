@@ -347,6 +347,20 @@
   background: var(--arden-surface-hover); color: var(--arden-text-primary);
 }
 .arden-app-shell .note-starter-actions .note-more-ai { justify-content: center; width: 34px; padding: 0; }
+.improve-note-tools {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px;
+  padding: 5px 6px 5px 12px; border: 1px solid var(--arden-line); border-radius: 9px; background: var(--arden-elevated);
+}
+.improve-note-tools:focus { outline: none; }
+.improve-note-status {
+  display: inline-flex; align-items: center; gap: 8px; margin-inline-end: 4px;
+  color: var(--arden-text-secondary); font-size: 13px;
+}
+.improve-note-status[role="alert"] { color: var(--arden-danger); }
+.note-tools-dock:has(.improve-note-tools) .note-tools-toggle { visibility: hidden; }
+@media (prefers-reduced-motion: no-preference) {
+  .improve-note-tools { animation: arden-fade-in var(--arden-motion-quick) var(--arden-motion-ease) both; }
+}
 .arden-app-shell .knowledge-dialog.note-template-dialog { width: min(760px, calc(100% - 32px)); }
 .note-template-layout { display: grid; grid-template-columns: 184px minmax(0, 1fr); gap: 16px; padding: 16px; }
 .note-template-list { display: grid; align-content: start; gap: 3px; list-style: none; margin: 0; padding: 0; }

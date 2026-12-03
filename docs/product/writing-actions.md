@@ -143,6 +143,18 @@ baseline is Arden staging `0caa0b28` and main `fdaba40c`.
   retains its formatting controls. The existing Reformat and instruction-guided
   Rewrite constraints still apply.
 
+### Workspace Note preview in the document
+
+The maintainer requested this follow-up to the deployed F22 revision on 4
+December 2026. In Workspace Notes, Improve Writing closes the action menu and
+shows **Working…** and **Cancel** in the bottom toolbar while the request runs.
+When a suggestion is ready, the Note shows the same document diff as Organize
+note, with removed blocks struck through and proposed blocks underlined.
+**Apply** saves the proposed wording. **Dismiss** or Escape returns to the
+unchanged Note. Editing the source while the request runs invalidates the
+preview. Cancel and navigation abort the request. The loading animation respects
+reduced motion. Publishing text drafts continue using the selection panel.
+
 ## Delivery
 
 The original Arden UI and Core integration reached `staging` in PR #76. Revision 3 updates the menu and clipboard commands on `fix/editor-action-menu`, based on `staging` `6c9a93d`. Revision 4 adds the Private note formatting row and Notion-style menu on `feat/notion-selection-menu`, based on `staging` `c62b2f6`. Revision 5 moves Private notes to the rich editor on `feat/private-note-rich-editor`, based on `main` `b4fcd49`.
