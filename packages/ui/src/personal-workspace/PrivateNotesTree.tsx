@@ -70,6 +70,11 @@ function RenameInput({ title, onCommit, onCancel }: { title: string; onCommit: (
     onBlur={(event) => { if (!settled.current) { settled.current = true; onCommit(event.currentTarget.value); } }} />;
 }
 
+function treeIndent(depth: number) {
+  // Leave room for the title, chevron and row actions, including when a scrollbar is present.
+  return `min(${2 + depth * 14}px, max(2px, calc(100% - 164px)))`;
+}
+
 /**
  * Private Notes inside the main navigation (ADR 0029): Favorites first, then collections (nestable) and notes.
  * Hover or focus reveals `···`, and `+` on collections; the header row offers New collection and New note.
@@ -159,7 +164,7 @@ export function PrivateNotesNavSection({ controller, navItem, pageVisible, colla
     const dropClass = dropTarget?.key === dropKey && inTree ? ` is-drop-${dropTarget.mode}` : "";
     const rows: ReactNode[] = [
       <div key={key} className={`pn-row${selectedKey === `${item.kind}:${item.id}` ? " is-selected" : ""}${menuFor === key ? " has-menu" : ""}${dragging === item.id && inTree ? " is-dragging" : ""}${dropClass}`}
-        style={{ paddingLeft: 2 + depth * 14 }}
+        style={{ paddingInlineStart: treeIndent(depth) }}
         draggable={draggable || undefined}
         onDragStart={draggable ? (event) => {
           event.dataTransfer.effectAllowed = "move";
@@ -202,7 +207,7 @@ export function PrivateNotesNavSection({ controller, navItem, pageVisible, colla
       if (!children.length) {
         const emptyKey = `empty:${item.id}`;
         rows.push(<div key={`${key}:empty`} className={`pn-empty${dropTarget?.key === emptyKey ? " is-drop-into" : ""}`}
-          style={{ paddingLeft: 2 + (depth + 1) * 14 + 26 }}
+          style={{ paddingInlineStart: `calc(${treeIndent(depth + 1)} + 26px)` }}
           {...dropProps(emptyKey, () => ({ key: emptyKey, mode: "into", collectionId: item.id, title: item.title }))}>No notes inside</div>);
       }
       for (const child of children) rows.push(...row(child, "tree", depth + 1));

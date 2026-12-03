@@ -6,7 +6,7 @@
 /* ---------- Sidebar tree ---------- */
 .arden-app-shell .pn-nav-section { display: flex; flex-direction: column; min-width: 0; }
 .arden-app-shell .workspace-nav-branches {
-  display: grid; gap: 3px; min-width: 0; margin: 0 0 7px 14px; padding-left: 7px;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; min-width: 0; margin: 0 0 7px 14px; padding-left: 7px;
   border-left: 1px solid var(--arden-border);
 }
 .arden-app-shell .workspace-private-nav,
