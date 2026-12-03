@@ -12,6 +12,7 @@
       "kind": "SEARCH",
       "query": "NS-IT-001 MFA",
       "alternateQuery": "NS-IT-001 multi-factor authentication",
+      "answerStyle": "DIRECT",
       "message": null
     }
   },
@@ -65,6 +66,27 @@
       "query": null,
       "alternateQuery": null,
       "message": "What would you like to know about this document?"
+    }
+  },
+  "readerTopicSwitch": {
+    "request": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "scope": "READER",
+      "query": "Đăng ký làm việc từ xa phải thực hiện trước giờ nào theo tài liệu này?",
+      "sourceTitle": "Quy định nghỉ phép năm và làm việc từ xa",
+      "context": {
+        "question": "Còn tối đa bao nhiêu ngày được chuyển?"
+      }
+    },
+    "response": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "kind": "SEARCH",
+      "query": "Đăng ký làm việc từ xa phải thực hiện trước giờ nào theo tài liệu này?",
+      "alternateQuery": null,
+      "message": null,
+      "answerStyle": "DIRECT"
     }
   },
   "outOfScope": {

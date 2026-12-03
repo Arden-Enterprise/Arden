@@ -744,6 +744,7 @@ def create_api(
     @application.post(
         "/v2/question-routing",
         response_model=QuestionRoutingResponse,
+        response_model_exclude_unset=True,
         dependencies=[Depends(authorize_service)],
         tags=["answers-v2"],
     )
@@ -759,6 +760,7 @@ def create_api(
                 query = query or request.query
                 if alternate is not None and alternate.casefold() == query.casefold():
                     alternate = None
+            style = decision.answer_style
             return QuestionRoutingResponse.model_validate(
                 {
                     "contractVersion": request.contract_version,
@@ -767,6 +769,7 @@ def create_api(
                     "query": query,
                     "alternateQuery": alternate,
                     "message": decision.message,
+                    **({"answerStyle": style} if style is not None else {}),
                 }
             )
         except Exception as error:

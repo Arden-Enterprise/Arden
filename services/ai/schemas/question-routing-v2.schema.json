@@ -109,6 +109,22 @@
           ],
           "title": "Alternatequery"
         },
+        "answerStyle": {
+          "anyOf": [
+            {
+              "enum": [
+                "DIRECT",
+                "STRUCTURED"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Answerstyle"
+        },
         "contractVersion": {
           "const": 2,
           "title": "Contractversion",

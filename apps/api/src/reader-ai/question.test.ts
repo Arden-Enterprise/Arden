@@ -161,7 +161,7 @@ describe("stateless exact-document questions", () => {
       } });
       expect(second.json()).toMatchObject({ status: "ANSWERED" });
       expect(h.ai.routeQuestion).toHaveBeenLastCalledWith(expect.objectContaining({
-        query: "The published version", context: { question: "What access?" },
+        query: "The published version", context: { question: "What access?" }, sourceTitle: h.metadata.title,
       }));
       expect(h.ai.retrieve.mock.calls.map(([input]) => input)).toEqual([
         expect.objectContaining({ query: "Who can read the published version?", history: [],
@@ -196,6 +196,25 @@ describe("stateless exact-document questions", () => {
     expect(retry.ai.retrieve).toHaveBeenCalledOnce();
     expect(retry.ai.generate).not.toHaveBeenCalled();
   });
+  it("tries the alternate after abstention and cites the exact open publication", async () => {
+    const h = harness();
+    h.ai.routeQuestion.mockResolvedValueOnce({ contractVersion: 2, requestId: id(7), kind: "SEARCH",
+      query: "Who can read?", alternateQuery: "approved readers", message: null });
+    h.ai.generate.mockImplementationOnce(async input => ({
+      contractVersion: 2, ...usageContract, requestId: input.requestId,
+      status: "INSUFFICIENT_EVIDENCE", answer: "Insufficient evidence.", citations: [],
+      usedEvidence: input.evidence.map(chunk => chunk.chunkId),
+    }));
+    const result = await h.run();
+    expect(result).toMatchObject({ status: "ANSWERED", versionId: h.record.publishedVersionId });
+    expect(result.citations).toHaveLength(1);
+    expect(h.ai.retrieve.mock.calls.map(([input]) => input)).toEqual([
+      expect.objectContaining({ query: "Who can read?", allowedGenerationIds: [h.record.source.generationId] }),
+      expect.objectContaining({ query: "approved readers", allowedGenerationIds: [h.record.source.generationId] }),
+    ]);
+    expect(h.ai.generate.mock.calls.map(([input]) => input.query)).toEqual(["Who can read?", "Who can read?"]);
+  });
+
   it("returns a bounded no-match after one empty alternate search", async () => {
     const h = harness();
     h.ai.routeQuestion.mockResolvedValueOnce({ contractVersion: 2, requestId: id(7), kind: "SEARCH",

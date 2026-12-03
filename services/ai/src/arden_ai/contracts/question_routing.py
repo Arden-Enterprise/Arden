@@ -1,7 +1,7 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import StringConstraints, field_validator, model_validator
+from pydantic import Field, StringConstraints, field_validator, model_validator
 
 from arden_ai.contracts.indexing import ContractModel
 
@@ -14,6 +14,7 @@ RoutingMessage = Annotated[
 RoutingSourceTitle = Annotated[str, StringConstraints(strict=True, min_length=1, max_length=800)]
 RoutingScope = Literal["COMPANY", "PRIVATE_NOTE", "READER"]
 RoutingKind = Literal["SEARCH", "CLARIFICATION_REQUIRED", "NEEDS_QUESTION", "OUT_OF_SCOPE"]
+RoutingAnswerStyle = Literal["DIRECT", "STRUCTURED"]
 
 
 class QuestionRoutingContext(ContractModel):
@@ -44,6 +45,11 @@ class QuestionRoutingDecision(ContractModel):
     query: RoutingQuestion | None
     alternate_query: RoutingQuestion | None
     message: RoutingMessage | None
+    answer_style: RoutingAnswerStyle | None = None
+
+
+class ProviderQuestionRoutingDecision(QuestionRoutingDecision):
+    answer_style: RoutingAnswerStyle | None = Field(...)
 
 
 class QuestionRoutingResponse(QuestionRoutingDecision):
@@ -59,6 +65,9 @@ class QuestionRoutingResponse(QuestionRoutingDecision):
                 self.alternate_query.casefold() == self.query.casefold()
             ):
                 raise ValueError("the alternate query must differ from the primary query")
-        elif self.query is not None or self.alternate_query is not None or self.message is None:
+        elif (
+            self.query is not None or self.alternate_query is not None
+            or self.message is None or self.answer_style is not None
+        ):
             raise ValueError("a conversational result requires a message and no search queries")
         return self

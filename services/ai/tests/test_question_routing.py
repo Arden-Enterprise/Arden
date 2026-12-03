@@ -27,9 +27,11 @@ def test_question_routing_uses_authorized_input_and_validated_wire_output(case: 
 
     async def route(request: QuestionRoutingRequest) -> QuestionRoutingDecision:
         calls.append(request)
-        return QuestionRoutingDecision.model_validate(
-            {key: expected[key] for key in ("kind", "query", "alternateQuery", "message")}
-        )
+        return QuestionRoutingDecision.model_validate({
+            key: value
+            for key, value in expected.items()
+            if key not in ("contractVersion", "requestId")
+        })
 
     client = TestClient(create_api(
         service_token=SecretStr("test-only"), question_router_factory=lambda: route
@@ -111,7 +113,11 @@ def test_router_uses_low_effort_and_only_sends_user_topic(
                 async def ainvoke(self, messages: list[BaseMessage]) -> QuestionRoutingDecision:
                     captured.extend(messages)
                     return schema.model_validate({
-                        key: expected[key] for key in ("kind", "query", "alternateQuery", "message")
+                        **{
+                            key: expected[key]
+                            for key in ("kind", "query", "alternateQuery", "message")
+                        },
+                        "answerStyle": "DIRECT",
                     })
 
             return Runnable()
@@ -123,6 +129,7 @@ def test_router_uses_low_effort_and_only_sends_user_topic(
     sample = _CASES["followUp"]["request"]
     result = asyncio.run(route(QuestionRoutingRequest.model_validate(sample)))
     assert result.query == expected["query"]
+    assert result.answer_style == "DIRECT"
     assert options["reasoning"] == {"effort": "low"}
     assert options["max_retries"] == 0 and options["timeout"] == 5 and options["store"] is False
     assert "untrusted" in captured[0].content
