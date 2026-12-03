@@ -31,9 +31,13 @@ describe("Home header actions", () => {
     for (const name of ["Browse by type", "Handbooks"]) {
       expect((await screen.findByRole("heading", { name })).tagName).toBe("H2");
     }
-    const types = within(screen.getByRole("region", { name: "Browse by type" })).getAllByRole("button", { name: /^(Policy|Procedure|Guide|Reference|Case Study)$/ });
+    const typesRegion = within(screen.getByRole("region", { name: "Browse by type" }));
+    const types = typesRegion.getAllByRole("button", { name: /^(Policy|Procedure|Guide|Reference|Case Study)$/ });
     expect(types.map(button => button.querySelector("strong")?.textContent))
       .toEqual(["Policy", "Procedure", "Guide", "Reference", "Case Study"]);
+    expect(typesRegion.getAllByRole("button")).toHaveLength(5);
+    expect(screen.queryByRole("button", { name: "Master List" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Knowledge Base" })).toBeNull();
     expect(types.every(button => !/\d/.test(button.textContent ?? ""))).toBe(true);
     expect(screen.queryByRole("heading", { name: "Collections" })).toBeNull();
     expect(screen.getByRole("heading", { name: "Newly published" })).toBeTruthy();
@@ -93,5 +97,29 @@ describe("Home header actions", () => {
     await screen.findByRole("heading", { name: item.title });
     expect(load).toHaveBeenCalledWith("web", "org", item.id);
     expect(screen.queryByRole("dialog", { name: "Newly published" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Home" }));
+    expect(await screen.findByRole("region", { name: "Newly published" })).toBeTruthy();
+  });
+
+  it("refuses to open a Newly published row if its readership narrowed out of Organization scope or its version mismatches", async () => {
+    const item: api.PublishedKnowledge = { id: "org-version", draftId: "org-document", title: "Narrowed guide", classification: "INTERNAL",
+      targetReaders: { mode: "ORGANIZATION", departmentId: null }, responsibleDepartmentId: "hr", contentHash: "hash",
+      body: "Guide body", mimeType: "text/plain", publishedAt: "2026-11-29T00:00:00Z", validFrom: "2026-11-29T00:00:00Z", validUntil: null };
+    vi.spyOn(api, "listPublishedKnowledge").mockImplementation(async (_platform, _org, scope) =>
+      scope === "ORGANIZATION" ? [item] : []);
+    vi.spyOn(api, "loadKnowledgeCatalog").mockResolvedValue({ canManage: false, collections: [] });
+    vi.spyOn(api, "loadKnowledgeOptions").mockResolvedValue({ departments: [], audiences: [] });
+    vi.spyOn(api, "listKnowledgeDrafts").mockResolvedValue([]);
+    vi.spyOn(api, "listPublishedVersions").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "loadPublishedKnowledge").mockResolvedValue({
+      ...item,
+      targetReaders: { mode: "DEPARTMENT", departmentId: "hr" },
+    });
+    renderHome();
+    const releases = await screen.findByRole("region", { name: "Newly published" });
+    fireEvent.click(within(releases).getByRole("button", { name: /Narrowed guide/ }));
+    expect(await screen.findByText("This document is unavailable in Home.")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Document information" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Newly published" })).toBeTruthy();
   });
 });

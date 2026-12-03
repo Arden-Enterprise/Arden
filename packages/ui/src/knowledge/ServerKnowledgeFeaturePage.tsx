@@ -197,7 +197,6 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const [draftSource, setDraftSource] = useState<{ key?: string; navigationId?: string }>({});
   const draftCreateAttempts = useRef(new Map<string, { key: string; createdId?: string }>());
   const [screen, setScreen] = useState<"library" | "master-list" | "drafts" | "submissions" | "create" | "editor" | "document" | "shared">("library");
-  const [draftsScope, setDraftsScope] = useState<"MY" | "DEPARTMENT">("MY");
   useEffect(() => { setDraftDetailsOpen(true); }, [screen, draft?.id]);
   const [readerBack, setReaderBack] = useState<"library" | "master-list" | "submissions">("library");
   const [editorBack, setEditorBack] = useState<"drafts" | "submissions" | "document">("drafts");
@@ -338,12 +337,11 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const submissionHistory = homeActive && screen === "submissions" && (!incomingRoute || incomingRoute === "submissions");
   const publicationReviews = active && view === "review-queue" && reviewSection === "publication"
     && incomingRoute !== "maintenance" && incomingRoute !== "maintenance-case";
-  const { reviewBoard, contributions, drafts: draftRequest, departmentDrafts: departmentDraftRequest, submissions: submissionRequest,
+  const { reviewBoard, contributions, drafts: draftRequest, submissions: submissionRequest,
     renewals: renewalRequest, uploads: uploadRequest, catalog: catalogRequest, options: optionsRequest } =
     useKnowledgeScreenData(platform, organizationId, {
       reviews: publicationReviews,
       contributions: draftList || (homeActive && screen === "editor"),
-      departmentDrafts: draftList && draftsScope === "DEPARTMENT",
       documentOwnership: submissionHistory || (homeActive && screen === "document"),
       uploadedPdfs: embedded && homeActive && screen === "create",
       publicationManagement: submissionHistory && Boolean(selectedSubmissionId || focusContributionDocumentId),
@@ -352,7 +350,6 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       metadata: homeActive || (active && view === "review-queue" && (Boolean(review) || reviewSection === "maintenance")),
     });
   const drafts = draftRequest.data ?? [];
-  const departmentDrafts = departmentDraftRequest.data ?? [];
   const submissions = submissionRequest.data ?? [];
   const latestByDraft = new Map<string, KnowledgeSubmission>();
   const latestContentByDraft = new Map<string, KnowledgeSubmission>();
@@ -802,7 +799,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       throw caught;
     } finally { setBusy(false); }
   }, [maintenanceCase, platform, organizationId, refreshMaintenance, reloadMaintenanceInPlace]);
-  useEffect(() => { setDraftsScope("MY"); setReportOpen(false); setMaintenanceCase(null); setMaintenanceHistory(null); setRelatedCases([]); setMaintenanceComparison(null); setVersionPair(null); setReviewerChoices([]); setReportsNextCursor(null); setMaintenanceQueueNextCursor(null); }, [organizationId]);
+  useEffect(() => { setReportOpen(false); setMaintenanceCase(null); setMaintenanceHistory(null); setRelatedCases([]); setMaintenanceComparison(null); setVersionPair(null); setReviewerChoices([]); setReportsNextCursor(null); setMaintenanceQueueNextCursor(null); }, [organizationId]);
   useEffect(() => { if (onLibrary && librarySection === "reports") void loadReports(); }, [onLibrary, librarySection, loadReports]);
   useEffect(() => {
     if (active && view === "review-queue" && reviewSection === "maintenance" && (!maintenanceCase || caseSurface !== "reviews")) void loadMaintenanceQueue();
@@ -1242,16 +1239,17 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     if (previousPublicationView.current !== publicationView) publicationRequest.current += 1;
     previousPublicationView.current = publicationView;
   }, [publicationView]);
-  const openPublished = (id: string, source?: "library" | "master-list" | "shared-list") => {
+  const openPublished = (id: string, source?: "library" | "home-organization" | "master-list" | "shared-list") => {
     const request = ++publicationRequest.current;
-    const scopedList = source === "master-list" || source === "shared-list";
+    const orgScopedList = source === "master-list" || source === "home-organization";
+    const scopedList = orgScopedList || source === "shared-list";
     return run(async () => {
       try {
         const loaded = await loadPublishedKnowledge(platform, organizationId, id);
         if (request !== publicationRequest.current) return;
-        const matchesList = source === "master-list" ? isOrganizationPublication(loaded) : loaded.targetReaders?.mode !== "ORGANIZATION";
+        const matchesList = orgScopedList ? isOrganizationPublication(loaded) : loaded.targetReaders?.mode !== "ORGANIZATION";
         if (scopedList && (loaded.id !== id || !matchesList)) {
-          const viewLabel = source === "master-list" ? "Master List" : "Shared with me";
+          const viewLabel = source === "master-list" ? "Knowledge Base" : source === "home-organization" ? "Home" : "Shared with me";
           throw new ApiError(404, `This document is unavailable in ${viewLabel}.`);
         }
         if (source) {
@@ -1269,6 +1267,9 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         } else if (source === "shared-list") {
           if (screen === "library" && librarySection === "shared" && unavailable) void refreshShared();
           setLibrarySection("shared"); setScreen("library");
+        } else if (source === "home-organization") {
+          if (screen === "library" && librarySection === "organization" && unavailable) void home.refresh("organization");
+          setLibrarySection("organization"); setScreen("library");
         } else if (unavailable) {
           void home.refresh("organization");
         }
@@ -1369,8 +1370,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     if (busy) return;
     if (changed) setDiscardAction(() => action); else action();
   };
-  const showDrafts = () => { setError(""); setDraftsScope("MY"); setScreen("drafts"); };
-  const showDepartmentDrafts = () => { setError(""); setDraftsScope("DEPARTMENT"); setScreen("drafts"); };
+  const showDrafts = () => { setError(""); setScreen("drafts"); };
   const showSubmissions = (documentId: string | null = null) => {
     setError("");
     setSelectedSubmissionId(null);
@@ -1449,7 +1449,6 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       || submitted.status === "REJECTED" || submitted.status === "WITHDRAWN")
       && item.title.toLocaleLowerCase().includes(normalizedQuery);
   });
-  const departmentDraftItems = departmentDrafts.filter(item => item.title.toLocaleLowerCase().includes(normalizedQuery));
   // Decision 0044: for a clean published document (no active update draft), never claim active_editor_id
   // via background version-only normalization until the user actually edits or submits.
   const shouldAutosaveDetails = detailsOutOfSync && !(draft?.hasPublishedVersion && !draft.activeEditor);
@@ -1660,13 +1659,13 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     ? <SearchField value={query} onChange={setQuery}
       placeholder={screen === "submissions" ? "Filter submissions…" : screen === "drafts" ? "Filter drafts…" : "Search documents…"} /> : undefined;
   const browseTitle = librarySection === "shared" ? "Shared with me" : librarySection === "reports" ? "My reports" : "Home";
-  const readerBackLabel = readerBack === "master-list" ? "Master List" : readerBack === "submissions" ? "Submissions"
+  const readerBackLabel = readerBack === "master-list" ? "Knowledge Base" : readerBack === "submissions" ? "Submissions"
     : librarySection === "shared" ? (onOpenMyWorkspace ? "Workspace" : "Shared with me") : "Home";
   const breadcrumb = view === "review-queue" ? `${organizationName} / Knowledge / Reviews${reviewSection === "maintenance" ? " / Maintenance" : ""}`
-    : screen === "master-list" ? `${organizationName} / Master List`
+    : screen === "master-list" ? `${organizationName} / Knowledge Base`
       : screen === "library" ? `${organizationName} / ${librarySection === "shared" ? "Workspace / " : ""}${browseTitle}`
       : screen === "create" ? `${organizationName} / Publishing / New draft`
-        : screen === "drafts" ? `${organizationName} / Publishing / ${draftsScope === "DEPARTMENT" ? "Department" : "Drafts"}`
+        : screen === "drafts" ? `${organizationName} / Publishing / Drafts`
           : screen === "submissions" ? `${organizationName} / Publishing / Submissions`
           : screen === "editor" ? `${organizationName} / Publishing / ${draft?.title ?? "Draft"}`
         : screen === "shared" ? `${organizationName} / Workspace / Shared with me`
@@ -1684,14 +1683,13 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         <h1>Publishing</h1>
         <div className="publishing-toolbar">
           <nav className="island-seg workspace-section-tabs" aria-label="Publishing">
-            <button type="button" aria-current={draftList && draftsScope === "MY" ? "page" : undefined} disabled={busy} onClick={showDrafts}>Drafts</button>
-            <button type="button" aria-current={draftList && draftsScope === "DEPARTMENT" ? "page" : undefined} disabled={busy} onClick={showDepartmentDrafts}>Department</button>
+            <button type="button" aria-current={draftList ? "page" : undefined} disabled={busy} onClick={showDrafts}>Drafts</button>
             <button type="button" aria-current={submissionHistory ? "page" : undefined} disabled={busy} onClick={() => showSubmissions()}>Submissions</button>
           </nav>
-          <SearchField value={query} onChange={setQuery} placeholder={draftList ? (draftsScope === "DEPARTMENT" ? "Search department documents…" : "Search drafts…") : "Search submissions…"} shortcutHint="" />
+          <SearchField value={query} onChange={setQuery} placeholder={draftList ? "Search drafts…" : "Search submissions…"} shortcutHint="" />
           <div className="draft-actions">
             <button type="button" className="island-icon-button" aria-label="Refresh publishing" data-tooltip="Refresh"
-              disabled={busy || draftRequest.refreshing || departmentDraftRequest.refreshing || submissionRequest.refreshing}
+              disabled={busy || draftRequest.refreshing || submissionRequest.refreshing}
               onClick={() => void refreshContributions()}><Icon name="refresh" size={16} /></button>
             <button type="button" className="primary-button" disabled={busy} onClick={() => openCreate()}><Icon name="plus" size={16} />New draft</button>
           </div>
@@ -2110,7 +2108,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       : screen === "editor" && draft && editor ? <>
         <header className="draft-editor-header">
           <button type="button" className="knowledge-back-button knowledge-live-back" disabled={busy} onClick={cancelEditing}>
-            ← {embedded ? "My contributions" : editorBack === "submissions" ? "Submissions" : editorBack === "document" ? "Document" : draftsScope === "DEPARTMENT" ? "Department" : "Drafts"}
+            ← {embedded ? "My contributions" : editorBack === "submissions" ? "Submissions" : editorBack === "document" ? "Document" : "Drafts"}
           </button>
           <h1 className="sr-only">{draft.title}</h1>
           <div className="draft-actions" role="group" aria-label="Draft actions">
@@ -2324,23 +2322,13 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         query={query} onSearch={setQuery} filters={masterFilters} onFilters={setMasterFilters} busy={busy} onViewInGraph={viewInGraph}
         onRefresh={() => { setError(""); void refreshMasterList(); }}
         onOpen={id => void openPublished(id, "master-list")} />
-      : screen === "drafts" ? <section aria-label={draftsScope === "DEPARTMENT" ? "Department documents" : "Drafts"}>
-        {draftsScope === "DEPARTMENT" ? (
-          departmentDraftRequest.loading ? <KnowledgeLoading label="Loading department documents…" className="island knowledge-loading-surface" />
-            : departmentDraftRequest.error ? <div className="island island-empty"><p role="alert">Couldn’t load department documents.</p>
-              <button type="button" className="secondary-button" onClick={() => void departmentDraftRequest.refresh()}>Retry</button></div>
-              : <DraftRegister items={departmentDraftItems} busy={busy} query={normalizedQuery}
-                emptyLabel="No department documents to maintain"
-                showStatusChips
-                onOpen={id => void openDraft(id)} onDelete={setDraftToDelete} />
-        ) : (
-          contributions.loading ? <KnowledgeLoading label="Loading drafts…" className="island knowledge-loading-surface" />
-            : contributions.error ? <div className="island island-empty"><p role="alert">Couldn’t load your drafts.</p>
-              <button type="button" className="secondary-button" onClick={() => void refreshContributions()}>Retry</button></div>
-              : <DraftRegister items={editableDrafts} busy={busy} query={normalizedQuery}
-                showStatusChips
-                onOpen={id => void openDraft(id)} onDelete={setDraftToDelete} />
-        )}
+      : screen === "drafts" ? <section aria-label="Drafts">
+        {contributions.loading ? <KnowledgeLoading label="Loading drafts…" className="island knowledge-loading-surface" />
+          : contributions.error ? <div className="island island-empty"><p role="alert">Couldn’t load your drafts.</p>
+            <button type="button" className="secondary-button" onClick={() => void refreshContributions()}>Retry</button></div>
+            : <DraftRegister items={editableDrafts} busy={busy} query={normalizedQuery}
+              showStatusChips
+              onOpen={id => void openDraft(id)} onDelete={setDraftToDelete} />}
       </section>
       : screen === "submissions" ? <section aria-label="Submissions">
         {embedded && <header className="draft-details-header publishing-history-header">
@@ -2411,7 +2399,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             query={query} filters={sharedFilters} onFilters={setSharedFilters}
             newlyPublished={<NewlyPublishedSection state={{ ...home.views.organization, items: home.views.organization.items.map(item =>
               ({ ...item, responsibleDepartmentName: publicationDepartmentName(item) })) }}
-              onRetry={() => void home.refresh("organization")} onOpen={id => void openPublished(id, "master-list")} />}
+              onRetry={() => void home.refresh("organization")} onOpen={id => void openPublished(id, "home-organization")} />}
             onBrowseMasterList={filters => {
               setMasterFilters(filters);
               setQueries(previous => ({ ...previous, "master-list": "" }));

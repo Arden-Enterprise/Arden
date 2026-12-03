@@ -67,6 +67,7 @@ export function parseWorkspacePath(pathname: string, search?: string): Workspace
   const only = (route: WorkspaceRoute) => first === undefined ? route : null;
   switch (section) {
     case "": return only(homeRoute);
+    case "knowledge-base":
     case "master-list":
       if (first === undefined) return { view: "knowledge", at: { kind: "master-list" } };
       return second === undefined && id(first) ? { view: "knowledge", at: { kind: "master-document", id: first } } : null;
@@ -136,8 +137,8 @@ export function workspacePath(route: WorkspaceRoute): string {
 function homePath(at: KnowledgeHomeLocation): string {
   switch (at.kind) {
     case "home": return "/";
-    case "master-list": return "/master-list";
-    case "master-document": return `/master-list/${encodeURIComponent(at.id)}`;
+    case "master-list": return "/knowledge-base";
+    case "master-document": return `/knowledge-base/${encodeURIComponent(at.id)}`;
     case "shared-list": return "/workspace/shared";
     case "shared-publication": return `/workspace/shared/${encodeURIComponent(at.id)}`;
     case "create": return "/publishing/new";

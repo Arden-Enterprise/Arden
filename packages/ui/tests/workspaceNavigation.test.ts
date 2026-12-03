@@ -2,28 +2,37 @@
 import { createElement } from "react";
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { adminNavigation, AppSidebar, knowledgeNavigation, navigationDisabled, workNavigation } from "../src/app/AppSidebar";
+import { adminNavigation, AppSidebar, isNavigationItemActive, knowledgeNavigation, navigationDisabled, workNavigation } from "../src/app/AppSidebar";
 import { MobileTabIsland } from "../src/app/MobileTabIsland";
 
 afterEach(cleanup);
 
-describe("workspace navigation with consolidated sidebar", () => {
-  it.each([false, true])("shows consolidated work and governance destinations without duplicate Master List or Ask Arden (admin: %s)", (showAdmin) => {
+describe("workspace navigation with Knowledge Base sidebar page", () => {
+  it.each([false, true])("shows Home, Knowledge Base, Workspace, Publishing, Graph, and governance destinations without Master List or Ask Arden (admin: %s)", (showAdmin) => {
     const sidebar = createElement(AppSidebar, {
       activeView: "knowledge", platform: "web", authenticated: true, showAdmin,
       onNavigate: () => undefined, onSignOut: () => undefined,
     });
     const markup = render(sidebar).container.innerHTML;
-    expect(workNavigation.map((item) => item.label)).toEqual(["Home", "Workspace", "Publishing", "Graph"]);
-    for (const label of ["Home", "Workspace", "Publishing", "Graph", "Reviews"]) {
+    expect(workNavigation.map((item) => item.label)).toEqual(["Home", "Knowledge Base", "Workspace", "Publishing", "Graph"]);
+    for (const label of ["Home", "Knowledge Base", "Workspace", "Publishing", "Graph", "Reviews"]) {
       expect(markup).toContain(label);
     }
-    expect(markup).not.toContain('"Master List"');
+    expect(markup).not.toContain("Master List");
     expect(markup).not.toContain('"Ask Arden"');
     // Home replaced the sample My Work dashboard and the Library label (15 Nov 2026).
     expect(markup).not.toContain('"My Work"');
     expect(markup).not.toContain("Library");
     expect(markup).not.toContain("Handover");
+  });
+
+  it("highlights Home and Knowledge Base independently as distinct top-level destinations", () => {
+    const home = workNavigation.find((item) => item.label === "Home")!;
+    const knowledgeBase = workNavigation.find((item) => item.label === "Knowledge Base")!;
+    expect(isNavigationItemActive(home, "knowledge", "home")).toBe(true);
+    expect(isNavigationItemActive(knowledgeBase, "knowledge", "home")).toBe(false);
+    expect(isNavigationItemActive(home, "knowledge", "master-list")).toBe(false);
+    expect(isNavigationItemActive(knowledgeBase, "knowledge", "master-list")).toBe(true);
   });
 
   it("shows Administration only to organization admins", () => {
@@ -54,7 +63,7 @@ describe("server-backed navigation availability", () => {
   it("keeps only connected destinations enabled for signed-in sessions", () => {
     const enabled = [...workNavigation, ...knowledgeNavigation, adminNavigation]
       .filter((item) => !navigationDisabled(item, true)).map((item) => item.label);
-    expect(enabled).toEqual(["Home", "Workspace", "Publishing", "Graph", "Reviews", "Administration"]);
+    expect(enabled).toEqual(["Home", "Knowledge Base", "Workspace", "Publishing", "Graph", "Reviews", "Administration"]);
   });
 
   it("shows no unavailable Integrations destination", () => {
@@ -65,8 +74,26 @@ describe("server-backed navigation availability", () => {
 });
 
 describe("Home as the start page", () => {
-  it("opens Home first and keeps Home, Ask, Notes and Reviews on the phone tab bar", () => {
+  it("opens Home first and caps the phone tab bar to primary destinations (max 5 tabs)", () => {
     expect(workNavigation[0]).toEqual(expect.objectContaining({ label: "Home", view: "knowledge", icon: "home" }));
     expect([...workNavigation, ...knowledgeNavigation].map((item) => item.view)).not.toContain("my-work");
+    const withReviews = render(createElement(MobileTabIsland, {
+      activeView: "knowledge", knowledgeSection: "master-list", authenticated: true, showAdmin: true,
+      showReviews: true, assignedReviewCount: 3, onNavigate: () => undefined,
+    }));
+    const buttons = Array.from(withReviews.container.querySelectorAll("button"));
+    expect(buttons.map((button) => button.getAttribute("aria-label")))
+      .toEqual(["Home", "Knowledge Base", "Workspace", "Publishing", "Reviews, 3 assigned"]);
+    expect(buttons[0]?.getAttribute("aria-current")).toBeNull();
+    expect(buttons[1]?.getAttribute("aria-current")).toBe("page");
+    withReviews.rerender(createElement(MobileTabIsland, {
+      activeView: "knowledge", knowledgeSection: "home", authenticated: true, showAdmin: false,
+      showReviews: false, onNavigate: () => undefined,
+    }));
+    const memberButtons = Array.from(withReviews.container.querySelectorAll("button"));
+    expect(memberButtons.map((button) => button.getAttribute("aria-label")))
+      .toEqual(["Home", "Knowledge Base", "Workspace", "Publishing"]);
+    expect(memberButtons[0]?.getAttribute("aria-current")).toBe("page");
+    expect(memberButtons[1]?.getAttribute("aria-current")).toBeNull();
   });
 });

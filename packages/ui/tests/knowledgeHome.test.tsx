@@ -205,7 +205,7 @@ describe("connected Home composition", () => {
     await screen.findByRole("button", { name: "Read Other organization guide" });
     await act(async () => { pending.forEach((finish, index) => finish(index === 0 ? [common] : index === 1 ? [department] : [legacy])); });
     expect(read(common.title)).toBeNull(); expect(read(department.title)).toBeNull();
-    expect(screen.getByRole("table", { name: "Master List" })).toBeTruthy();
+    expect(screen.getByRole("table", { name: "Knowledge Base" })).toBeTruthy();
   });
   it("opens a shared citation independently of the Organization tab and returns to Shared with me", async () => {
     setup(); render(createElement(ServerKnowledgeFeaturePage, { ...props, citationTarget: {
@@ -238,10 +238,10 @@ describe("connected Home composition", () => {
     expect(screen.queryByRole("button", { name: /Company handbook|Manage handbooks/ })).toBeNull();
     expect(await screen.findByRole("button", { name: "Read " + legacy.title })).toBeTruthy();
   });
-  it("opens a handbook in Master List, where All and Unassigned still work", async () => {
+  it("opens a handbook in Knowledge Base, where All and Unassigned still work", async () => {
     setup(); render(createElement(ServerKnowledgeFeaturePage, props));
     fireEvent.click(await screen.findByRole("button", { name: /Company handbook/ }));
-    expect(await screen.findByRole("table", { name: "Master List" })).toBeTruthy();
+    expect(await screen.findByRole("table", { name: "Knowledge Base" })).toBeTruthy();
     expect(handbookFilter().value).toBe("folder"); expect(read(assigned.title)).toBeTruthy(); expect(read(common.title)).toBeNull();
     fireEvent.change(handbookFilter(), { target: { value: "" } }); expect(read(common.title)).toBeTruthy(); expect(read(assigned.title)).toBeTruthy();
     fireEvent.change(handbookFilter(), { target: { value: "unassigned" } }); expect(read(common.title)).toBeTruthy(); expect(read(assigned.title)).toBeNull();
@@ -261,7 +261,7 @@ describe("connected Home composition", () => {
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "working" } });
     fireEvent.change(screen.getByRole("combobox", { name: "Type" }), { target: { value: "Guide" } });
     fireEvent.click(read(common.title)!); await screen.findByRole("heading", { name: "Document information" });
-    fireEvent.click(screen.getByRole("button", { name: "Master List" }));
+    fireEvent.click(screen.getByRole("button", { name: "Knowledge Base" }));
     expect(read(common.title)).toBe(document.activeElement); expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("working");
     expect(handbookFilter().value).toBe("unassigned");
     navigate(page, { kind: "home" }, "show-home");
@@ -316,7 +316,7 @@ describe("connected Home composition", () => {
     await waitFor(() => expect(handbookFilter().disabled).toBe(false));
     fireEvent.change(handbookFilter(), { target: { value: "unassigned" } });
     vi.mocked(api.loadKnowledgeCatalog).mockRejectedValue(new Error("catalog outage"));
-    fireEvent.click(screen.getByRole("button", { name: "Refresh Master List" }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh Knowledge Base" }));
     expect(await screen.findByText("Handbook unavailable. Clear filters to browse documents.")).toBeTruthy(); expect(screen.queryByText("No results")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" })); expect(read(common.title)).toBeTruthy();
   });
@@ -347,7 +347,7 @@ describe("connected Home composition", () => {
     navigate(page, { kind: "shared-list" }, "show-shared");
     expect(await screen.findByRole("button", { name: `Read ${department.title}` })).toBeTruthy();
   });
-  it("replaces a stale Master List search when entering with a Home type shortcut", async () => {
+  it("replaces a stale Knowledge Base search when entering with a Home type shortcut", async () => {
     setup(); const page = render(createElement(ServerKnowledgeFeaturePage, props));
     navigate(page, { kind: "master-list" }, "show-master");
     fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "missing" } });
