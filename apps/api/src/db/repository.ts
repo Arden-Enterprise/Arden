@@ -1969,6 +1969,7 @@ export class ArdenRepository implements ArdenDataRepository {
         WHERE d.organization_id = $1 AND d.id = $2 AND d.status = 'ACTIVE'`, [organizationId, draftId]);
       const row = result.rows[0];
       if (!row) return null;
+      if (!row.has_published_version && row.author_membership_id !== actorMembershipId) return null;
       const provenance = await this.loadDocumentProvenance(client, [row.shared_draft_id]);
       const isGovernanceAdminOrRoot = await this.actorIsGovernanceAdminOrRoot(client, userId, organizationId);
       return mapSharedDraft(row, organizationId, {
@@ -2120,7 +2121,15 @@ export class ArdenRepository implements ArdenDataRepository {
       if (patch.management !== undefined) {
         if (!validKnowledgeMetadata(patch.management)) return { kind: "invalid-metadata" };
         const value = patch.management;
-        management = { schemaVersion: 1, type: value.type, version: value.version.trim(), expirationDate: value.expirationDate, changeNote: value.changeNote.trim() };
+        const summary = value.summary?.trim() ?? "";
+        management = {
+          schemaVersion: 1,
+          type: value.type,
+          version: value.version.trim(),
+          expirationDate: value.expirationDate,
+          changeNote: value.changeNote.trim(),
+          ...(summary ? { summary } : {}),
+        };
       }
       const isRoot = await this.actorIsRoot(client, userId, organizationId);
       let responsibleDepartmentId: string | null;

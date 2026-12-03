@@ -31,6 +31,12 @@ from arden_ai.contracts import (
     IndexGenerationManifest,
     IndexGenerationRequest,
 )
+from arden_ai.contracts.draft_summary import (
+    MAX_DRAFT_SUMMARY_CHARS,
+    DraftSummaryOutput,
+    DraftSummaryRequest,
+    DraftSummaryResponse,
+)
 from arden_ai.contracts.governed import (
     GenerationRequest,
     GenerationResponse,
@@ -74,6 +80,7 @@ MaintenanceAnalyzeV3 = Callable[
 MaintenanceSimilarityMatch = Callable[
     [MaintenanceSimilarityRequest], Awaitable[tuple[object, UsageEvent]]
 ]
+DraftSummarize = Callable[[DraftSummaryRequest], Awaitable[tuple[object, UsageEvent]]]
 
 
 def create_api(
@@ -96,6 +103,7 @@ def create_api(
     maintenance_factory: Callable[[], MaintenanceAnalyze] | None = None,
     maintenance_v3_factory: Callable[[], MaintenanceAnalyzeV3] | None = None,
     maintenance_similarity_factory: Callable[[], MaintenanceSimilarityMatch] | None = None,
+    draft_summary_factory: Callable[[], DraftSummarize] | None = None,
 ) -> FastAPI:
     application = FastAPI(
         title="Arden AI",
@@ -112,6 +120,7 @@ def create_api(
     application.state.maintenance_analyzer = None
     application.state.maintenance_analyzer_v3 = None
     application.state.maintenance_similarity_matcher = None
+    application.state.draft_summarizer = None
 
     def runtime_submission_reviewer() -> SubmissionReviewer:
         current: SubmissionReviewer | None = application.state.submission_reviewer
@@ -180,6 +189,10 @@ def create_api(
             return JSONResponse(
                 status_code=422, content={"detail": "Invalid maintenance similarity request"}
             )
+        if request.url.path == "/v1/draft-summaries":
+            return JSONResponse(
+                status_code=422, content={"detail": "Invalid draft summary request"}
+            )
         return await request_validation_exception_handler(request, error)
 
     def runtime_maintenance() -> MaintenanceAnalyze:
@@ -231,6 +244,82 @@ def create_api(
                 ) from None
             application.state.maintenance_similarity_matcher = current
         return current
+
+    def runtime_draft_summary() -> DraftSummarize:
+        current: DraftSummarize | None = application.state.draft_summarizer
+        if current is None:
+            if draft_summary_factory is None:
+                raise HTTPException(
+                    status_code=503, detail="Draft summary provider is unavailable"
+                )
+            try:
+                current = draft_summary_factory()
+            except ValueError:
+                raise HTTPException(
+                    status_code=503, detail="Draft summary provider is unavailable"
+                ) from None
+            application.state.draft_summarizer = current
+        return current
+
+    @application.post(
+        "/v1/draft-summaries",
+        response_model=DraftSummaryResponse,
+        response_model_by_alias=True,
+        dependencies=[Depends(authorize_service)],
+        tags=["draft-summary-v1"],
+    )
+    async def summarize_draft(
+        request: DraftSummaryRequest,
+        summarizer: Annotated[DraftSummarize, Depends(runtime_draft_summary)],
+    ) -> DraftSummaryResponse | JSONResponse:
+        started = time.monotonic()
+        validated_usage: UsageEvent | None = None
+        try:
+            async with asyncio.timeout(40):
+                try:
+                    raw_result, usage = await summarizer(request)
+                except ProviderOutputRejectedError as rejected_error:
+                    candidate_usage = UsageEvent.model_validate(rejected_error.usage_event)
+                    if candidate_usage.operation == "DRAFT_SUMMARY":
+                        validated_usage = candidate_usage
+                    raise
+                usage_event = UsageEvent.model_validate(usage)
+                if usage_event.operation != "DRAFT_SUMMARY":
+                    raise ValueError("Invalid draft summary usage operation")
+                validated_usage = usage_event
+                output = DraftSummaryOutput.model_validate(raw_result)
+            cleaned = " ".join(output.summary.split()).strip()
+            if not cleaned or len(cleaned) > MAX_DRAFT_SUMMARY_CHARS:
+                raise ValueError("Invalid draft summary output")
+            return DraftSummaryResponse.model_validate({
+                "contractVersion": 1,
+                "requestId": str(request.request_id),
+                "summary": cleaned,
+                "usageContractVersion": 1,
+                "usageEvents": [validated_usage.model_dump(by_alias=True)],
+            })
+        except Exception as error:
+            code = summary_failure(error)
+            logger.warning(
+                json.dumps(
+                    {
+                        "event": "draft_summary_failed",
+                        "operationId": str(request.request_id),
+                        "code": code,
+                        "durationMs": round((time.monotonic() - started) * 1_000),
+                    }
+                )
+            )
+            if validated_usage is not None:
+                return JSONResponse(
+                    status_code=502,
+                    content={
+                        "detail": {"code": code},
+                        "usageContractVersion": 1,
+                        "usageEvents": [validated_usage.model_dump(mode="json", by_alias=True)],
+                    },
+                )
+            raise HTTPException(status_code=502, detail={"code": code}) from None
 
     @application.post(
         "/v1/maintenance-analyses",

@@ -45,14 +45,12 @@ export type NavigationItem = {
   knowledgeSection?: KnowledgeSection;
 };
 
-/** Home is the published-knowledge start page (requested 15 Nov 2026); it replaced the sample My Work dashboard. */
+/** Home is the unified published-knowledge start page (ADR 0042 / ADR 0046); Ask Arden lives in the Topbar. */
 export const workNavigation: NavigationItem[] = [
   { label: "Home", shortLabel: "Home", icon: "home", view: "knowledge", knowledgeSection: "home" },
-  { label: "Master List", shortLabel: "Master", icon: "rectangle-list", view: "knowledge", knowledgeSection: "master-list" },
   { label: "My Workspace", shortLabel: "Workspace", icon: "folder", view: "personal-workspace" },
   { label: "Publishing", shortLabel: "Publish", icon: "paper-plane", view: "knowledge", knowledgeSection: "drafts" },
   { label: "Graph", shortLabel: "Graph", icon: "graph", view: "graph" },
-  { label: "Ask Arden", shortLabel: "Ask", icon: "chat", view: "ask-arden" },
 ];
 
 export const knowledgeNavigation: NavigationItem[] = [
@@ -62,6 +60,7 @@ export const knowledgeNavigation: NavigationItem[] = [
 export const adminNavigation: NavigationItem = { label: "Administration", shortLabel: "Admin", icon: "organization", view: "organization-access" };
 
 export function isNavigationItemActive(item: NavigationItem, view: WorkspaceView, knowledgeSection: KnowledgeSection): boolean {
+  if (item.knowledgeSection === "home") return view === "knowledge" && (knowledgeSection === "home" || knowledgeSection === "master-list");
   if (item.knowledgeSection === "drafts") return view === "knowledge" && ["drafts", "submissions", "create"].includes(knowledgeSection);
   return item.view === view && (!item.knowledgeSection || item.knowledgeSection === knowledgeSection);
 }
@@ -78,8 +77,11 @@ export function initialsOf(label: string): string {
   return label.split(/[\s.@]+/).filter(Boolean).map((part) => part[0]).slice(0, 2).join("").toUpperCase();
 }
 
-/** Notion-style account menu: identity, Settings, Private Archived and Trash, and sign-out. */
-function SidebarAccountMenu({ memberName, memberRole, organizationName, trashCount, onSignOut, onOpenSettings, onOpenTrash, onOpenArchive }: {
+/**
+ * Notion-style account menu: identity, Settings, Private Archived and Trash, and sign-out. The Root workspace
+ * reuses it with only the identity and sign-out, so each optional item appears only with its handler.
+ */
+export function SidebarAccountMenu({ memberName, memberRole, organizationName, trashCount, onSignOut, onOpenSettings, onOpenTrash, onOpenArchive }: {
   memberName: string;
   memberRole: string;
   organizationName: string;
@@ -142,14 +144,16 @@ function SidebarAccountMenu({ memberName, memberRole, organizationName, trashCou
           <div><strong>{memberName}</strong><small>{memberRole} · {organizationName}</small></div>
         </div>
         <div className="sidebar-account-separator" role="separator" />
-        <button type="button" role="menuitem" onClick={() => choose(onOpenSettings)}><Icon name="settings" size={15} /><b>Settings</b></button>
+        {onOpenSettings && <button type="button" role="menuitem" onClick={() => choose(onOpenSettings)}>
+          <Icon name="settings" size={15} /><b>Settings</b>
+        </button>}
         {onOpenArchive && <button type="button" role="menuitem" onClick={() => choose(onOpenArchive)}>
           <Icon name="archive" size={15} /><b>Archived</b>
         </button>}
         {onOpenTrash && <button type="button" role="menuitem" onClick={() => choose(onOpenTrash)}>
           <Icon name="trash" size={15} /><b>Trash</b>{trashCount ? <small className="sidebar-account-count" data-count={trashCount} aria-hidden="true" /> : null}
         </button>}
-        <div className="sidebar-account-separator" role="separator" />
+        {(onOpenSettings || onOpenArchive || onOpenTrash) && <div className="sidebar-account-separator" role="separator" />}
         <button type="button" role="menuitem" className="sidebar-account-signout" onClick={() => { setOpen(false); onSignOut(); }}><b>Log out</b></button>
       </div>}
     </div>

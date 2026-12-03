@@ -720,7 +720,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
   // Only the isolated Root session opens the Root workspace; member sessions never do.
   if (entryView === "system-console" && systemSession) {
     return <RootWorkspace platform={platform} sessionExpiresAt={systemSession.sessionExpiresAt}
-      onSignOut={() => finishSystemSignOut()} />;
+      rootName={systemSession.administrator.fullName || undefined} onSignOut={() => finishSystemSignOut()} />;
   }
 
   if (entryView === "system-setup") {

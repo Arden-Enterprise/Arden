@@ -78,7 +78,7 @@ function dateLabel(value: string): string {
 /**
  * The reader gives the PDF the main column and opens information over it when space is tight.
  */
-export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, informationActions, focusTarget, backLabel = "Home", onBack, onVersionChange, summaryOptions, versionError, versionBusy, onRetryVersions }: {
+export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, informationActions, focusTarget, backLabel = "Home", onBack, onVersionChange, onEditSummary, summaryOptions, versionError, versionBusy, onRetryVersions }: {
   metadata: ReaderDocumentMetadata;
   content: ReactNode;
   /** Actions for the viewer bar, such as Download PDF. */
@@ -89,13 +89,15 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
   backLabel?: string;
   onBack: () => void;
   onVersionChange?: (versionId: string) => void;
+  /** Opens a standard Flow 2 update draft focused on Document summary (ADR 0046). */
+  onEditSummary?: () => void;
   summaryOptions?: ReaderSummaryOptions;
   versionError?: boolean;
   versionBusy?: boolean;
   onRetryVersions?: () => void;
 }) {
   const earlier = metadata.earlier === true;
-  if (earlier) { summaryOptions = undefined; surfaceActions = undefined; informationActions = undefined; focusTarget = null; }
+  if (earlier) { summaryOptions = undefined; surfaceActions = undefined; informationActions = undefined; onEditSummary = undefined; focusTarget = null; }
   const [aiOpen, setAiOpen] = useState(false);
   const [panel, setPanel] = useState<ReaderAiTask | null>(null);
   const [questionMounted, setQuestionMounted] = useState(false);
@@ -257,9 +259,15 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
           </p>
         )}
         {metadata.summary && <section className="knowledge-reader-summary" aria-labelledby="document-summary-title">
-          <h3 id="document-summary-title">Summary</h3>
+          <div className="knowledge-reader-summary-header">
+            <h3 id="document-summary-title">Summary</h3>
+            {onEditSummary && <button type="button" className="island-link-button" onClick={onEditSummary}>Edit summary</button>}
+          </div>
           <p>{metadata.summary}</p>
         </section>}
+        {!metadata.summary && onEditSummary && <div className="knowledge-reader-summary-action">
+          <button type="button" className="island-link-button" onClick={onEditSummary}>Edit summary</button>
+        </div>}
         {informationActions && <div className="knowledge-reader-graph-actions">{informationActions}</div>}
       </aside>
 

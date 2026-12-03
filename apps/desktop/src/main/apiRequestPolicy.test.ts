@@ -1009,3 +1009,23 @@ it("allows Publishing department scope, discard-update, transfer-department, F4-
     assert.equal(validateDesktopApiRequest({ path: `${orgPrefix}/knowledge/graph?contributorId=not-a-uuid`, method: "GET" }), false);
   }
 });
+
+it("allows draft AI summary POST with main-owned 45s timeout on member and Root routes (T-24)", () => {
+  for (const orgPrefix of [
+    `/api/v1/organizations/${organizationId}`,
+    `/api/v1/root/organizations/${organizationId}`,
+  ]) {
+    const path = `${orgPrefix}/knowledge/drafts/${sourcePrivateVersionId}/summary-draft`;
+    assert.equal(validateDesktopApiRequest({ path, method: "POST" }), true);
+    assert.equal(validateDesktopApiRequest({ path, method: "POST", body: "{}" }), true);
+    assert.equal(desktopApiTimeout({ path, method: "POST" }), 45_000);
+    assert.equal(desktopApiTimeout({ path, method: "POST", timeoutMs: 10_000 }), 45_000);
+    // Rejects arbitrary bodies, GET, query strings, ETag, idempotencyKey, and renderer-supplied timeoutMs.
+    assert.equal(validateDesktopApiRequest({ path, method: "GET" }), false);
+    assert.equal(validateDesktopApiRequest({ path, method: "POST", body: '{"text":"inject"}' }), false);
+    assert.equal(validateDesktopApiRequest({ path: `${path}?extra=1`, method: "POST" }), false);
+    assert.equal(validateDesktopApiRequest({ path, method: "POST", ifMatch: '"1"' }), false);
+    assert.equal(validateDesktopApiRequest({ path, method: "POST", idempotencyKey }), false);
+    assert.equal(validateDesktopApiRequest({ path, method: "POST", timeoutMs: 30_000 }), false);
+  }
+});
