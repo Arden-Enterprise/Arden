@@ -34,7 +34,7 @@ function AiIcon({ action }: { action: keyof typeof aiIcons }) {
 export function WritingActionPanel({
   platform, organizationId, text, scope, onApply, onClose, canApply = true,
   anchor, source, focusOnOpen, clipboard, formatting, aiEnabled = true, emptyMessage, onOrganize, onRewrite,
-  dock = false, structuredImprove,
+  dock = false, structuredImprove, onImprove,
 }: {
   platform: Platform; organizationId: string; text: string; scope: "SELECTION" | "PAGE";
   onApply: (replacement: string, action: WritingAction) => boolean | void; onClose: (restoreFocus: boolean) => void;
@@ -51,6 +51,7 @@ export function WritingActionPanel({
   onRewrite?: () => void;
   dock?: boolean;
   structuredImprove?: { input: string; preview: (result: string) => string | null };
+  onImprove?: () => void;
 }) {
   const [pending, setPending] = useState<WritingAction | null>(null);
   const [result, setResult] = useState<(WritingResult & { action: WritingAction; preview?: string }) | null>(null);
@@ -203,7 +204,8 @@ export function WritingActionPanel({
         {dock ? <Icon name="layers" size={16} /> : <AiIcon action="REFORMAT" />}
         <span>Organize note{dock && <small>Group the note into clearer sections</small>}</span>
       </button>}
-      {showImprove && <button type="button" aria-label="Improve Writing" disabled={clipboardPending || !editable("IMPROVE")} onClick={() => void run("IMPROVE")}>
+      {showImprove && <button type="button" aria-label="Improve Writing" disabled={clipboardPending || !editable("IMPROVE")}
+        onClick={() => { if (onImprove) onImprove(); else void run("IMPROVE"); }}>
         <AiIcon action="IMPROVE" /><span>Improve Writing{dock && <small>Polish wording and grammar</small>}</span></button>}
       {showRewrite && <button type="button" aria-label="Rewrite…" disabled={clipboardPending} onClick={onRewrite}>
         {dock ? <Icon name="edit" size={16} /> : <AiIcon action="IMPROVE" />}
