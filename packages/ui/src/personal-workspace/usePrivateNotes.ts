@@ -168,7 +168,7 @@ export function usePrivateNotes(initialNotes: PrivateNote[], initialCollections:
     } catch (cause) {
       if (generation === loadGeneration.current) {
         dispatch({ type: "reset", notes: [] });
-        setError(cause instanceof Error ? cause.message : "Couldn’t load My Workspace.");
+        setError(cause instanceof Error ? cause.message : "Couldn’t load Workspace.");
       }
     } finally {
       if (generation === loadGeneration.current) setLoading(false);

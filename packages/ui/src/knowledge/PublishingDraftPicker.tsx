@@ -50,7 +50,7 @@ export function PublishingDraftPicker({ notes, initialSource, isLoading, onCance
           <Icon name="document" size={16} />{busy ? "Creating draft…" : "Create draft"}
         </button>
       </> : !isLoading && <p>No source files or notes yet.</p>}
-      {onOpenWorkspace && <button type="button" className="island-link-button" disabled={busy} onClick={onOpenWorkspace}>Open My Workspace</button>}
+      {onOpenWorkspace && <button type="button" className="island-link-button" disabled={busy} onClick={onOpenWorkspace}>Open Workspace</button>}
     </form>
   </section>;
 }

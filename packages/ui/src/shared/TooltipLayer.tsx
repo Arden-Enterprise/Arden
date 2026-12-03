@@ -59,6 +59,7 @@ export function TooltipLayer() {
           ?? next.closest<HTMLElement>(".arden-app-shell") ?? document.body;
         instance = tippy(reference, {
           theme: "arden", content, trigger: "manual", duration: 0, touch: false,
+          placement: next.dataset.tooltipPlacement === "right" ? "right" : "top",
           interactive: true, aria: { content: "describedby", expanded: false },
           appendTo: container, ignoreAttributes: true, maxWidth: 320, zIndex: 1100,
           popperOptions: { strategy: "fixed" }, offset: [0, 6],

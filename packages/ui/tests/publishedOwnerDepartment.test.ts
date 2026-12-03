@@ -39,8 +39,8 @@ describe("published owner department display", () => {
     render(createElement(ServerKnowledgeFeaturePage, {
       platform, organizationId: "org", organizationName: "Example", view: "knowledge",
       active: true, contextOpen: false, onToggleContext: vi.fn(),
+      routeRequest: { location: { kind: "shared-list" }, navigationId: "show-shared" },
     }));
-    fireEvent.click(await screen.findByRole("tab", { name: /Other documents/ }));
     await screen.findByRole("button", { name: "Read Employee lifecycle guide" });
     expect(screen.getByRole("cell", { name: owner, exact: true })).toBeTruthy();
     expect(screen.queryByText("Unassigned")).toBeNull();
@@ -61,8 +61,8 @@ describe("published owner department display", () => {
     render(createElement(ServerKnowledgeFeaturePage, {
       platform: "web", organizationId: "org", organizationName: "Example", view: "knowledge",
       active: true, contextOpen: false, onToggleContext: vi.fn(),
+      routeRequest: { location: { kind: "shared-list" }, navigationId: "show-shared" },
     }));
-    fireEvent.click(await screen.findByRole("tab", { name: /Other documents/ }));
     await screen.findByRole("button", { name: "Read Employee lifecycle guide" });
     expect(screen.getByRole("cell", { name: "Engineering", exact: true })).toBeTruthy();
   });

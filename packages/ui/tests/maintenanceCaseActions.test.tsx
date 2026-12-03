@@ -161,12 +161,12 @@ describe("maintenance case actions", () => {
     expect(analysis).toHaveBeenCalledTimes(2);
   }, 10_000);
 
-  it("keeps a case opened in Reviews out of Home → My reports", async () => {
+  it("keeps a case opened in Reviews out of the existing My reports route", async () => {
     const { view, openCase } = openReviews();
     await openCase();
     expect(await screen.findByLabelText("Reporter explanation")).toBeTruthy();
-    view.rerender(createElement(ServerKnowledgeFeaturePage, { ...props, view: "knowledge" }));
-    fireEvent.click(await screen.findByRole("tab", { name: /My reports/ }));
+    view.rerender(createElement(ServerKnowledgeFeaturePage, { ...props, view: "knowledge",
+      routeRequest: { location: { kind: "reports" }, navigationId: "show-reports" } }));
     expect(await screen.findByText("No reports yet")).toBeTruthy();
     expect(screen.queryByLabelText("Reporter explanation")).toBeNull();
   });

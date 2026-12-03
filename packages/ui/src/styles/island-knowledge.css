@@ -35,7 +35,6 @@
 .knowledge-version-preview > .pdf-reader { height: min(65vh, 720px); min-height: 380px; }
 
 /* Library */
-.knowledge-library-tabs { margin-bottom: 20px; }
 .knowledge-result-name { width: 100%; }
 .contribution-reason { margin: 0; }
 .contribution-reason p { color: var(--arden-text-primary); }

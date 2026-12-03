@@ -51,7 +51,7 @@ async function openNote() {
   await waitFor(() => expect(controllerRef.selectedNote?.sourceVersionId).toBe("v1"));
 }
 
-describe("My Workspace item actions", () => {
+describe("Workspace item actions", () => {
   it("opens people sharing directly", async () => {
     await openNote();
     fireEvent.click(screen.getByRole("button", { name: "Share with people" }));

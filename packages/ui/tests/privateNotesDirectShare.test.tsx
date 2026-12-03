@@ -139,7 +139,7 @@ describe("Items shared with me", () => {
   it("lists direct shares apart from publications and opens a PDF read-only without Download", async () => {
     const onOpen = vi.fn();
     render(createElement(DirectSharesSection, { platform: "web", organizationId: "org", refreshKey: 0, onOpen }));
-    const section = await screen.findByRole("region", { name: "Shared directly — not reviewed" });
+    const section = await screen.findByRole("region", { name: "Shared directly" });
     expect(section.textContent).toContain("Shared by Khoi");
     expect(section.textContent).toContain("Not reviewed");
     fireEvent.click(within(section).getByRole("button", { name: /Signed contract/ }));

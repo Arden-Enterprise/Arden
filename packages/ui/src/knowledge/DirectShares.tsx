@@ -13,7 +13,7 @@ const failure = (cause: unknown, fallback: string) => cause instanceof ApiError 
 
 /**
  * Decision 0034 (spec F03-SHR): items colleagues shared with this member directly. They are listed apart from
- * approved publications and always labelled as not reviewed. Nothing shows while there are none.
+ * approved publications and always labelled as not reviewed.
  */
 export function DirectSharesSection({ platform, organizationId, refreshKey, onOpen }: {
   platform: Platform; organizationId: string; refreshKey: number; onOpen: (itemId: string) => void;
@@ -33,19 +33,20 @@ export function DirectSharesSection({ platform, organizationId, refreshKey, onOp
 
   if (error) return <p className="admin-feedback is-error" role="alert">{error}{" "}
     <button type="button" className="pn-link-button" onClick={() => setAttempt((value) => value + 1)}>Try again</button></p>;
-  if (!items?.length) return null;
   return <section className="direct-shares" aria-labelledby="direct-shares-title">
     <div className="direct-shares-heading">
-      <h2 id="direct-shares-title">Shared directly — not reviewed</h2>
+      <h2 id="direct-shares-title">Shared directly</h2>
     </div>
-    <ul className="direct-share-list">{items.map((item) => <li key={item.id}>
+    {items === null ? <p className="km-empty-inline" role="status">Loading shared items…</p>
+      : items.length === 0 ? <p className="km-empty-inline">No items shared directly with you.</p>
+      : <ul className="direct-share-list">{items.map((item) => <li key={item.id}>
       <button type="button" className="direct-share-row" onClick={() => onOpen(item.id)}>
         <Icon name={item.kind === "pdf" ? "pdf" : "document"} size={16} />
         <span className="direct-share-copy"><strong>{item.title}</strong>
           <span>Shared by {item.ownerName} · {shortDate(item.sharedAt)}</span></span>
         <span className="island-chip">Not reviewed</span>
       </button>
-    </li>)}</ul>
+    </li>)}</ul>}
   </section>;
 }
 
@@ -56,7 +57,7 @@ export function DirectSharesSection({ platform, organizationId, refreshKey, onOp
 type SharedItemReaderProps = {
   platform: Platform; organizationId: string; itemId: string;
   renderText: (item: SharedItem) => ReactNode;
-  onBack: () => void;
+  backLabel?: string; onBack: () => void;
   /** Called when the item is no longer shared with this member. */
   onLost: () => void;
 };
@@ -65,7 +66,7 @@ export function SharedItemReader(props: SharedItemReaderProps) {
   return <LiveSharedItemReader key={`${props.platform}:${props.organizationId}:${props.itemId}`} {...props} />;
 }
 
-function LiveSharedItemReader({ platform, organizationId, itemId, renderText, onBack, onLost }: SharedItemReaderProps) {
+function LiveSharedItemReader({ platform, organizationId, itemId, renderText, backLabel = "Back to Home", onBack, onLost }: SharedItemReaderProps) {
   const { item, error, pending, unavailable, root, refresh, reportAccessFailure } = useLiveSharedItem(platform, organizationId, itemId, onLost);
   const loadPdf = useCallback(async (id: string, signal?: AbortSignal) => {
     try { return await loadSharedPdf(platform, organizationId, id, signal); }
@@ -74,7 +75,7 @@ function LiveSharedItemReader({ platform, organizationId, itemId, renderText, on
 
   const label = item ? <p className="shared-item-label" role="note"><Icon name="people" size={13} />
     Shared by {item.ownerName} — not reviewed · view only</p> : null;
-  const back = <button type="button" className="secondary-button" onClick={onBack}>Back to Home</button>;
+  const back = <button type="button" className="secondary-button" onClick={onBack}>{backLabel}</button>;
   const updates = <>
     {error && <p className="admin-feedback is-error" role="alert">{error}{" "}
       {!unavailable && <button type="button" className="pn-link-button" onClick={refresh}>Try again</button>}</p>}
