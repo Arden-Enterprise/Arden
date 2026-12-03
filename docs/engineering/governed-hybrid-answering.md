@@ -47,9 +47,27 @@ batch. It rechecks permissions before the retry, then restores the original
 baseline after two failed attempts. A client disconnect aborts the in-flight
 transport through Arden-AI and does not trigger a retry or an answer append.
 Latency and outcomes are logged without passage content or raw scores.
-No database or index change is required. See [Coolify settings](operations.md#enable-jev-reranking-in-coolify),
-[the evaluation plan](ask-arden-jev-rerank-evaluation.md) and
+No database or index change is required for reranking. See [Coolify settings](operations.md#enable-jev-reranking-in-coolify)
+and
 [OpenRouter System One](https://openrouter.ai/docs/client-sdks/python/sdks/systemone/README.md).
+
+### Jev acceptance
+
+Compare Jev and RRF on the same authorized candidate pools. Label Vietnamese
+queries and passages for exact policy terms, paraphrases, diacritics,
+mixed-language text, confusing versions and unsupported questions. Compare
+nDCG, Recall and citation correctness. Record rerank and end-to-end p50/p95,
+fallback rate, input tokens and the actual provider/model from the staging
+deployment region. Use approved synthetic or public content for the benchmark
+and verify the TypeSafe route and zero-data-retention settings.
+
+Published results for Jev 1.13 on Vietnamese classification and public reranking
+benchmarks motivate testing. Arden's offline RRF harness measured Recall@5 of
+1.0 and MRR@5 of 0.9375 on ten synthetic cases without scope violations.
+The live Vietnamese ranking and end-to-end latency acceptance remains open.
+[Vietnamese benchmark](https://arxiv.org/html/2610.31422v1)
+· [Reranking benchmark](https://arxiv.org/html/2611.37664v1)
+· [Arden evaluation harness](../../services/ai/README.md)
 
 ## Original contract and acceptance (temporal clauses superseded)
 
