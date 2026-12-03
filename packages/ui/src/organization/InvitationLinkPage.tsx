@@ -132,36 +132,22 @@ export function InvitationLinkPage({ platform, token, authenticated = false, ses
   };
 
   const createRoutedAccount = async () => {
-    let accepted: boolean;
     try {
-      accepted = (await createInvitationAccount(platform, token, fullName.trim(), password)).accepted;
+      await createInvitationAccount(platform, token, fullName.trim(), password);
     } catch (cause) {
       showRoutedAccountError(cause);
       return;
     }
-    // The account exists and this browser is signed in from here on, even if loading the session fails.
+    // Decision 0038 as refined on 4 December 2026: the account is already confirmed, so no
+    // confirmation email is sent; the person signs in next and that sign-in accepts the invitation.
     setPassword("");
-    setSignedIn(true);
-    try {
-      const updatedSession = await currentSession(platform);
-      onSessionChange?.(updatedSession);
-      if (updatedSession.actor?.email) setCurrentAccountEmail(updatedSession.actor.email);
-      if (accepted) onAccepted(updatedSession);
-      else setMessage("Your account is ready. Accept the invitation to continue.");
-    } catch {
-      setMessage(accepted
-        ? "Your account is ready and you joined the organization. Reload to open your workspace."
-        : "Your account is ready. Accept the invitation to continue.");
-    }
+    setMode("sign-in");
+    setMessage("Account created. Sign in to accept the invitation.");
   };
 
   const showRoutedAccountError = (cause: unknown) => {
     if (cause instanceof ApiError && cause.code === "ACCOUNT_ALREADY_EXISTS") {
       setError("An account already exists for this email. Sign in to accept the invitation.");
-      setMode("sign-in");
-      setPassword("");
-    } else if (cause instanceof ApiError && cause.code === "ACCOUNT_CREATED_SIGN_IN_REQUIRED") {
-      setMessage("Your account was created. Sign in to accept the invitation.");
       setMode("sign-in");
       setPassword("");
     } else if (cause instanceof ApiError && cause.code === "ACCOUNT_SETUP_UNAVAILABLE") {
@@ -484,7 +470,7 @@ export function InvitationLinkPage({ platform, token, authenticated = false, ses
                   )}
                   <NewPasswordField value={password} onChange={setPassword} />
                   <button type="submit" className="auth-primary" disabled={busy}>
-                    {busy ? "Creating account…" : "Create account and accept"}
+                    {busy ? "Creating account…" : routed ? "Create account" : "Create account and accept"}
                   </button>
                 </form>
               )}

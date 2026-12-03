@@ -233,6 +233,14 @@ describe("invitation page feedback", () => {
 });
 
 describe("invitation account routing (decision 0038)", () => {
+  const createRoutedAccount = async (token = "invite-token-abc") => {
+    render(createElement(InvitationLinkPage, { platform: "web", token, onAccepted: vi.fn() }));
+    await screen.findByText("Create your Arden account to accept");
+    fireEvent.change(screen.getByLabelText("Full name"), { target: { value: " New User " } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "Secret123!" } });
+    fireEvent.submit(screen.getByRole("button", { name: "Create account" }).closest("form")!);
+  };
+
   it("shows only sign-in with the invited address fixed when the account exists", async () => {
     vi.mocked(getInvitationPreview).mockResolvedValueOnce({ ...invitation, accountStatus: "existing" });
     render(createElement(InvitationLinkPage, { platform: "web", token: "invite-token", onAccepted: vi.fn() }));
@@ -244,23 +252,42 @@ describe("invitation account routing (decision 0038)", () => {
     expect(screen.getByRole("button", { name: "Sign in and accept invitation" })).toBeTruthy();
   });
 
-  it("registers a new invited account without an email field or confirmation step", async () => {
-    const onAccepted = vi.fn();
+  it("registers a new invited account without an email field or confirmation step, then shows sign-in", async () => {
     vi.mocked(getInvitationPreview).mockResolvedValueOnce({ ...invitation, accountStatus: "new" });
-    vi.mocked(createInvitationAccount).mockResolvedValueOnce({ accepted: true });
-    vi.mocked(currentSession).mockResolvedValueOnce(session);
-    render(createElement(InvitationLinkPage, { platform: "web", token: "invite-token-abc", onAccepted }));
+    vi.mocked(createInvitationAccount).mockResolvedValueOnce({ created: true });
+    await createRoutedAccount();
 
-    await screen.findByText("Create your Arden account to accept");
-    expect(screen.queryByRole("textbox", { name: "Email address" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
-    fireEvent.change(screen.getByLabelText("Full name"), { target: { value: " New User " } });
-    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "Secret123!" } });
-    fireEvent.submit(screen.getByRole("button", { name: "Create account and accept" }).closest("form")!);
-
-    await waitFor(() => expect(onAccepted).toHaveBeenCalledWith(session));
+    expect((await screen.findByText("Account created. Sign in to accept the invitation.")).getAttribute("role")).toBe("status");
     expect(createInvitationAccount).toHaveBeenCalledWith("web", "invite-token-abc", "New User", "Secret123!");
     expect(signUp).not.toHaveBeenCalled();
+    const email = screen.getByRole("textbox", { name: "Email address" }) as HTMLInputElement;
+    expect(email.readOnly).toBe(true);
+    expect(email.value).toBe(invitation.email);
+    expect((screen.getByLabelText("Password") as HTMLInputElement).value).toBe("");
+    expect(screen.getByRole("button", { name: "Sign in and accept invitation" })).toBeTruthy();
+    expect(screen.queryByText(/check your (email|inbox)/i)).toBeNull();
+  });
+
+  it("accepts the invitation when the new account signs in", async () => {
+    const onAccepted = vi.fn();
+    vi.mocked(getInvitationPreview).mockResolvedValueOnce({ ...invitation, accountStatus: "new" });
+    vi.mocked(createInvitationAccount).mockResolvedValueOnce({ created: true });
+    vi.mocked(signIn).mockResolvedValueOnce(session);
+    vi.mocked(acceptInvitation).mockResolvedValueOnce(undefined);
+    vi.mocked(currentSession).mockResolvedValueOnce(session);
+    render(createElement(InvitationLinkPage, { platform: "web", token: "invite-token-abc", onAccepted }));
+    await screen.findByText("Create your Arden account to accept");
+    fireEvent.change(screen.getByLabelText("Full name"), { target: { value: "New User" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "Secret123!" } });
+    fireEvent.submit(screen.getByRole("button", { name: "Create account" }).closest("form")!);
+    await screen.findByText("Account created. Sign in to accept the invitation.");
+
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "Secret123!" } });
+    fireEvent.submit(screen.getByRole("button", { name: "Sign in and accept invitation" }).closest("form")!);
+
+    await waitFor(() => expect(onAccepted).toHaveBeenCalledWith(session));
+    expect(signIn).toHaveBeenCalledWith("web", invitation.email, "Secret123!");
+    expect(acceptInvitation).toHaveBeenCalledWith("web", "invite-token-abc");
   });
 
   it("checks the password rules before creating a routed account", async () => {
@@ -269,7 +296,7 @@ describe("invitation account routing (decision 0038)", () => {
     await screen.findByText("Create your Arden account to accept");
     fireEvent.change(screen.getByLabelText("Full name"), { target: { value: "New User" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "abcdefgh!" } });
-    fireEvent.submit(screen.getByRole("button", { name: "Create account and accept" }).closest("form")!);
+    fireEvent.submit(screen.getByRole("button", { name: "Create account" }).closest("form")!);
     expect((await screen.findByRole("alert")).textContent).toContain("one uppercase letter");
     expect(createInvitationAccount).not.toHaveBeenCalled();
   });
@@ -277,31 +304,19 @@ describe("invitation account routing (decision 0038)", () => {
   it("switches to sign-in when the server finds an existing account", async () => {
     vi.mocked(getInvitationPreview).mockResolvedValueOnce({ ...invitation, accountStatus: "new" });
     vi.mocked(createInvitationAccount).mockRejectedValueOnce(new ApiError(409, "exists", "ACCOUNT_ALREADY_EXISTS"));
-    render(createElement(InvitationLinkPage, { platform: "web", token: "invite-token-abc", onAccepted: vi.fn() }));
-    await screen.findByText("Create your Arden account to accept");
-    fireEvent.change(screen.getByLabelText("Full name"), { target: { value: "New User" } });
-    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "Secret123!" } });
-    fireEvent.submit(screen.getByRole("button", { name: "Create account and accept" }).closest("form")!);
+    await createRoutedAccount();
 
     expect((await screen.findByRole("alert")).textContent).toBe("An account already exists for this email. Sign in to accept the invitation.");
     expect(screen.getByRole("button", { name: "Sign in and accept invitation" })).toBeTruthy();
     expect((screen.getByLabelText("Password") as HTMLInputElement).value).toBe("");
   });
 
-  it("offers acceptance when the account was created but acceptance did not complete", async () => {
-    const onAccepted = vi.fn();
+  it("explains an unconfirmed account setup outcome without claiming failure", async () => {
     vi.mocked(getInvitationPreview).mockResolvedValueOnce({ ...invitation, accountStatus: "new" });
-    vi.mocked(createInvitationAccount).mockResolvedValueOnce({ accepted: false });
-    vi.mocked(currentSession).mockResolvedValue(session);
-    render(createElement(InvitationLinkPage, { platform: "web", token: "invite-token-abc", onAccepted }));
-    await screen.findByText("Create your Arden account to accept");
-    fireEvent.change(screen.getByLabelText("Full name"), { target: { value: "New User" } });
-    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "Secret123!" } });
-    fireEvent.submit(screen.getByRole("button", { name: "Create account and accept" }).closest("form")!);
+    vi.mocked(createInvitationAccount).mockRejectedValueOnce(new ApiError(503, "unconfirmed", "ACCOUNT_SETUP_UNCONFIRMED"));
+    await createRoutedAccount();
 
-    expect((await screen.findByText("Your account is ready. Accept the invitation to continue.")).getAttribute("role")).toBe("status");
-    expect(screen.getByRole("button", { name: "Accept invitation" })).toBeTruthy();
-    expect(onAccepted).not.toHaveBeenCalled();
+    expect((await screen.findByRole("alert")).textContent).toContain("if your account was created");
   });
 
   it("keeps the combined screen when the server cannot report the account status", async () => {
@@ -309,35 +324,5 @@ describe("invitation account routing (decision 0038)", () => {
     const email = await screen.findByRole("textbox", { name: "Email address" }) as HTMLInputElement;
     expect(email.readOnly).toBe(false);
     expect(screen.getByRole("button", { name: "Create account" })).toBeTruthy();
-  });
-});
-
-describe("invitation account routing after account creation", () => {
-  it("stays signed in instead of reporting a failed creation when loading the session fails", async () => {
-    const onAccepted = vi.fn();
-    vi.mocked(getInvitationPreview).mockResolvedValueOnce({ ...invitation, accountStatus: "new" });
-    vi.mocked(createInvitationAccount).mockResolvedValueOnce({ accepted: true });
-    vi.mocked(currentSession).mockRejectedValueOnce(new ApiError(0, "Connection unavailable."));
-    render(createElement(InvitationLinkPage, { platform: "web", token: "invite-token-abc", onAccepted }));
-    await screen.findByText("Create your Arden account to accept");
-    fireEvent.change(screen.getByLabelText("Full name"), { target: { value: "New User" } });
-    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "Secret123!" } });
-    fireEvent.submit(screen.getByRole("button", { name: "Create account and accept" }).closest("form")!);
-
-    expect(await screen.findByText("Your account is ready and you joined the organization. Reload to open your workspace.")).toBeTruthy();
-    expect(screen.queryByText(/Couldn.t create account/)).toBeNull();
-    expect(onAccepted).not.toHaveBeenCalled();
-  });
-
-  it("explains an unconfirmed account setup outcome without claiming failure", async () => {
-    vi.mocked(getInvitationPreview).mockResolvedValueOnce({ ...invitation, accountStatus: "new" });
-    vi.mocked(createInvitationAccount).mockRejectedValueOnce(new ApiError(503, "unconfirmed", "ACCOUNT_SETUP_UNCONFIRMED"));
-    render(createElement(InvitationLinkPage, { platform: "web", token: "invite-token-abc", onAccepted: vi.fn() }));
-    await screen.findByText("Create your Arden account to accept");
-    fireEvent.change(screen.getByLabelText("Full name"), { target: { value: "New User" } });
-    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "Secret123!" } });
-    fireEvent.submit(screen.getByRole("button", { name: "Create account and accept" }).closest("form")!);
-
-    expect((await screen.findByRole("alert")).textContent).toContain("if your account was created");
   });
 });

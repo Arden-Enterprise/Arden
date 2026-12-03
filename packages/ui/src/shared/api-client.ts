@@ -1021,9 +1021,9 @@ export async function getInvitationPreview(platform: Platform, token: string): P
   return request<InvitationPreview>(platform, `/api/v1/invitations/${encodeURIComponent(token)}`);
 }
 
-/** Creates a confirmed account for the invited address, signs in and accepts the invitation. */
-export async function createInvitationAccount(platform: Platform, token: string, fullName: string, password: string): Promise<{ accepted: boolean }> {
-  return request<{ accepted: boolean }>(platform, `/api/v1/invitations/${encodeURIComponent(token)}/account`, {
+/** Creates an already-confirmed account for the invited address; the person signs in next to accept. */
+export async function createInvitationAccount(platform: Platform, token: string, fullName: string, password: string): Promise<{ created: true }> {
+  return request<{ created: true }>(platform, `/api/v1/invitations/${encodeURIComponent(token)}/account`, {
     method: "POST", body: JSON.stringify({ fullName, password }),
   });
 }
