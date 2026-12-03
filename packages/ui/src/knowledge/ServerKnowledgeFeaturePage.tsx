@@ -1239,16 +1239,17 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     if (previousPublicationView.current !== publicationView) publicationRequest.current += 1;
     previousPublicationView.current = publicationView;
   }, [publicationView]);
-  const openPublished = (id: string, source?: "library" | "master-list" | "shared-list") => {
+  const openPublished = (id: string, source?: "library" | "home-organization" | "master-list" | "shared-list") => {
     const request = ++publicationRequest.current;
-    const scopedList = source === "master-list" || source === "shared-list";
+    const orgScopedList = source === "master-list" || source === "home-organization";
+    const scopedList = orgScopedList || source === "shared-list";
     return run(async () => {
       try {
         const loaded = await loadPublishedKnowledge(platform, organizationId, id);
         if (request !== publicationRequest.current) return;
-        const matchesList = source === "master-list" ? isOrganizationPublication(loaded) : loaded.targetReaders?.mode !== "ORGANIZATION";
+        const matchesList = orgScopedList ? isOrganizationPublication(loaded) : loaded.targetReaders?.mode !== "ORGANIZATION";
         if (scopedList && (loaded.id !== id || !matchesList)) {
-          const viewLabel = source === "master-list" ? "Knowledge Base" : "Shared with me";
+          const viewLabel = source === "master-list" ? "Knowledge Base" : source === "home-organization" ? "Home" : "Shared with me";
           throw new ApiError(404, `This document is unavailable in ${viewLabel}.`);
         }
         if (source) {
@@ -1266,6 +1267,9 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         } else if (source === "shared-list") {
           if (screen === "library" && librarySection === "shared" && unavailable) void refreshShared();
           setLibrarySection("shared"); setScreen("library");
+        } else if (source === "home-organization") {
+          if (screen === "library" && librarySection === "organization" && unavailable) void home.refresh("organization");
+          setLibrarySection("organization"); setScreen("library");
         } else if (unavailable) {
           void home.refresh("organization");
         }
@@ -2395,7 +2399,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             query={query} filters={sharedFilters} onFilters={setSharedFilters}
             newlyPublished={<NewlyPublishedSection state={{ ...home.views.organization, items: home.views.organization.items.map(item =>
               ({ ...item, responsibleDepartmentName: publicationDepartmentName(item) })) }}
-              onRetry={() => void home.refresh("organization")} onOpen={id => void openPublished(id, "library")} />}
+              onRetry={() => void home.refresh("organization")} onOpen={id => void openPublished(id, "home-organization")} />}
             onBrowseMasterList={filters => {
               setMasterFilters(filters);
               setQueries(previous => ({ ...previous, "master-list": "" }));

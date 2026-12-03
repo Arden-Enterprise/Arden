@@ -74,8 +74,26 @@ describe("server-backed navigation availability", () => {
 });
 
 describe("Home as the start page", () => {
-  it("opens Home first and keeps Home, Ask, Notes and Reviews on the phone tab bar", () => {
+  it("opens Home first and caps the phone tab bar to primary destinations (max 5 tabs)", () => {
     expect(workNavigation[0]).toEqual(expect.objectContaining({ label: "Home", view: "knowledge", icon: "home" }));
     expect([...workNavigation, ...knowledgeNavigation].map((item) => item.view)).not.toContain("my-work");
+    const withReviews = render(createElement(MobileTabIsland, {
+      activeView: "knowledge", knowledgeSection: "master-list", authenticated: true, showAdmin: true,
+      showReviews: true, assignedReviewCount: 3, onNavigate: () => undefined,
+    }));
+    const buttons = Array.from(withReviews.container.querySelectorAll("button"));
+    expect(buttons.map((button) => button.getAttribute("aria-label")))
+      .toEqual(["Home", "Knowledge Base", "Workspace", "Publishing", "Reviews, 3 assigned"]);
+    expect(buttons[0]?.getAttribute("aria-current")).toBeNull();
+    expect(buttons[1]?.getAttribute("aria-current")).toBe("page");
+    withReviews.rerender(createElement(MobileTabIsland, {
+      activeView: "knowledge", knowledgeSection: "home", authenticated: true, showAdmin: false,
+      showReviews: false, onNavigate: () => undefined,
+    }));
+    const memberButtons = Array.from(withReviews.container.querySelectorAll("button"));
+    expect(memberButtons.map((button) => button.getAttribute("aria-label")))
+      .toEqual(["Home", "Knowledge Base", "Workspace", "Publishing"]);
+    expect(memberButtons[0]?.getAttribute("aria-current")).toBe("page");
+    expect(memberButtons[1]?.getAttribute("aria-current")).toBeNull();
   });
 });

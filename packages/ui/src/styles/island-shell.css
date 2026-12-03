@@ -526,7 +526,7 @@
   }
   .mobile-tab-island > button {
     position: relative; display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 0; height: 56px;
-    padding: 0; border: 0; border-radius: 10px; color: var(--arden-text-secondary); background: transparent; font-size: 11px; font-weight: 600;
+    padding: 0 2px; border: 0; border-radius: 10px; color: var(--arden-text-secondary); background: transparent; font-size: 11px; font-weight: 600;
   }
   .mobile-tab-island > button > span {
     max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -535,7 +535,7 @@
   .mobile-tab-island button.is-active svg { color: var(--arden-violet-hover); }
   .mobile-tab-island button:disabled { color: var(--arden-text-disabled); }
   .mobile-tab-island small {
-    position: absolute; top: 6px; left: calc(50% + 6px); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 5px;
+    position: absolute; top: 4px; right: 4px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 5px;
     color: var(--arden-on-accent); background: var(--arden-violet); font-size: 10px; line-height: 18px; text-align: center;
   }
   .arden-app-shell.is-nav-open .mobile-tab-island { display: none; }

@@ -65,6 +65,10 @@ describe("workspace routes", () => {
     rememberReturnPath("/drafts/draft-1");
     expect(takeReturnPath()).toBe("/publishing/drafts/draft-1");
     expect(takeReturnPath()).toBeNull();
+    rememberReturnPath("/master-list");
+    expect(takeReturnPath()).toBe("/knowledge-base");
+    rememberReturnPath("/master-list/version-1");
+    expect(takeReturnPath()).toBe("/knowledge-base/version-1");
   });
 });
 
@@ -327,6 +331,7 @@ describe("ArdenShell browser history", () => {
     fireEvent.click(nav.getByRole("button", { name: "Knowledge Base" }));
     const table = within(await screen.findByRole("table", { name: "Knowledge Base" }));
     await waitFor(() => expect(window.location.pathname).toBe("/knowledge-base"));
+    expect(within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByText("Knowledge Base")).toBeTruthy();
     expect(nav.getByRole("button", { name: "Knowledge Base" }).getAttribute("aria-current")).toBe("page");
     expect(table.queryByText(departmentPublication.title)).toBeNull();
     const search = screen.getByRole("searchbox", { name: "Search organization documents" });
@@ -335,10 +340,86 @@ describe("ArdenShell browser history", () => {
     fireEvent.click(table.getByRole("button", { name: /Read Annual leave policy/ }));
     await screen.findByRole("heading", { name: organizationPublication.title });
     await waitFor(() => expect(window.location.pathname).toBe("/knowledge-base/organization-policy"));
+    await waitFor(() => expect(nav.getByRole("button", { name: "Knowledge Base" }).getAttribute("aria-current")).toBe("page"));
+    expect(nav.getByRole("button", { name: "Home" }).getAttribute("aria-current")).toBeNull();
     expect(load).toHaveBeenCalledWith("web", "org-1", organizationPublication.id);
     fireEvent.click(within(screen.getByRole("main")).getByRole("button", { name: "Knowledge Base" }));
     expect(await screen.findByDisplayValue("annual leave")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Read Business travel/ })).toBeNull();
+  });
+
+  it("canonicalizes legacy /master-list reloads, steps Back across Home -> Knowledge Base -> Document, and returns Newly published reads to Home", async () => {
+    const guide: apiClient.PublishedKnowledge = { ...organizationPublication,
+      management: { type: "Guide", version: "1.0", expirationDate: null, changeNote: "" } };
+    vi.mocked(apiClient.listPublishedKnowledge).mockImplementation(async (_platform, _org, scope) =>
+      scope === "ORGANIZATION" ? [guide] : []);
+    vi.spyOn(apiClient, "loadPublishedKnowledge").mockResolvedValue(guide);
+
+    // 1. Legacy /master-list reload canonicalizes to /knowledge-base with Knowledge Base active.
+    window.history.replaceState(null, "", "/master-list");
+    await enterWorkspace();
+    await screen.findByRole("heading", { name: "Knowledge Base" });
+    await waitFor(() => expect(window.location.pathname).toBe("/knowledge-base"));
+    let nav = within(screen.getByRole("navigation", { name: "Workspace" }));
+    await waitFor(() => expect(nav.getByRole("button", { name: "Knowledge Base" }).getAttribute("aria-current")).toBe("page"));
+    expect(nav.getByRole("button", { name: "Home" }).getAttribute("aria-current")).toBeNull();
+    cleanup();
+
+    // 2. Legacy /master-list/:id reload in Strict Mode opens Knowledge Base reader and returns to /knowledge-base.
+    window.history.replaceState(null, "", "/master-list/organization-policy");
+    render(createElement(StrictMode, null, createElement(ArdenShell, { platform: "web" })));
+    await screen.findByRole("heading", { name: guide.title });
+    await waitFor(() => expect(window.location.pathname).toBe("/knowledge-base/organization-policy"));
+    nav = within(screen.getByRole("navigation", { name: "Workspace" }));
+    await waitFor(() => expect(nav.getByRole("button", { name: "Knowledge Base" }).getAttribute("aria-current")).toBe("page"));
+    expect(nav.getByRole("button", { name: "Home" }).getAttribute("aria-current")).toBeNull();
+    fireEvent.click(within(screen.getByRole("main")).getByRole("button", { name: "Knowledge Base" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/knowledge-base"));
+
+    // 3. Home -> Newly published -> Document keeps Home active and returns to Home, then Home -> Type -> Knowledge Base -> Document steps back via browser Back.
+    fireEvent.click(nav.getByRole("button", { name: "Home" }));
+    const releases = await screen.findByRole("region", { name: "Newly published" });
+    await waitFor(() => expect(window.location.pathname).toBe("/"));
+    fireEvent.click(within(releases).getByRole("button", { name: /Read Annual leave policy/ }));
+    await screen.findByRole("heading", { name: guide.title });
+    await waitFor(() => expect(window.location.pathname).toBe("/documents/organization-policy"));
+    await waitFor(() => expect(nav.getByRole("button", { name: "Home" }).getAttribute("aria-current")).toBe("page"));
+    expect(nav.getByRole("button", { name: "Knowledge Base" }).getAttribute("aria-current")).toBeNull();
+    fireEvent.click(within(screen.getByRole("main")).getByRole("button", { name: "Home" }));
+    await screen.findByRole("region", { name: "Newly published" });
+    await waitFor(() => expect(window.location.pathname).toBe("/"));
+
+    fireEvent.click(screen.getByRole("button", { name: /^Guide$/ }));
+    const kbTable = within(await screen.findByRole("table", { name: "Knowledge Base" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/knowledge-base"));
+    fireEvent.click(kbTable.getByRole("button", { name: /Read Annual leave policy/ }));
+    await screen.findByRole("heading", { name: guide.title });
+    await waitFor(() => expect(window.location.pathname).toBe("/knowledge-base/organization-policy"));
+    window.history.back();
+    await screen.findByRole("heading", { name: "Knowledge Base" });
+    await waitFor(() => expect(window.location.pathname).toBe("/knowledge-base"));
+    window.history.back();
+    await screen.findByRole("heading", { name: "Handbooks" });
+    await waitFor(() => expect(window.location.pathname).toBe("/"));
+  });
+
+  it("navigates Home -> Knowledge Base -> Document on desktop without mutating the file address", async () => {
+    vi.mocked(apiClient.listPublishedKnowledge).mockImplementation(async (_platform, _org, scope) =>
+      scope === "ORGANIZATION" ? [organizationPublication] : []);
+    vi.spyOn(apiClient, "loadPublishedKnowledge").mockResolvedValue(organizationPublication);
+    window.history.replaceState(null, "", "/renderer/index.html");
+    await enterWorkspace("desktop");
+    const nav = within(screen.getByRole("navigation", { name: "Workspace" }));
+    fireEvent.click(nav.getByRole("button", { name: "Knowledge Base" }));
+    const table = within(await screen.findByRole("table", { name: "Knowledge Base" }));
+    await waitFor(() => expect(nav.getByRole("button", { name: "Knowledge Base" }).getAttribute("aria-current")).toBe("page"));
+    fireEvent.click(table.getByRole("button", { name: /Read Annual leave policy/ }));
+    await screen.findByRole("heading", { name: organizationPublication.title });
+    await waitFor(() => expect(nav.getByRole("button", { name: "Knowledge Base" }).getAttribute("aria-current")).toBe("page"));
+    expect(window.location.pathname).toBe("/renderer/index.html");
+    fireEvent.click(within(screen.getByRole("main")).getByRole("button", { name: "Knowledge Base" }));
+    await screen.findByRole("table", { name: "Knowledge Base" });
+    expect(window.location.pathname).toBe("/renderer/index.html");
   });
 
   it.each([

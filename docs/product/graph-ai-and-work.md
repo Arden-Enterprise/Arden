@@ -194,7 +194,7 @@ when the highlight is incomplete or unavailable. For PDFs, it still opens the
 cited page when the page is valid and the passage cannot be resolved.
 
 Opening an Ask Arden source for a current Organization publication uses the
-Master List reader and returns to Master List for any author. This includes
+Knowledge Base reader (`/knowledge-base/:id`) and returns to Knowledge Base for any author. This includes
 Open primary source when it has no passage anchor. Restricted publications
 open the exact readable version and return to Workspace, where Shared is a sidebar branch.
 Earlier Organization versions remain in the published reader with Home as
