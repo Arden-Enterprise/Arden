@@ -1087,7 +1087,7 @@ export function buildApp(dependencies: AppDependencies) {
     },
   }, async (request, reply) => {
     // Decision 0038: the pending invitation token proves control of the invited mailbox, so the
-    // account is created confirmed for the invitation's own address and accepted in this request.
+    // account is created already confirmed for the invitation's own address, with no confirmation email.
     const accountAdmin = dependencies.invitationAccountAdmin;
     if (!dependencies.auth || !accountAdmin) return authUnavailable(reply, request);
     const fullName = request.body.fullName.trim();
@@ -1130,26 +1130,10 @@ export function buildApp(dependencies: AppDependencies) {
       request.log.error({ errorType: safeErrorType(error), requestId: request.id }, "Invitation account creation failed");
       return authUnavailable(reply, request);
     }
-    let signedIn: Awaited<ReturnType<AuthProvider["signIn"]>>;
-    try {
-      signedIn = await dependencies.auth.signIn({ email: invitedEmail, password: request.body.password });
-      signInThrottle.clear(invitedEmail);
-    } catch (error) {
-      // The account exists now; the person can sign in from the invitation to accept it.
-      request.log.error({ errorType: safeErrorType(error), requestId: request.id }, "Invitation account sign-in failed");
-      return reply.code(503).send(safeError("ACCOUNT_CREATED_SIGN_IN_REQUIRED", "Your account was created. Sign in to accept the invitation.", request.id));
-    }
-    let accepted = false;
-    try {
-      accepted = signedIn.email === invitedEmail && await dependencies.repository.acceptInvitation(
-        signedIn.userId, signedIn.email, signedIn.fullName ?? fullName, true, tokenHash, request.id,
-      );
-    } catch (error) {
-      request.log.error({ errorType: safeErrorType(error), requestId: request.id }, "Invitation acceptance after account setup failed");
-    }
-    setAuthCookies(reply, signedIn.tokens, dependencies.secureCookies, sessionKey, newSessionExpiry(),
-      accepted ? [clearPendingInvitationCookie(dependencies.secureCookies)] : []);
-    return reply.code(201).send({ authenticated: true, accepted });
+    signInThrottle.clear(invitedEmail);
+    // No session is issued here: the person signs in next, and that sign-in accepts the invitation.
+    reply.header("set-cookie", pendingInvitationCookie(request.params.token, dependencies.secureCookies));
+    return reply.code(201).send({ created: true });
   });
 
   app.post<{ Body: { token: string } }>("/api/v1/invitations/accept", {

@@ -975,15 +975,34 @@ describe("API auth and private draft routes", () => {
       expect(withoutCapability.json()).not.toHaveProperty("accountStatus");
     });
 
-    it("creates a confirmed account for the invited address, signs in and accepts once", async () => {
+    it("creates a confirmed account without signing in, then sign-in accepts the invitation once", async () => {
       const token = await invite();
       const response = await register(token);
       expect(response.statusCode).toBe(201);
-      expect(response.json()).toEqual({ authenticated: true, accepted: true });
+      expect(response.json()).toEqual({ created: true });
       expect(accountAdmin.created).toEqual([{ email: "new.member@example.test", password: strongPassword, fullName: "New Member" }]);
       const cookies = [response.headers["set-cookie"]].flat().join("\n");
-      expect(cookies).toContain("access-invited");
-      expect(cookies).toMatch(/pending[^=]*=;/i);
+      expect(cookies).toContain(`arden_pending_invite=${token}`);
+      expect(cookies).not.toMatch(/access|session/i);
+
+      // The address now has an account: a second registration is a duplicate, not a second account.
+      const duplicate = await register(token);
+      expect(duplicate.statusCode).toBe(409);
+      expect(duplicate.json().error.code).toBe("ACCOUNT_ALREADY_EXISTS");
+      const preview = await routedApp.inject({ method: "GET", url: `/api/v1/invitations/${token}` });
+      expect(preview.json().accountStatus).toBe("existing");
+
+      // The account is usable straight away: no confirmation email stands between it and sign-in.
+      const session = await routedApp.inject({
+        method: "POST", url: "/api/v1/auth/sign-in", headers: { origin: "http://localhost:5180" },
+        payload: { email: "new.member@example.test", password: strongPassword },
+      });
+      expect(session.statusCode).toBe(200);
+      const accepted = await routedApp.inject({
+        method: "POST", url: "/api/v1/invitations/accept",
+        headers: { cookie: cookieHeader(session.headers["set-cookie"]), origin: "http://localhost:5180" }, payload: { token },
+      });
+      expect(accepted.statusCode).toBe(204);
 
       const replay = await register(token);
       expect(replay.statusCode).toBe(404);
@@ -1041,25 +1060,6 @@ describe("API auth and private draft routes", () => {
         expect(response.statusCode).toBe(503);
         expect(response.json().error.code).toBe("ACCOUNT_SETUP_UNCONFIRMED");
       }
-    });
-
-    it("keeps the invitation pending and asks to sign in when sign-in fails after creation", async () => {
-      const token = await invite();
-      authProvider.signInFailure = "SUPABASE_AUTH_UNAVAILABLE";
-      const response = await register(token);
-      expect(response.statusCode).toBe(503);
-      expect(response.json().error.code).toBe("ACCOUNT_CREATED_SIGN_IN_REQUIRED");
-      expect(accountAdmin.created).toHaveLength(1);
-      authProvider.signInFailure = null;
-      const session = await routedApp.inject({
-        method: "POST", url: "/api/v1/auth/sign-in", headers: { origin: "http://localhost:5180" },
-        payload: { email: "new.member@example.test", password: strongPassword },
-      });
-      const accepted = await routedApp.inject({
-        method: "POST", url: "/api/v1/invitations/accept",
-        headers: { cookie: cookieHeader(session.headers["set-cookie"]), origin: "http://localhost:5180" }, payload: { token },
-      });
-      expect(accepted.statusCode).toBe(204);
     });
   });
 
