@@ -284,8 +284,7 @@ cited page when the page is valid and the passage cannot be resolved.
 
 Opening an Ask Arden source for a current Organization publication uses the
 Master List reader and returns to Master List for any author. This includes
-Open primary source when it has no passage anchor. Restricted publications and
-earlier versions open the exact readable version and return to Home.
+Open primary source when it has no passage anchor. Current restricted publications with recorded readership open the exact reader from the Workspace Shared route. Earlier versions open the exact readable version and return to Home.
 
 ### F13-RESIZE Resizable Ask Arden side panel
 
