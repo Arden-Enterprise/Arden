@@ -43,6 +43,17 @@ describe("Root workspace organizations (RW-AC1)", () => {
     expect(within(card).getByText("Active")).toBeTruthy();
   });
 
+  it("shows the organization ID and copies it", async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    renderPage();
+    const card = screen.getByRole("listitem", { name: "NorthStar Corp" });
+    expect(within(card).getByText(northStar.id)).toBeTruthy();
+    fireEvent.click(within(card).getByRole("button", { name: "Copy organization ID" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(northStar.id));
+    expect(await within(card).findByRole("button", { name: "Organization ID copied" })).toBeTruthy();
+  });
+
   it("filters by what needs Root and hides archived organizations until asked (G3)", () => {
     renderPage();
     expect(cardNames()).toEqual(["NorthStar Corp", "Lumen Ventures", "Meridian Bio", "Old Atlas"]);

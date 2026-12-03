@@ -4,6 +4,7 @@ import { ApiError, getSystemConsoleOrganization, getSystemConsoleReport, type Sy
 import type { Platform } from "../shared/types";
 import { RootOrganizations } from "./RootOrganizations";
 import { moveBetweenTabs } from "../root-workspace/rootUnsaved";
+import { HealthDashboard, OverviewDashboard } from "./ConsoleDashboards";
 
 type Section = SystemConsoleReportName | "manage";
 /** Sections whose report returns a bounded page of rows (at most 50). */
@@ -24,8 +25,8 @@ const nav: Array<{ id: Section; label: string }> = [
   { id: "health", label: "Service health" },
 ];
 const labelNames: Record<string, string> = {
-  organizations: "Tổ chức", total: "Total", active: "Active", suspended: "Suspended", archived: "Archived",
-  knowledge: "Kho tri thức", drafts: "Drafts", activeDrafts: "Active", archivedDrafts: "Archived",
+  organizations: "Organizations", total: "Total", active: "Active", suspended: "Suspended", archived: "Archived",
+  knowledge: "Knowledge", drafts: "Drafts", activeDrafts: "Active", archivedDrafts: "Archived",
   publications: "Publications", current: "Current", expired: "Expired", contributions: "Contributions",
   pending: "Pending review", approved: "Approved", rejected: "Rejected", ai: "AI", calls: "Recorded requests",
   inputTokens: "Input tokens", outputTokens: "Output tokens", estimatedCostMicroUsd: "Estimated cost (USD)",
@@ -105,6 +106,8 @@ export function SystemConsolePage({ platform, onSignOut, embedded }: Props) {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [selectedOrganization, setSelectedOrganization] = useState<string | null>(null);
+  const [refreshCount, setRefreshCount] = useState(0);
+  const [checkedAt, setCheckedAt] = useState<Date | null>(null);
   const query = useMemo(() => {
     const range = formatDateRange(fromDay, toDay);
     if (!range) return null;
@@ -121,6 +124,9 @@ export function SystemConsolePage({ platform, onSignOut, embedded }: Props) {
     setToDay(isoDay(end)); setFromDay(isoDay(new Date(end.valueOf() - (Number(preset) - 1) * 24 * 60 * 60 * 1000)));
   }, [preset]);
 
+  // A report belongs to one section: never show the previous section's data while the next loads.
+  useEffect(() => { setReport(null); }, [section, selectedOrganization]);
+
   useEffect(() => {
     let current = true;
     if (!query) {
@@ -133,17 +139,18 @@ export function SystemConsolePage({ platform, onSignOut, embedded }: Props) {
     const request = selectedOrganization
       ? getSystemConsoleOrganization(platform, selectedOrganization, query)
       : getSystemConsoleReport(platform, section as SystemConsoleReportName, query);
-    void request.then(data => { if (current) setReport(data); })
+    void request.then(data => { if (current) { setReport(data); setCheckedAt(new Date()); } })
       .catch(cause => { if (current) { setReport(null); setError(safeError(cause)); } })
       .finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
-  }, [platform, section, query, selectedOrganization]);
+  }, [platform, section, query, selectedOrganization, refreshCount]);
 
   const sectionInfo = nav.find(item => item.id === section)!;
   const orgItems = rows(report?.items);
   const total = typeof report?.total === "number" ? report.total : 0;
   const flatMetrics = report ? metrics(report) : [];
   const listSection = section === "organizations" && !selectedOrganization;
+  const rangeLabel = preset === "custom" ? `${fromDay} to ${toDay}` : `Last ${preset} days`;
 
   const Wrapper: "div" | "main" = embedded ? "div" : "main";
   const reportTabs = nav.filter((item) => item.id !== "manage" && item.id !== "health");
@@ -170,7 +177,7 @@ export function SystemConsolePage({ platform, onSignOut, embedded }: Props) {
         {section !== "manage" && <div className="system-console-live"><span /> Read only</div>}
       </header>
       {section === "manage" ? <RootOrganizations platform={platform} /> : <>
-      <section className="system-console-filters" aria-label="Date filters">
+      {section !== "health" && <section className="system-console-filters" aria-label="Date filters">
         <label>Date range<select value={preset} onChange={event => setPreset(event.target.value as typeof preset)}>
           <option value="7">7 days</option><option value="30">30 days</option><option value="90">90 days</option><option value="custom">Custom</option>
         </select></label>
@@ -179,7 +186,7 @@ export function SystemConsolePage({ platform, onSignOut, embedded }: Props) {
           <label>To<input type="date" value={toDay} onChange={event => setToDay(event.target.value)} /></label>
         </>}
         {selectedOrganization && <button type="button" className="system-console-link" onClick={() => setSelectedOrganization(null)}>← Back to organizations</button>}
-      </section>
+      </section>}
       {listSection && <section className="system-console-org-filters" aria-label="Organization filters">
         <label>Search organizations<input value={search} maxLength={120} onChange={event => { setSearch(event.target.value); setPage(1); }} placeholder="Organization name" /></label>
         <label>Status<select value={status} onChange={event => { setStatus(event.target.value); setPage(1); }}>
@@ -190,8 +197,12 @@ export function SystemConsolePage({ platform, onSignOut, embedded }: Props) {
         </select></label>
       </section>}
       {error && <div role="alert" className="system-console-error">{error}</div>}
-      {loading && <p role="status" className="system-console-loading">Loading report…</p>}
-      {!loading && !error && report && <>
+      {loading && !(section === "health" && report) && <p role="status" className="system-console-loading">Loading report…</p>}
+      {section === "health" && !error && report && <HealthDashboard report={report} checkedAt={checkedAt}
+        refreshing={loading} onRefresh={() => setRefreshCount(value => value + 1)} />}
+      {section === "overview" && !selectedOrganization && !loading && !error && report
+        && <OverviewDashboard report={report} rangeLabel={rangeLabel} />}
+      {section !== "health" && !(section === "overview" && !selectedOrganization) && !loading && !error && report && <>
         {listSection ? <>
           <div className="system-console-table-wrap"><table className="system-console-table">
             <thead><tr><th>Organization</th><th>Status</th><th>Drafts</th><th>Published</th><th>Open cases</th><th /></tr></thead>

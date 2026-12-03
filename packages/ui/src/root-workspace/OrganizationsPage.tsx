@@ -1,6 +1,7 @@
-import { useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { ApiError, createRootOrganization, type RootOrganization } from "../shared/api-client";
 import type { Platform } from "../shared/types";
+import { Icon } from "../shared/Icon";
 import { DeleteOrganizationDialog, DeletionStatusDialog, deletionStatuses, OrganizationActions } from "./OrganizationDeletion";
 
 type Filter = "all" | "needs-root" | "no-iam-admin" | "suspended" | "archived" | "deletion";
@@ -118,6 +119,7 @@ function OrganizationCard({ organization, onOpen, onDelete, onViewDeletion }: { 
           "department", "departments")}</small></div>
       <span className={`root-status-tag tone-${status.tone}`}>{status.label}</span>
     </div>
+    <OrganizationId id={organization.id} />
     <dl className="root-org-stats">
       <div><dd className={organization.pendingReviewCount > 0 ? "is-warn" : ""}>{organization.pendingReviewCount}</dd><dt>Pending reviews</dt></div>
       <div><dd>{organization.unreadNoticeCount}</dd><dt>Unread notices</dt></div>
@@ -128,6 +130,27 @@ function OrganizationCard({ organization, onOpen, onDelete, onViewDeletion }: { 
       <button type="button" className="root-org-open" disabled={!openable} onClick={() => onOpen(organization)}>Open</button>
     </div>
   </li>;
+}
+
+/** The organization ID in full, for support and audit lookups, with a one-click copy. */
+function OrganizationId({ id }: { id: string }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(id); } catch { return; }
+    setCopied(true);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setCopied(false), 1600);
+  };
+  return <div className="root-org-id">
+    <span aria-hidden="true">ID</span>
+    <code title={id}>{id}</code>
+    <button type="button" aria-label={copied ? "Organization ID copied" : "Copy organization ID"}
+      title={copied ? "Copied" : "Copy ID"} onClick={() => void copy()}>
+      <Icon name={copied ? "check" : "copy"} size={14} />
+    </button>
+  </div>;
 }
 
 function CreateOrganizationDialog({ platform, onClose, onCreated }: { platform: Platform; onClose: () => void;
