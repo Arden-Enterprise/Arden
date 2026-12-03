@@ -10,13 +10,18 @@ import { ReaderSourceError } from "../reader-ai/contracts.js";
 import { ReaderSummaryError } from "../reader-ai/summary-contracts.js";
 import { GovernedAnswerError } from "./governed-contracts.js";
 import type { JevRerankConfig } from "./jev-rerank.js";
+import type { PrivateContentStorage } from "../private-notes/content-storage.js";
+import { registerGuidedFormRoutes } from "./form-routes.js";
 
 type Actor = (request: FastifyRequest, reply: FastifyReply) => Promise<{ userId: string } | null>;
 type Params = { organizationId: string; conversationId: string };
 type ConversationQuery = { limit?: number; beforeSequence?: number };
 type Body = { query: string; conversationId?: string; requestId?: string; expectedRevision?: number; scopeFilter?: AnswerScopeFilter; summarySource?: SummarySource; focusSource?: SummarySource };
 export function registerAnswerRoutes(app: FastifyInstance, repository: ArdenDataRepository, ai: AskArdenClient | null,
-  actor: Actor, uuidPattern: string, options: { useUiSurfaceV3?: boolean; jevRerank?: JevRerankConfig; readerSummary?: ReaderSummary | null } = {}): void {
+  actor: Actor, uuidPattern: string, options: {
+    useUiSurfaceV3?: boolean; jevRerank?: JevRerankConfig; readerSummary?: ReaderSummary | null;
+    guidedForms?: { storage: PrivateContentStorage; secret: Uint8Array };
+  } = {}): void {
   const base = "/api/v1/organizations/:organizationId/ai";
   const usageFailure = (operation: string) => (error: unknown) => app.log.warn({ operation,
     errorType: error instanceof Error ? error.name : "Unknown" }, "AI telemetry write failed");
@@ -30,6 +35,9 @@ export function registerAnswerRoutes(app: FastifyInstance, repository: ArdenData
     onQuestionStage: (stage, elapsedMs) => app.log.info({ scope: "COMPANY", stage, elapsedMs }, "Ask Arden question stage"),
     onSurfaceFallback: (fallbackReason) => app.log.info({ fallbackReason }, "UiSurface degraded to fallback"),
   });
+  if (options.guidedForms) {
+    registerGuidedFormRoutes(app, engine, repository, options.guidedForms.storage, actor, uuidPattern, options.guidedForms.secret);
+  }
   const params = { type: "object", required: ["organizationId"], additionalProperties: false,
     properties: { organizationId: { type: "string", pattern: uuidPattern } } };
   const fail = (reply: FastifyReply, error: unknown, request: FastifyRequest) => {

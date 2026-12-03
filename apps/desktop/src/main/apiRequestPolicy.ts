@@ -80,6 +80,7 @@ const maintenanceCommand = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/
 const closedReportQuery = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/reports$`);
 const aiAnswerPath = new RegExp(`^/api/v1/organizations/${uuid}/ai/answers$`);
 const writingActionPath = new RegExp(`^/api/v1/organizations/${uuid}/ai/writing-actions$`);
+const guidedFormPath = new RegExp(`^/api/v1/organizations/${uuid}/ai/forms/(prepare|review|generate)$`);
 const aiConversationListPath = new RegExp(`^/api/v1/organizations/${uuid}/ai/conversations$`);
 const aiConversationItemPath = new RegExp(`^/api/v1/organizations/${uuid}/ai/conversations/${uuid}$`);
 const aiFeedbackPath = new RegExp(`^/api/v1/organizations/${uuid}/ai/conversations/${uuid}/turns/${uuid}/feedback$`);
@@ -307,6 +308,29 @@ function organizationSources(value: unknown): boolean {
   return hasContent;
 }
 
+function guidedFormBody(body: string | undefined, step: string): boolean {
+  if (!body || Buffer.byteLength(body, "utf8") > 16 * 1024) return false;
+  try {
+    const parsed: unknown = JSON.parse(body);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+    const target = parsed as Record<string, unknown>;
+    const keys = ["conversationId", "sourceRequestId", "documentId", "publishedVersionId"];
+    if (!keys.every((key) => typeof target[key] === "string" && uuidPattern.test(target[key]))) return false;
+    if (step !== "prepare") {
+      keys.push("values");
+      if (!target.values || typeof target.values !== "object" || Array.isArray(target.values)) return false;
+      const values = Object.entries(target.values);
+      if (values.length > 16 || !values.every(([key, value]) => /^[a-z][a-zA-Z0-9]{0,29}$/.test(key)
+        && typeof value === "string" && value.length <= 160)) return false;
+    }
+    if (step === "generate") {
+      keys.push("confirmation");
+      if (typeof target.confirmation !== "string" || !/^\d{13}\.[0-9a-f]{64}$/.test(target.confirmation)) return false;
+    }
+    return Object.keys(target).every((key) => keys.includes(key));
+  } catch { return false; }
+}
+
 function writingBody(body: string | undefined): boolean {
   if (!body || body.length > 90_000) return false;
   try {
@@ -449,6 +473,9 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
     && answerBody(request.body) && !request.ifMatch && !request.idempotencyKey && request.timeoutMs === undefined;
   const writingAction = writingActionPath.test(url.pathname) && request.method === "POST" && !url.search
     && writingBody(request.body) && !request.ifMatch && !request.idempotencyKey && request.timeoutMs === undefined;
+  const guidedFormStep = guidedFormPath.exec(url.pathname)?.[1];
+  const guidedForm = guidedFormStep !== undefined && request.method === "POST" && !url.search
+    && guidedFormBody(request.body, guidedFormStep) && !request.ifMatch && !request.idempotencyKey && request.timeoutMs === undefined;
   const reviewAi = knowledgeReviewAi.test(url.pathname) && request.method === "POST" && !url.search
     && reviewAiBody(request.body) && !request.ifMatch && !request.idempotencyKey && request.timeoutMs === undefined;
   const draftSummaryAi = knowledgeDraftSummary.test(url.pathname) && request.method === "POST" && !url.search
@@ -545,7 +572,7 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
   const maintenanceWrite = (maintenanceCommand.test(url.pathname) || maintenanceLinkAction.test(url.pathname)) && request.method === "POST"
     && Boolean(request.body) && Boolean(request.idempotencyKey) && !request.ifMatch && !url.search;
   return (uploadedPdfRequest || privateOrganizationRequest || placementGet || placementPatch || catalogGet || catalogPost || catalogPatch || otherRequest || sharedDraftCreate || knowledgeGet || knowledgeGraphGet || knowledgeDocumentRelationshipCreate || knowledgeDocumentRelationshipRemove || knowledgeCreate || knowledgePdfCreate || knowledgePatch
-    || knowledgeSubmit || knowledgeDelete || knowledgeDecision || knowledgeWithdraw || knowledgeChange || knowledgeRenewalsGet || knowledgeRenewalPost || governanceAllowed || grantCreate || grantDeactivate || aiAnswer || writingAction || reviewAi || draftSummaryAi || aiConversationListGet || aiConversationItemGet || aiFeedback || readerSummary || adminGet
+    || knowledgeSubmit || knowledgeDelete || knowledgeDecision || knowledgeWithdraw || knowledgeChange || knowledgeRenewalsGet || knowledgeRenewalPost || governanceAllowed || grantCreate || grantDeactivate || aiAnswer || writingAction || guidedForm || reviewAi || draftSummaryAi || aiConversationListGet || aiConversationItemGet || aiFeedback || readerSummary || adminGet
     || adminPost || adminAction || accountPost || invitationGet
     || maintenanceList || maintenanceCreate || maintenanceRead || maintenanceWrite
     || systemConsoleGet || systemAuthRequest || systemAiFeedback

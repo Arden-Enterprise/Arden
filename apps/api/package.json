@@ -12,16 +12,18 @@
     "db:detach-uploaded-pdfs": "tsx src/db/detach-uploaded-pdfs.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run src",
-    "build": "tsc -p tsconfig.build.json && esbuild src/app.ts src/index.ts src/indexing/worker-main.ts src/system-auth/recover-root.ts --bundle --platform=node --format=esm --packages=external --alias:@arden/domain=../../packages/domain/src/index.ts --outbase=src --outdir=dist",
+    "build": "tsc -p tsconfig.build.json && esbuild src/app.ts src/index.ts src/indexing/worker-main.ts src/system-auth/recover-root.ts --bundle --platform=node --format=esm --packages=external --alias:@arden/domain=../../packages/domain/src/index.ts --outbase=src --outdir=dist && node -e \"for (const file of ['guided-form-font.ttf','guided-form-font-OFL.txt']) require('node:fs').copyFileSync('src/answers/'+file, 'dist/'+file)\"",
     "start": "node dist/index.js",
     "start:worker": "node dist/indexing/worker-main.js",
     "root:recover": "tsx src/system-auth/recover-root.ts"
   },
   "dependencies": {
+    "@pdf-lib/fontkit": "1.1.1",
     "@supabase/supabase-js": "2.117.2",
     "fastify": "5.12.5",
     "jose": "6.2.16",
     "nodemailer": "10.0.10",
+    "pdf-lib": "1.17.1",
     "pdfjs-dist": "5.4.624",
     "pg": "8.23.0"
   },

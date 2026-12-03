@@ -352,8 +352,9 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
     historyError, openingId, sourcePanel, earlier, loadEarlier, questionFailure,
     empty: messages.length === 0,
     currentId: messages.length ? conversation.current.id : null,
-    threadTitle: savedTitle ?? messages.find((message) => message.role === "member")?.body ?? "New conversation",
+    threadTitle: savedTitle ?? messages.find((message) => message.role === "member")?.body.split(/\r?\n/, 1)[0] ?? "New conversation",
     canAsk, privateNote: source.kind !== "company",
+    formSession: source.kind === "company" && organizationId ? { platform, organizationId } : null,
     documentFocus, clearDocumentFocus,
     focusDocument: (sourceRequestId: string, doc: HydratedDocumentSummary) => {
       if (source.kind !== "company" || pending || historyLoading) return false;
