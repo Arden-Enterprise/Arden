@@ -79,6 +79,10 @@ function AgentPanelView({ open, source, chat, basket, onClose, onOpenCitation, o
     if (wasOpenRef.current && !open && historyOpenRef.current) closeHistoryRef.current();
     wasOpenRef.current = open;
   }, [open]);
+  useEffect(() => () => {
+    // Also close History if an open Company panel unmounts (e.g., keyboard navigation into Private).
+    if (wasOpenRef.current && historyOpenRef.current) closeHistoryRef.current();
+  }, []);
   const lastMessageId = chat.messages.at(-1)?.id;
   useEffect(() => {
     const scroller = scrollRef.current;

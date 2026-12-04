@@ -315,4 +315,21 @@ describe("agent panel", () => {
     expect(await screen.findByText("Use bin B.")).toBeTruthy();
     expect(screen.queryByText("Working on your question…")).toBeNull();
   });
+
+  it("defers Escape to an open aria-modal overlay instead of swallowing it behind the modal", () => {
+    vi.spyOn(api, "listAiConversations").mockResolvedValue([]);
+    render(<>
+      <AgentPanel open {...panelProps} />
+      <div role="dialog" aria-modal="true" aria-label="Notifications"><button type="button">Dismiss</button></div>
+    </>);
+    const panel = screen.getByRole("complementary", { name: "Ask Arden" });
+    fireEvent.click(within(panel).getByRole("button", { name: "History" }));
+    expect(within(panel).getByRole("dialog", { name: "Chat history" })).toBeTruthy();
+
+    const modalButton = screen.getByRole("button", { name: "Dismiss" });
+    modalButton.focus();
+    fireEvent.keyDown(modalButton, { key: "Escape" });
+    expect(within(panel).getByRole("dialog", { name: "Chat history" })).toBeTruthy();
+    expect(document.activeElement).toBe(modalButton);
+  });
 });

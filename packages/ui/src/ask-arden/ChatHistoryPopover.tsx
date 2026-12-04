@@ -31,7 +31,7 @@ export function ChatHistoryPopover({ id, anchor, items, loading, error, currentI
       if (!root.current?.contains(target) && !anchor.current?.contains(target)) latestClose.current();
     };
     const onEscape = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== "Escape" || document.querySelector("dialog[open]")) return;
+      if (event.key !== "Escape" || document.querySelector('dialog[open], [aria-modal="true"]')) return;
       // Close History before a surrounding panel Escape listener even when focus has tabbed outside the popover.
       event.stopImmediatePropagation();
       latestClose.current();
