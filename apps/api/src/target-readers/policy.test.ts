@@ -26,11 +26,13 @@ describe("TargetReaderPolicy.validateSelection", () => {
       selection: { mode: "DEPARTMENT", departmentId: "engineering", memberIds: [] } });
     expect(validateSelection({ mode: "SELECTED_MEMBERS", memberIds: ["member-2", "member-1"] }, facts)).toEqual({ ok: true,
       selection: { mode: "SELECTED_MEMBERS", departmentId: null, memberIds: ["member-2", "member-1"] } });
+    // Decision 0049: a single named reader is a valid Selected Members audience.
+    expect(validateSelection({ mode: "SELECTED_MEMBERS", memberIds: ["member-1"] }, facts)).toEqual({ ok: true,
+      selection: { mode: "SELECTED_MEMBERS", departmentId: null, memberIds: ["member-1"] } });
     expect(validateSelection({ mode: "SELECTED_MEMBERS", memberIds: members.slice(0, 100) }, facts).ok).toBe(true);
   });
 
   it.each([
-    ["1 member", ["member-1"]],
     ["101 members", members],
     ["no members", []],
     ["a repeated member", ["member-1", "member-1"]],

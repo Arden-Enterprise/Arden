@@ -169,7 +169,8 @@ describe("T2.2 reviewer approves fewer readers", () => {
     expect(within(approvedTags).getByText("An").getAttribute("data-tooltip")).toBe("an@example.test");
     expect(directory).toHaveBeenLastCalledWith("web", "org", "", ["m1", "m2"]);
     const approvedDialog = screen.getByRole("dialog", { name: "Approved readers" });
-    expect(within(approvedDialog).getByRole("button", { name: "Remove An" })).toHaveProperty("disabled", true);
+    // Decision 0049: two kept readers can still be narrowed to one.
+    expect(within(approvedDialog).getByRole("button", { name: "Remove An" })).toHaveProperty("disabled", false);
     fireEvent.click(within(approvedDialog).getByRole("button", { name: "Close dialog" }));
     const proposedMembers = confirmation.getByRole("button", { name: "An, Binh, Chi" });
     proposedMembers.focus();
@@ -212,13 +213,16 @@ describe("T2.2 reviewer approves fewer readers", () => {
     expect(decide.mock.calls[0]![6]?.memberIds).toEqual(memberIds.slice(0, 9));
   });
 
-  it("blocks approval while fewer than two members remain", async () => {
+  it("blocks approval while no member remains", async () => {
     const decide = await openReview(reviewDetail({ mode: "SELECTED_MEMBERS", departmentId: null, memberIds: ["m1", "m2", "m3"] }));
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     const members = screen.getByRole("list", { name: "Approved readers" });
     fireEvent.click(within(members).getByRole("checkbox", { name: "Binh" }));
     fireEvent.click(within(members).getByRole("checkbox", { name: "Chi" }));
-    expect(screen.getByText("Keep at least 2 readers.")).toBeTruthy();
+    expect(screen.queryByText("Keep at least 1 reader.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Apply" })).toHaveProperty("disabled", false);
+    fireEvent.click(within(members).getByRole("checkbox", { name: "An" }));
+    expect(screen.getByText("Keep at least 1 reader.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Apply" })).toHaveProperty("disabled", true);
     expect(screen.getByRole("button", { name: "Approve", exact: true }).hasAttribute("disabled")).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
