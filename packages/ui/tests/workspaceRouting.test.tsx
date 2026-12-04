@@ -264,10 +264,11 @@ describe("ArdenShell browser history", () => {
       window.history.back();
       await waitFor(() => expect(window.location.pathname).toBe("/workspace"));
 
-      fireEvent.change(workspace.getByRole("searchbox", { name: "Search Private" }), { target: { value: "onboarding" } });
+      const search = await workspace.findByRole("searchbox", { name: "Search Private" });
+      fireEvent.change(search, { target: { value: "onboarding" } });
       expect(workspace.getByRole("button", { name: /^Nested note/ }).textContent).toContain("Note");
       expect(workspace.getByRole("button", { name: /^Workspace file/ }).textContent).toContain("PDF");
-      fireEvent.change(workspace.getByRole("searchbox", { name: "Search Private" }), { target: { value: "" } });
+      fireEvent.change(search, { target: { value: "" } });
       fireEvent.click(workspace.getByRole("button", { name: "Format: All formats" }));
       fireEvent.click(workspace.getByRole("option", { name: "PDF" }));
       const itemsList = () => within(workspace.getByRole("list", { name: "Private items" }));
@@ -275,7 +276,7 @@ describe("ArdenShell browser history", () => {
       fireEvent.click(within(workspace.getByRole("navigation", { name: "Private items pages" })).getByRole("button", { name: "Next page" }));
       expect(itemsList().getAllByRole("listitem")).toHaveLength(3);
       expect(itemsList().getByRole("button", { name: "Original 12 PDF" })).toBeTruthy();
-      fireEvent.change(workspace.getByRole("searchbox", { name: "Search Private" }), { target: { value: "original 2" } });
+      fireEvent.change(search, { target: { value: "original 2" } });
       expect(itemsList().getAllByRole("listitem")).toHaveLength(1);
       expect(itemsList().getByRole("button", { name: "Original 2 PDF" })).toBeTruthy();
 
