@@ -12,6 +12,7 @@ import { ardenDocumentSchema } from "./ardenDocumentSchema";
 import type { Platform } from "../shared/types";
 import { WritingActionPanel, type InlineFormat } from "../shared/WritingActionPanel";
 import { ApiError } from "../shared/api-client";
+import { useAppearance } from "../shared/appearance";
 import { runWritingAction } from "../shared/writing-action-api";
 import { pointAnchor, type EditorActionAnchor } from "../shared/editor-action-anchor";
 import { runEditorClipboard, type EditorClipboardAction } from "../shared/editor-clipboard";
@@ -315,6 +316,7 @@ function transactionBody(transaction: NonNullable<ReturnType<typeof improvementT
 
 export function ArdenRichTextEditor({ body, instanceKey, disabled = false, maxLength = 131_072, onChange, platform, organizationId,
   measure = characterLength, pageWriting = false, selectionFormatting = false, noteActions }: Props) {
+  const appearance = useAppearance();
   const { editor, initialDocument } = useArdenEditor(body, instanceKey);
   const acceptedBody = useRef(body);
   const reverting = useRef(false);
@@ -585,7 +587,7 @@ export function ArdenRichTextEditor({ body, instanceKey, disabled = false, maxLe
         event.preventDefault();
         const keyboard = !event.clientX && !event.clientY && event.button === 0;
         openContext(keyboard ? undefined : pointAnchor(event.clientX, event.clientY), keyboard);
-      }}><BlockNoteView editor={editor} theme="dark" editable={!disabled} onChange={handleChange}
+      }}><BlockNoteView editor={editor} theme={appearance} editable={!disabled} onChange={handleChange}
       onSelectionChange={() => {
         setSelectionRevision((value) => value + 1);
         setSelectionTooLong(editor.getSelectedText().length > writingLimit);
@@ -677,6 +679,7 @@ export function ArdenRichTextEditor({ body, instanceKey, disabled = false, maxLe
 }
 
 function ArdenNoteLayoutDiff({ before, after, focusFirstChange = false }: { before: string; after: string; focusFirstChange?: boolean }) {
+  const appearance = useAppearance();
   const [options] = useState(() => {
     const rows = noteLayoutDiff(parseArdenDocument(before).blocks, parseArdenDocument(after).blocks);
     const changes = new Map<string, "added" | "removed">();
@@ -722,15 +725,16 @@ function ArdenNoteLayoutDiff({ before, after, focusFirstChange = false }: { befo
   useLayoutEffect(() => {
     if (focusFirstChange) view.current?.querySelector("[data-note-change]")?.scrollIntoView({ block: "nearest" });
   }, [focusFirstChange]);
-  return <BlockNoteView ref={view} editor={editor} theme="dark" editable={false} className="arden-blocknote-document"
+  return <BlockNoteView ref={view} editor={editor} theme={appearance} editable={false} className="arden-blocknote-document"
     {...disabledBlockNoteUi} />;
 }
 
 export function ArdenDocumentView({ body, instanceKey }: Pick<Props, "body" | "instanceKey">) {
+  const appearance = useAppearance();
   const { editor, initialDocument } = useArdenEditor(body, instanceKey);
   if (initialDocument.status === "invalid") {
     return <p className="arden-document-error" role="alert">Couldn’t open document.</p>;
   }
-  return <BlockNoteView editor={editor} theme="dark" editable={false} className="arden-blocknote-document"
+  return <BlockNoteView editor={editor} theme={appearance} editable={false} className="arden-blocknote-document"
     {...disabledBlockNoteUi} />;
 }

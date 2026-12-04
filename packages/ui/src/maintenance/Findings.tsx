@@ -6,7 +6,7 @@ type Run = { state: RunState; findings: Array<{ versionId: string; summary: stri
 
 const runChip: Record<RunState, { label: string; tone: string }> = {
   queued: { label: "Queued", tone: "tone-info" },
-  running: { label: "Running", tone: "tone-accent" },
+  running: { label: "Running", tone: "tone-info" },
   succeeded: { label: "Ready", tone: "tone-success" },
   failed: { label: "Failed", tone: "tone-danger" },
   cancelled: { label: "Cancelled", tone: "tone-strong" },

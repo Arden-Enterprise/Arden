@@ -71,7 +71,7 @@
 .notification-item:hover { color: var(--arden-text-primary); background: var(--arden-surface-hover); }
 .notification-item.is-unread { color: var(--arden-text-primary); background: var(--arden-accent-subtle); }
 .notification-unread-dot { width: 7px; height: 7px; margin-top: 6px; border-radius: 50%; background: transparent; }
-.notification-item.is-unread .notification-unread-dot { background: var(--arden-violet); box-shadow: 0 0 0 3px var(--arden-accent-subtle); }
+.notification-item.is-unread .notification-unread-dot { background: var(--arden-accent); box-shadow: 0 0 0 3px var(--arden-accent-subtle); }
 .notification-item-copy { display: grid; gap: 5px; min-width: 0; font-size: 13px; line-height: 1.5; }
 .notification-item-copy time { color: var(--arden-text-muted); font-size: 11px; }
 .notification-open-mark { color: var(--arden-text-muted); font-size: 20px; line-height: 1; }

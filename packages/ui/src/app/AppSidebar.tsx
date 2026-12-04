@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Icon, type IconName } from "../shared/Icon";
+import { setAppearance, useAppearance } from "../shared/appearance";
 import type { Platform, WorkspaceView } from "../shared/types";
 import type { PrivateNotesController } from "../personal-workspace/usePrivateNotes";
 import { PrivateNotesNavSection } from "../personal-workspace/PrivateNotesTree";
@@ -81,8 +82,7 @@ export function initialsOf(label: string): string {
 }
 
 /**
- * Notion-style account menu: identity, Settings, Private Archived and Trash, and sign-out. The Root workspace
- * reuses it with only the identity and sign-out, so each optional item appears only with its handler.
+ * The Root workspace shows a theme switch here because it has no member settings dialog.
  */
 export function SidebarAccountMenu({ memberName, memberRole, organizationName, trashCount, onSignOut, onOpenSettings, onOpenTrash, onOpenArchive }: {
   memberName: string;
@@ -95,6 +95,8 @@ export function SidebarAccountMenu({ memberName, memberRole, organizationName, t
   onOpenArchive?: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const appearance = useAppearance();
+  const nextAppearance = appearance === "dark" ? "light" : "dark";
   const menuId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -147,8 +149,10 @@ export function SidebarAccountMenu({ memberName, memberRole, organizationName, t
           <div><strong>{memberName}</strong><small>{memberRole} · {organizationName}</small></div>
         </div>
         <div className="sidebar-account-separator" role="separator" />
-        {onOpenSettings && <button type="button" role="menuitem" onClick={() => choose(onOpenSettings)}>
+        {onOpenSettings ? <button type="button" role="menuitem" onClick={() => choose(onOpenSettings)}>
           <Icon name="settings" size={15} /><b>Settings</b>
+        </button> : <button type="button" role="menuitem" onClick={() => choose(() => setAppearance(nextAppearance))}>
+          <Icon name="layers" size={15} /><b>Switch to {nextAppearance} mode</b>
         </button>}
         {onOpenArchive && <button type="button" role="menuitem" onClick={() => choose(onOpenArchive)}>
           <Icon name="archive" size={15} /><b>Archived</b>
@@ -156,7 +160,7 @@ export function SidebarAccountMenu({ memberName, memberRole, organizationName, t
         {onOpenTrash && <button type="button" role="menuitem" onClick={() => choose(onOpenTrash)}>
           <Icon name="trash" size={15} /><b>Trash</b>{trashCount ? <small className="sidebar-account-count" data-count={trashCount} aria-hidden="true" /> : null}
         </button>}
-        {(onOpenSettings || onOpenArchive || onOpenTrash) && <div className="sidebar-account-separator" role="separator" />}
+        <div className="sidebar-account-separator" role="separator" />
         <button type="button" role="menuitem" className="sidebar-account-signout" onClick={() => { setOpen(false); onSignOut(); }}><b>Log out</b></button>
       </div>}
     </div>
