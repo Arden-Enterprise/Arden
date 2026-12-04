@@ -215,6 +215,14 @@ owners and grants:
 No table, no new SECURITY DEFINER routine and no owner change. Nobody receives the new role, so no IAM admin's review
 authority changes on upgrade. Apply it as the trusted superuser, like `0109`.
 
+#### Single selected reader migration 0117
+
+Migration `0117_single_selected_reader.sql` ([ADR 0049](../decisions/0049-single-selected-reader.md)) is
+operator-class. It replaces `check_reader_selection_size` with `CREATE OR REPLACE`, which keeps its owner,
+`SECURITY DEFINER` mode and grants, so that a `SELECTED_MEMBERS` reader policy needs 1–100 readers at commit instead of
+2–100. No table or data changes: every existing policy already has 2–100 readers. Apply it as the trusted superuser,
+like `0116`.
+
 #### Recovering a lost Root
 
 Members and IAM admins use the normal email password-reset flow. Root uses the isolated `arden_system` identity rather than Supabase Auth and has no email reset, so a forgotten Root password or lost Root account must be reset with the server recovery command on the API host, using the same `ARDEN_SYSTEM_AUTH_DATABASE_URL` the API uses; holding that secret is the proof of owning the installation. Pass the new password on standard input so it stays out of the process list and shell history:

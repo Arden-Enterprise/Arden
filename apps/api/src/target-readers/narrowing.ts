@@ -3,9 +3,9 @@
  * never widens them. Pure; the caller loads facts inside the decision transaction.
  *
  * | Proposed (P)         | Approved (A) allowed                                                        |
- * | ORGANIZATION         | ORGANIZATION; DEPARTMENT (any active department); SELECTED_MEMBERS (2-100)   |
+ * | ORGANIZATION         | ORGANIZATION; DEPARTMENT (any active department); SELECTED_MEMBERS (1-100)   |
  * | DEPARTMENT d         | DEPARTMENT d; SELECTED_MEMBERS whose every member is currently in d          |
- * | SELECTED_MEMBERS S   | SELECTED_MEMBERS S' with S' a subset of S and |S'| >= 2                      |
+ * | SELECTED_MEMBERS S   | SELECTED_MEMBERS S' with S' a subset of S and |S'| >= 1                      |
  */
 import { validateSelection, type ReaderSelection, type SelectionFacts, type TargetReadersInput } from "./policy.js";
 

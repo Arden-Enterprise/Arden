@@ -11,18 +11,18 @@ const modeLabels: Record<TargetReaders["mode"], string> = {
 export function targetReadersComplete(readers: TargetReaders | null | undefined): boolean {
   return Boolean(readers && (readers.mode === "ORGANIZATION"
     || (readers.mode === "DEPARTMENT" && readers.departmentId)
-    || (readers.mode === "SELECTED_MEMBERS" && readers.memberIds.length >= 2 && readers.memberIds.length <= 100)));
+    || (readers.mode === "SELECTED_MEMBERS" && readers.memberIds.length >= 1 && readers.memberIds.length <= 100)));
 }
 
 export function readerSelectionError(readers: TargetReaders | null | undefined): string {
   if (targetReadersComplete(readers)) return "";
   if (readers?.mode === "SELECTED_MEMBERS") return readers.memberIds.length > 100
-    ? "Select up to 100 members." : "Select at least 2 members.";
+    ? "Select up to 100 members." : "Select at least 1 member.";
   return "Choose who can read this document.";
 }
 
 /**
- * Target Readers picker: everyone, one department, or 2–100 members found by name or email (decision 0021).
+ * Target Readers picker: everyone, one department, or 1–100 members found by name or email (decision 0021).
  * `modes` limits the offered choices. A department-scoped lookup includes active secondary memberships.
  */
 export function TargetReadersField({ readers, departments, busy, platform, organizationId, onReaders,
@@ -92,7 +92,7 @@ export function TargetReadersField({ readers, departments, busy, platform, organ
         <Icon name="plus" size={12} /></button></li>)}</ul>}
       <small role="status">{searching ? "Finding members…" : error || (query.trim().length >= 2 && !matches.length
         ? (query.includes("@") && !memberReviewId ? "No member with this email in this organization." : "No members found.")
-        : validationError ? "" : `${readers.memberIds.length} selected · choose 2–100`)}</small>
+        : "")}</small>
     </>}
     {validationError && <small id={validationId} className="field-error" role="alert">{validationError}</small>}
   </fieldset>;
