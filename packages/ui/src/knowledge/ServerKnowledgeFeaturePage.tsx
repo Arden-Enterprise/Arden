@@ -35,9 +35,11 @@ import { KnowledgeHomeBrowse } from "./KnowledgeHomeBrowse";
 import { SubmissionRegister } from "./SubmissionRegister";
 import { PublishingDraftPicker, type PublishingSource } from "./PublishingDraftPicker";
 import { NewlyPublishedSection } from "./NewlyPublishedSection";
-import { useHomePublications, type HomeSource } from "./useHomePublications";
+import { useHomePublications } from "./useHomePublications";
 import { useKnowledgeScreenData } from "./useKnowledgeScreenData";
-import { DirectSharesSection, SharedItemReader } from "./DirectShares";
+import { SharedItemReader } from "./DirectShares";
+import { SharedWorkspaceList } from "../personal-workspace/SharedWorkspaceList";
+import { useSharedWorkspace, useSharedWorkspaceState, type SharedWorkspaceLocation } from "../personal-workspace/sharedWorkspace";
 import { DraftAuthorFields, DraftReviewer, KnowledgeMetadataFields, editableKnowledgeMetadata, effectiveVersion, minimumVersion } from "./KnowledgeMetadataFields";
 import { readerSelectionError } from "./TargetReadersField";
 import { RootPdfSubmissionForm } from "./RootPdfSubmissionForm";
@@ -63,7 +65,7 @@ import { KnowledgeLoading } from "./KnowledgeLoading";
 import { PublicationChangeDialog, publicationChangeSentMessage, type PublicationChangeType } from "./PublicationChangeDialog";
 import { OnBehalfRenewalDecision, RenewPublicationDialog } from "./RenewPublicationDialog";
 import type { KnowledgeReaderTarget, KnowledgeCitationReference } from "./knowledgeCitation";
-import type { KnowledgeHomeLocation, KnowledgeReviewLocation, KnowledgeRoute, KnowledgeRouteRequest } from "./knowledgeRoute";
+import type { KnowledgeHomeLocation, KnowledgeReviewLocation, KnowledgeRoute, KnowledgeRouteRequest, SharedWorkspaceGroup } from "./knowledgeRoute";
 import { useShellBridge } from "../app/ShellBridgeContext";
 import { GraphRelationshipDialog } from "../graph/GraphRelationshipDialog";
 
@@ -172,6 +174,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const shellBridge = useShellBridge();
   const [manageLinksOpen, setManageLinksOpen] = useState(false);
   const home = useHomePublications(platform, organizationId);
+  const sharedContext = useSharedWorkspace();
   const [managingCatalog, setManagingCatalog] = useState(false);
   const [sharedFilters, setSharedFilters] = useState(emptyLibraryFilters);
   const [draft, setDraft] = useState<KnowledgeDraftRecord | null>(null);
@@ -202,8 +205,10 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const [editorBack, setEditorBack] = useState<"drafts" | "submissions" | "document">("drafts");
   /** Decision 0034: the directly shared private item open in the read-only reader. */
   const [sharedItemId, setSharedItemId] = useState<string | null>(null);
-  const [directShareRefresh, setDirectShareRefresh] = useState(0);
+  const [sharedGroup, setSharedGroup] = useState<SharedWorkspaceGroup>();
   const [librarySection, setLibrarySection] = useState<"organization" | "shared" | "reports">("organization");
+  const standaloneShared = useSharedWorkspaceState(platform, !sharedContext && librarySection === "shared" ? organizationId : null);
+  const shared = sharedContext ?? standaloneShared;
   const [reportOpen, setReportOpen] = useState(false);
   const [reports, setReports] = useState<MaintenanceCase[]>([]);
   const [reportsNextCursor, setReportsNextCursor] = useState<string | null>(null);
@@ -277,7 +282,9 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const setQuery = (value: string) => {
     if (searchScope) setQueries(previous => ({ ...previous, [searchScope]: value }));
   };
-  const source: HomeSource = librarySection === "reports" ? "organization" : librarySection;
+  const sharedQuery = queries.shared.trim().toLocaleLowerCase();
+  const sharedResults = useListPage(shared.entries.filter(entry => (!sharedGroup || entry.group === sharedGroup)
+    && entry.title.toLocaleLowerCase().includes(sharedQuery)), `${sharedGroup ?? "all"}:${sharedQuery}`);
   const viewInGraph = shellBridge
     ? (documentId: string) => shellBridge.dispatchGraphIntent({ type: "focus_nodes", documentIds: [documentId] }) : undefined;
   const [busy, setBusy] = useState(false);
@@ -385,13 +392,14 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     await Promise.all([contributions.refresh(), renewalRequest.refresh()]);
   };
   const refreshShared = useCallback(async () => {
-    await Promise.all([home.refresh("shared"), home.refresh("other")]);
-  }, [home.refresh]);
+    shared.refresh();
+    await home.refresh("other");
+  }, [home.refresh, shared.refresh]);
   useEffect(() => {
     if (!homeBrowse) return;
-    if (librarySection === "shared") void refreshShared();
+    if (librarySection === "shared") void home.refresh("other");
     else void home.refresh("organization");
-  }, [homeBrowse, librarySection, home.refresh, refreshShared]);
+  }, [homeBrowse, librarySection, home.refresh]);
   useEffect(() => { if (masterBrowse) void home.refresh("organization"); }, [masterBrowse, home.refresh]);
   useEffect(() => {
     if (publicationReviews && reviewBoard.data) onAssignedReviewCount?.(reviewBoard.data.items.length);
@@ -831,7 +839,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     const onFocus = () => {
       if (Date.now() - lastFocusRefresh.current < focusReloadIntervalMs) return;
       lastFocusRefresh.current = Date.now();
-      if (homeBrowse && librarySection === "shared") void refreshShared();
+      if (homeBrowse && librarySection === "shared") void home.refresh("other");
       else if (homeBrowse) void refreshHome();
       if (masterBrowse) void refreshMasterList();
       if (publicationReviews) void refreshReviews();
@@ -840,7 +848,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [homeBrowse, masterBrowse, publicationReviews, draftList, submissionHistory, librarySection, refreshShared, refreshHome, refreshMasterList,
+  }, [homeBrowse, masterBrowse, publicationReviews, draftList, submissionHistory, librarySection, home.refresh, refreshHome, refreshMasterList,
     refreshReviews, contributions.refresh, renewalRequest.refresh]);
 
   const historyDraftId = screen === "editor" ? draft?.id ?? null
@@ -1574,7 +1582,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       : screen === "create" || screen === "drafts" || screen === "submissions" || screen === "master-list" ? { kind: screen }
         : librarySection === "reports" ? (caseSurface === "reports" && maintenanceCase
           ? { kind: "report", caseId: maintenanceCase.caseId } : { kind: "reports" })
-          : librarySection === "shared" ? { kind: "shared-list" } : { kind: "home" };
+          : librarySection === "shared" ? sharedGroup ? { kind: "shared-list", group: sharedGroup } : { kind: "shared-list" } : { kind: "home" };
   const reviewLocation: KnowledgeReviewLocation = reviewSection === "maintenance"
     ? caseSurface === "reviews" && maintenanceCase ? { kind: "maintenance-case", caseId: maintenanceCase.caseId } : { kind: "maintenance" }
     : review ? { kind: "review", id: review.id } : { kind: "reviews" };
@@ -1617,7 +1625,12 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     };
     switch (location.kind) {
       case "home": return show(homeDirty, () => { closeHomeScreen(); setLibrarySection("organization"); }, true);
-      case "shared-list": return show(homeDirty, () => { closeHomeScreen(); setLibrarySection("shared"); }, true);
+      case "shared-list": return show(homeDirty, () => {
+        closeHomeScreen();
+        setLibrarySection("shared");
+        setSharedGroup(location.group);
+        if (history === "push" && !location.group) setQueries(previous => ({ ...previous, shared: "" }));
+      }, true);
       case "shared-publication": return show(homeDirty, () => openPublished(location.id, "shared-list"), true);
       case "reports": return show(homeDirty, () => { closeHomeScreen(); setLibrarySection("reports"); }, true);
       case "master-list": return show(homeDirty, () => closeHomeScreen("master-list"), true);
@@ -1673,13 +1686,12 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       })
       .catch((caught) => { if (caseLoad.current.request === request) setMaintenanceActionError(errorMessage(caught)); });
   };
-  const librarySearch = view === "knowledge" && (screen === "drafts" || screen === "submissions"
-    || (screen === "library" && librarySection === "shared"))
+  const librarySearch = view === "knowledge" && (screen === "drafts" || screen === "submissions")
     ? <SearchField value={query} onChange={setQuery}
       placeholder={screen === "submissions" ? "Filter submissions…" : screen === "drafts" ? "Filter drafts…" : "Search documents…"} /> : undefined;
-  const browseTitle = librarySection === "shared" ? "Shared with me" : librarySection === "reports" ? "My reports" : "Home";
+  const browseTitle = librarySection === "shared" ? "Shared" : librarySection === "reports" ? "My reports" : "Home";
   const readerBackLabel = readerBack === "master-list" ? "Knowledge Base" : readerBack === "submissions" ? "Submissions"
-    : librarySection === "shared" ? (onOpenMyWorkspace ? "Workspace" : "Shared with me") : "Home";
+    : librarySection === "shared" ? "Shared" : "Home";
   const breadcrumb = view === "review-queue" ? `${organizationName} / Knowledge / Reviews${reviewSection === "maintenance" ? " / Maintenance" : ""}`
     : screen === "master-list" ? `${organizationName} / Knowledge Base`
       : screen === "library" ? `${organizationName} / ${librarySection === "shared" ? "Workspace / " : ""}${browseTitle}`
@@ -1687,7 +1699,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         : screen === "drafts" ? `${organizationName} / Publishing / Drafts`
           : screen === "submissions" ? `${organizationName} / Publishing / Submissions`
           : screen === "editor" ? `${organizationName} / Publishing / ${draft?.title ?? "Draft"}`
-        : screen === "shared" ? `${organizationName} / Workspace / Shared with me`
+        : screen === "shared" ? `${organizationName} / Workspace / Shared`
         : `${organizationName} / ${readerBackLabel} / ${document?.title ?? "Publication"}`;
 
   const showingReviewMaintenanceCase = view === "review-queue" && reviewSection === "maintenance"
@@ -2252,6 +2264,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         </div>
       </> : screen === "document" && document ? <KnowledgeDocumentDetail
         key={document.id}
+        formatTag={readerBack === "library" && librarySection === "shared" ? (document.mimeType === "application/pdf" ? "PDF" : "Note") : undefined}
         focusTarget={document.earlier || document.mimeType === "application/pdf" ? null : openedCitation}
         onVersionChange={id => void openPublished(id)}
         versionBusy={busy}
@@ -2299,10 +2312,6 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
           : undefined}
         onBack={() => {
           publicationRequest.current += 1;
-          if (readerBack === "library" && librarySection === "shared" && onOpenMyWorkspace) {
-            onOpenMyWorkspace();
-            return;
-          }
           if (readerBack === "submissions") showSubmissions(document.draftId);
           else readerReturnId.current = document.id;
           setOpenedCitation(null); setManageLinksOpen(false); setScreen(readerBack);
@@ -2327,9 +2336,9 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             instanceKey={`published:${document.id}:${document.contentHash}`} /></Suspense>}
       /> : screen === "shared" && sharedItemId ? <SharedItemReader key={sharedItemId} platform={platform} organizationId={organizationId}
         itemId={sharedItemId}
-        backLabel={onOpenMyWorkspace ? "Back to Workspace" : undefined}
-        onBack={onOpenMyWorkspace ?? (() => { setSharedItemId(null); setScreen("library"); setLibrarySection("shared"); })}
-        onLost={() => setDirectShareRefresh((value) => value + 1)}
+        backLabel="Back to Shared"
+        onBack={() => { setSharedItemId(null); setScreen("library"); setLibrarySection("shared"); }}
+        onLost={shared.refresh}
         // Private notes are plain text unless they hold an Arden document; show them as the owner wrote them.
         renderText={(item) => item.body.startsWith("arden-document:")
           ? <Suspense fallback={<DocumentSurfaceLoading />}><ArdenDocumentView
@@ -2398,13 +2407,14 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         {awaitingAssignment && <p className="island-note knowledge-awaiting-assignment" role="status">
           Waiting for an admin to assign your department. You can read documents shared with the whole organization.</p>}
         <KnowledgeHeading eyebrow={librarySection === "shared" ? "WORKSPACE" : "KNOWLEDGE"} title={browseTitle}
-          action={!managingCatalog && <div className="knowledge-live-actions"><button type="button" className="island-icon-button" aria-label="Refresh" data-tooltip="Refresh" disabled={busy} onClick={() => {
+          action={!managingCatalog && <div className="knowledge-live-actions">
+          {librarySection === "shared" && onOpenMyWorkspace && <button type="button" className="secondary-button workspace-compact-route"
+            onClick={onOpenMyWorkspace}>Private</button>}
+          <button type="button" className="island-icon-button" aria-label="Refresh" data-tooltip="Refresh" disabled={busy} onClick={() => {
             setError("");
             if (librarySection === "reports") void loadReports();
-            else if (librarySection === "shared") {
-              void refreshShared();
-              setDirectShareRefresh(value => value + 1);
-            } else void refreshHome();
+            else if (librarySection === "shared") void refreshShared();
+            else void refreshHome();
           }}><Icon name="refresh" size={16} /></button>
             {catalog?.canManage && librarySection === "organization" && home.views.organization.status !== "ready"
               && <button type="button" className="secondary-button" onClick={() => setManagingCatalog(true)}>Manage handbooks</button>}
@@ -2412,10 +2422,22 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         {managingCatalog && catalog?.canManage ? <KnowledgeCatalogEditor platform={platform} organizationId={organizationId}
           catalog={catalog} publications={home.views.organization.items} publicationsUnavailable={home.views.organization.status === "error"}
           onSaved={refreshHome} onClose={() => setManagingCatalog(false)} />
-          : librarySection !== "reports" && <div className={librarySection === "shared" ? "workspace-shared-content" : undefined}>
-            {librarySection === "shared" && <header className="km-section-heading"><h2>Shared publications</h2></header>}
-            <KnowledgeHomeBrowse source={source} state={{ ...home.views[source],
-              items: home.views[source].items.map(item => ({ ...item, responsibleDepartmentName: publicationDepartmentName(item) })) }}
+          : librarySection === "shared" ? <div className="workspace-shared-content">
+            <SharedWorkspaceList group={sharedGroup} onGroupChange={setSharedGroup} query={queries.shared}
+              onSearch={value => setQueries(previous => ({ ...previous, shared: value }))} results={sharedResults}
+              loading={shared.loading} partial={shared.partial} onRetry={shared.refresh}
+              onOpen={(location: SharedWorkspaceLocation) => {
+                if (location.kind === "shared-publication") void openPublished(location.id, "shared-list");
+                else { setSharedItemId(location.id); setScreen("shared"); }
+              }} />
+            {!sharedGroup && home.views.other.items.length > 0 && <section aria-labelledby="workspace-other-heading">
+              <header className="km-section-heading"><h2 id="workspace-other-heading">Other readable documents</h2></header>
+              <DocumentRegister label="Other readable documents" items={filterLibrary(home.views.other.items.map(item =>
+                ({ ...item, responsibleDepartmentName: publicationDepartmentName(item) })), null, query, emptyLibraryFilters())}
+                onOpen={id => void openPublished(id, "shared-list")} />
+            </section>}
+          </div> : librarySection === "organization" && <KnowledgeHomeBrowse source="organization" state={{ ...home.views.organization,
+              items: home.views.organization.items.map(item => ({ ...item, responsibleDepartmentName: publicationDepartmentName(item) })) }}
             catalog={catalog} catalogError={catalogError} catalogLoading={catalogRequest.loading}
             query={query} filters={sharedFilters} onFilters={setSharedFilters}
             newlyPublished={<NewlyPublishedSection state={{ ...home.views.organization, items: home.views.organization.items.map(item =>
@@ -2426,20 +2448,9 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
               setQueries(previous => ({ ...previous, "master-list": "" }));
               setError(""); setScreen("master-list");
             }}
-            onOpen={id => openPublished(id, "shared-list")}
+            onOpen={id => openPublished(id, "home-organization")}
             onViewInGraph={viewInGraph}
-            onManage={() => setManagingCatalog(true)} onRetry={() => void home.refresh(source)} />
-            {librarySection === "shared" && <>
-              <DirectSharesSection platform={platform} organizationId={organizationId} refreshKey={directShareRefresh}
-                onOpen={(id) => { setSharedItemId(id); setScreen("shared"); }} />
-              {home.views.other.items.length > 0 && <section aria-labelledby="workspace-other-heading">
-                <header className="km-section-heading"><h2 id="workspace-other-heading">Other readable documents</h2></header>
-                <DocumentRegister label="Other readable documents" items={filterLibrary(home.views.other.items.map(item =>
-                  ({ ...item, responsibleDepartmentName: publicationDepartmentName(item) })), null, query, emptyLibraryFilters())}
-                  onOpen={id => void openPublished(id, "shared-list")} />
-              </section>}
-            </>}
-          </div>}
+            onManage={() => setManagingCatalog(true)} onRetry={() => void home.refresh("organization")} />}
         {!managingCatalog && librarySection === "reports" && <section aria-label="My reports">{(maintenanceCase || maintenanceLoading || maintenanceError) && caseSurface === "reports"
           ? <MaintenanceCaseScreen key={maintenanceCase?.caseId ?? "report-case"} item={maintenanceCase} history={maintenanceHistory} loading={maintenanceLoading} error={maintenanceError} actionError={maintenanceActionError} busy={busy}
             onBack={leaveMaintenanceCase}

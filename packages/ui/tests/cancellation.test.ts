@@ -140,7 +140,7 @@ describe("explicit cancellation", () => {
     await act(() => notesController.save());
     fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Discard changes" }));
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "New note" })));
+    await waitFor(() => expect(document.activeElement).toBe(document.querySelector("summary.pn-root-new-note")));
     expect(screen.queryByRole("textbox", { name: "Note content" })).toBeNull();
   });
 

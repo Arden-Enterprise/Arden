@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "../src/shared/api-client";
 import { PersonalWorkspacePage } from "../src/personal-workspace/PersonalWorkspacePage";
 import { usePrivateNotes, type PrivateNotesController } from "../src/personal-workspace/usePrivateNotes";
-import { DirectSharesSection, SharedItemReader } from "../src/knowledge/DirectShares";
+import { SharedItemReader } from "../src/knowledge/DirectShares";
+import { SharedWorkspaceTree } from "../src/personal-workspace/SharedWorkspaceTree";
+import { SharedWorkspaceProvider } from "../src/personal-workspace/sharedWorkspace";
 import { DirectSharingSettings } from "../src/organization/DirectSharingSettings";
 import { parseWorkspacePath, workspacePath } from "../src/app/workspaceRoute";
 import type { ItemShares } from "../src/shared/direct-share-api";
@@ -138,12 +140,14 @@ describe("Share with people", () => {
 describe("Items shared with me", () => {
   it("lists direct shares apart from publications and opens a PDF read-only without Download", async () => {
     const onOpen = vi.fn();
-    render(createElement(DirectSharesSection, { platform: "web", organizationId: "org", refreshKey: 0, onOpen }));
-    const section = await screen.findByRole("region", { name: "Shared directly" });
-    expect(section.textContent).toContain("Shared by Khoi");
-    expect(section.textContent).toContain("Not reviewed");
-    fireEvent.click(within(section).getByRole("button", { name: /Signed contract/ }));
-    expect(onOpen).toHaveBeenCalledWith("p9");
+    render(createElement(SharedWorkspaceProvider, { platform: "web", organizationId: "org",
+      children: createElement(SharedWorkspaceTree, { active: false, onOpen, onBrowse: vi.fn() }) }));
+    const section = await screen.findByRole("region", { name: "Shared items" });
+    const item = await within(section).findByRole("button", { name: "Signed contract" });
+    expect(within(section).getByRole("button", { name: "Shared with you" })).toBeTruthy();
+    expect(item.getAttribute("data-tooltip")).toBe("Shared by Khoi");
+    fireEvent.click(item);
+    expect(onOpen).toHaveBeenCalledWith({ kind: "shared", id: "p9" });
     cleanup();
 
     render(createElement(SharedItemReader, { platform: "web", organizationId: "org", itemId: "p9", renderText: () => null,

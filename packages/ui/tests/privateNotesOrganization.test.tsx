@@ -254,7 +254,8 @@ describe("Private tree in demo mode", () => {
     const page = screen.getByRole("region", { name: "Capstone" });
     expect(within(page).getByText("2 items")).toBeTruthy();
     expect(within(page).getAllByRole("button").map(textOf)).toEqual(
-      expect.arrayContaining(["SprintsFolder", "DashboardNote", "New note"]));
+      expect.arrayContaining(["Sprints", "DashboardNote"]));
+    fireEvent.click(page.querySelector("summary")!);
     await act(async () => fireEvent.click(within(page).getByRole("button", { name: "New note" })));
     expect(screen.queryByRole("dialog", { name: "New note" })).toBeNull();
     expect(controllerRef.selectedNote?.collectionId).toBe("c1");

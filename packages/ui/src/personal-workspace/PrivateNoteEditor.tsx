@@ -142,6 +142,7 @@ export function PrivateNoteEditor({
                 placeholder="Untitled private note"
               />
             </label>
+            <span className="workspace-format-tag workspace-note-format">Note</span>
             <span className={`edit-state${isDirty ? " is-dirty" : ""}`}>
               {isDirty ? "Unsaved changes" : selectedNote.updatedLabel}
             </span>

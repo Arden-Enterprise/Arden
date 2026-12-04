@@ -1,9 +1,11 @@
+export type SharedWorkspaceGroup = "department" | "people";
+
 /** A full-page screen in the Knowledge view. */
 export type KnowledgeHomeLocation =
   | { kind: "home" }
   | { kind: "master-list" }
   | { kind: "master-document"; id: string }
-  | { kind: "shared-list" }
+  | { kind: "shared-list"; group?: SharedWorkspaceGroup }
   | { kind: "shared-publication"; id: string }
   | { kind: "document"; id: string }
   | { kind: "draft"; id: string }

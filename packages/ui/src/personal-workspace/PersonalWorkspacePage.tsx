@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../shared/Icon";
 import { ActionToast } from "../shared/ActionToast";
 import { DiscardChangesDialog } from "../shared/DiscardChangesDialog";
@@ -8,7 +8,8 @@ import { WorkspacePageContent, WorkspacePageHeader } from "../shared/WorkspacePa
 import { SharePeoplePanel } from "./SharePeoplePanel";
 import { KnowledgeDialog } from "../knowledge/KnowledgeDialog";
 import { workspaceDraftSourceKey } from "../knowledge/PublishingDraftPicker";
-import { WorkspacePdfs } from "./WorkspacePdfs";
+import { libraryDateLabel } from "../knowledge/libraryDisplay";
+import { IslandFilterMenu } from "../shared/IslandFilterMenu";
 import { IslandPagination } from "../shared/IslandPagination";
 import { SearchField } from "../shared/SearchField";
 import { useListPage } from "../shared/useListPage";
@@ -58,37 +59,57 @@ export function CollectionTitleInput({ title, onDone, emptyMessage = "A collecti
 }
 
 /** Lists a collection's (or the root's) children, collections first. */
-function ItemListing({ items, onOpen, noteLocation, label, searchPlaceholder }: {
+function ItemListing({ items, onOpen, noteLocation, label, searchPlaceholder, actions, pdfOnly = false, hidden = false }: {
   items: TreeItem[]; onOpen: (item: TreeItem) => void; noteLocation?: (item: TreeItem) => string;
   label: string; searchPlaceholder: string;
+  actions: (item: TreeItem) => ReactNode;
+  pdfOnly?: boolean;
+  hidden?: boolean;
 }) {
   const [query, setQuery] = useState("");
+  const [chosenFormat, setFormat] = useState<string | null>(null);
+  const format = chosenFormat ?? (pdfOnly ? "pdf" : "all");
   const needle = query.trim().toLocaleLowerCase();
-  const matching = items.filter(item => [item.title, noteLocation?.(item) ?? ""]
-    .some(value => value.toLocaleLowerCase().includes(needle)));
-  const { visible, transitionKey, pager } = useListPage(matching, needle);
-  return <>
-    <SearchField value={query} onChange={setQuery} placeholder={searchPlaceholder} shortcutHint="" />
+  const matching = items.filter(item =>
+    (format === "all" || (item.kind === "note" && (item.note.kind === "pdf" ? "pdf" : "note") === format))
+    && (needle || !noteLocation?.(item) || format !== "all")
+    && [item.title, noteLocation?.(item) ?? ""].some(value => value.toLocaleLowerCase().includes(needle)));
+  const { visible, transitionKey, pager } = useListPage(matching, `${needle}:${format}`);
+  return <div className="workspace-item-list" hidden={hidden}>
+    <div className="workspace-list-controls">
+      <SearchField value={query} onChange={setQuery} placeholder={searchPlaceholder} shortcutHint="" />
+      <IslandFilterMenu label="Format" value={format} onChange={setFormat}
+        options={[{ value: "all", label: "All formats" }, { value: "note", label: "Note" }, { value: "pdf", label: "PDF" }]} />
+    </div>
     {visible.length ? <ul className="pn-card-list list-results-enter" key={transitionKey} aria-label={label}>
-      {visible.map((item) => <li key={`${item.kind}:${item.id}`}>
-        <button type="button" className="pn-card" onClick={() => onOpen(item)}>
+      {visible.map((item) => <li className="workspace-item-row" key={`${item.kind}:${item.id}`}>
+        <button type="button" className="pn-card" onClick={() => onOpen(item)}
+          aria-label={item.kind === "note" ? `${item.title} ${item.note.kind === "pdf" ? "PDF" : "Note"}` : undefined}>
           <Icon name={itemIcon(item)} size={17} />
-          <span className="pn-card-copy"><strong>{item.title}</strong><span>{item.kind === "collection" ? "Folder"
-            : item.note.kind === "pdf" ? "PDF" : noteLocation?.(item) || "Note"}</span></span>
+          <span className="pn-card-copy"><strong>{item.title}</strong>
+            <span className="workspace-item-meta">
+              {item.kind === "note" && <span className="workspace-format-tag">{item.note.kind === "pdf" ? "PDF" : "Note"}</span>}
+              {noteLocation?.(item) && <span>{noteLocation(item)}</span>}
+            </span>
+          </span>
         </button>
+        {item.kind === "note" && item.note.kind === "pdf" && item.note.createdAt && <time className="workspace-list-date"
+          dateTime={item.note.createdAt}><span className="sr-only">Uploaded </span>{libraryDateLabel(item.note.createdAt)}</time>}
+        {actions(item)}
       </li>)}
-    </ul> : <p className="pn-empty-page" role="status">No matching items.</p>}
+    </ul> : <p className="pn-empty-page" role="status">{query || format !== "all" ? "No matching items." : "No items yet."}</p>}
     {pager.total > pager.pageSize && <IslandPagination label={label} noun="items" {...pager} />}
-  </>;
+  </div>;
 }
 
-export function PersonalWorkspacePage({ controller, platform, organizationId, authorEmail, onCreateReviewDraft,
+export function PersonalWorkspacePage({ controller, platform, organizationId, authorEmail, onCreateReviewDraft, onOpenShared,
   contextOpen, onToggleContext }: {
   controller: PrivateNotesController;
   platform: Platform;
   organizationId: string;
   authorEmail: string;
   onCreateReviewDraft: (sourceKey: string) => void;
+  onOpenShared?: () => void;
 } & ContextControlProps) {
   const [shareOpen, setShareOpen] = useState(false);
   const [upload, setUpload] = useState<{ folderId: string | null } | null>(null);
@@ -110,10 +131,6 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, au
   const view = focus.kind === "pdfs" ? "pdfs" : focus.kind === "trash" ? "trash" : focus.kind === "archive" ? "archive"
     : collection ? "collection" : focus.kind === "note" && selectedNote ? "note" : "root";
   const overview = view === "root" || view === "pdfs";
-  const sections = <nav className="island-seg workspace-section-tabs" aria-label="Private item types">
-    <button type="button" aria-current={view === "root" ? "page" : undefined} onClick={controller.openRoot}>Notes</button>
-    <button type="button" aria-current={view === "pdfs" ? "page" : undefined} onClick={() => controller.openPdfs()}>PDFs</button>
-  </nav>;
   const titleOf = (note: (typeof state.notes)[number]) => state.drafts[note.id]?.title ?? note.title;
   const current: TreeItem | null = view === "note" && selectedNote ? noteItem(selectedNote, collections, draft.title)
     : view === "collection" && collection ? collectionItem(collection) : null;
@@ -122,7 +139,7 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, au
   const breadcrumb = ["Arden", pageLabel ?? ROOT_LABEL, ...ancestors.map((entry) => entry.title), ...(current ? [current.title] : [])].join(" / ");
   const crumbs: TopbarCrumb[] = pageLabel ? [{ label: pageLabel }] : [
     { label: ROOT_LABEL, onSelect: controller.openRoot },
-    ...(view === "pdfs" ? [{ label: "PDFs" }] : []),
+    ...(overview ? [{ label: "Private" }] : []),
     ...ancestors.map((entry) => ({ label: entry.title, onSelect: () => controller.openCollection(entry.id) })),
     ...(current ? [{ label: current.title || "Untitled" }] : []),
   ];
@@ -130,6 +147,13 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, au
   const notice = controller.notice && controller.notice.id !== dismissedNotice ? controller.notice : null;
 
   const open = (item: TreeItem) => { if (item.kind === "note") controller.openNote(item.id); else controller.openCollection(item.id); };
+  const listingActions = (item: TreeItem) => <ItemActionsMenu placement="below"
+    triggerClassName="pn-icon-button" label={`Actions for ${item.title}`}
+    actions={itemActions(controller, item, () => {
+      open(item);
+      if (item.kind === "note" && item.note.kind !== "pdf") requestAnimationFrame(focusNoteTitle);
+      else controller.startRename(item, "page");
+    })} />;
 
   const headerMenu = (item: TreeItem) => <ItemActionsMenu placement="below" triggerClassName="pn-icon-button pn-header-button"
     label={`More actions for ${item.title}`}
@@ -154,10 +178,33 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, au
   const createNote = async (folderId: string | null) => {
     if (await controller.addNote(folderId, "page")) requestAnimationFrame(focusNoteTitle);
   };
-  const uploadPdfButton = (collectionId: string | null) => <button type="button" className="secondary-button"
-    disabled={loading || busyAction === "upload-pdf"} onClick={() => openUpload(collectionId)}>
-    <Icon name="pdf" size={14} />{busyAction === "upload-pdf" ? "Adding PDF…" : "Upload PDF"}
-  </button>;
+  const newMenu = (folderId: string | null) => <details className="workspace-new-menu"
+    onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }}
+    onKeyDown={event => {
+      if (event.key !== "Escape" || !event.currentTarget.open) return;
+      event.currentTarget.open = false;
+      event.currentTarget.querySelector("summary")?.focus();
+    }}
+    onClick={event => { if ((event.target as HTMLElement).closest("button")) event.currentTarget.open = false; }}>
+    <summary className="primary-button pn-root-new-note"><Icon name="plus" size={15} />New<Icon name="chevron" size={11} /></summary>
+    <div className="workspace-new-options">
+      <button type="button" disabled={loading || busyAction === "create-note"} onClick={() => void createNote(folderId)}>
+        <Icon name="document" size={15} />New note
+      </button>
+      {serverBacked && <button type="button" disabled={loading || busyAction === "upload-pdf"} onClick={() => openUpload(folderId)}>
+        <Icon name="pdf" size={15} />Upload PDF
+      </button>}
+      <button type="button" disabled={loading || busyAction === "create-collection"}
+        onClick={() => void controller.createCollection(folderId, "page")}><Icon name="folder-add" size={15} />New folder</button>
+    </div>
+  </details>;
+  const rootItems = overview ? childrenOf(collections, state.notes, null, titleOf) : [];
+  if (overview) {
+    const rootItemIds = new Set(rootItems.filter(item => item.kind === "note").map(item => item.id));
+    for (const note of state.notes) {
+      if (!rootItemIds.has(note.id)) rootItems.push(noteItem(note, collections, titleOf(note)));
+    }
+  }
 
   return (
     <main id="arden-main" className="workspace-page" aria-labelledby="personal-workspace-title" tabIndex={-1}>
@@ -177,13 +224,14 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, au
             title={current.title} revision={controller.pdfRevision} loadPdf={controller.loadPdf} platform={platform}
             heading={<>
               <span className="pn-page-icon" aria-hidden="true"><Icon name="pdf" size={22} /></span>
-              {renamingPage(current.id)
+              <div className="workspace-item-heading-copy">{renamingPage(current.id)
                 ? <CollectionTitleInput title={current.title} emptyMessage="A PDF needs a title." onDone={(value) => {
                   if (value === null) controller.cancelRename();
                   else void controller.commitRename({ kind: "note", id: current.id }, value);
                 }} />
                 : <h2><button type="button" className="pn-title-button" data-tooltip="Click to rename"
                   onClick={() => controller.startRename({ kind: "note", id: current.id }, "page")}>{current.title}</button></h2>}
+              <span className="workspace-format-tag">PDF</span></div>
             </>}
             notice={selectedNote.textAvailable ? undefined
               : <p className="pn-page-meta">AI needs selectable text in this PDF.</p>}
@@ -241,51 +289,28 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, au
                 return <>
                   <p className="pn-page-meta">{children.length === 1 ? "1 item" : `${children.length} items`}</p>
                   {children.length ? <ItemListing key={collection.id} items={children} onOpen={open}
-                    label="Folder items" searchPlaceholder="Search this folder…" /> : <p className="pn-empty-page">This folder is empty.</p>}
+                    label="Folder items" searchPlaceholder="Search this folder…" actions={listingActions} /> : <p className="pn-empty-page">This folder is empty.</p>}
                 </>;
               })()}
-              <div className="pn-page-actions">
-                <button type="button" className="secondary-button" disabled={busyAction === "create-note"} onClick={() => void createNote(collection.id)}>
-                  <Icon name="plus" size={14} />{busyAction === "create-note" ? "Creating…" : "New note"}
-                </button>
-                {serverBacked && uploadPdfButton(collection.id)}
-              </div>
+              <div className="pn-page-actions">{newMenu(collection.id)}</div>
             </div>
           </section>}
 
-          {overview && <div className="pn-page">
+          <div className="pn-page" hidden={!overview}>
             <div className="pn-page-body workspace-overview">
-              <div className="pn-page-heading">
-                <h1 id="personal-workspace-title">{ROOT_LABEL}</h1>
-              </div>
-              {view === "root" ? <>
-                <div className="workspace-overview-toolbar">
-                  {sections}
-                  <div className="draft-actions">
-                    <button type="button" className="secondary-button" disabled={loading || busyAction === "create-collection"}
-                      onClick={() => void controller.createCollection(null, "page")}>
-                      <Icon name="folder-add" size={14} />New folder
-                    </button>
-                    <button type="button" className="primary-button pn-root-new-note" disabled={loading || busyAction === "create-note"}
-                      onClick={() => void createNote(null)}><Icon name="plus" size={14} />{busyAction === "create-note" ? "Creating…" : "New note"}</button>
-                  </div>
+              <div className="workspace-overview-toolbar">
+                <div className="pn-page-heading"><h1 id={overview ? "personal-workspace-title" : undefined}>Private</h1></div>
+                <div className="workspace-overview-actions">
+                  {onOpenShared && <button type="button" className="secondary-button workspace-compact-route" onClick={onOpenShared}>Shared</button>}
+                  {newMenu(null)}
                 </div>
-                {(() => {
-                  const allNotes = state.notes.filter(note => note.kind !== "pdf");
-                  const items = childrenOf(collections, allNotes, null, titleOf);
-                  const rootIds = new Set(items.filter(item => item.kind === "note").map(item => item.id));
-                  for (const note of allNotes) {
-                    if (!rootIds.has(note.id)) items.push(noteItem(note, collections, titleOf(note)));
-                  }
-                  return items.length ? <ItemListing items={items} onOpen={open}
-                    label="Notes and folders" searchPlaceholder="Search notes and folders…"
-                    noteLocation={item => ancestorsOf(collections, item.parentId).map(folder => folder.title).join(" / ")} />
-                    : !loading && <p className="pn-empty-page">No notes yet.</p>;
-                })()}
-              </> : <WorkspacePdfs sections={sections} controller={controller}
-                onUpload={serverBacked ? () => openUpload(null) : undefined} />}
+              </div>
+              <ItemListing key={view === "pdfs" ? "pdfs" : "inventory"} items={rootItems} onOpen={open}
+                label="Private items" searchPlaceholder="Search Private…" actions={listingActions}
+                pdfOnly={view === "pdfs"} hidden={!overview || (loading && !rootItems.length)}
+                noteLocation={item => ancestorsOf(collections, item.parentId).map(folder => folder.title).join(" / ")} />
             </div>
-          </div>}
+          </div>
 
           {view === "trash" && <PrivateNotesTrash controller={controller} />}
           {view === "archive" && <PrivateNotesArchive controller={controller} />}
@@ -303,7 +328,7 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, au
         controller.discardSelected(); setDiscardingId(null);
         if (wasNew) {
           controller.openRoot();
-          requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(".pn-root-new-note")?.focus());
+          requestAnimationFrame(() => document.querySelector<HTMLElement>(".workspace-overview .pn-root-new-note")?.focus());
         } else focusNoteTitle();
       }} />}
     </main>

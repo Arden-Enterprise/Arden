@@ -99,6 +99,8 @@ async function connected() {
 }
 
 function confirmUpload(name?: string) {
+  const menu = document.querySelector<HTMLElement>("main:not([hidden]) .workspace-overview summary");
+  if (menu) fireEvent.click(menu);
   fireEvent.click(screen.getByRole("button", { name: "Upload PDF" }));
   const dialog = within(screen.getByRole("dialog", { name: "Upload PDF" }));
   fireEvent.change(dialog.getByLabelText("Choose PDF to upload"), { target: { files: [pickedFile] } });

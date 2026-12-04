@@ -3,6 +3,7 @@ import { createElement, type ReactNode } from "react";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as api from "../src/shared/api-client";
+import * as shares from "../src/shared/direct-share-api";
 import * as maintenance from "../src/maintenance/maintenance-client";
 import { homeSourceItems, useHomePublications } from "../src/knowledge/useHomePublications";
 import { ServerKnowledgeFeaturePage } from "../src/knowledge/ServerKnowledgeFeaturePage";
@@ -32,6 +33,7 @@ const catalog: api.KnowledgeCatalog = { canManage: true, collections: [{ id: "fo
 const props = { platform: "web" as const, organizationId: "org", organizationName: "Synthetic organization", view: "knowledge" as const,
   active: true, contextOpen: false, onToggleContext: vi.fn() };
 function setup() {
+  vi.spyOn(shares, "listSharedWithMe").mockResolvedValue([]);
   vi.spyOn(api, "listKnowledgeDrafts").mockResolvedValue([]);
   vi.spyOn(api, "listKnowledgeSubmissions").mockResolvedValue([]);
   vi.spyOn(api, "listKnowledgeReviewBoard").mockResolvedValue({ items: [], decided: [] });
@@ -61,8 +63,8 @@ describe("Home source contract", () => {
     page.rerender(createElement(ServerKnowledgeFeaturePage, { ...props, platform, citationTarget: {
       documentId: own.draftId, versionId: own.id, excerpt: "Exact document content", navigationId: "own-citation" } }));
     await screen.findByRole("heading", { name: "Document information" });
-    fireEvent.click(screen.getByRole("button", { name: "Shared with me" }));
-    expect(await screen.findByRole("heading", { name: "Shared with me" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Shared" }));
+    expect(await screen.findByRole("heading", { name: "Shared" })).toBeTruthy();
   });
   it("counts the API's Shared list while the author's publications remain readable elsewhere", async () => {
     const lists = setup();
@@ -110,8 +112,8 @@ describe("Home source contract", () => {
     } }));
     await screen.findByText("Exact document content");
     expect(api.loadPublishedKnowledge).toHaveBeenCalledWith("web", "org", publication.id);
-    fireEvent.click(screen.getByRole("button", { name: "Shared with me" }));
-    expect(await screen.findByRole("heading", { name: "Shared with me" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Shared" }));
+    expect(await screen.findByRole("heading", { name: "Shared" })).toBeTruthy();
   });
   it("does not display a notification document after access is revoked", async () => {
     setup();
@@ -212,8 +214,8 @@ describe("connected Home composition", () => {
       navigationId: "citation-1", documentId: department.draftId, versionId: department.id, excerpt: "Exact document content" } }));
     await screen.findByRole("heading", { name: "Document information" });
     expect(api.loadPublishedKnowledge).toHaveBeenCalledWith("web", "org", department.id);
-    fireEvent.click(screen.getByRole("button", { name: "Shared with me" }));
-    expect(await screen.findByRole("heading", { name: "Shared with me" })).toBeTruthy(); expect(await screen.findByRole("button", { name: "Read " + department.title })).toBeTruthy(); expect(read(common.title)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Shared" }));
+    expect(await screen.findByRole("heading", { name: "Shared" })).toBeTruthy(); expect(await screen.findByRole("button", { name: "Read " + department.title })).toBeTruthy(); expect(read(common.title)).toBeNull();
   });
   it("removes a publication from discovery when opening it confirms access is lost", async () => {
     const lists = setup(); vi.mocked(api.loadPublishedKnowledge).mockRejectedValue(new api.ApiError(404, "This document is unavailable."));
@@ -232,7 +234,11 @@ describe("connected Home composition", () => {
     expect(read(department.title)).toBeNull(); expect(read(selected.title)).toBeNull(); expect(read(legacy.title)).toBeNull();
     navigate(page, { kind: "shared-list" }, "show-shared");
     expect(await screen.findByRole("button", { name: "Read " + department.title })).toBeTruthy(); expect(read(selected.title)).toBeTruthy();
-    expect(screen.getByText("Department readers")).toBeTruthy(); expect(screen.getByText("Selected readers")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Department" }));
+    expect(read(department.title)).toBeTruthy(); expect(read(selected.title)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Shared with you" }));
+    expect(read(department.title)).toBeNull(); expect(read(selected.title)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
     expect(screen.queryByText("synthetic-member")).toBeNull();
     expect(read(common.title)).toBeNull(); expect(screen.queryByRole("combobox", { name: "Handbook" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Company handbook|Manage handbooks/ })).toBeNull();
@@ -250,9 +256,9 @@ describe("connected Home composition", () => {
     setup(); const page = render(createElement(ServerKnowledgeFeaturePage, props));
     await screen.findByRole("heading", { name: "Handbooks" });
     navigate(page, { kind: "shared-list" }, crypto.randomUUID());
-    await screen.findByRole("heading", { name: "Shared with me" });
+    await screen.findByRole("heading", { name: "Shared" });
     expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("");
-    expect((screen.getByRole("combobox", { name: "Type" }) as HTMLSelectElement).value).toBe("");
+    expect(screen.getByRole("button", { name: "All" }).getAttribute("aria-pressed")).toBe("true");
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Selected" } }); expect(read(department.title)).toBeNull();
     navigate(page, { kind: "master-list" }, "show-master");
     await screen.findByRole("button", { name: `Read ${common.title}` });
@@ -266,7 +272,7 @@ describe("connected Home composition", () => {
     expect(handbookFilter().value).toBe("unassigned");
     navigate(page, { kind: "home" }, "show-home");
     navigate(page, { kind: "shared-list" }, crypto.randomUUID());
-    await screen.findByRole("heading", { name: "Shared with me" });
+    await screen.findByRole("heading", { name: "Shared" });
     expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("Selected");
   });
   it("preserves legacy readability/owner labels separately when scoped results are empty", async () => {

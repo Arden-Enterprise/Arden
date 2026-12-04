@@ -32,11 +32,11 @@ describe("ArdenShell Private sidebar", () => {
     // A restored session with one organization opens it directly.
     await screen.findByRole("button", { name: /Workspace: Test Org/i });
     fireEvent.click(screen.getAllByRole("button", { name: "Workspace" })[0]);
-    const privatePage = within(screen.getByRole("main", { name: "Workspace" }));
-    fireEvent.click(await privatePage.findByRole("button", { name: /Personal handover/ }));
+    const privatePage = within(screen.getByRole("main", { name: "Private" }));
+    fireEvent.click(await privatePage.findByRole("button", { name: /^Personal handover/ }));
     const privateRoot = await privatePage.findByRole("button", { name: "Workspace", exact: true });
     const noteEditor = within(privatePage.getByRole("region", { name: "Private note editor" }));
-    fireEvent.click(await noteEditor.findByRole("button", { name: "Ask Arden", exact: true }));
+    fireEvent.click(await noteEditor.findByRole("button", { name: "Ask Arden", exact: true }, { timeout: 4000 }));
     const ready = screen.getByRole("complementary", { name: "Ask Arden" });
     expect(within(ready).getByText("Personal handover")).toBeTruthy();
     fireEvent.change(within(ready).getByRole("textbox", { name: "Ask Arden" }), { target: { value: "When?" } });

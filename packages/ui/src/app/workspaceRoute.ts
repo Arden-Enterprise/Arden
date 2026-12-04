@@ -1,7 +1,7 @@
 import type { KnowledgeHomeLocation, KnowledgeReviewLocation, KnowledgeRoute } from "../knowledge/knowledgeRoute";
 import type { WorkspaceView } from "../shared/types";
 
-/** Where Workspace is: Notes, PDFs, an item, a folder, Trash or Archive. */
+/** Where Private is: the inventory, a legacy PDF filter, an item, a folder, Trash or Archive. */
 export type PrivateLocation =
   | { kind: "root" }
   | { kind: "pdfs"; id?: string }
@@ -101,7 +101,10 @@ export function parseWorkspacePath(pathname: string, search?: string): Workspace
     case "workspace":
       if (first === undefined) return { view: "personal-workspace", at: { kind: "root" } };
       if (section === "workspace" && first === "shared") {
-        if (second === undefined) return { view: "knowledge", at: { kind: "shared-list" } };
+        if (second === undefined) {
+          const group = new URLSearchParams(normalizedSearch).get("group");
+          return { view: "knowledge", at: group === "department" || group === "people" ? { kind: "shared-list", group } : { kind: "shared-list" } };
+        }
         return id(second) ? { view: "knowledge", at: { kind: "shared-publication", id: second } } : null;
       }
       if (section === "workspace" && first === "pdfs") {
@@ -139,7 +142,7 @@ function homePath(at: KnowledgeHomeLocation): string {
     case "home": return "/";
     case "master-list": return "/knowledge-base";
     case "master-document": return `/knowledge-base/${encodeURIComponent(at.id)}`;
-    case "shared-list": return "/workspace/shared";
+    case "shared-list": return at.group ? `/workspace/shared?group=${at.group}` : "/workspace/shared";
     case "shared-publication": return `/workspace/shared/${encodeURIComponent(at.id)}`;
     case "create": return "/publishing/new";
     case "drafts": return "/publishing";
