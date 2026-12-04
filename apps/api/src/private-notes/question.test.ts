@@ -23,7 +23,7 @@ function harness(body = "# Handover\nReturn the badge on Friday.", enabled = tru
   const getDraft = vi.fn(async (actor: string, org: string, draft: string): Promise<PrivateDraft | null> =>
     actor === userId && org === organizationId && draft === id ? { ...note } : null);
   const read = vi.fn(async () => body);
-  const readPdf = vi.fn(async () => Buffer.alloc(0));
+  const readPdf = vi.fn(async (): Promise<Buffer> => Buffer.alloc(0));
   const generate = vi.fn(async (input: GenerationRequest): Promise<GenerationResponse> => ({
     contractVersion: 2, requestId: input.requestId, status: "ANSWERED", answer: "Return the badge on Friday.",
     citations: [{ chunkId: input.evidence[0].chunkId, quote: "Return the badge on Friday." }],
