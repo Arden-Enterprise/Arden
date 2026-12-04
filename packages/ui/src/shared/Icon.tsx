@@ -53,6 +53,7 @@ export const iconGlyphs = {
   more: "\uf927",
   move: "\uf984",
   restore: "\ufe12",
+  history: "\ufdaa",
   settings: "\ufbd2",
   archive: "\uf16d",
   unarchive: "\uf800",

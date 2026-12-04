@@ -415,6 +415,19 @@ staged evidence authorization, current-publication selection and owner-private
 history. It is in progress, not a deployment receipt. ADR 0021 records the explicit
 current-publication default; ADR0030 retires its temporal modes and lineage.
 
+**Right-sidebar History dropdown refinement (accepted, 4 December 2026).**
+Originator and decision owner: requesting project maintainer. Record author: coding
+agent. Baseline: `origin/staging` `7ff3a53b` (inspected `origin/main` `fdaba40c`).
+Implementation branch: `feat/ask-arden-panel-history-dropdown`. Replaces the
+**Open Ask Arden** button in the right-sidebar `AgentPanel` header with a
+**History** dropdown trigger opening `ChatHistoryPopover` directly inside the
+panel for Company chats (searchable owner-private latest-50 list grouped by last
+update, loading/empty/error/retry states, layered Escape closing History before
+the panel, and reopening saved threads in place without leaving the current page).
+Private Note mode keeps no History control because Private Note chat stays
+session-only. Direct `/ask` / `/ask/:conversationId` routes and Root's embedded
+`AskArdenPage` remain intact. No API, database schema, or ERD change.
+
 Path: start conversation → exchange grounded messages → reopen history → revalidate changed access/version availability → continue or show unavailable evidence. Related work: ARD-59.
 
 | Acceptance ID | Complete path to verify | Evidence / remaining |
@@ -422,6 +435,7 @@ Path: start conversation → exchange grounded messages → reopen history → r
 | F14-AC1 | Core persists only authorized actor/organization conversation state; another member cannot access history through guessed IDs. | Planned; integrated implementation not established by this audit. |
 | F14-AC2 | Current access revalidates stored messages/evidence; revoked material cannot leak through old messages, citations or context reuse. | Needs an accepted retention/deletion and redaction contract. |
 | F14-AC3 | Retry/cancel, interrupted streaming, lost session and web/desktop resumption have explicit consistent outcomes. | Specify supported behavior rather than inferring it from a chat component. |
+| F14-AC4 | Right-sidebar `AgentPanel` replaces `Open Ask Arden` with an in-panel Company **History** dropdown (`ChatHistoryPopover`, searchable owner-private latest-50 list, loading/empty/error/retry states, hidden in Private), closes History cleanly on panel close, send, Sources, and layered `Escape` (even when focus leaves the trigger), and keeps `/ask` History independent while sharing `companyChat`. | Implemented in `AgentPanel.tsx`, `ChatHistoryPopover.tsx`, `useArdenChat.ts`, and `agent-panel.css` (`feat/ask-arden-panel-history-dropdown`, PR `#189`); verified by `@arden/ui` Vitest suites (`agentPanel`, `ardenShellBridge`, `askArdenHistory`, `askArdenSources`, `UiSurfaceRenderer`, `workspaceRouting`) plus Web/Desktop typecheck & build. Live signed-in Web/Electron visual walkthrough remains. |
 
 ## F15 Work context and handover
 

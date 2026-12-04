@@ -264,7 +264,6 @@ describe("ChatComposer Context Basket chips and Private isolation", () => {
             companyChat={makeFakeChat()}
             basket={basket}
             onClose={vi.fn()}
-            onOpenAskArden={vi.fn()}
           />
         </div>
       );

@@ -30,14 +30,24 @@ export function ChatHistoryPopover({ id, anchor, items, loading, error, currentI
       const target = event.target as Node;
       if (!root.current?.contains(target) && !anchor.current?.contains(target)) latestClose.current();
     };
+    const onEscape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || document.querySelector('dialog[open], [aria-modal="true"]')) return;
+      // Close History before a surrounding panel Escape listener even when focus has tabbed outside the popover.
+      event.stopImmediatePropagation();
+      latestClose.current();
+      anchor.current?.focus();
+    };
     document.addEventListener("mousedown", outside);
-    return () => document.removeEventListener("mousedown", outside);
+    document.addEventListener("keydown", onEscape, true);
+    return () => {
+      document.removeEventListener("mousedown", outside);
+      document.removeEventListener("keydown", onEscape, true);
+    };
   }, [anchor]);
 
   const close = () => { onClose(); anchor.current?.focus(); };
   const rows = () => Array.from(root.current?.querySelectorAll<HTMLButtonElement>(".ask-history-row:not(:disabled)") ?? []);
   const move = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key === "Escape") { event.stopPropagation(); close(); return; }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     const list = rows();
     if (!list.length) return;

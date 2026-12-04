@@ -108,7 +108,7 @@ describe("Ask Arden resize handle", () => {
 
 describe("Ask Arden panel splitter placement", () => {
   const props = { platform: "web" as const, organizationId: "org", source: { kind: "company" } as const,
-    onClose: () => undefined, onOpenAskArden: () => undefined };
+    onClose: () => undefined };
   const resize = { width: 360, max: 600, onChange: vi.fn(), onCommit: vi.fn(), onReset: vi.fn() };
 
   it("shows the splitter only on the open docked panel", () => {
