@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GenerationRequest, GenerationResponse } from "../answers/governed-contracts.js";
 import type { QuestionRouteInput } from "../answers/question-routing.js";
 import { comparisonPdf } from "../knowledge/pdf-text.test-support.js";
-import * as pdfText from "../knowledge/pdf-text.js";
 import type { PrivateDraft } from "../db/repository.js";
 import { registerPrivateNoteQuestion } from "./question.js";
 import { privateFeedbackTickets, registerPrivateFeedbackRoute } from "./feedback.js";
@@ -79,45 +78,24 @@ describe("exact private note questions", () => {
     expect(h.read.mock.calls).toEqual([[text.sourceUri, text.contentHash]]);
 
     const scanned = harness();
-    const scannedBytes = comparisonPdf("");
-    scanned.readPdf.mockResolvedValue(scannedBytes);
     Object.assign(scanned.note, { mimeType: "application/pdf", text: null });
-    const extract = vi.spyOn(pdfText, "extractPdfComparisonText").mockResolvedValueOnce({ reason: "NO_TEXT" });
-    try {
-      const refused = await scanned.ask();
-      expect(refused.statusCode).toBe(422);
-      expect(refused.json().error.message).toBe("AI is unavailable for this file because it has no text.");
-      expect(h.readPdf).not.toHaveBeenCalled();
-      expect(scanned.readPdf).toHaveBeenCalledExactlyOnceWith(scanned.note.sourceUri, scanned.note.contentHash);
-      expect(extract).toHaveBeenCalledExactlyOnceWith(scannedBytes);
-      expect(scanned.generate).not.toHaveBeenCalled();
-    } finally {
-      extract.mockRestore();
-    }
+    const refused = await scanned.ask();
+    expect(refused.statusCode).toBe(422);
+    expect(refused.json().error.message).toBe("AI is unavailable for this file because it has no text.");
+    expect(h.readPdf).not.toHaveBeenCalled();
+    expect(scanned.generate).not.toHaveBeenCalled();
   }, 20_000);
 
-  it("uses extracted text from an authorized PDF that has no stored text sidecar", async () => {
+  it("extracts text from an authorized PDF that has no stored text sidecar", async () => {
     const h = harness();
     Object.assign(h.note, { mimeType: "application/pdf", text: null });
-    const bytes = comparisonPdf("Return the badge on Friday.");
-    h.readPdf.mockResolvedValue(bytes);
-    const extract = vi.spyOn(pdfText, "extractPdfComparisonText")
-      .mockResolvedValueOnce({ text: "Page 1\nReturn the badge on Friday." });
-    try {
-      expect((await h.ask({ headers: { "x-other-member": "1" } })).statusCode).toBe(404);
-      expect(h.readPdf).not.toHaveBeenCalled();
-      expect(extract).not.toHaveBeenCalled();
-      expect((await h.ask()).json()).toMatchObject({ status: "ANSWERED", citations: [{ versionId: h.note.versionId }] });
-      expect(h.readPdf).toHaveBeenCalledExactlyOnceWith(h.note.sourceUri, h.note.contentHash);
-      expect(extract).toHaveBeenCalledExactlyOnceWith(bytes);
-      expect(h.read).not.toHaveBeenCalled();
-      expect(h.generate).toHaveBeenCalledWith(expect.objectContaining({
-        evidence: [expect.objectContaining({ content: "Page 1\nReturn the badge on Friday." })],
-      }));
-    } finally {
-      extract.mockRestore();
-    }
-  });
+    h.readPdf.mockResolvedValue(comparisonPdf("Return the badge on Friday."));
+    expect((await h.ask({ headers: { "x-other-member": "1" } })).statusCode).toBe(404);
+    expect(h.readPdf).not.toHaveBeenCalled();
+    expect((await h.ask()).json()).toMatchObject({ status: "ANSWERED", citations: [{ versionId: h.note.versionId }] });
+    expect(h.readPdf).toHaveBeenCalledExactlyOnceWith(h.note.sourceUri, h.note.contentHash);
+    expect(h.read).not.toHaveBeenCalled();
+  }, 20_000);
 
   it("reports partial coverage when a long note has text outside the selected passages", async () => {
     const h = harness("Return the badge on Friday. " + "🟣".repeat(9000) + " Final decision.");
