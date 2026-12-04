@@ -27,7 +27,7 @@ export type MaintenanceCaseScreenProps = Omit<CaseRailProps, "item" | "reviewers
   reviewers?: CaseRailProps["reviewers"];
   onStartAnalysis?: () => void;
   onCancelAnalysis?: () => void;
-  onOpenCitation?: (versionId: string) => void;
+  onOpenCitation?: (versionId: string, quote?: string) => void;
   analysis?: AnalysisRun | null;
 };
 

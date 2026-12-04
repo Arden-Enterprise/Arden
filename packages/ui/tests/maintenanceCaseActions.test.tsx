@@ -11,7 +11,8 @@ import { installTestDialogs } from "./dialogTestSupport";
 
 vi.mock("../src/knowledge/ArdenRichTextEditor", () => ({ ArdenDocumentView: () => null }));
 vi.mock("../src/knowledge/PdfReader", () => ({
-  PdfReader: ({ title, base64 }: { title: string; base64: string }) => <div data-testid="mock-pdf-reader" data-title={title} data-base64={base64}>PDF viewer</div>,
+  PdfReader: ({ title, base64, focus }: { title: string; base64: string; focus?: { excerpt?: string } | null }) =>
+    <div data-testid="mock-pdf-reader" data-title={title} data-base64={base64} data-focus-excerpt={focus?.excerpt ?? ""}>PDF viewer</div>,
 }));
 vi.mock("../src/shared/WorkspaceTopbar", () => ({ WorkspaceTopbar: () => null }));
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -393,6 +394,65 @@ describe("maintenance case actions", () => {
       expect(isClipped()).toBe(true);
     } finally {
       style.remove();
+    }
+  });
+
+  it("scrolls to the original viewer and focuses the cited PDF or text passage when Open citation is clicked", async () => {
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:cited-pdf");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+    const scrollIntoView = vi.fn();
+    const originalScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    try {
+      const { analysis, openCase } = openReviews();
+      const pdfBase64 = btoa("%PDF-1.4\n%%EOF\n");
+      const readOriginal = vi.spyOn(maintenance, "readMaintenanceOriginal").mockResolvedValue({
+        unavailable: false, publishedVersionId: "v1", mimeType: "application/pdf", pdfBase64,
+      });
+      analysis.mockResolvedValue({
+        runId: "run-cite",
+        state: "succeeded",
+        attempt: 1,
+        findings: [
+          { versionId: "v1", summary: "First rule.", quote: "Urgent trips need email confirmation." },
+          { versionId: "v1", summary: "Second rule.", quote: "Within 5 working days after return." },
+        ],
+      });
+
+      await openCase();
+      const buttons = await screen.findAllByRole("button", { name: "Open citation" });
+      expect(buttons).toHaveLength(2);
+
+      // Clicking Open citation opens the PDF viewer with the finding's quote focused and scrolls it into view.
+      fireEvent.click(buttons[0]!);
+      await waitFor(() => {
+        const reader = screen.getByTestId("mock-pdf-reader");
+        expect(reader.getAttribute("data-focus-excerpt")).toBe("Urgent trips need email confirmation.");
+      });
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+
+      // Clicking a second finding on the same already-open PDF updates focus and scrolls into view again.
+      fireEvent.click(buttons[1]!);
+      await waitFor(() => {
+        expect(screen.getByTestId("mock-pdf-reader").getAttribute("data-focus-excerpt")).toBe("Within 5 working days after return.");
+      });
+      expect(scrollIntoView).toHaveBeenCalledTimes(2);
+      expect(readOriginal).toHaveBeenCalledTimes(2);
+
+      // Text originals highlight the cited quote inside a <mark> and scroll into view.
+      readOriginal.mockResolvedValueOnce({
+        unavailable: false,
+        publishedVersionId: "v1",
+        text: "Intro line.\nUrgent trips need email confirmation.\nClosing line.",
+      });
+      fireEvent.click(buttons[0]!);
+      await waitFor(() => {
+        const mark = document.querySelector("mark.maintenance-citation-mark");
+        expect(mark?.textContent).toBe("Urgent trips need email confirmation.");
+      });
+      expect(scrollIntoView).toHaveBeenCalledTimes(3);
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView;
     }
   });
 });
