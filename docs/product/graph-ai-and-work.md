@@ -435,6 +435,7 @@ Path: start conversation → exchange grounded messages → reopen history → r
 | F14-AC1 | Core persists only authorized actor/organization conversation state; another member cannot access history through guessed IDs. | Planned; integrated implementation not established by this audit. |
 | F14-AC2 | Current access revalidates stored messages/evidence; revoked material cannot leak through old messages, citations or context reuse. | Needs an accepted retention/deletion and redaction contract. |
 | F14-AC3 | Retry/cancel, interrupted streaming, lost session and web/desktop resumption have explicit consistent outcomes. | Specify supported behavior rather than inferring it from a chat component. |
+| F14-AC4 | Right-sidebar `AgentPanel` replaces `Open Ask Arden` with an in-panel Company **History** dropdown (`ChatHistoryPopover`, searchable owner-private latest-50 list, loading/empty/error/retry states, hidden in Private), closes History cleanly on panel close, send, Sources, and layered `Escape` (even when focus leaves the trigger), and keeps `/ask` History independent while sharing `companyChat`. | Implemented in `AgentPanel.tsx`, `ChatHistoryPopover.tsx`, `useArdenChat.ts`, and `agent-panel.css` (`feat/ask-arden-panel-history-dropdown`, PR `#189`); verified by `@arden/ui` Vitest suites (`agentPanel`, `ardenShellBridge`, `askArdenHistory`, `askArdenSources`, `UiSurfaceRenderer`, `workspaceRouting`) plus Web/Desktop typecheck & build. Live signed-in Web/Electron visual walkthrough remains. |
 
 ## F15 Work context and handover
 

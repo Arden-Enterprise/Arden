@@ -258,4 +258,61 @@ describe("agent panel", () => {
     view.rerender(<AgentPanel open {...panelProps} />);
     expect(screen.queryByRole("dialog", { name: "Chat history" })).toBeNull();
   });
+
+  it("cancels an in-flight history load when View sources opens so late responses cannot overwrite the thread", async () => {
+    const citation = { documentId: "doc-1", versionId: "ver-1", blockId: "b1", page: 2, excerpt: "Keep receipts for 14 days.",
+      title: "Expense Guide", version: "1.0", scope: "Company-wide", classification: "INTERNAL" as const };
+    vi.spyOn(api, "askArden").mockResolvedValue({ ...answer, answer: "Submit receipts within 14 days.", citations: [citation] });
+    vi.spyOn(api, "listAiConversations").mockResolvedValue([
+      { id: "conv-old", title: "Old thread", revision: 1, updatedAt: new Date().toISOString() },
+    ]);
+    let resolveLoad!: (value: api.AiConversation) => void;
+    vi.spyOn(api, "loadAiConversation").mockReturnValue(new Promise((resolve) => { resolveLoad = resolve; }));
+
+    render(<AgentPanel open {...panelProps} />);
+    const panel = screen.getByRole("complementary", { name: "Ask Arden" });
+    ask(panel, "Receipt deadline?");
+    expect(await within(panel).findByText("Submit receipts within 14 days.")).toBeTruthy();
+
+    fireEvent.click(within(panel).getByRole("button", { name: "History" }));
+    fireEvent.click(await within(panel).findByRole("button", { name: /^Old thread/ }));
+    // Trigger View sources via click without firing an outside mousedown (mirrors keyboard activation).
+    fireEvent.click(within(panel).getByRole("button", { name: "View sources" }));
+    expect(within(panel).queryByRole("dialog", { name: "Chat history" })).toBeNull();
+    expect(within(panel).getByRole("complementary", { name: "Sources" })).toBeTruthy();
+
+    await act(async () => {
+      resolveLoad({
+        id: "conv-old", title: "Old thread", revision: 1, updatedAt: new Date().toISOString(),
+        turns: [{ id: "t-old", requestId: "r-old", sequence: 1, question: "Old?", answer: "Stale answer.", status: "ANSWERED", citations: [] }],
+      });
+    });
+    expect(within(panel).queryByText("Stale answer.")).toBeNull();
+    expect(within(panel).getByText("Submit receipts within 14 days.")).toBeTruthy();
+    expect(within(panel).getByRole("complementary", { name: "Sources" })).toBeTruthy();
+  });
+
+  it("closes History when sending a question and keeps an in-flight answer alive across panel close", async () => {
+    vi.spyOn(api, "listAiConversations").mockResolvedValue([
+      { id: "conv-1", title: "Previous chat", revision: 1, updatedAt: new Date().toISOString() },
+    ]);
+    let resolveAnswer!: (value: api.AskArdenAnswer) => void;
+    vi.spyOn(api, "askArden").mockReturnValue(new Promise((resolve) => { resolveAnswer = resolve; }));
+
+    const view = render(<AgentPanel open {...panelProps} />);
+    const panel = screen.getByRole("complementary", { name: "Ask Arden" });
+    fireEvent.click(within(panel).getByRole("button", { name: "History" }));
+    expect(within(panel).getByRole("dialog", { name: "Chat history" })).toBeTruthy();
+
+    // Submit while History is open (e.g., user tabbed to composer and submitted via keyboard).
+    ask(panel, "Which bin?");
+    expect(within(panel).queryByRole("dialog", { name: "Chat history" })).toBeNull();
+
+    // Closing and reopening the panel while waiting must not strand pending state.
+    view.rerender(<AgentPanel open={false} {...panelProps} />);
+    view.rerender(<AgentPanel open {...panelProps} />);
+    await act(async () => { resolveAnswer(answer); });
+    expect(await screen.findByText("Use bin B.")).toBeTruthy();
+    expect(screen.queryByText("Working on your question…")).toBeNull();
+  });
 });

@@ -70,6 +70,8 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
     focusSource?: AskArdenSummarySource } | null>(null);
   const pendingQuestion = useRef<{ id: string; query: string; summarySource?: AskArdenSummarySource } | null>(null);
   const requestGeneration = useRef(0);
+  const historyListGeneration = useRef(0);
+  const openingFromHistory = useRef(false);
 
   const clearDocumentFocus = () => {
     setSavedFocus(null);
@@ -97,6 +99,8 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
 
   useEffect(() => {
     requestGeneration.current++;
+    historyListGeneration.current++;
+    openingFromHistory.current = false;
     earlierRequest.current = null;
     conversation.current = { id: crypto.randomUUID(), revision: 0 };
     retryRequest.current = null;
@@ -107,7 +111,7 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
     setRevealingAnswerId(null);
     setHistoryOpen(false); setHistoryLoading(false); setHistory([]); setHistoryError(null); setOpeningId(null);
     setSources(null); setSavedTitle(null); setEarlier(null);
-    return () => { requestGeneration.current++; earlierRequest.current = null; };
+    return () => { requestGeneration.current++; historyListGeneration.current++; openingFromHistory.current = false; earlierRequest.current = null; };
   }, [organizationId, sessionKey]);
 
   const showConversation = (saved: AiConversation) => {
@@ -153,6 +157,8 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
   const openConversation = async (id: string, fromHistory = false): Promise<boolean> => {
     if (!organizationId || pending || source.kind !== "company") return false;
     const generation = ++requestGeneration.current;
+    historyListGeneration.current++;
+    openingFromHistory.current = fromHistory;
     // Reloading the open chat keeps an unsent follow-up; switching chats starts from an empty draft.
     const sameChat = id === conversation.current.id;
     setHistoryLoading(true); setOpeningId(fromHistory ? id : null);
@@ -167,19 +173,25 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
       const message = cause instanceof ApiError ? cause.message : "Chat could not be opened.";
       if (fromHistory) setHistoryError(message); else setError(message);
       return false;
-    } finally { if (generation === requestGeneration.current) { setHistoryLoading(false); setOpeningId(null); } }
+    } finally {
+      if (generation === requestGeneration.current) {
+        openingFromHistory.current = false;
+        setHistoryLoading(false);
+        setOpeningId(null);
+      }
+    }
   };
 
   const loadHistory = async () => {
     if (!organizationId || source.kind !== "company") return;
-    const generation = ++requestGeneration.current;
+    const generation = ++historyListGeneration.current;
     setHistoryLoading(true); setHistoryError(null);
     try {
       const saved = await listAiConversations(platform, organizationId);
-      if (generation === requestGeneration.current) setHistory(saved);
+      if (generation === historyListGeneration.current) setHistory(saved);
     } catch (cause) {
-      if (generation === requestGeneration.current) setHistoryError(cause instanceof ApiError ? cause.message : "History is unavailable.");
-    } finally { if (generation === requestGeneration.current) setHistoryLoading(false); }
+      if (generation === historyListGeneration.current) setHistoryError(cause instanceof ApiError ? cause.message : "History is unavailable.");
+    } finally { if (generation === historyListGeneration.current) setHistoryLoading(false); }
   };
 
   const openHistory = () => {
@@ -187,12 +199,20 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
     setHistoryOpen(true); void loadHistory();
   };
 
-  const closeHistory = () => { requestGeneration.current++; setHistoryOpen(false); setHistoryLoading(false); setOpeningId(null); };
+  const closeHistory = () => {
+    historyListGeneration.current++;
+    if (openingFromHistory.current) {
+      openingFromHistory.current = false;
+      requestGeneration.current++;
+    }
+    setHistoryOpen(false);
+    setHistoryLoading(false);
+    setOpeningId(null);
+  };
 
   /** Shows an answer's sources beside the chat; Open in document stays the governed reader path. */
   const showSources = (messageId: string, opener: HTMLElement, citation: AnswerCitation | null = null) => {
-    setHistoryOpen(false);
-    setOpeningId(null);
+    closeHistory();
     sourcesOpener.current = opener;
     setSources({ messageId, citation });
   };
@@ -222,7 +242,11 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
     if (!query || pending || pendingQuestion.current || !organizationId || source.kind === "private-empty") return;
     const focusSource = summarySource ? undefined : retrying ? retryRequest.current?.focusSource : documentFocus?.source;
     const generation = ++requestGeneration.current;
+    historyListGeneration.current++;
+    openingFromHistory.current = false;
+    setHistoryOpen(false);
     setHistoryLoading(false);
+    setOpeningId(null);
     const last = messages.at(-1);
     const questionId = last?.role === "member" && last.body === query ? last.id : crypto.randomUUID();
     pendingQuestion.current = { id: questionId, query, summarySource };
@@ -319,6 +343,8 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
 
   const reset = () => {
     requestGeneration.current++;
+    historyListGeneration.current++;
+    openingFromHistory.current = false;
     earlierRequest.current = null;
     setPending(false);
     setHistoryOpen(false);

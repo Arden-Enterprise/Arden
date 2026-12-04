@@ -64,12 +64,21 @@ function AgentPanelView({ open, source, chat, basket, onClose, onOpenCitation, o
     if (caret !== undefined) input?.setSelectionRange(caret, caret);
   });
 
+  const wasOpenRef = useRef(open);
+  const historyOpenRef = useRef(chat.historyOpen);
+  historyOpenRef.current = chat.historyOpen;
+  const closeHistoryRef = useRef(chat.closeHistory);
+  closeHistoryRef.current = chat.closeHistory;
+
   useEffect(() => {
     if (open && !chat.privateNote) requestAnimationFrame(() => composerRef.current?.focus());
   }, [open, chat.privateNote]);
   useEffect(() => {
-    if (!open && chat.historyOpen) chat.closeHistory();
-  }, [open, chat.historyOpen]);
+    // Only close History when this panel itself transitions from open to closed so a closed mounted
+    // AgentPanel never interferes with AskArdenPage (/ask) sharing the same companyChat instance.
+    if (wasOpenRef.current && !open && historyOpenRef.current) closeHistoryRef.current();
+    wasOpenRef.current = open;
+  }, [open]);
   const lastMessageId = chat.messages.at(-1)?.id;
   useEffect(() => {
     const scroller = scrollRef.current;
@@ -113,13 +122,7 @@ function AgentPanelView({ open, source, chat, basket, onClose, onOpenCitation, o
         </div>
         <button type="button" className="agent-panel-action" aria-label="New chat" data-tooltip="New chat" disabled={chat.empty && !chat.draft}
           onClick={() => { if (chat.historyOpen) chat.closeHistory(); setResetting(true); }}><Icon name="edit" size={15} /></button>
-        {!chat.privateNote && <span className="ask-history-anchor" onKeyDown={(event) => {
-          if (event.key === "Escape" && chat.historyOpen) {
-            event.stopPropagation();
-            chat.closeHistory();
-            historyButtonRef.current?.focus();
-          }
-        }}>
+        {!chat.privateNote && <span className="ask-history-anchor">
           <button ref={historyButtonRef} type="button"
             className={`agent-panel-action agent-panel-history-trigger${chat.historyOpen ? " is-open" : ""}`}
             aria-label="History" data-tooltip="Chat history" aria-haspopup="dialog"

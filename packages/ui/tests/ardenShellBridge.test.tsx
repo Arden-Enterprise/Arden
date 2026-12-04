@@ -658,6 +658,16 @@ describe("ArdenShell GraphIntentBus desktop parity and shell ReportIssueDialog h
     expect(panel.getAttribute("data-state")).toBe("open");
     expect(document.activeElement).toBe(historyButton);
 
+    // Tabbing outside the History anchor (e.g. to Close Ask Arden) and pressing Escape still closes only History first.
+    fireEvent.click(historyButton);
+    expect(within(panel).getByRole("dialog", { name: "Chat history" })).toBeTruthy();
+    const closeButton = within(panel).getByRole("button", { name: "Close Ask Arden" });
+    closeButton.focus();
+    fireEvent.keyDown(closeButton, { key: "Escape" });
+    expect(within(panel).queryByRole("dialog", { name: "Chat history" })).toBeNull();
+    expect(panel.getAttribute("data-state")).toBe("open");
+    expect(document.activeElement).toBe(historyButton);
+
     // Reopen History and load a saved chat directly in the right sidebar without changing the active route.
     fireEvent.click(historyButton);
     const reopened = within(panel).getByRole("dialog", { name: "Chat history" });
@@ -668,5 +678,19 @@ describe("ArdenShell GraphIntentBus desktop parity and shell ReportIssueDialog h
     // Pressing Escape when History is closed dismisses AgentPanel.
     fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => expect(panel.getAttribute("data-state")).toBe("closed"));
+  });
+
+  it("keeps AskArdenPage (/ask) History open even while closed AgentPanel shares the hoisted companyChat", async () => {
+    vi.spyOn(apiClient, "listAiConversations").mockResolvedValue([
+      { id: "conv-ask", title: "Onboarding checklist", revision: 1, updatedAt: new Date().toISOString() },
+    ]);
+
+    window.history.replaceState(null, "", "/ask");
+    render(createElement(ArdenShell, { platform: "web", renderGraphView: (ctx) => createElement(GraphHarness, ctx) }));
+    const askMain = await screen.findByRole("main", { name: "Ask Arden" });
+
+    fireEvent.click(within(askMain).getByRole("button", { name: "History" }));
+    const dialog = await within(askMain).findByRole("dialog", { name: "Chat history" });
+    expect(await within(dialog).findByRole("button", { name: /^Onboarding checklist/ })).toBeTruthy();
   });
 });
