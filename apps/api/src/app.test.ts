@@ -4,6 +4,7 @@ import type { DeleteKnowledgeDraftResult } from "./db/repository.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as pdfText from "./knowledge/pdf-text.js";
 import { comparisonPdf } from "./knowledge/pdf-text.test-support.js";
 import { buildApp } from "./app.js";
 import * as notificationRealtime from "./notifications/realtime.js";
@@ -2361,20 +2362,30 @@ describe("API auth and private draft routes", () => {
         base: { body: expect.any(String) }, proposed: { body: expect.stringContaining("Body") } });
     });
 
-    // Linux CI exercises both real extractors here. On Windows CI, simultaneous parser startup can exceed the runtime deadline.
-    it.skipIf(process.platform === "win32" && process.env.CI === "true")("compares actual PDF text and always includes both original PDFs", async () => {
+    it("compares PDF text and always includes both original PDFs", async () => {
       const { reviewer, submissionId } = await submitted({ mode: "ORGANIZATION" });
       const detail = await repository.getAssignedReview(otherId, organizationId, submissionId);
-      const before = await storage.writePdf(comparisonPdf("Before approval"));
-      const after = await storage.writePdf(comparisonPdf("After approval"));
+      const beforePdf = comparisonPdf("Before approval");
+      const afterPdf = comparisonPdf("After approval");
+      const before = await storage.writePdf(beforePdf);
+      const after = await storage.writePdf(afterPdf);
+      const extractor = vi.spyOn(pdfText, "extractPdfComparisonText");
+      if (process.platform === "win32" && process.env.CI === "true") {
+        // Real extraction and its admission limits are covered by the parser suite on Windows CI.
+        extractor.mockImplementation(async bytes => ({
+          text: Buffer.from(bytes).equals(beforePdf) ? "Page 1\nBefore approval" : "Page 1\nAfter approval",
+        }));
+      }
       vi.spyOn(repository, "getAssignedReview").mockResolvedValue({ ...detail!, sourceUri: after.sourceUri, mimeType: "application/pdf",
         submission: { ...detail!.submission, contentHash: after.contentHash }, basePublishedVersionRecorded: true, basePublishedVersionId: versionId });
       vi.spyOn(repository, "getReviewBaseVersion").mockResolvedValue({ publishedVersionId: versionId, label: "1.0",
         publishedAt: new Date("2026-11-01T00:00:00Z"), sourceUri: before.sourceUri, contentHash: before.contentHash, mimeType: "application/pdf" });
       const response = await app.inject({ url: `${root}/reviews/${submissionId}/changes`, headers: reviewer });
       expect(response.statusCode).toBe(200);
-      expect(response.json()).toMatchObject({ status: "AVAILABLE", base: { pdfBase64: comparisonPdf("Before approval").toString("base64") },
-        proposed: { pdfBase64: comparisonPdf("After approval").toString("base64") }, rows: expect.arrayContaining([
+      expect(extractor.mock.calls.map(([bytes]) => Buffer.from(bytes))).toEqual(expect.arrayContaining([beforePdf, afterPdf]));
+      expect(extractor).toHaveBeenCalledTimes(2);
+      expect(response.json()).toMatchObject({ status: "AVAILABLE", base: { pdfBase64: beforePdf.toString("base64") },
+        proposed: { pdfBase64: afterPdf.toString("base64") }, rows: expect.arrayContaining([
           { kind: "removed", text: "Before approval" }, { kind: "added", text: "After approval" }]) });
     }, 20_000);
 
