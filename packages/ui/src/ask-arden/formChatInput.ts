@@ -62,7 +62,9 @@ export function parseFormChatInput(
   const entries = names && new RegExp("(?:^|[\\n;,])[ \\t]*(" + names + ")" + separator
     + "([^;\\n]*?)(?=,[ \\t]*(?:" + names + ")" + separator + "|[;\\n]|$)", "giu");
   const labelled = entries ? [...text.matchAll(entries)] : [];
-  const range = leaveRange.exec(text);
+  const startField = fields.find((field) => field.id === "startDate");
+  const endField = fields.find((field) => field.id === "endDate");
+  const range = startField && endField ? leaveRange.exec(text) : null;
   const reason = /(?:^|[\n;,])[ \t]*(?:lý do|vì|because)[ \t]+(?!là\b|is\b|nào\b|gì\b)([^;\n,]+)/iu.exec(text);
   if (labelled.length || range || reason) {
     if (text.includes("?") || text.split(/[\n;,]/u).some(part => questionOpening.test(part.trim()))) return { kind: "mixed" };
@@ -79,8 +81,6 @@ export function parseFormChatInput(
     if (range) {
       const end = isoDate(range[2]!);
       const start = /^\d{1,2}$/u.test(range[1]!) ? end.slice(0, 8) + range[1]!.padStart(2, "0") : isoDate(range[1]!);
-      const startField = fields.find((field) => field.id === "startDate");
-      const endField = fields.find((field) => field.id === "endDate");
       if (startField && endField) { add(startField, start); add(endField, end); }
     }
     const values: GuidedFormValues = {};
@@ -96,7 +96,7 @@ export function parseFormChatInput(
     if (combined.startDate && combined.endDate && combined.startDate > combined.endDate) {
       delete values.startDate;
       delete values.endDate;
-      check.push("Leave dates (end date must be on or after start date)");
+      check.push("End date must be on or after start date");
     }
     return { kind: "details", values, check };
   }

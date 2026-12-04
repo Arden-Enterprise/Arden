@@ -99,6 +99,17 @@
           "title": "Embeddingmodel",
           "type": "string"
         },
+        "formLayout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PdfFormLayout"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "generationId": {
           "format": "uuid",
           "title": "Generationid",
@@ -227,6 +238,253 @@
         "snapshotMimeType"
       ],
       "title": "IndexGenerationRequest",
+      "type": "object"
+    },
+    "PdfFormCondition": {
+      "additionalProperties": false,
+      "properties": {
+        "equals": {
+          "title": "Equals",
+          "type": "string"
+        },
+        "field": {
+          "title": "Field",
+          "type": "string"
+        }
+      },
+      "required": [
+        "field",
+        "equals"
+      ],
+      "title": "PdfFormCondition",
+      "type": "object"
+    },
+    "PdfFormField": {
+      "additionalProperties": false,
+      "properties": {
+        "acroField": {
+          "anyOf": [
+            {
+              "maxLength": 240,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Acrofield"
+        },
+        "id": {
+          "pattern": "^[a-z][a-zA-Z0-9]{0,29}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "text",
+            "date",
+            "number",
+            "phone",
+            "select"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "marks": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "$ref": "#/$defs/PdfFormMark"
+              },
+              "maxProperties": 24,
+              "minProperties": 2,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Marks"
+        },
+        "maxLength": {
+          "maximum": 160,
+          "minimum": 1,
+          "title": "Maxlength",
+          "type": "integer"
+        },
+        "options": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 24,
+              "minItems": 2,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Options"
+        },
+        "required": {
+          "title": "Required",
+          "type": "boolean"
+        },
+        "slots": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/PdfFormSlot"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Slots"
+        },
+        "when": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PdfFormCondition"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "kind",
+        "maxLength",
+        "required"
+      ],
+      "title": "PdfFormField",
+      "type": "object"
+    },
+    "PdfFormLayout": {
+      "additionalProperties": false,
+      "properties": {
+        "fields": {
+          "items": {
+            "$ref": "#/$defs/PdfFormField"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "title": "Fields",
+          "type": "array"
+        },
+        "version": {
+          "const": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "fields"
+      ],
+      "title": "PdfFormLayout",
+      "type": "object"
+    },
+    "PdfFormMark": {
+      "additionalProperties": false,
+      "properties": {
+        "page": {
+          "exclusiveMaximum": 5,
+          "minimum": 0,
+          "title": "Page",
+          "type": "integer"
+        },
+        "top": {
+          "maximum": 4000,
+          "minimum": 0,
+          "title": "Top",
+          "type": "number"
+        },
+        "x": {
+          "maximum": 4000,
+          "minimum": 0,
+          "title": "X",
+          "type": "number"
+        }
+      },
+      "required": [
+        "page",
+        "x",
+        "top"
+      ],
+      "title": "PdfFormMark",
+      "type": "object"
+    },
+    "PdfFormSlot": {
+      "additionalProperties": false,
+      "properties": {
+        "erase": {
+          "exclusiveMinimum": 0,
+          "maximum": 4000,
+          "title": "Erase",
+          "type": "number"
+        },
+        "height": {
+          "exclusiveMinimum": 0,
+          "maximum": 36,
+          "title": "Height",
+          "type": "number"
+        },
+        "page": {
+          "exclusiveMaximum": 5,
+          "minimum": 0,
+          "title": "Page",
+          "type": "integer"
+        },
+        "top": {
+          "maximum": 4000,
+          "minimum": 0,
+          "title": "Top",
+          "type": "number"
+        },
+        "width": {
+          "exclusiveMinimum": 0,
+          "maximum": 4000,
+          "title": "Width",
+          "type": "number"
+        },
+        "x": {
+          "maximum": 4000,
+          "minimum": 0,
+          "title": "X",
+          "type": "number"
+        }
+      },
+      "required": [
+        "page",
+        "x",
+        "top",
+        "width",
+        "erase",
+        "height"
+      ],
+      "title": "PdfFormSlot",
       "type": "object"
     }
   },

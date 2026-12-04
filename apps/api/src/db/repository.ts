@@ -385,6 +385,8 @@ export type PublishedKnowledge = {
   activeEditor?: ActiveEditorState | null;
 };
 export type AuthorizedAiSource = {
+  canFillForm?: boolean;
+  formLayout?: unknown;
   management?: KnowledgeMetadata | null;
   chunks: unknown;
   generationId: string;
@@ -726,6 +728,8 @@ type PublishedKnowledgeRow = ReaderSelectionColumns & {
   expired: boolean;
 };
 type AuthorizedAiSourceRow = ReaderSelectionColumns & {
+  can_fill_form?: boolean;
+  form_layout?: unknown;
   management: KnowledgeMetadata | null;
   chunks: unknown;
   generation_id: string;
@@ -3151,6 +3155,9 @@ export class ArdenRepository implements ArdenDataRepository {
       if (!await this.activeActorMembership(client, userId, organizationId)) return null;
       const result = await client.query<AuthorizedAiSourceRow>(`
         SELECT g.id AS generation_id, g.snapshot_version_id, g.snapshot_content_hash,
+               (g.snapshot_content_hash = pv.content_hash AND g.manifest ? 'formLayout') AS can_fill_form,
+               CASE WHEN $2::uuid[] IS NOT NULL AND g.snapshot_content_hash = pv.content_hash
+                 THEN g.manifest->'formLayout' END AS form_layout,
                pv.id AS published_version_id, pv.document_id AS shared_draft_id, pv.title, pv.version_no,
                pv.classification, kb.scope AS target_scope_type, pv.owner_department_id AS responsible_department_id, pv.metadata AS management,
                ${readerSelectionColumns("pv.reader_policy_id")},
@@ -3170,6 +3177,8 @@ export class ArdenRepository implements ArdenDataRepository {
       return result.rows.map((row) => ({
         management: currentManagement(row.management),
         generationId: row.generation_id,
+        canFillForm: row.can_fill_form === true,
+        formLayout: row.form_layout,
         chunks: row.chunks,
         snapshotVersionId: row.snapshot_version_id,
         snapshotContentHash: row.snapshot_content_hash,

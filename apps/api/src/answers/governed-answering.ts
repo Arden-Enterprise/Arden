@@ -24,7 +24,7 @@ import type {
 import { isEvidenceAnswer, measureQuestionStage, noMatchAnswer, routeQuestion, routingAnswer,
   type QuestionRoute, type QuestionStage, type QuestionStageObserver } from "./question-routing.js";
 import { citationPage } from "./citation-page.js";
-import { getGuidedPdfTemplate, stripFormIntakeLines } from "./form-templates.js";
+import { readPdfFormLayout, stripFormIntakeLines } from "./form-templates.js";
 import { recordUsageBestEffort, type ProviderUsageEvent, type UsageTelemetryFailure } from "./usage-contracts.js";
 import {
   evidenceMatchesManifest,
@@ -120,7 +120,7 @@ function namedLookupSubject(query: string): string {
 
 function isFormSource(source: AuthorizedAiSource): boolean {
   return source.management?.type === "Reference"
-    && (formName.test(source.title) || getGuidedPdfTemplate(source.snapshotContentHash) !== undefined);
+    && (formName.test(source.title) || source.canFillForm === true);
 }
 
 function exactLookupSources(sources: AuthorizedAiSource[], query: string): AuthorizedAiSource[] {
@@ -506,7 +506,8 @@ export class GovernedAnswering {
     if (!conversation) return null;
     try {
       const { source, question } = await this.resolveDocumentResult(user, organization, conversation, target);
-      return { contentHash: source.snapshotContentHash, question };
+      const layout = readPdfFormLayout(source.formLayout);
+      return layout ? { contentHash: source.snapshotContentHash, question, layout } : null;
     } catch (error) {
       if (error instanceof GovernedAnswerError && error.code === "ACCESS_CHANGED") return null;
       throw error;
@@ -792,7 +793,7 @@ export class GovernedAnswering {
               const titles = orderedEvidenceSources.slice(0, matches.length).map((source) => "- " + source.title);
               answer = { status: "ANSWERED", answer: ["Documents found", ...titles].join("\n"), citations: [] };
               const canPrepare = wantsFill && searchSources.length === 1 && matches.length === 1
-                && getGuidedPdfTemplate(orderedEvidenceSources[0]!.snapshotContentHash) !== undefined;
+                && orderedEvidenceSources[0]!.canFillForm === true;
               boundSurface = documentResultsSurface(matches, canPrepare ? "FORM_FILL" : "DOCUMENT_RESULTS");
             } else {
               const useV3 = typeof ai.generateV3 === "function" && this.options?.useUiSurfaceV3 !== false;

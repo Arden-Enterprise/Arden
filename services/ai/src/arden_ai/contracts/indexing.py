@@ -91,6 +91,66 @@ class ChunkManifestEntry(ContractModel):
         return self
 
 
+class PdfFormSlot(ContractModel):
+    page: int = Field(ge=0, lt=5)
+    x: float = Field(ge=0, le=4000, allow_inf_nan=False)
+    top: float = Field(ge=0, le=4000, allow_inf_nan=False)
+    width: float = Field(gt=0, le=4000, allow_inf_nan=False)
+    erase: float = Field(gt=0, le=4000, allow_inf_nan=False)
+    height: float = Field(gt=0, le=36, allow_inf_nan=False)
+
+
+class PdfFormMark(ContractModel):
+    page: int = Field(ge=0, lt=5)
+    x: float = Field(ge=0, le=4000, allow_inf_nan=False)
+    top: float = Field(ge=0, le=4000, allow_inf_nan=False)
+
+
+class PdfFormCondition(ContractModel):
+    field: str
+    equals: str
+
+
+class PdfFormField(ContractModel):
+    id: str = Field(pattern=r"^[a-z][a-zA-Z0-9]{0,29}$")
+    label: str = Field(min_length=1, max_length=100)
+    kind: Literal["text", "date", "number", "phone", "select"]
+    max_length: int = Field(ge=1, le=160)
+    required: bool
+    slots: list[PdfFormSlot] | None = Field(default=None, min_length=1, max_length=8)
+    marks: dict[str, PdfFormMark] | None = Field(default=None, min_length=2, max_length=24)
+    options: list[str] | None = Field(default=None, min_length=2, max_length=24)
+    when: PdfFormCondition | None = None
+    acro_field: str | None = Field(default=None, min_length=1, max_length=240)
+
+
+class PdfFormLayout(ContractModel):
+    version: Literal[1]
+    fields: list[PdfFormField] = Field(min_length=1, max_length=16)
+
+    @model_validator(mode="after")
+    def validate_layout(self) -> "PdfFormLayout":
+        fields: dict[str, PdfFormField] = {}
+        for field in self.fields:
+            if (
+                field.id in fields
+                or sum(item is not None for item in (field.slots, field.marks, field.acro_field))
+                != 1
+            ):
+                raise ValueError("invalid or repeated form field binding")
+            if field.kind == "select":
+                if not field.options or set(field.options) != set(field.marks or {}):
+                    raise ValueError("invalid form options")
+            elif field.options is not None or field.marks is not None:
+                raise ValueError("unexpected form options")
+            if field.when:
+                previous = fields.get(field.when.field)
+                if not previous or field.when.equals not in (previous.options or []):
+                    raise ValueError("invalid form field condition")
+            fields[field.id] = field
+        return self
+
+
 class IndexGenerationManifest(ContractModel):
     contract_version: Literal[1] = Field(default=CONTRACT_VERSION, frozen=True)
     job_id: UUID
@@ -105,3 +165,4 @@ class IndexGenerationManifest(ContractModel):
     chunks_digest: Sha256
     chunks: Annotated[list[ChunkManifestEntry], Field(min_length=1)]
 
+    form_layout: PdfFormLayout | None = None
