@@ -88,6 +88,7 @@ from arden_ai.contracts.writing import (
     WritingRequest,
     WritingResponse,
 )
+from arden_ai.domain.pdf_forms import detect_pdf_form
 from arden_ai.domain.quotations import recover_verbatim_quote
 from arden_ai.presentation.summary_failures import summary_failure
 
@@ -964,16 +965,26 @@ def create_api(
     @application.post(
         "/v1/index-generations",
         response_model=IndexGenerationManifest,
+        response_model_exclude_unset=True,
         response_model_by_alias=True,
         tags=["indexing"],
         dependencies=[Depends(authorize_service)],
     )
     async def index_generation(
         request: IndexGenerationRequest,
+        http_request: Request,
         generation_indexer: Annotated[GenerationIndexer, Depends(runtime_indexer)],
     ) -> IndexGenerationManifest:
         try:
-            return await generation_indexer.index(request)
+            manifest = await generation_indexer.index(request)
+            if (
+                request.snapshot_mime_type == "application/pdf"
+                and http_request.headers.get("x-arden-form-layout") == "1"
+            ):
+                layout = await asyncio.to_thread(detect_pdf_form, request.pdf_bytes())
+                if layout is not None:
+                    manifest = manifest.model_copy(update={"form_layout": layout})
+            return manifest
         except ValueError as error:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,

@@ -13,6 +13,7 @@ dependencies = [
   "langchain-openai>=1.0.0,<2",
   "langchain-text-splitters>=1.0.0,<2",
   "langfuse>=3.0.0,<4",
+  "pdfplumber>=0.11.9,<1",
   "pydantic>=2.12.0,<3",
   "pydantic-settings>=2.11.0,<3",
   "pypdf>=6.21.4,<7",
