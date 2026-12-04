@@ -3,9 +3,10 @@ import hmac
 import json
 import logging
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from typing import Annotated
+from uuid import UUID
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
@@ -48,11 +49,13 @@ from arden_ai.contracts.governed import (
 )
 from arden_ai.contracts.governed_v3 import GenerationV3Request, GenerationV3Response
 from arden_ai.contracts.maintenance_analysis import (
+    InvalidMaintenanceOutput,
     MaintenanceAnalysisRequest,
     MaintenanceAnalysisResponse,
     MaintenanceAnalysisV3Request,
     MaintenanceAnalysisV3Response,
     MaintenanceEvidence,
+    MaintenanceEvidenceV3,
     MaintenanceProviderFindings,
     MaintenanceProviderRequest,
     MaintenanceProviderResponse,
@@ -85,6 +88,7 @@ from arden_ai.contracts.writing import (
     WritingRequest,
     WritingResponse,
 )
+from arden_ai.domain.quotations import recover_verbatim_quote
 from arden_ai.presentation.summary_failures import summary_failure
 
 logger = logging.getLogger(__name__)
@@ -98,6 +102,28 @@ MaintenanceSimilarityMatch = Callable[
 DraftSummarize = Callable[[DraftSummaryRequest], Awaitable[tuple[object, UsageEvent]]]
 RouteQuestion = Callable[[QuestionRoutingRequest], Awaitable[QuestionRoutingDecision]]
 ScorePassages = Callable[[PassageRerankRequest], Awaitable[PassageRerankResponse]]
+
+
+def _verify_maintenance_findings(
+    result: MaintenanceProviderFindings,
+    sources: Mapping[UUID, MaintenanceEvidence | MaintenanceEvidenceV3],
+) -> list[dict[str, object]]:
+    verified: list[dict[str, object]] = []
+    for finding in result.findings:
+        source = sources.get(finding.version_id)
+        if source is None or not finding.summary.strip() or not finding.quote.strip():
+            raise InvalidMaintenanceOutput("Unverifiable maintenance citation")
+        try:
+            quote = recover_verbatim_quote(finding.quote, source.text, max_length=240)
+        except ValueError as error:
+            raise InvalidMaintenanceOutput("Unverifiable maintenance citation") from error
+        verified.append({
+            "versionId": finding.version_id,
+            "summary": finding.summary,
+            "quote": quote,
+            "textHash": source.text_hash,
+        })
+    return verified
 
 
 async def wait_for_disconnect(request: Request) -> None:
@@ -415,24 +441,11 @@ def create_api(
             async with asyncio.timeout(24):
                 result = MaintenanceProviderFindings.model_validate(await analyze(request.sources))
             sources = {source.version_id: source for source in request.sources}
-            if any(
-                finding.version_id not in sources
-                or not finding.summary.strip()
-                or not finding.quote.strip()
-                or finding.quote not in sources[finding.version_id].text
-                for finding in result.findings
-            ):
-                raise ValueError("Unverifiable maintenance citation")
+            verified_findings = _verify_maintenance_findings(result, sources)
             return MaintenanceProviderResponse.model_validate({
                 "contractVersion": 2,
                 "state": "succeeded",
-                "findings": [
-                    {
-                        **finding.model_dump(by_alias=True),
-                        "textHash": sources[finding.version_id].text_hash,
-                    }
-                    for finding in result.findings
-                ],
+                "findings": verified_findings,
             })
         except Exception as error:
             code = summary_failure(error)
@@ -472,24 +485,11 @@ def create_api(
                 validated_usage = UsageEvent.model_validate(usage)
                 result = MaintenanceProviderFindings.model_validate(raw_findings)
             sources = {source.version_id: source for source in request.sources}
-            if any(
-                finding.version_id not in sources
-                or not finding.summary.strip()
-                or not finding.quote.strip()
-                or finding.quote not in sources[finding.version_id].text
-                for finding in result.findings
-            ):
-                raise ValueError("Unverifiable maintenance citation")
+            verified_findings = _verify_maintenance_findings(result, sources)
             return MaintenanceAnalysisV3Response.model_validate({
                 "contractVersion": 3,
                 "state": "succeeded",
-                "findings": [
-                    {
-                        **finding.model_dump(by_alias=True),
-                        "textHash": sources[finding.version_id].text_hash,
-                    }
-                    for finding in result.findings
-                ],
+                "findings": verified_findings,
                 "usageContractVersion": 1,
                 "usageEvents": [validated_usage.model_dump(by_alias=True)],
             })

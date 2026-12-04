@@ -2,9 +2,12 @@
 
 from typing import Literal
 
+from langchain_core.exceptions import OutputParserException
 from pydantic import ValidationError
 
 from arden_ai.application.reader_summary import InvalidSummary
+from arden_ai.contracts.maintenance_analysis import InvalidMaintenanceOutput
+from arden_ai.contracts.usage import ProviderOutputRejectedError
 
 SummaryFailure = Literal[
     "TIMEOUT", "PROVIDER_BUSY", "PROVIDER_AUTH", "INVALID_OUTPUT", "UNAVAILABLE",
@@ -25,6 +28,15 @@ def summary_failure(error: BaseException) -> SummaryFailure:
             return "PROVIDER_AUTH"
         if status == 429:
             return "PROVIDER_BUSY"
-    if isinstance(error, (InvalidSummary, ValidationError)):
+    if isinstance(
+        error,
+        (
+            InvalidSummary,
+            InvalidMaintenanceOutput,
+            ProviderOutputRejectedError,
+            OutputParserException,
+            ValidationError,
+        ),
+    ):
         return "INVALID_OUTPUT"
     return "UNAVAILABLE"
