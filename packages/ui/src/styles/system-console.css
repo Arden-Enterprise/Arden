@@ -133,18 +133,23 @@
 .root-page-scroll { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 0 var(--arden-shell-gap) 24px; overflow: auto;
   scrollbar-color: var(--arden-border-strong) transparent; scrollbar-width: thin; }
 .root-page-scroll > * { flex: none; }
-.root-page-scroll:has(> .arden-island-embedded > .workspace-page) { padding-bottom: 0; }
+.root-page-scroll:has(> .arden-island-embedded > .workspace-page),
+.root-page-scroll:has(> .arden-island-embedded > .root-reviews) { padding-bottom: 0; }
 /* The member `.workspace-page-header` values: 8px above, 12px below, a 34px heading. */
 .root-workspace .root-page-header { padding: 8px 0 12px; }
 .root-workspace .root-page-header h1 { margin: 0; font: 600 34px/1.2 var(--arden-font-heading); letter-spacing: -.03em; }
 /* Embedded member screens flow in the page; the wrapper's own shell padding and height are reset. */
 .root-page-scroll > .arden-app-shell.arden-island-embedded { height: auto !important; min-height: 0 !important; padding: 0 !important;
   overflow: visible !important; }
-/* A full member page (`.workspace-page`, e.g. Administration) brings its own 12px padding and scroll region: it starts at
-   the column edge and fills the space under the top bar, so its header stays put while its list scrolls, as in the member app. */
-.root-page-scroll > .arden-app-shell.arden-island-embedded:has(> .workspace-page) { display: flex !important; flex-direction: column; flex: 1 1 auto;
+/* A full member page (`.workspace-page`, e.g. Administration or Reviews) brings its own 12px padding and scroll region:
+   it starts at the column edge and fills the space under the top bar, so its header stays put while its list scrolls, as in the member app. */
+.root-page-scroll > .arden-app-shell.arden-island-embedded:has(> .workspace-page),
+.root-page-scroll > .arden-app-shell.arden-island-embedded:has(> .root-reviews) { display: flex !important; flex-direction: column; flex: 1 1 auto;
   margin: 0 calc(-1 * var(--arden-shell-gap)); }
-.root-page-scroll > .arden-island-embedded > .workspace-page { flex: 1 1 auto; height: auto; min-height: 0; margin-top: 0; }
+.root-page-scroll > .arden-island-embedded > .root-reviews { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.root-reviews > .root-lead { flex: none; margin: 0 var(--arden-shell-gap) 12px; }
+.root-page-scroll > .arden-island-embedded > .workspace-page,
+.root-reviews > .workspace-page { flex: 1 1 auto; height: auto; min-height: 0; margin-top: 0; }
 .root-page-scroll .system-console-main { width: auto; margin: 0; padding: 0; }
 /* Same widths as the member shell (island-shell.css): 224px below 1200px, then the 72px icon rail below 900px. */
 @media (min-width: 900px) and (max-width: 1199px) { .system-console.root-workspace { grid-template-columns: 236px minmax(0, 1fr); } }

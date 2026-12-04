@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { createElement } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -322,6 +324,76 @@ describe("maintenance case actions", () => {
     fireEvent.change(screen.getByLabelText("Find a case"), { target: { value: "Onboarding" } });
     fireEvent.click(await screen.findByRole("button", { name: /Onboarding Checklist/ }));
     await waitFor(() => expect(linkSpy).toHaveBeenCalledWith("web", "org", caseId, pickId, expect.any(String)));
+  });
+
+  it("keeps the maintenance case screen scrollable in the real stylesheet without changing review detail or queue layout", async () => {
+    const style = document.createElement("style");
+    style.textContent = [
+      readFileSync(resolve(__dirname, "../src/styles/knowledge.css"), "utf8"),
+      readFileSync(resolve(__dirname, "../src/styles/island-knowledge.css"), "utf8"),
+      readFileSync(resolve(__dirname, "../src/styles/maintenance.css"), "utf8"),
+    ].join("\n");
+    document.head.append(style);
+    try {
+      mockWorkspace();
+      vi.spyOn(api, "listKnowledgeReviewBoard").mockResolvedValue({
+        items: [{
+          submissionId: "sub-1", draftId: "doc", title: "Synthetic policy", responsibleDepartmentId: "hr",
+          responsibleDepartmentName: "HR", authorName: "Author", submittedAt: "2026-11-19T00:00:00Z", status: "PENDING",
+        }],
+        decided: [],
+      });
+      vi.spyOn(api, "loadKnowledgeReview").mockResolvedValue({
+        id: "sub-1", draftId: "doc", snapshotVersionId: "sv-1", title: "Synthetic policy", body: "Body", mimeType: "text/plain",
+        classification: "INTERNAL", targetReaders: { mode: "ORGANIZATION", departmentId: null },
+        responsibleDepartmentId: "hr", responsibleDepartmentName: "HR", submittedAt: "2026-11-19T00:00:00Z",
+        status: "PENDING", canDecide: true, management: null,
+      } as unknown as api.KnowledgeReviewDetail);
+      vi.spyOn(maintenance, "listMaintenanceCasesPage").mockResolvedValue({
+        items: [{ kind: "queue", caseId, reporterStatus: "Submitted", title: "Synthetic policy", revision: 1 }],
+        nextCursor: null,
+      });
+      vi.spyOn(maintenance, "getMaintenanceCase").mockResolvedValue(assigned);
+      vi.spyOn(maintenance, "listMaintenanceHistory").mockResolvedValue({ items: [], nextCursor: null });
+      vi.spyOn(maintenance, "listMaintenanceLinks").mockResolvedValue({ items: [] });
+      vi.spyOn(maintenance, "readMaintenanceAnalysis").mockResolvedValue(null as unknown as maintenance.AnalysisRun);
+      vi.spyOn(maintenance, "listMaintenanceVersions").mockResolvedValue({ items: [], currentPublishedVersionId: null });
+
+      const { container } = render(createElement(
+        "div",
+        { className: "arden-app-shell" },
+        createElement(ServerKnowledgeFeaturePage, { ...props, view: "review-queue" }),
+      ));
+      const featurePage = () => container.querySelector(".knowledge-feature-page") as HTMLElement;
+      const isClipped = () => {
+        const computed = getComputedStyle(featurePage());
+        return computed.overflow === "hidden" || computed.overflowY === "hidden";
+      };
+
+      // Maintenance queue keeps the fixed review-board container so its internal list scrolls.
+      fireEvent.click(await screen.findByRole("button", { name: "Maintenance" }));
+      await screen.findByRole("button", { name: "Open Synthetic policy, Submitted" });
+      expect(isClipped()).toBe(true);
+
+      // Opening a maintenance case restores vertical scrolling on the feature page.
+      fireEvent.click(screen.getByRole("button", { name: "Open Synthetic policy, Submitted" }));
+      await screen.findByRole("heading", { name: "Synthetic policy" });
+      expect(isClipped()).toBe(false);
+      expect(getComputedStyle(featurePage()).overflowY).toBe("auto");
+
+      // Returning to the maintenance queue restores the fixed review-board layout.
+      fireEvent.click(screen.getByRole("button", { name: /Back/ }));
+      await screen.findByRole("button", { name: "Open Synthetic policy, Submitted" });
+      expect(isClipped()).toBe(true);
+
+      // Publication review detail still locks outer overflow so Approve/Reject stay pinned.
+      fireEvent.click(screen.getByRole("button", { name: "Publications" }));
+      fireEvent.click(await screen.findByRole("button", { name: /Synthetic policy/ }));
+      await screen.findByRole("heading", { name: "Synthetic policy" });
+      expect(isClipped()).toBe(true);
+    } finally {
+      style.remove();
+    }
   });
 });
 
