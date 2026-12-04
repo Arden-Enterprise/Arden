@@ -696,6 +696,12 @@
       "filename": "0116_iam_review_all_submissions.sql",
       "sha256": "fd3935c95184b2bd501ed1b28d544d657ae171b9792cffe1ecd8a703b5572fce",
       "rollout": "operator"
+    },
+    {
+      "id": "0117",
+      "filename": "0117_single_selected_reader.sql",
+      "sha256": "43e1a99b9926d8d13f75ccec0cd9f0e8acd42f87a65ec42d9f4759079e857990",
+      "rollout": "operator"
     }
   ]
 }

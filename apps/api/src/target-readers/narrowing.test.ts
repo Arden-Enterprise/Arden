@@ -32,6 +32,8 @@ describe("resolveApprovedReaders: allowed narrowing", () => {
     ["SELECTED S → S", selected, { mode: "SELECTED_MEMBERS" as const, memberIds: ids.slice(0, 10) }, false],
     ["SELECTED S → subset of S", selected, { mode: "SELECTED_MEMBERS" as const, memberIds: ids.slice(0, 5) }, true],
     ["SELECTED S → 2 of S", selected, { mode: "SELECTED_MEMBERS" as const, memberIds: ["member-3", "member-8"] }, true],
+    ["SELECTED S → 1 of S", selected, { mode: "SELECTED_MEMBERS" as const, memberIds: ["member-3"] }, true],
+    ["ORGANIZATION → 1 member", organization, { mode: "SELECTED_MEMBERS" as const, memberIds: ["member-1"] }, true],
   ])("%s", (_name, proposed, requested, narrowed) => {
     expect(resolveApprovedReaders(proposed, requested, facts)).toMatchObject({ ok: true, narrowed });
   });
@@ -65,7 +67,7 @@ describe("resolveApprovedReaders: refusals", () => {
   });
 
   it.each([
-    ["a set of 1 member", selected, { mode: "SELECTED_MEMBERS" as const, memberIds: ["member-1"] }, "approvedReaders.memberIds"],
+    ["an empty set", selected, { mode: "SELECTED_MEMBERS" as const, memberIds: [] }, "approvedReaders.memberIds"],
     ["duplicates", selected, { mode: "SELECTED_MEMBERS" as const, memberIds: ["member-1", "member-1"] }, "approvedReaders.memberIds"],
     ["a suspended member", organization, { mode: "SELECTED_MEMBERS" as const, memberIds: ["member-1", "suspended"] }, "approvedReaders.memberIds"],
     ["another organization's member", organization, { mode: "SELECTED_MEMBERS" as const, memberIds: ["member-1", "foreign"] }, "approvedReaders.memberIds"],

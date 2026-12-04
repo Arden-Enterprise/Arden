@@ -195,16 +195,18 @@ describe.skipIf(!databaseUrl)("Target Readers with real PostgreSQL (migration 00
       await expect(sqlState((client) => insertSelection(client, "DEPARTMENT", ids.sales))).resolves.toBeNull();
     });
 
-    it("enforces UNIQUE (selection_id, membership_id) and the 2-100 reader count at commit", async () => {
+    it("enforces UNIQUE (selection_id, membership_id) and the 1-100 reader count at commit", async () => {
       await expect(sqlState(async (client) => {
         const selectionId = await insertSelection(client, "SELECTED_MEMBERS", null);
         await addReader(client, selectionId, ids.authorM, 1);
         await addReader(client, selectionId, ids.authorM, 2);
       })).resolves.toBe("23505");
+      await expect(sqlState((client) => insertSelection(client, "SELECTED_MEMBERS", null))).resolves.toBe("23514");
+      // Decision 0049: one named reader is a complete selection.
       await expect(sqlState(async (client) => {
         const selectionId = await insertSelection(client, "SELECTED_MEMBERS", null);
         await addReader(client, selectionId, ids.authorM, 1);
-      })).resolves.toBe("23514");
+      })).resolves.toBeNull();
       await expect(sqlState(async (client) => {
         const selectionId = await insertSelection(client, "SELECTED_MEMBERS", null);
         await addReader(client, selectionId, ids.authorM, 1);
@@ -284,7 +286,7 @@ describe.skipIf(!databaseUrl)("Target Readers with real PostgreSQL (migration 00
         repository.updateKnowledgeDraft(ids.author, ids.orgA, draftId, version, { targetReaders }, null, "readers-save");
 
       for (const [targetReaders, field] of [
-        [{ mode: "SELECTED_MEMBERS" as const, memberIds: [ids.engineerM] }, "targetReaders.memberIds"],
+        [{ mode: "SELECTED_MEMBERS" as const, memberIds: [] }, "targetReaders.memberIds"],
         [{ mode: "SELECTED_MEMBERS" as const, memberIds: Array.from({ length: 101 }, () => randomUUID()) }, "targetReaders.memberIds"],
         [{ mode: "SELECTED_MEMBERS" as const, memberIds: [ids.engineerM, ids.suspendedM] }, "targetReaders.memberIds"],
         [{ mode: "SELECTED_MEMBERS" as const, memberIds: [ids.engineerM, ids.foreignM] }, "targetReaders.memberIds"],
@@ -708,7 +710,7 @@ describe.skipIf(!databaseUrl)("Target Readers with real PostgreSQL (migration 00
       const before = await currentPointer(draftId);
       await expect(ask(draftId, { type: "READER_CHANGE", reason: "Narrow it" })).resolves.toMatchObject({ kind: "invalid-request" });
       await expect(ask(draftId, { type: "READER_CHANGE", reason: "Narrow it",
-        targetReaders: { mode: "SELECTED_MEMBERS", memberIds: [ids.engineerM] } }))
+        targetReaders: { mode: "SELECTED_MEMBERS", memberIds: [] } }))
         .resolves.toMatchObject({ kind: "invalid-target-readers", field: "targetReaders.memberIds" });
       const readers = { mode: "SELECTED_MEMBERS" as const, departmentId: null, memberIds: [ids.engineerM, ids.outsiderM] };
       const requested = await ask(draftId, { type: "READER_CHANGE", reason: "Only the rollout team", targetReaders: readers });

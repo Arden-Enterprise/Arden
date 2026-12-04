@@ -8,7 +8,8 @@
 
 export const readerModes = ["ORGANIZATION", "DEPARTMENT", "SELECTED_MEMBERS"] as const;
 export type ReaderMode = typeof readerModes[number];
-export const minSelectedReaders = 2;
+/** Decision 0049: one named reader is a valid official audience; direct sharing stays the unreviewed path. */
+export const minSelectedReaders = 1;
 export const maxSelectedReaders = 100;
 
 /** What a client sends on draft save. Absent fields are treated as empty. */

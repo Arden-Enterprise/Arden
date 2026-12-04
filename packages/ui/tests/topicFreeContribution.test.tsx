@@ -59,7 +59,7 @@ describe("Topic-free contribution readiness", () => {
     [{ title: "" }, "Enter a title."],
     [{ management: { ...emptyKnowledgeMetadata(), version: "1.0" } }, "Choose a type."],
     [{ targetReaders: null }, "Choose who can read this document."],
-    [{ targetReaders: { mode: "SELECTED_MEMBERS", departmentId: null, memberIds: [] } }, "Select at least 2 members."],
+    [{ targetReaders: { mode: "SELECTED_MEMBERS", departmentId: null, memberIds: [] } }, "Select at least 1 member."],
     [{ hasPublishedVersion: true }, "Add a change note."],
     [{ body: "" }, "Add text to the document."],
   ] satisfies [Partial<api.KnowledgeDraftRecord>, string][])("explains incomplete drafts before sending: %j", async (changes, message) => {
