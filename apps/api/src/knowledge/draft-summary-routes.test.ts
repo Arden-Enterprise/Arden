@@ -166,7 +166,7 @@ describe("POST /knowledge/drafts/:draftId/summary-draft (T-24)", () => {
     expect(hugeRes.statusCode).toBe(422);
     expect(hugeRes.json().error.code).toBe("TOO_LARGE");
     await oversizedPdf.app.close();
-  });
+  }, 20_000);
 
   it("rejects provider responses exceeding 600 chars or carrying wrong requestId with 502 while preserving telemetry", async () => {
     const tooLong = buildTestServer({

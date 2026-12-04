@@ -428,15 +428,15 @@ describe("maintenance case actions", () => {
       await waitFor(() => {
         const reader = screen.getByTestId("mock-pdf-reader");
         expect(reader.getAttribute("data-focus-excerpt")).toBe("Urgent trips need email confirmation.");
+        expect(scrollIntoView).toHaveBeenCalledTimes(1);
       });
-      expect(scrollIntoView).toHaveBeenCalledTimes(1);
 
       // Clicking a second finding on the same already-open PDF updates focus and scrolls into view again.
       fireEvent.click(buttons[1]!);
       await waitFor(() => {
         expect(screen.getByTestId("mock-pdf-reader").getAttribute("data-focus-excerpt")).toBe("Within 5 working days after return.");
+        expect(scrollIntoView).toHaveBeenCalledTimes(2);
       });
-      expect(scrollIntoView).toHaveBeenCalledTimes(2);
       expect(readOriginal).toHaveBeenCalledTimes(2);
 
       // Text originals highlight the cited quote inside a <mark> and scroll into view.
@@ -449,8 +449,8 @@ describe("maintenance case actions", () => {
       await waitFor(() => {
         const mark = document.querySelector("mark.maintenance-citation-mark");
         expect(mark?.textContent).toBe("Urgent trips need email confirmation.");
+        expect(scrollIntoView).toHaveBeenCalledTimes(3);
       });
-      expect(scrollIntoView).toHaveBeenCalledTimes(3);
     } finally {
       Element.prototype.scrollIntoView = originalScrollIntoView;
     }
