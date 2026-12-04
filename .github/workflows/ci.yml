@@ -50,6 +50,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
+        if: runner.os != 'Windows'
+      - name: Run workspace tests serially on Windows
+        if: runner.os == 'Windows'
+        # Keep native PDF workers from competing with the UI suite during startup.
+        run: pnpm -r --workspace-concurrency=1 test
       - run: pnpm test:remote
       - name: Release client and branch policy tests
         run: node --test tools/releases/release.test.mjs tools/releases/transport.test.mjs tools/releases/identity.test.mjs tools/releases/migration-inventory.test.mjs tools/releases/ai-contract-parity.test.mjs tools/releases/ai-identity.test.mjs tools/releases/ai-release.test.mjs tools/pull-requests/conventions.test.mjs
