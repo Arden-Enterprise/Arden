@@ -42,7 +42,7 @@ These need review, a responsible department, validity and renewal, withdrawal, a
 
 - **Database:** migration `0117_single_selected_reader.sql` (operator-class) replaces `check_reader_selection_size` with `CREATE OR REPLACE`. A `SELECTED_MEMBERS` policy now needs 1–100 readers at commit, and a policy with zero readers is still refused (`23514`). The routine keeps its owner, `SECURITY DEFINER` mode and grants. No table, column or data change: every existing selection already has 2–100 readers.
 - **Core:** `minSelectedReaders` is 1 in `apps/api/src/target-readers/policy.ts`. Draft saves, submissions, reader-change requests and reviewer narrowing all use `validateSelection`.
-- **UI:** the Target Readers picker accepts one member ("Select at least 1 member", "choose 1–100"). In Reviews, the reviewer can narrow the proposed members down to one. The approval member dialog allows removal down to one, and "Keep at least 1 reader." appears only when the selection would become empty.
+- **UI:** the Target Readers picker accepts one member. It no longer shows a "N selected · choose …" count hint (maintainer request, 4 December 2026); an empty selection still shows "Select at least 1 member." at Submit. In Reviews, the reviewer can narrow the proposed members down to one. The approval member dialog allows removal down to one, and "Keep at least 1 reader." appears only when the selection would become empty.
 - **Accepted consequence:** official documents can target a single person. Readers of such a document are visible to the reviewer like any Selected Members list. Audit and notifications are unchanged.
 
 ## Verification

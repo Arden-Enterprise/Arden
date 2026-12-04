@@ -92,7 +92,7 @@ export function TargetReadersField({ readers, departments, busy, platform, organ
         <Icon name="plus" size={12} /></button></li>)}</ul>}
       <small role="status">{searching ? "Finding members…" : error || (query.trim().length >= 2 && !matches.length
         ? (query.includes("@") && !memberReviewId ? "No member with this email in this organization." : "No members found.")
-        : validationError ? "" : `${readers.memberIds.length} selected · choose 1–100`)}</small>
+        : "")}</small>
     </>}
     {validationError && <small id={validationId} className="field-error" role="alert">{validationError}</small>}
   </fieldset>;
