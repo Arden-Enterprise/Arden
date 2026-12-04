@@ -49,9 +49,10 @@
 .agent-panel-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
 .agent-panel-empty { display: grid; justify-items: center; gap: 8px; padding: 48px 20px 24px; text-align: center; }
 .agent-panel-empty-mark {
-  width: 44px; height: 44px; margin-bottom: 8px; padding: 11px; border-radius: var(--arden-radius-md); object-fit: contain;
-  background: var(--arden-surface-raised); box-shadow: inset 0 0 0 1px var(--arden-border), 0 10px 28px -18px rgb(139 130 246 / 55%);
+  display: grid; place-items: center; width: 44px; height: 44px; margin-bottom: 8px; border-radius: var(--arden-radius-md);
+  background: var(--arden-surface-raised); box-shadow: inset 0 0 0 1px var(--arden-border), var(--arden-shadow-float);
 }
+.agent-panel-empty-mark img { width: 22px; height: 22px; object-fit: contain; }
 .arden-app-shell .agent-panel-empty h2 { margin: 0; color: var(--arden-text-primary); font-size: 16px; font-weight: 600; letter-spacing: -.02em; }
 .agent-panel-empty p { max-width: 32ch; margin: 0; color: var(--arden-text-secondary); font-size: 13px; line-height: 1.5; text-wrap: balance; }
 .agent-panel-starters { display: grid; gap: 6px; width: 100%; margin-top: 18px; }

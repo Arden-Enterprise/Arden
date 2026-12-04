@@ -1,34 +1,7 @@
 /*
- * Island system (accepted 23 October 2026, see DESIGN.md): graphite tones with one violet accent.
- * Semantic tokens below are the only colours components read; the older --arden-* names are
- * re-pointed so existing workspace rules keep working. Authentication/onboarding are unaffected.
+ * Island shell sizing and layout. Appearance palettes are defined in appearance.css.
  */
 .arden-app-shell {
-  --arden-bg-app: #101014;
-  --arden-bg-sidebar: #15151a;
-  --arden-surface-base: #1c1c23;
-  --arden-surface-raised: #25252e;
-  --arden-surface-hover: rgb(255 255 255 / 4%);
-  --arden-border: #303039;
-  --arden-border-strong: #6a6976;
-  --arden-text-disabled: #777683;
-  --arden-violet: #8b82f6;
-  --arden-violet-hover: #a69eff;
-  --arden-accent-subtle: rgb(139 130 246 / 14%);
-  --arden-accent-border: rgb(139 130 246 / 38%);
-  --arden-on-accent: #101014;
-  --arden-focus-ring: #a69eff;
-  --arden-warning: #e3b26b;
-  --arden-success-subtle: rgb(127 207 163 / 12%);
-  --arden-success-border: rgb(127 207 163 / 30%);
-  --arden-warning-subtle: rgb(227 178 107 / 12%);
-  --arden-warning-border: rgb(227 178 107 / 30%);
-  --arden-danger-subtle: rgb(242 147 138 / 12%);
-  --arden-danger-border: rgb(242 147 138 / 30%);
-  --arden-info-subtle: rgb(126 176 240 / 12%);
-  --arden-info-border: rgb(126 176 240 / 30%);
-  --arden-shadow-island: inset 0 1px 0 rgb(255 255 255 / 3%), 0 16px 36px -20px rgb(0 0 0 / 75%);
-  --arden-shadow-float: 0 18px 40px -20px rgb(0 0 0 / 80%);
   --arden-morph: cubic-bezier(.32, .72, 0, 1);
   --arden-font-body: "Inter Variable", "Segoe UI", sans-serif;
   --arden-font-heading: "Inter Tight Variable", "Inter Variable", "Segoe UI", sans-serif;
@@ -41,24 +14,6 @@
   --arden-shell-gap: 12px;
   --arden-shell-height: calc(100dvh - 2 * var(--arden-shell-gap));
 
-  /* Aliases for rules written against the earlier Living Archive tokens. */
-  --arden-canvas: var(--arden-bg-app);
-  --arden-sidebar: var(--arden-bg-sidebar);
-  --arden-surface: var(--arden-surface-base);
-  --arden-elevated: var(--arden-surface-raised);
-  --arden-hover: #22222a;
-  --arden-line: var(--arden-border);
-  --arden-line-strong: var(--arden-border-strong);
-  --arden-control-border: var(--arden-border-strong);
-  --arden-stone: #8c8b98;
-  --arden-text-primary: #f2f1f7;
-  --arden-text-secondary: #a5a4b1;
-  --arden-text-muted: #8c8b98;
-  --arden-accent: var(--arden-violet);
-  --arden-accent-hover: var(--arden-violet-hover);
-  --arden-success: #7fcfa3;
-  --arden-info: #7eb0f0;
-  --arden-danger: #f2938a;
   --arden-radius-xs: 6px;
   --arden-radius-sm: 8px;
   --arden-radius-md: 12px;
@@ -112,7 +67,7 @@
   border-left: 0;
   border-right: 0;
   border-radius: 0 16px 16px 0;
-  background: var(--arden-surface-base);
+  background: var(--arden-bg-sidebar);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 8%), 12px 0 32px -22px rgb(0 0 0 / 75%);
   scrollbar-gutter: auto;
   transition: width .45s var(--arden-morph), box-shadow .45s var(--arden-morph), border-radius .45s var(--arden-morph);
@@ -137,7 +92,7 @@
   border: 0; border-radius: 10px; background: transparent; color: var(--arden-text-primary);
 }
 .arden-app-shell .access-card:not(:disabled):hover { background: var(--arden-surface-hover); }
-.arden-app-shell .access-card-mark {
+.arden-app-shell .access-card > .access-card-mark {
   width: 30px; height: 30px; border-radius: 7px; color: var(--arden-bg-app); background: var(--arden-text-primary);
   font: 600 11px/1 var(--arden-font-heading);
 }
@@ -175,7 +130,7 @@
 .arden-app-shell .sidebar-account-menu {
   position: absolute; left: 10px; right: 10px; bottom: calc(100% + 8px); z-index: 5;
   display: grid; gap: 2px; padding: 6px; border: 1px solid rgb(255 255 255 / 10%); border-radius: 10px;
-  background: #22222b; box-shadow: 0 12px 28px rgb(0 0 0 / 36%);
+  background: var(--arden-surface-raised); box-shadow: 0 12px 28px rgb(0 0 0 / 36%);
 }
 @media (prefers-reduced-motion: no-preference) {
   .arden-app-shell .sidebar-account-menu { animation: sidebar-account-in .18s var(--arden-morph) both; }
@@ -204,7 +159,7 @@
 }
 .arden-app-shell .sidebar-session .sidebar-member > .sidebar-avatar { display: grid; }
 .arden-app-shell .sidebar-avatar {
-  width: 30px; height: 30px; border-radius: 999px; color: var(--arden-text-primary); background: #32323c;
+  width: 30px; height: 30px; border-radius: 999px; color: var(--arden-text-primary); background: var(--arden-surface-raised);
   font: 600 11px/1 var(--arden-font-heading);
 }
 .arden-app-shell .sidebar-member > div { display: grid; gap: 1px; max-width: 180px; min-width: 0; overflow: hidden; }
@@ -212,7 +167,7 @@
 .arden-app-shell .sidebar-member > div > span { overflow: hidden; color: var(--arden-text-secondary); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .arden-app-shell .sidebar-platform { display: none; }
 .arden-app-shell .sidebar-session .sidebar-member:hover,
-.arden-app-shell .sidebar-session .sidebar-member[aria-expanded="true"] { color: inherit; background: #2e2e38; text-decoration: none; }
+.arden-app-shell .sidebar-session .sidebar-member[aria-expanded="true"] { color: inherit; background: var(--arden-accent-subtle); text-decoration: none; }
 
 .arden-app-shell .app-sidebar.is-collapsed { padding: 10px 0; align-items: center; }
 .app-sidebar.is-collapsed .access-card { justify-content: center; padding: 6px 0; }
@@ -323,7 +278,7 @@
 .arden-action-toast {
   position: fixed; top: 16px; left: 50%; right: auto; bottom: auto; z-index: 30; display: flex; align-items: center; gap: 12px;
   width: min(480px, calc(100vw - 32px)); min-height: 58px; padding: 0 8px 0 10px; transform: translateX(-50%);
-  border: 1px solid #303039; border-radius: 14px; color: #f2f1f7; background: #25252e; box-shadow: 0 18px 40px -20px rgb(0 0 0 / 80%);
+  border: 1px solid var(--arden-border); border-radius: 14px; color: var(--arden-text-primary); background: var(--arden-surface-raised); box-shadow: var(--arden-shadow-float);
 }
 
 /* ---------- Page header ---------- */
@@ -408,7 +363,6 @@
 .island-chip.tone-warning { color: var(--arden-warning); border-color: var(--arden-warning-border); background: var(--arden-warning-subtle); }
 .island-chip.tone-danger { color: var(--arden-danger); border-color: var(--arden-danger-border); background: var(--arden-danger-subtle); }
 .island-chip.tone-info { color: var(--arden-info); border-color: var(--arden-info-border); background: var(--arden-info-subtle); }
-.island-chip.tone-accent { color: var(--arden-violet-hover); border-color: var(--arden-accent-border); background: var(--arden-accent-subtle); }
 .island-chip.tone-strong { color: var(--arden-text-primary); }
 .island-badge {
   display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 7px; border-radius: 6px;
@@ -416,7 +370,7 @@
 }
 .island-avatar {
   display: inline-grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 999px;
-  color: var(--arden-text-primary); background: #2c2b3a; font: 600 12px/1 var(--arden-font-heading);
+  color: var(--arden-text-primary); background: var(--arden-accent-subtle); font: 600 12px/1 var(--arden-font-heading);
 }
 .island-avatar.is-small { width: 28px; height: 28px; font-size: 10px; }
 .island-avatar.is-large { width: 52px; height: 52px; font-size: 15px; }
@@ -550,7 +504,7 @@
 }
 .island-side-header > .island-tile { width: 40px; height: 40px; border-radius: 10px; }
 .island-chip-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.island-property-box { padding: 6px; border: 1px solid #2a2a32; border-radius: 12px; background: #101014; }
+.island-property-box { padding: 6px; border: 1px solid var(--arden-border); border-radius: 12px; background: var(--arden-bg-app); }
 .island-property { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 12px; border-radius: 8px; }
 .island-property + .island-property { border-top: 1px solid #24242c; box-shadow: none; }
 .island-property > span { display: grid; flex: 1; gap: 2px; min-width: 0; }

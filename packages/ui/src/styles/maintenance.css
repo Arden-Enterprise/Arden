@@ -10,7 +10,7 @@
   transition: color var(--arden-motion-quick) ease, background-color var(--arden-motion-quick) ease, transform var(--arden-motion-quick) var(--arden-motion-ease);
 }
 .maintenance-text-button:disabled { color: var(--arden-text-disabled); cursor: default; }
-.maintenance-unread { flex: none; width: 7px; height: 7px; border-radius: 999px; background: var(--arden-violet); box-shadow: 0 0 0 3px var(--arden-accent-subtle); }
+.maintenance-unread { flex: none; width: 7px; height: 7px; border-radius: 999px; background: var(--arden-accent); box-shadow: 0 0 0 3px var(--arden-accent-subtle); }
 .maintenance-row-chevron { display: grid; color: var(--arden-text-muted); }
 
 /* Queue */
@@ -49,7 +49,7 @@
 .report-row.is-unread .report-main strong { font-weight: 600; }
 .report-dot { width: 8px; height: 8px; border-radius: 999px; }
 .report-row > .island-chip { justify-self: start; }
-.report-unread[data-unread] { width: 7px; height: 7px; border-radius: 999px; background: var(--arden-violet); box-shadow: 0 0 0 3px var(--arden-accent-subtle); }
+.report-unread[data-unread] { width: 7px; height: 7px; border-radius: 999px; background: var(--arden-accent); box-shadow: 0 0 0 3px var(--arden-accent-subtle); }
 .report-dot.is-new { background: var(--arden-info); }
 .report-dot.is-active { background: var(--arden-warning); }
 .report-dot.is-done { background: var(--arden-success); }
@@ -208,8 +208,8 @@
 .maintenance-picker-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 6px 8px; border: 1px solid var(--arden-border); border-radius: var(--arden-radius-sm); background: transparent; color: var(--arden-text-primary); font-size: 13px; text-align: left; cursor: pointer; }
 .maintenance-picker-item:hover { background: var(--arden-bg-sidebar); }
 
-.maintenance-progress { position: relative; height: 2px; overflow: hidden; border-radius: 2px; background: var(--arden-accent-subtle); }
-.maintenance-progress > span { position: absolute; inset: 0 auto 0 0; width: 40%; border-radius: inherit; background: var(--arden-violet); }
+.maintenance-progress { position: relative; height: 2px; overflow: hidden; border-radius: 2px; background: var(--arden-info-subtle); }
+.maintenance-progress > span { position: absolute; inset: 0 auto 0 0; width: 40%; border-radius: inherit; background: var(--arden-info); }
 .maintenance-findings-list { display: grid; margin: 0; padding: 0; list-style: none; }
 .maintenance-findings-list li { display: grid; gap: 10px; padding: 16px 0; }
 .maintenance-findings-list li + li { border-top: 1px solid var(--arden-border); }

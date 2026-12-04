@@ -55,7 +55,7 @@ export const defaultSettingsSections: SettingsSection[] = [
 That's it! Your section will automatically:
 1. Appear in the left sidebar tab list with its icon and label.
 2. Switch dynamically when clicked.
-3. Inherit responsive styles, Island dark theme tokens, and keyboard accessibility.
+3. Inherit responsive styles, the active appearance palette, and keyboard accessibility.
 
 ---
 

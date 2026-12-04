@@ -88,7 +88,7 @@ contract below remains accepted. Current screen composition and generated cover
 art are candidates, not approved final visuals; F11-KM6 visual acceptance remains
 open. This branch is a source handoff, not a staging release.
 
-Keep Arden's Island shell, typography, icons and violet/graphite palette. Library
+Keep Arden's Island shell, typography, icons and shared Light and Dark palettes. Library
 has Discover, All documents and My Contributions; Reviews remains separate.
 Discover contains search, Type groups, optional curated Collections and newly
 published documents. All documents is a searchable register with Type and

@@ -222,6 +222,45 @@
   color: var(--arden-text-primary);
 }
 
+.settings-appearance { min-width: 0; margin: 0; }
+.settings-appearance legend { padding-inline: 6px; }
+.settings-appearance-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.settings-appearance-option {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--arden-border);
+  border-radius: var(--arden-radius-sm);
+  color: var(--arden-text-primary);
+  background: var(--arden-surface-raised);
+  cursor: pointer;
+}
+.settings-appearance-option:has(input:checked) { border-color: var(--arden-accent); }
+.settings-appearance-option:has(:focus-visible) { outline: 2px solid var(--arden-focus-ring); outline-offset: 2px; }
+.settings-appearance-option input { position: absolute; bottom: 11px; right: 9px; margin: 0; outline: none; }
+.arden-app-shell .settings-appearance-option input:focus-visible { outline: none; }
+.settings-appearance-option > span:last-child { padding-right: 20px; font-size: 13px; font-weight: 600; }
+.settings-theme-preview {
+  display: grid;
+  grid-template-columns: 27% 1fr;
+  gap: 8px;
+  min-height: 64px;
+  padding: 6px;
+  border: 1px solid var(--arden-border);
+  border-radius: var(--arden-radius-xs);
+  background: var(--arden-bg-app);
+}
+.settings-theme-preview::before, .settings-theme-preview::after {
+  border: 1px solid var(--arden-border);
+  border-radius: 3px;
+  background: var(--arden-bg-sidebar);
+  content: "";
+}
+.settings-theme-preview::after { background: var(--arden-surface-raised); }
+
 /* ---------- Account Section Specifics ---------- */
 .settings-profile-summary {
   display: flex;
@@ -308,27 +347,27 @@
 }
 
 .settings-banner-info {
-  background: rgba(112, 93, 242, 0.08);
-  border: 1px solid rgba(112, 93, 242, 0.25);
-  color: var(--arden-text-primary);
+  background: var(--arden-info-subtle);
+  border: 1px solid var(--arden-info-border);
+  color: var(--arden-info);
 }
 
 .settings-banner-notice {
-  background: rgba(245, 158, 11, 0.08);
-  border: 1px solid rgba(245, 158, 11, 0.25);
-  color: var(--arden-text-primary);
+  background: var(--arden-warning-subtle);
+  border: 1px solid var(--arden-warning-border);
+  color: var(--arden-warning);
 }
 
 .settings-banner-error {
   background: var(--arden-danger-subtle);
-  border: 1px solid var(--arden-danger);
+  border: 1px solid var(--arden-danger-border);
   color: var(--arden-danger);
 }
 
 .settings-banner-success {
-  background: rgba(16, 185, 129, 0.1);
-  border: 1px solid rgba(16, 185, 129, 0.3);
-  color: #34d399;
+  background: var(--arden-success-subtle);
+  border: 1px solid var(--arden-success-border);
+  color: var(--arden-success);
 }
 
 /* ---------- Form Styles ---------- */
@@ -378,7 +417,7 @@
 }
 
 .settings-tag-test {
-  color: #f59e0b;
+  color: var(--arden-warning);
   font-weight: 600;
 }
 

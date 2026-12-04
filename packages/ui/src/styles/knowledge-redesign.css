@@ -19,7 +19,7 @@
 .knowledge-live-page .knowledge-empty { border: 1px dashed var(--arden-line-strong); }
 .knowledge-live-page .knowledge-two-column:has(> .knowledge-live-form) { grid-template-columns: minmax(0, 640px); }
 .knowledge-pdf-choose { display: grid; justify-items: start; gap: 8px; padding: 20px; border: 1px dashed var(--arden-line-strong); border-radius: 8px; color: var(--arden-text-secondary); }
-.knowledge-pdf-choose.is-drag-active { border-color: var(--arden-info); background: #283139; }
+.knowledge-pdf-choose.is-drag-active { border-color: var(--arden-info); background: var(--arden-accent-subtle); }
 .knowledge-pdf-choose > strong { color: var(--arden-text-primary); font-size: 14px; }
 .knowledge-pdf-choose > span { font-size: 12px; line-height: 1.5; }
 .knowledge-pdf-choose input[type='file'] { max-width: 100%; padding: 4px; font-size: 11px; }
@@ -31,7 +31,7 @@
 .knowledge-live-page .knowledge-pdf-document { gap: 0; }
 .knowledge-live-page .knowledge-pdf-document > .knowledge-live-actions { justify-content: flex-end; min-height: 52px; padding: 8px 12px; border-radius: 6px 6px 0 0; background: var(--arden-elevated); }
 .knowledge-live-page .knowledge-pdf-title { flex: 1; min-width: 0; overflow: hidden; color: var(--arden-text-primary); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.knowledge-live-page .knowledge-pdf-document object { height: min(70vh, 780px); border-color: var(--arden-line); background: #2b3034; }
+.knowledge-live-page .knowledge-pdf-document object { height: min(70vh, 780px); border-color: var(--arden-line); background: var(--arden-bg-sidebar); }
 .knowledge-live-page [aria-invalid='true'] { border-color: var(--arden-danger) !important; }
 @container knowledge-page (max-width: 760px) {
   .knowledge-live-page .knowledge-editor-grid { grid-template-columns: 1fr; }

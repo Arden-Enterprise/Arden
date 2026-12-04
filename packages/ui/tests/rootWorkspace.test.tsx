@@ -223,7 +223,8 @@ describe("Root workspace shell", () => {
     const menu = screen.getByRole("menu", { name: "Account" });
     expect(within(menu).getByText("Root · All organizations")).toBeTruthy();
     // Root has no member Settings, Archived or Trash.
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Log out"]);
+    expect(within(menu).getAllByRole("menuitem")).toHaveLength(2);
+    expect(within(menu).getByRole("menuitem", { name: "Switch to light mode" })).toBeTruthy();
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Log out" }));
     expect(onSignOut).toHaveBeenCalledTimes(1);
   });

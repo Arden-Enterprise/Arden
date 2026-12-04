@@ -7,7 +7,7 @@
 }
 .ask-arden-stage {
   position: relative; display: grid; grid-template-rows: 42px minmax(0, 1fr); flex: 1; min-height: 0; overflow: hidden;
-  border: 1px solid var(--arden-border); border-radius: 14px; background: #15151d;
+  border: 1px solid var(--arden-border); border-radius: 14px; background: var(--arden-surface-base);
 }
 .ask-arden-stage.is-thread { grid-template-rows: 42px minmax(0, 1fr) auto; }
 .ask-thread-header {
@@ -72,7 +72,7 @@
 /* Composer proportions intentionally mirror the compact Linear agent input. */
 .ask-composer {
   z-index: 2; width: min(570px, calc(100% - 40px)); padding: 10px 11px 8px; border: 1px solid var(--arden-border);
-  border-radius: 10px; background: #20202a; box-shadow: 0 12px 32px -24px rgb(0 0 0 / 90%);
+  border-radius: 10px; background: var(--arden-surface-raised); box-shadow: 0 12px 32px -24px rgb(0 0 0 / 90%);
 }
 .ask-composer.is-center { width: 100%; }
 .ask-composer.is-dock { align-self: end; margin: 0 auto 18px; }
@@ -80,7 +80,7 @@
   display: block; width: 100%; min-height: 40px; max-height: 160px; padding: 2px 4px; border: 0; color: var(--arden-text-primary);
   background: transparent; font-size: 13px; line-height: 1.45; resize: none;
 }
-.ask-composer textarea::placeholder { color: #aaa6b4; }
+.ask-composer textarea::placeholder { color: var(--arden-text-muted); }
 .ask-composer textarea:focus-visible { outline: 0; }
 .ask-composer:focus-within { outline: 2px solid #b7a7ef; outline-offset: 2px; }
 .ask-context-basket {
@@ -194,7 +194,7 @@
 .ask-message.is-member > .ask-thread-notice { margin-bottom: 0; }
 .ask-message-meta { display: flex; align-items: center; gap: 8px; color: var(--arden-text-muted); font-size: 11px; font-weight: 600; }
 .ask-message-meta small { padding: 2px 6px; border: 1px solid var(--arden-border); border-radius: 5px; color: var(--arden-text-muted); font-size: 10px; font-weight: 500; }
-.ask-message-body { max-width: 680px; color: #dedde6; font-size: 14px; line-height: 1.72; }
+.ask-message-body { max-width: 680px; color: var(--arden-text-primary); font-size: 14px; line-height: 1.72; }
 .ask-message-body p { margin: 0; white-space: pre-wrap; }
 .ask-message-body :is(p, ul, ol) + :is(p, ul, ol) { margin-top: .85em; }
 
@@ -235,7 +235,7 @@
   width: 100%;
   min-height: 36px;
   box-sizing: border-box;
-  color-scheme: dark;
+  color-scheme: inherit;
   border: 1px solid var(--arden-border);
   border-radius: 8px;
   padding: 6px 8px;

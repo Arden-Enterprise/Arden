@@ -15,33 +15,13 @@
 }
 
 :root {
-  color-scheme: dark;
   font-family: "DM Sans", "Segoe UI", sans-serif;
   color: var(--arden-text-primary);
   background: var(--arden-canvas);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
-  --arden-charcoal: #242628;
-  --arden-warm: #f4f3ef;
-  --arden-mist: #d4d5d5;
-  --arden-stone: #929698;
   --arden-white: #ffffff;
-  --arden-canvas: #242628;
-  --arden-sidebar: #1c1e20;
-  --arden-surface: #2d3032;
-  --arden-elevated: #363a3d;
-  --arden-line: #33373a;
-  --arden-line-strong: #656b6e;
-  --arden-control-border: #929698;
-  --arden-text-primary: #f4f3ef;
-  --arden-text-secondary: #d4d5d5;
-  --arden-text-muted: #a5aaac;
-  --arden-accent: #e7b970;
-  --arden-accent-hover: #f0c98b;
-  --arden-success: #80c5b8;
-  --arden-info: #a4b9e8;
-  --arden-danger: #e9978a;
   --arden-font-heading: "Sora", "Segoe UI", sans-serif;
   --arden-radius-xs: 4px;
   --arden-radius-sm: 6px;
@@ -94,12 +74,12 @@ button:active:not(:disabled) {
 }
 
 ::selection {
-  color: var(--arden-charcoal);
-  background: var(--arden-mist);
+  color: var(--arden-on-accent);
+  background: var(--arden-accent);
 }
 
 :focus-visible {
-  outline: 2px solid var(--arden-warm);
+  outline: 2px solid var(--arden-focus-ring);
   outline-offset: 3px;
 }
 

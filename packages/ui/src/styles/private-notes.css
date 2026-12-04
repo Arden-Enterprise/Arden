@@ -129,7 +129,7 @@
 /* ---------- Menus ---------- */
 .arden-app-shell .pn-menu {
   z-index: 40; display: grid; gap: 1px; width: 240px; max-height: min(420px, calc(100dvh - 16px)); padding: 6px; overflow-y: auto;
-  border: 1px solid rgb(255 255 255 / 10%); border-radius: 10px; background: #22222b; box-shadow: var(--arden-shadow-float);
+  border: 1px solid rgb(255 255 255 / 10%); border-radius: 10px; background: var(--arden-surface-raised); box-shadow: var(--arden-shadow-float);
   text-align: left;
 }
 .arden-app-shell .pn-menu button[role="menuitem"]:not(.pn-icon-button) {
@@ -179,7 +179,7 @@
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px;
   border-top: 1px solid #16161a; border-bottom: 1px solid var(--arden-notes-line);
 }
-.arden-app-shell .pn-page-toolbar .island-chip { height: 32px; padding: 0 12px; border-color: #2a2a32; border-radius: 8px; background: #1c1c22; }
+.arden-app-shell .pn-page-toolbar .island-chip { height: 32px; padding: 0 12px; border-color: var(--arden-border); border-radius: 8px; background: var(--arden-surface-base); }
 .arden-app-shell .pn-page-toolbar .private-state { color: var(--arden-text-secondary); background: none; font-weight: 500; }
 .arden-app-shell .pn-header-button { width: 32px; height: 32px; border-radius: 8px; }
 .arden-app-shell .pn-star.is-on { color: var(--arden-warning); }

@@ -32,7 +32,7 @@
 .topbar-menu-button { display: none; }
 .preview-state::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 7px 1px 0; border-radius: 50%; background: var(--arden-success); }
 .context-toggle { min-height: 34px; }
-.context-toggle[aria-expanded='true'] { border-color: var(--arden-info); background: #283139; }
+.context-toggle[aria-expanded='true'] { border-color: var(--arden-info); background: var(--arden-accent-subtle); }
 .organization-live-admin .organization-access-content, .knowledge-live-page { max-width: 1200px; }
 .shell-nav-scrim, .shell-context-scrim { position: fixed; inset: 0; z-index: 7; border: 0; background: rgb(0 0 0 / 54%); cursor: default; }
 .shell-context-scrim { z-index: 6; }

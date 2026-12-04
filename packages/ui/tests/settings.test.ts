@@ -10,6 +10,7 @@ import { registerSettingsSection } from "../src/settings/registry";
 import type { SettingsSectionProps } from "../src/settings/types";
 import { installTestDialogs } from "./dialogTestSupport";
 import * as apiClient from "../src/shared/api-client";
+import { initializeAppearance } from "../src/shared/appearance";
 
 let restoreDialogs: () => void;
 
@@ -41,6 +42,33 @@ describe("Settings Framework & Dialog", () => {
     expect(document.activeElement).toBe(screen.getByRole("dialog"));
     expect(screen.getByRole("heading", { name: /account settings/i })).toBeTruthy();
     expect(screen.getByText("Lan Nguyen")).toBeTruthy();
+  });
+
+  it("applies the theme and restores the choice on the next start", () => {
+    initializeAppearance();
+    try {
+      const props = { platform: "web" as const, session: null, onClose: vi.fn() };
+      const first = render(createElement(SettingsDialog, props));
+      fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
+      expect((screen.getByRole("radio", { name: "Dark" }) as HTMLInputElement).checked).toBe(true);
+
+      fireEvent.click(screen.getByRole("radio", { name: "Light" }));
+      expect(document.documentElement.dataset.ardenAppearance).toBe("light");
+      first.unmount();
+      delete document.documentElement.dataset.ardenAppearance;
+
+      initializeAppearance();
+      render(createElement(SettingsDialog, { ...props, initialSectionId: "appearance" }));
+      expect(document.documentElement.dataset.ardenAppearance).toBe("light");
+      expect((screen.getByRole("radio", { name: "Light" }) as HTMLInputElement).checked).toBe(true);
+
+      fireEvent.click(screen.getByRole("radio", { name: "Dark" }));
+      expect(document.documentElement.dataset.ardenAppearance).toBe("dark");
+    } finally {
+      cleanup();
+      localStorage.removeItem("arden.appearance");
+      initializeAppearance();
+    }
   });
 
   it("supports dynamic registration of teammate settings sections", () => {

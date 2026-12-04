@@ -148,7 +148,7 @@ function AgentPanelView({ open, source, chat, basket, onClose, onOpenCitation, o
       </header>
       <div ref={scrollRef} className="agent-panel-scroll" aria-live="polite">
         {chat.empty ? <div className="agent-panel-empty">
-          <img className="agent-panel-empty-mark" src={ardenMark} alt="" />
+          <span className="agent-panel-empty-mark"><img src={ardenMark} alt="" /></span>
           <h2>{chat.privateNote ? "Ask this note" : "Ask about your knowledge"}</h2>
           <p>{source.kind === "private-note"
             ? "Arden sends your question and passages from this saved note to the AI service."
