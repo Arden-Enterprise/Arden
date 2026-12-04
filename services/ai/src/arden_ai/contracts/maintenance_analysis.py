@@ -10,6 +10,10 @@ from arden_ai.contracts.indexing import ContractModel
 from arden_ai.contracts.usage import UsageEvent
 
 
+class InvalidMaintenanceOutput(ValueError):
+    """Maintenance provider output failed schema or verbatim citation verification."""
+
+
 class MaintenanceAnalysisRequest(ContractModel):
     contract_version: Literal[1] = 1
     case_id: UUID

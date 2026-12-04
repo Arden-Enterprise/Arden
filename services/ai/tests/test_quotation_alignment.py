@@ -10,7 +10,7 @@ from test_governed import Search, document, generation, request
 
 from arden_ai.application.governed import GovernedAnswerer
 from arden_ai.contracts.governed import DialogueTurn, GenerationRequest, GenerationResponse
-from arden_ai.domain.quotations import recover_source_quote
+from arden_ai.domain.quotations import recover_source_quote, recover_verbatim_quote
 from arden_ai.infrastructure.hybrid import HybridRetriever, source_evidence
 from arden_ai.presentation.api import create_api
 
@@ -188,3 +188,49 @@ def test_quote_is_never_rescued_from_a_different_chunk() -> None:
     with pytest.raises(ValueError, match="exact source"):
         asyncio.run(GovernedAnswerer(HybridRetriever(Search()), generator).generate(value))
     assert generator.calls == [value, value]
+
+
+@pytest.mark.parametrize(
+    "source,quote,expected",
+    [
+        ("MFA. MFA.", "MFA.", "MFA."),
+        ("Step 1 Within 5 \ndays. Step 6 Within 5 \ndays.", "Within 5 days.", "Within 5 \ndays."),
+        (
+            "4.1  Urgent trips need the head of department\u2019s \nconfirmation by email.",
+            "Urgent trips need the head of department's confirmation by email.",
+            "Urgent trips need the head of department\u2019s \nconfirmation by email.",
+        ),
+        (
+            "Sample document \u2013 \u201capproved\u201d version.",
+            'Sample document - "approved" version.',
+            "Sample document \u2013 \u201capproved\u201d version.",
+        ),
+        ("Start" + (" " * 250) + "end. Start\nend.", "Start end.", "Start\nend."),
+    ],
+)
+def test_verbatim_recovery_handles_pdf_wraps_typography_and_repeated_spans(
+    source: str, quote: str, expected: str
+) -> None:
+    result = recover_verbatim_quote(quote, source, max_length=240)
+    assert result == expected and result in source and len(result) <= 240
+
+
+@pytest.mark.parametrize(
+    "source,quote",
+    [
+        ("MFA is required.", ""),
+        ("MFA is required.", "  \n\t "),
+        ("Access is not permitted.", "Access is permitted."),
+        ("MFA is required.", "mfa is required."),
+        ("MFA is required.", "MFA is required!"),
+        ("First rule. Omitted condition. Last rule.", "First rule. Last rule."),
+        ("Co-operate.", "Cooperate."),
+        ("Re\u200bquired.", "Required."),
+        ("Start" + (" " * 250) + "end.", "Start end."),
+    ],
+)
+def test_verbatim_recovery_rejects_paraphrased_disjoint_and_oversize_quotes(
+    source: str, quote: str
+) -> None:
+    with pytest.raises(ValueError, match="literal source"):
+        recover_verbatim_quote(quote, source, max_length=240)
