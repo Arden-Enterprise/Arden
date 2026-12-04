@@ -1671,6 +1671,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         : screen === "shared" ? `${organizationName} / Workspace / Shared with me`
         : `${organizationName} / ${readerBackLabel} / ${document?.title ?? "Publication"}`;
 
+  const showingReviewMaintenanceCase = view === "review-queue" && reviewSection === "maintenance"
+    && Boolean((maintenanceCase || maintenanceLoading || maintenanceError) && caseSurface === "reviews");
   const Wrapper: "div" | "main" = embedded ? "div" : "main";
   return <Wrapper id={active && !embedded ? "arden-main" : undefined}
     className={draftList || submissionHistory ? "workspace-page release-document-register-page" : "workspace-page"} tabIndex={-1}>
@@ -1678,7 +1680,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       search={librarySearch} searchActive={Boolean(librarySearch && query && !draftList && !submissionHistory)}
       chrome={screen === "document" && document ? "reader" : "full"} />}
     {embedded && librarySearch && <div className="knowledge-embedded-search">{librarySearch}</div>}
-    <div className={`knowledge-feature-page knowledge-live-page${screen === "editor" || screen === "create" ? " is-draft-workspace" : ""}${view === "review-queue" ? " is-review" : ""}${publicationReviews && !review ? " is-publication-review-list" : ""}`}>
+    <div className={`knowledge-feature-page knowledge-live-page${screen === "editor" || screen === "create" ? " is-draft-workspace" : ""}${view === "review-queue" && !showingReviewMaintenanceCase ? " is-review" : ""}${publicationReviews && !review ? " is-publication-review-list" : ""}`}>
       {!embedded && (draftList || submissionHistory) && <header className="publishing-header">
         <h1>Publishing</h1>
         <div className="publishing-toolbar">
@@ -1704,7 +1706,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
           <button type="button" aria-pressed={false} onClick={() => { setReviewSection("publication"); leaveMaintenanceCase(); }}>Publications</button>
           <button type="button" aria-pressed={true} onClick={() => setReviewSection("maintenance")}>Maintenance</button>
         </div>
-        {(maintenanceCase || maintenanceLoading || maintenanceError) && caseSurface === "reviews" ? <MaintenanceCaseScreen key={maintenanceCase?.caseId ?? "maintenance-case"} item={maintenanceCase} history={maintenanceHistory}
+        {showingReviewMaintenanceCase ? <MaintenanceCaseScreen key={maintenanceCase?.caseId ?? "maintenance-case"} item={maintenanceCase} history={maintenanceHistory}
           comparison={maintenanceComparison} versionPair={versionPair} onVersionPair={moveVersionPair}
           original={maintenanceOriginal} secondaryOriginal={maintenanceSecondaryOriginal}
           onOpenOriginal={openOriginal} onOpenBothOriginals={versionPair ? openBothOriginals : undefined} onOpenReported={openReported}

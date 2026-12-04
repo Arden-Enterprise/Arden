@@ -1,5 +1,5 @@
 /* Flow 4 Knowledge Maintenance. A quiet canvas: type, space and hairlines carry the structure instead of boxes. */
-.maintenance-section-switch { margin: 0 0 12px; }
+.maintenance-section-switch { flex: none; margin: 0 0 12px; }
 .maintenance-id {
   color: var(--arden-text-muted); font: 500 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
@@ -81,7 +81,7 @@
 .maintenance-report-sent .dialog-actions { justify-self: stretch; }
 
 /* Case view */
-.case-view { display: grid; grid-template-columns: minmax(0, 1fr) 320px; align-items: start; gap: 64px; max-width: 1160px; padding: 4px 4px 72px; }
+.case-view { display: grid; flex: none; grid-template-columns: minmax(0, 1fr) 320px; align-items: start; gap: 64px; max-width: 1160px; padding: 4px 4px 72px; }
 .case-main { display: grid; gap: 0; min-width: 0; }
 .case-back {
   display: inline-flex; align-items: center; justify-self: start; gap: 6px; min-height: var(--arden-control-sm); padding: 0; border: 0;
