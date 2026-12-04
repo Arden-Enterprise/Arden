@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GenerationRequest, GenerationResponse } from "../answers/governed-contracts.js";
 import type { QuestionRouteInput } from "../answers/question-routing.js";
 import { comparisonPdf } from "../knowledge/pdf-text.test-support.js";
+import * as pdfText from "../knowledge/pdf-text.js";
 import type { PrivateDraft } from "../db/repository.js";
 import { registerPrivateNoteQuestion } from "./question.js";
 import { privateFeedbackTickets, registerPrivateFeedbackRoute } from "./feedback.js";
@@ -78,12 +79,21 @@ describe("exact private note questions", () => {
     expect(h.read.mock.calls).toEqual([[text.sourceUri, text.contentHash]]);
 
     const scanned = harness();
+    const scannedBytes = comparisonPdf("");
+    scanned.readPdf.mockResolvedValue(scannedBytes);
     Object.assign(scanned.note, { mimeType: "application/pdf", text: null });
-    const refused = await scanned.ask();
-    expect(refused.statusCode).toBe(422);
-    expect(refused.json().error.message).toBe("AI is unavailable for this file because it has no text.");
-    expect(h.readPdf).not.toHaveBeenCalled();
-    expect(scanned.generate).not.toHaveBeenCalled();
+    const extract = vi.spyOn(pdfText, "extractPdfComparisonText").mockResolvedValueOnce({ reason: "NO_TEXT" });
+    try {
+      const refused = await scanned.ask();
+      expect(refused.statusCode).toBe(422);
+      expect(refused.json().error.message).toBe("AI is unavailable for this file because it has no text.");
+      expect(h.readPdf).not.toHaveBeenCalled();
+      expect(scanned.readPdf).toHaveBeenCalledExactlyOnceWith(scanned.note.sourceUri, scanned.note.contentHash);
+      expect(extract).toHaveBeenCalledExactlyOnceWith(scannedBytes);
+      expect(scanned.generate).not.toHaveBeenCalled();
+    } finally {
+      extract.mockRestore();
+    }
   }, 20_000);
 
   it("extracts text from an authorized PDF that has no stored text sidecar", async () => {
