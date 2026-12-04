@@ -181,7 +181,10 @@ function sanitizeFallbackText(raw: string, opts: { maxLength: number; stripUrls:
   return cleaned;
 }
 
-export function documentResultsSurface(docs: readonly SurfaceDocumentHandle[]): BoundUiSurface {
+export function documentResultsSurface(
+  docs: readonly SurfaceDocumentHandle[],
+  display: NonNullable<BoundUiSurface["display"]> = "DOCUMENT_RESULTS",
+): BoundUiSurface {
   const nodes: Record<NodeId, BoundUiNode> = {};
   const childIds = docs.map((doc, index) => {
     const id = "result_" + (index + 1);
@@ -189,7 +192,7 @@ export function documentResultsSurface(docs: readonly SurfaceDocumentHandle[]): 
     return id;
   });
   nodes.root = { kind: "stack", gap: "md", childIds };
-  return { display: "DOCUMENT_RESULTS", schemaVersion: UI_SURFACE_SCHEMA_VERSION, rootId: "root", nodes,
+  return { display, schemaVersion: UI_SURFACE_SCHEMA_VERSION, rootId: "root", nodes,
     bindings: { documents: [...docs], citationIndexes: [] } };
 }
 

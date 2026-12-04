@@ -170,6 +170,10 @@
   color: var(--arden-text-primary); background: var(--arden-warning-subtle); font-size: 12px; line-height: 1.4;
 }
 .ask-context-notice > span { min-width: 0; overflow-wrap: anywhere; }
+.ask-form-context { display: grid; gap: 4px; margin-bottom: 6px; font-size: 12px; color: var(--arden-text-secondary); }
+.ask-form-context > span { display: flex; gap: 5px; align-items: center; min-width: 0; }
+.ask-form-context .island-link-button { padding: 0; font-size: inherit; overflow-wrap: anywhere; text-align: start; }
+.ask-form-context p { margin: 0; overflow-wrap: anywhere; }
 .ask-composer-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .ask-composer-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
 .ask-send { display: grid; place-items: center; flex: none; width: 25px; height: 25px; padding: 0; border: 0; border-radius: 999px; }
@@ -218,6 +222,7 @@
 .ask-guided-form h3:focus { outline: none; }
 .ask-guided-form .ask-guided-form-close { min-width: 32px; min-height: 32px; padding: 0; }
 .ask-guided-form p, .ask-guided-form-source { margin: 0; color: var(--arden-text-secondary); }
+.ask-guided-form-needed strong { color: var(--arden-text-primary); margin-inline-end: 6px; }
 .ask-guided-form form { display: grid; gap: 14px; }
 .ask-guided-form-grid {
   display: grid;

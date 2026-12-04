@@ -1,4 +1,4 @@
-import type { GuidedFormField, GuidedFormValues } from "@arden/domain";
+import { guidedFormFieldApplies, isValidGuidedFormValue, type GuidedFormField, type GuidedFormValues } from "@arden/domain";
 
 type TextSlot = {
   x: number;
@@ -73,36 +73,15 @@ export function getGuidedPdfTemplate(contentHash: string): GuidedPdfTemplate | u
   return templates.get(contentHash);
 }
 
-export function appliesToForm(field: GuidedFormField, values: GuidedFormValues): boolean {
-  return !field.when || values[field.when.field] === field.when.equals;
-}
-
-const singleLine = /^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u;
-
-function isValidField(field: GuidedFormField, value: string): boolean {
-  if (value.length > field.maxLength || !singleLine.test(value)) return false;
-  switch (field.kind) {
-    case "date": {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-      const date = new Date(value);
-      return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
-    }
-    case "number": return /^\d{1,3}(?:\.5)?$/.test(value) && Number(value) > 0 && Number(value) <= 366;
-    case "phone": return /^\+?[0-9 .()-]+$/.test(value) && value.replace(/\D/g, "").length >= 7;
-    case "select": return field.options?.includes(value) === true;
-    case "text": return true;
-  }
-}
-
 export function normalizeFormValues(template: GuidedPdfTemplate, input: GuidedFormValues, partial = false) {
   const values: GuidedFormValues = {};
   const invalid: string[] = [];
   const fieldById = new Map(template.fields.map((field) => [field.id, field]));
   for (const id of Object.keys(input)) if (!fieldById.has(id)) invalid.push("Unknown field");
   for (const field of template.fields) {
-    if (!appliesToForm(field, values)) continue;
+    if (!guidedFormFieldApplies(field, values)) continue;
     const value = Object.hasOwn(input, field.id) ? input[field.id]!.trim().normalize("NFC") : "";
-    if (value && isValidField(field, value)) values[field.id] = value;
+    if (value && isValidGuidedFormValue(field, value)) values[field.id] = value;
     else if (!partial && (field.required || value)) invalid.push(field.label);
   }
   if (values.startDate && values.endDate && values.startDate > values.endDate) {

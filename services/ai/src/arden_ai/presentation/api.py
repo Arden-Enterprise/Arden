@@ -769,6 +769,10 @@ def create_api(
                 if alternate is not None and alternate.casefold() == query.casefold():
                     alternate = None
             style = decision.answer_style
+            include_intent = (
+                decision.kind == "SEARCH" and request.scope == "COMPANY"
+                and "search_intent" in decision.model_fields_set
+            )
             return QuestionRoutingResponse.model_validate(
                 {
                     "contractVersion": request.contract_version,
@@ -778,6 +782,9 @@ def create_api(
                     "alternateQuery": alternate,
                     "message": decision.message,
                     **({"answerStyle": style} if style is not None else {}),
+                    **({"searchIntent": decision.search_intent} if include_intent else {}),
+                    **({"formQuery": decision.form_query}
+                       if include_intent and decision.form_query is not None else {}),
                 }
             )
         except Exception as error:

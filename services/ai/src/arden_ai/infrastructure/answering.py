@@ -361,8 +361,11 @@ _GOVERNED_CHAT_SYSTEM_PROMPT = (
     "When the evidence supports a useful part of the request, return ANSWERED with citations "
     "for that part and state which requested details the supplied evidence does not establish. "
     "Do not infer that missing information does not exist. If none of the requested information "
-    "is supported, return INSUFFICIENT_EVIDENCE with no citations. Never claim you approved, "
-    "changed permissions, published or executed actions."
+    "is supported, return INSUFFICIENT_EVIDENCE with no citations. If the user asks for a next "
+    "step, name the supported step and its prerequisite. State where a document is available "
+    "only when the evidence supports that location. Leave form selection, inputs and "
+    "confirmation to the separate trusted form interface. Never claim you filled, downloaded, "
+    "submitted, approved, published, changed permissions or executed an action."
 )
 
 _GOVERNED_V3_SYSTEM_PROMPT = (

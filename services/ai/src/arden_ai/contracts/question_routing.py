@@ -15,6 +15,9 @@ RoutingSourceTitle = Annotated[str, StringConstraints(strict=True, min_length=1,
 RoutingScope = Literal["COMPANY", "PRIVATE_NOTE", "READER"]
 RoutingKind = Literal["SEARCH", "CLARIFICATION_REQUIRED", "NEEDS_QUESTION", "OUT_OF_SCOPE"]
 RoutingAnswerStyle = Literal["DIRECT", "STRUCTURED"]
+RoutingSearchIntent = Literal[
+    "DOCUMENT_LOOKUP", "KNOWLEDGE_QUESTION", "FORM_LOOKUP", "FORM_FILL", "FORM_WITH_QUESTION"
+]
 
 
 class QuestionRoutingContext(ContractModel):
@@ -46,10 +49,24 @@ class QuestionRoutingDecision(ContractModel):
     alternate_query: RoutingQuestion | None
     message: RoutingMessage | None
     answer_style: RoutingAnswerStyle | None = None
+    search_intent: RoutingSearchIntent | None = None
+    form_query: RoutingQuestion | None = None
+
+    @model_validator(mode="after")
+    def validate_form_query(self) -> "QuestionRoutingDecision":
+        if self.search_intent is not None and self.kind != "SEARCH":
+            raise ValueError("form intent requires search")
+        if (self.search_intent == "FORM_WITH_QUESTION") != (self.form_query is not None):
+            raise ValueError("a combined request requires a separate form query")
+        if self.search_intent == "FORM_WITH_QUESTION" and self.query is None:
+            raise ValueError("a combined request requires a separate knowledge query")
+        return self
 
 
 class ProviderQuestionRoutingDecision(QuestionRoutingDecision):
     answer_style: RoutingAnswerStyle | None = Field(...)
+    search_intent: RoutingSearchIntent | None = Field(...)
+    form_query: RoutingQuestion | None = Field(...)
 
 
 class QuestionRoutingResponse(QuestionRoutingDecision):
@@ -68,6 +85,7 @@ class QuestionRoutingResponse(QuestionRoutingDecision):
         elif (
             self.query is not None or self.alternate_query is not None
             or self.message is None or self.answer_style is not None
+            or self.search_intent is not None
         ):
             raise ValueError("a conversational result requires a message and no search queries")
         return self

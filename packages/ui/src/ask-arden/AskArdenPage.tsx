@@ -14,6 +14,7 @@ import { ChatHistoryPopover } from "./ChatHistoryPopover";
 import { CitationSourcesPanel } from "./CitationSourcesPanel";
 import { NewChatDialog } from "./NewChatDialog";
 import { useArdenChat, type ArdenChat, type ChatSource } from "./useArdenChat";
+import { useFormChatInput } from "./useFormChatInput";
 import type { SurfaceActionHandler } from "./surface/types";
 
 const ardenOrbSource = new URL("./assets/arden-orb-source.png", import.meta.url).href;
@@ -53,6 +54,7 @@ function AskArdenPageContent({ chat, basket, onOpenCitation, onSurfaceAction, ac
   const [examplesVisible, setExamplesVisible] = useState(true);
   const [helpOpen, setHelpOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const formInput = useFormChatInput(chat.currentId);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const historyButton = useRef<HTMLButtonElement>(null);
   const historyId = useId(), sourcesId = useId();
@@ -176,14 +178,15 @@ function AskArdenPageContent({ chat, basket, onOpenCitation, onSurfaceAction, ac
           </div>}
 
         </section> : <ChatMessages chat={chat} sourcesId={sourcesId} onSurfaceAction={handleSurfaceAction}
-          onPrefillPrompt={prefillPrompt} onFocusComposer={focusComposer} />}
+          onPrefillPrompt={prefillPrompt} onFocusComposer={focusComposer} attachFormInput={formInput.attach} />}
       </div>
 
-      {!chat.empty && <ChatComposer chat={chat} basket={basket} placement="dock" composerRef={composerRef} onOpenHelp={openHelp} />}
+      {!chat.empty && <ChatComposer chat={chat} basket={basket} placement="dock" composerRef={composerRef}
+        onOpenHelp={openHelp} formInput={formInput} />}
       {chat.sourcePanel && <CitationSourcesPanel key={chat.sourcePanel.messageId} id={sourcesId} citations={chat.sourcePanel.citations}
         selected={chat.sourcePanel.selected} onOpenDocument={onOpenCitation} onClose={chat.closeSources} />}
     </div>
     {helpOpen && <AskArdenHelp scope="company" onClose={() => setHelpOpen(false)} />}
-    {resetting && <NewChatDialog hasDraft={Boolean(chat.draft.trim())} onCancel={() => setResetting(false)} onConfirm={reset} />}
+    {resetting && <NewChatDialog hasDraft={Boolean(chat.draft.trim() || formInput.draft.trim())} onCancel={() => setResetting(false)} onConfirm={reset} />}
   </Wrapper>;
 }

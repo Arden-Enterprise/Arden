@@ -310,7 +310,7 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
       if (answer.hydratedDocuments) {
         setHydratedDocuments((current) => mergeHydratedDocuments(current, answer.hydratedDocuments));
       }
-      setMessages((current) => [...current, answerMessage(answer, answerId)]);
+      setMessages((current) => [...current, answerMessage(answer, answerId, true)]);
       setRevealingAnswerId(answerId);
     } catch (cause) {
       if (generation === requestGeneration.current) {
@@ -397,7 +397,7 @@ export function useArdenChat({ platform, organizationId, source, sessionKey, sco
       });
       return true;
     },
-    submit: () => send(draft.trim()),
+    submit: (query?: string) => send((query ?? draft).trim()),
     activeSummary: pending ? pendingQuestion.current?.summarySource : undefined,
     summarizeDocument: (sourceRequestId: string, doc: HydratedDocumentSummary) => {
       if (source.kind !== "company") return;

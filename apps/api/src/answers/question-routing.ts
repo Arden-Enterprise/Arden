@@ -16,8 +16,11 @@ export type QuestionContext = { question: string; clarification?: string };
 export type QuestionRouteInput = { requestId: string; scope: QuestionScope; query: string; context?: QuestionContext;
   sourceTitle?: string };
 type AnswerStyle = "DIRECT" | "STRUCTURED";
+const companySearchIntents = ["DOCUMENT_LOOKUP", "KNOWLEDGE_QUESTION", "FORM_LOOKUP", "FORM_FILL", "FORM_WITH_QUESTION"] as const;
+type SearchIntent = typeof companySearchIntents[number];
 export type QuestionRoute =
-  | { kind: "SEARCH"; query: string; alternateQuery: string | null; resolved?: boolean; answerStyle?: AnswerStyle }
+  | { kind: "SEARCH"; query: string; alternateQuery: string | null; resolved?: boolean; answerStyle?: AnswerStyle;
+    searchIntent?: SearchIntent | null; formQuery?: string }
   | { kind: QuestionControlKind; message: string };
 export type QuestionRouter = { routeQuestion?(input: QuestionRouteInput): Promise<unknown> };
 
@@ -50,12 +53,20 @@ export async function routeQuestion(ai: QuestionRouter | null | undefined, input
     const alternate = typeof value.alternateQuery === "string" ? value.alternateQuery.trim() : null;
     const style = value.answerStyle;
     if (style != null && style !== "DIRECT" && style !== "STRUCTURED") throw invalidRoute();
+    const intent = value.searchIntent;
+    const searchIntent = companySearchIntents.find((candidate) => candidate === intent);
+    if (intent != null && (!searchIntent || input.scope !== "COMPANY")) throw invalidRoute();
+    const formQuery = value.formQuery;
+    if (intent === "FORM_WITH_QUESTION" ? !boundedText(formQuery, 4_000) : formQuery != null) throw invalidRoute();
     return { kind: "SEARCH", query: value.query.trim(),
       alternateQuery: alternate?.toLowerCase() === value.query.trim().toLowerCase() ? null : alternate, resolved: true,
-      ...(style ? { answerStyle: style } : {}) };
+      ...(style ? { answerStyle: style } : {}),
+      ...(intent !== undefined ? { searchIntent: searchIntent ?? null } : {}),
+      ...(typeof formQuery === "string" ? { formQuery: formQuery.trim() } : {}) };
   }
   const kind = questionControlKinds.find(candidate => candidate === value.kind);
   if (!kind || value.query !== null || value.alternateQuery !== null || value.answerStyle != null
+    || value.searchIntent != null || value.formQuery != null
     || !boundedText(value.message, 500)) throw invalidRoute();
   return { kind, message: value.message.trim() };
 }

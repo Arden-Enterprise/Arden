@@ -1,5 +1,5 @@
-import { useState } from "react";
-import type { GuidedFormTarget } from "@arden/domain";
+import { useEffect, useRef, useState } from "react";
+import { validateStoredBoundSurface, type GuidedFormTarget } from "@arden/domain";
 import { Icon } from "../shared/Icon";
 import { CitedAnswer } from "./CitedAnswer";
 import { ResponseActions } from "./ResponseActions";
@@ -7,17 +7,36 @@ import { UiSurfaceRenderer } from "./surface/UiSurfaceRenderer";
 import type { SurfaceActionHandler } from "./surface/types";
 import type { ArdenChat } from "./useArdenChat";
 import { GuidedFormBlock } from "./GuidedFormBlock";
+import type { FormChatInputBridge } from "./useFormChatInput";
 
-export function ChatMessages({ chat, sourcesId, onSurfaceAction, onPrefillPrompt, onFocusComposer }: {
+export function ChatMessages({ chat, sourcesId, onSurfaceAction, onPrefillPrompt, onFocusComposer, attachFormInput }: {
   chat: ArdenChat;
   sourcesId: string;
   onSurfaceAction?: SurfaceActionHandler;
   onPrefillPrompt?: (prompt: string) => void;
   onFocusComposer: () => void;
+  attachFormInput?: FormChatInputBridge["attach"];
 }) {
   const [activeForm, setActiveForm] = useState<{
-    messageId: string; organizationId: string; target: GuidedFormTarget; opener: HTMLButtonElement;
+    messageId: string; organizationId: string; target: GuidedFormTarget; opener?: HTMLButtonElement;
   } | null>(null);
+  const lastPrepared = useRef<string | null>(null);
+  const latest = chat.messages.at(-1);
+  const formOrganizationId = chat.formSession?.organizationId;
+  useEffect(() => {
+    if (!formOrganizationId || !latest?.prepareForm || latest.unavailable || !latest.requestId
+      || !latest.savedTurn || latest.savedTurn.conversationId !== chat.currentId || lastPrepared.current === latest.id) return;
+    const checked = validateStoredBoundSurface(latest.uiSurface, { citationCount: latest.citations?.length ?? 0 });
+    if (!checked.ok || checked.surface.display !== "FORM_FILL") return;
+    const handle = checked.surface.bindings.documents[0]!;
+    const document = chat.hydratedDocuments[handle.publishedVersionId];
+    if (!document?.canFillForm || document.documentId !== handle.documentId) return;
+    lastPrepared.current = latest.id;
+    setActiveForm({ messageId: latest.id, organizationId: formOrganizationId, target: {
+      conversationId: latest.savedTurn.conversationId, sourceRequestId: latest.requestId, ...handle,
+    } });
+  }, [latest, formOrganizationId, chat.currentId, chat.hydratedDocuments]);
+
   return <section className={`ask-conversation${chat.privateNote ? " is-private" : ""}`} aria-label="Conversation">
     {chat.error && <div className="ask-thread-notice" role="alert"><Icon name="warning" size={14} /><span>{chat.error}</span></div>}
     {chat.earlier && <div className="ask-history-page">
@@ -66,7 +85,12 @@ export function ChatMessages({ chat, sourcesId, onSurfaceAction, onPrefillPrompt
         && activeForm.organizationId === chat.formSession.organizationId && activeForm.target.conversationId === chat.currentId
         && chat.hydratedDocuments[activeForm.target.publishedVersionId]?.canFillForm === true
         && <GuidedFormBlock key={activeForm.target.publishedVersionId} {...chat.formSession} target={activeForm.target}
-          onClose={() => { setActiveForm(null); activeForm.opener.focus(); }} />}
+          title={chat.hydratedDocuments[activeForm.target.publishedVersionId]!.title} attachChatInput={attachFormInput}
+          onClose={() => {
+            setActiveForm(null);
+            if (activeForm.opener) activeForm.opener.focus();
+            else onFocusComposer();
+          }} />}
       {chat.questionFailure?.id === message.id && <div className="ask-thread-notice" role="alert">
         <span>{chat.questionFailure.message}</span>
         {chat.questionFailure.retryable && <button type="button" className="island-link-button"

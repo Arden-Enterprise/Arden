@@ -118,6 +118,8 @@ def test_router_uses_low_effort_and_only_sends_user_topic(
                             for key in ("kind", "query", "alternateQuery", "message")
                         },
                         "answerStyle": "DIRECT",
+                        "searchIntent": None,
+                        "formQuery": None,
                     })
 
             return Runnable()
