@@ -520,14 +520,33 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     const index = action === "previous" ? maintenancePairIndex.current - 1 : maintenancePairIndex.current + 1;
     void applyVersionPair(maintenanceCase.caseId, items, index, request, maintenanceCase.publishedVersionId);
   }, [maintenanceCase, applyVersionPair]);
-  const toOriginalView = (result: MaintenanceOriginal, label: string): MaintenanceOriginalView => {
-    if (result.unavailable) return { unavailable: true, label };
+  const toOriginalView = (
+    result: MaintenanceOriginal,
+    label: string,
+    options?: { focusId?: number; focusQuote?: string },
+  ): MaintenanceOriginalView => {
+    const focusId = options?.focusId;
+    const focusQuote = options?.focusQuote?.trim() ? options.focusQuote : undefined;
+    if (result.unavailable) return { unavailable: true, label, ...(focusId !== undefined ? { focusId } : {}) };
     if (result.mimeType === "application/pdf" && result.pdfBase64) {
-      return { unavailable: false, label, mimeType: "application/pdf", pdfBase64: result.pdfBase64 };
+      return {
+        unavailable: false,
+        label,
+        mimeType: "application/pdf",
+        pdfBase64: result.pdfBase64,
+        ...(focusQuote ? { focus: { excerpt: focusQuote } } : {}),
+        ...(focusId !== undefined ? { focusId } : {}),
+      };
     }
-    return { unavailable: false, label, text: result.text ?? "" };
+    return {
+      unavailable: false,
+      label,
+      text: result.text ?? "",
+      ...(focusQuote ? { focusQuote } : {}),
+      ...(focusId !== undefined ? { focusId } : {}),
+    };
   };
-  const openExactOriginal = useCallback((versionId: string, label: string) => {
+  const openExactOriginal = useCallback((versionId: string, label: string, focusQuote?: string) => {
     if (!maintenanceCase) return;
     const request = caseLoad.current.request;
     const opening = ++originalRequest.current;
@@ -537,9 +556,9 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     void readMaintenanceOriginal(platform, organizationId, caseId, versionId)
       .then((result: MaintenanceOriginal) => {
         if (!current()) return;
-        setMaintenanceOriginal(toOriginalView(result, label));
+        setMaintenanceOriginal(toOriginalView(result, label, { focusId: opening, focusQuote }));
       })
-      .catch(() => { if (current()) setMaintenanceOriginal({ unavailable: true, label }); });
+      .catch(() => { if (current()) setMaintenanceOriginal({ unavailable: true, label, focusId: opening }); });
   }, [maintenanceCase, organizationId, platform]);
   const openBothOriginals = useCallback(() => {
     if (!maintenanceCase) return;
@@ -554,8 +573,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     const current = () => caseLoad.current.request === request && originalRequest.current === opening;
     void Promise.all([
       readMaintenanceOriginal(platform, organizationId, caseId, earlier.publishedVersionId)
-        .then((res) => toOriginalView(res, earlierLabel))
-        .catch((): MaintenanceOriginalView => ({ unavailable: true, label: earlierLabel })),
+        .then((res) => toOriginalView(res, earlierLabel, { focusId: opening }))
+        .catch((): MaintenanceOriginalView => ({ unavailable: true, label: earlierLabel, focusId: opening })),
       readMaintenanceOriginal(platform, organizationId, caseId, later.publishedVersionId)
         .then((res) => toOriginalView(res, laterLabel))
         .catch((): MaintenanceOriginalView => ({ unavailable: true, label: laterLabel })),
@@ -575,9 +594,9 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     const version = maintenanceVersions.current.find((item) => item.publishedVersionId === pinned);
     openExactOriginal(pinned, version ? formatMaintenanceVersionLabel(version) : "Reported version");
   };
-  const openCitation = (versionId: string) => {
+  const openCitation = (versionId: string, quote?: string) => {
     const version = maintenanceVersions.current.find((item) => item.publishedVersionId === versionId);
-    openExactOriginal(versionId, version ? formatMaintenanceVersionLabel(version) : "Cited version");
+    openExactOriginal(versionId, version ? formatMaintenanceVersionLabel(version) : "Cited version", quote);
   };
   /** Reads a queued or running analysis until it settles; a newer start, another case or leaving stops it. */
   const followAnalysis = useCallback(async (caseId: string, request: number, waitFirst = false) => {

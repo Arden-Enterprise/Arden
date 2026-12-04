@@ -1,6 +1,6 @@
-import { useId, useState, type CSSProperties } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import { pdfFileName, usePdfObjectUrl } from "../knowledge/PdfDocument";
-import { PdfReader } from "../knowledge/PdfReader";
+import { PdfReader, type PdfReaderFocus } from "../knowledge/PdfReader";
 import { Icon } from "../shared/Icon";
 import { Expand } from "./Expand";
 import type { VersionPair } from "./version-pair";
@@ -8,10 +8,15 @@ import type { VersionPair } from "./version-pair";
 export type VersionRow = { kind: "added" | "removed" | "context" | "collapsed"; text: string; hidden?: string[] };
 type Comparison = { unavailable: true; reason?: "NO_TEXT" | "TOO_LARGE" } | { unavailable: false; rows: VersionRow[] } | null;
 export type MaintenanceOriginalView =
-  | { unavailable: true; label: string }
-  | { unavailable: false; label: string; text: string; mimeType?: string; pdfBase64?: undefined }
-  | { unavailable: false; label: string; mimeType: "application/pdf"; pdfBase64: string; text?: undefined }
+  | { unavailable: true; label: string; focusId?: number }
+  | { unavailable: false; label: string; text: string; mimeType?: string; pdfBase64?: undefined; focusQuote?: string; focusId?: number }
+  | { unavailable: false; label: string; mimeType: "application/pdf"; pdfBase64: string; text?: undefined; focus?: PdfReaderFocus; focusId?: number }
   | null;
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function"
+    && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
 
 const changeLabel = { added: "+ Added", removed: "− Removed" } as const;
 
@@ -73,7 +78,9 @@ function DiffRow({ row, index, onOpenOriginal }: { row: VersionRow; index: numbe
   </li>;
 }
 
-function MaintenancePdfOriginal({ base64, label, documentTitle }: { base64: string; label: string; documentTitle?: string | null }) {
+function MaintenancePdfOriginal({ base64, label, documentTitle, focus }: {
+  base64: string; label: string; documentTitle?: string | null; focus?: PdfReaderFocus;
+}) {
   const url = usePdfObjectUrl(base64);
   const title = documentTitle ? `${documentTitle} - ${label}` : label;
   const fileName = pdfFileName(title);
@@ -83,19 +90,53 @@ function MaintenancePdfOriginal({ base64, label, documentTitle }: { base64: stri
       {url && <a className="maintenance-text-button" href={url} download={fileName}>Download PDF</a>}
     </div>
     <div className="maintenance-original-pdf">
-      <PdfReader key={`${label}:${base64.slice(0, 24)}`} base64={base64} title={title} />
+      <PdfReader key={`${label}:${base64.slice(0, 24)}`} base64={base64} title={title} focus={focus} />
     </div>
   </>;
 }
 
+function HighlightedOriginalText({ text, quote, focusId }: { text: string; quote?: string; focusId?: number }) {
+  const textRef = useRef<HTMLParagraphElement>(null);
+  const markRef = useRef<HTMLElement>(null);
+  const index = quote ? text.indexOf(quote) : -1;
+  useEffect(() => {
+    const container = textRef.current;
+    const mark = markRef.current;
+    if (!container || !mark || index < 0) return;
+    const offset = mark.getBoundingClientRect().top - container.getBoundingClientRect().top;
+    container.scrollTo?.({
+      top: container.scrollTop + offset - container.clientHeight / 3,
+      behavior: prefersReducedMotion() ? "auto" : "smooth",
+    });
+  }, [quote, focusId, index]);
+  if (!quote || index < 0) return <p ref={textRef}>{text}</p>;
+  return <p ref={textRef}>
+    {text.slice(0, index)}
+    <mark ref={markRef} className="maintenance-citation-mark">{text.slice(index, index + quote.length)}</mark>
+    {text.slice(index + quote.length)}
+  </p>;
+}
+
 function OriginalPanel({ view, documentTitle }: { view: NonNullable<MaintenanceOriginalView>; documentTitle?: string | null }) {
-  return <article className="maintenance-original" aria-label={`${view.label} original`}>
-    {!view.unavailable && view.mimeType === "application/pdf" && view.pdfBase64
-      ? <MaintenancePdfOriginal base64={view.pdfBase64} label={view.label} documentTitle={documentTitle} />
-      : <>
-        <h4>{view.label}</h4>
-        <p>{view.unavailable ? "This original is unavailable." : view.text}</p>
-      </>}
+  const panelRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (view.focusId === undefined) return;
+    const panel = panelRef.current;
+    if (!panel) return;
+    panel.scrollIntoView?.({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" });
+    panel.focus?.({ preventScroll: true });
+  }, [view.focusId]);
+  return <article ref={panelRef} tabIndex={-1} className="maintenance-original" aria-label={`${view.label} original`}>
+    {view.unavailable
+      ? <><h4>{view.label}</h4><p>This original is unavailable.</p></>
+      : view.pdfBase64 !== undefined
+        ? (view.pdfBase64
+          ? <MaintenancePdfOriginal base64={view.pdfBase64} label={view.label} documentTitle={documentTitle} focus={view.focus} />
+          : <><h4>{view.label}</h4><p>This original is unavailable.</p></>)
+        : <>
+          <h4>{view.label}</h4>
+          <HighlightedOriginalText text={view.text} quote={view.focusQuote} focusId={view.focusId} />
+        </>}
   </article>;
 }
 

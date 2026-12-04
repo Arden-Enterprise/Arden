@@ -23,7 +23,7 @@ function runMessage(run: Run | null) {
 
 export function Findings({ run, onOpenCitation, action, scope }: {
   run: Run | null;
-  onOpenCitation?: (versionId: string) => void;
+  onOpenCitation?: (versionId: string, quote?: string) => void;
   action?: ReactNode;
   scope?: string;
 }) {
@@ -41,7 +41,8 @@ export function Findings({ run, onOpenCitation, action, scope }: {
       {run.findings.map((item, index) => <li key={`${item.versionId}-${index}`}>
         <p>{item.summary}</p>
         {item.quote && <blockquote className="maintenance-finding-quote">“{item.quote}”</blockquote>}
-        {onOpenCitation && <button type="button" className="maintenance-cite" onClick={() => onOpenCitation(item.versionId)}>
+        {onOpenCitation && <button type="button" className="maintenance-cite"
+          onClick={() => item.quote ? onOpenCitation(item.versionId, item.quote) : onOpenCitation(item.versionId)}>
           <Icon name="document" size={12} />Open citation</button>}
       </li>)}
     </ul>}

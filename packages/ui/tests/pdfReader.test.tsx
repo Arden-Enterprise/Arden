@@ -129,4 +129,46 @@ describe("PDF reader failure and teardown", () => {
     await waitFor(() => expect(scroller.scrollTop).toBe(1600));
     expect(view.container.querySelectorAll("mark.pdf-citation-mark")).toHaveLength(0);
   });
+
+  it("locates and highlights an excerpt-only citation across pages and wrapped PDF lines", async () => {
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private readonly callback: (entries: { contentRect: { width: number } }[]) => void) {}
+      observe() { this.callback([{ contentRect: { width: 800 } }]); }
+      disconnect() {}
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as unknown as CanvasRenderingContext2D);
+    const page1Text = "This Decision takes effect on 1 December 2026. Expense limits follow code TC-DM-02.";
+    const page2Text = "4.1 Urgent trips (requested less than 5 working days ahead) need the head of department's confirmation by email.";
+    const getPage = vi.fn(async (page: number) => ({
+      getViewport: () => ({ width: 600, height: 800 }),
+      render: () => ({ promise: Promise.resolve(), cancel() {} }),
+      getTextContent: async () => ({ items: [{ str: page === 1 ? page1Text : page2Text }] }),
+      streamTextContent: () => page === 1 ? page1Text : page2Text,
+    }));
+    runtime.getDocument.mockReturnValue({
+      promise: Promise.resolve({ numPages: 2, getPage }),
+      destroy: vi.fn().mockResolvedValue(undefined),
+    });
+
+    const props = { base64: "cGRm", title: "Procedure Domestic Business Travel" };
+    const view = render(createElement(PdfReader, {
+      ...props,
+      focus: { excerpt: "Urgent trips (requested less than 5 working days ahead) need the head of department's \nconfirmation by email." },
+    }));
+
+    expect(await screen.findByText("Cited text highlighted on page 2.")).toBeTruthy();
+    const marks = () => Array.from(view.container.querySelectorAll("mark.pdf-citation-mark"));
+    expect(marks().map((mark) => mark.closest("[data-page-number]")?.getAttribute("data-page-number"))).toEqual(["2"]);
+    expect(marks().map((mark) => mark.textContent)).toEqual([
+      "Urgent trips (requested less than 5 working days ahead) need the head of department's confirmation by email.",
+    ]);
+
+    view.rerender(createElement(PdfReader, {
+      ...props,
+      focus: { excerpt: "This Decision takes effect on 1 December 2026." },
+    }));
+    expect(await screen.findByText("Cited text highlighted on page 1.")).toBeTruthy();
+    expect(marks().map((mark) => mark.closest("[data-page-number]")?.getAttribute("data-page-number"))).toEqual(["1"]);
+    expect(marks().map((mark) => mark.textContent)).toEqual(["This Decision takes effect on 1 December 2026."]);
+  });
 });
