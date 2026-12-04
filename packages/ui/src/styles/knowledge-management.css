@@ -22,9 +22,7 @@
   padding: 18px; border: 1px solid var(--arden-border); border-radius: 14px; background: var(--arden-surface-base);
 }
 .km-handbook-panel > .island-pagination { margin-top: 14px; }
-.workspace-shared-content > .km-section-heading { margin-bottom: 12px; }
 .workspace-shared-content > section { margin-top: 26px; }
-.workspace-shared-content .direct-shares-heading h2 { margin: 0; }
 .km-handbook { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 74px;
   padding: 12px; text-align: left; color: var(--arden-text-primary); border: 1px solid var(--arden-border);
   border-radius: 12px; background: var(--arden-surface-raised); }

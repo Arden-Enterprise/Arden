@@ -148,6 +148,8 @@
 .arden-app-shell .access-card-copy > span { color: var(--arden-text-secondary); font-size: 12px; }
 .access-card-switch { margin: 0 6px 0 auto; color: var(--arden-text-muted); }
 .arden-app-shell .sidebar-navigation { display: flex; flex-direction: column; flex: 1; gap: 2px; min-height: 0; }
+.arden-app-shell .app-sidebar:not(.is-collapsed) .sidebar-navigation { overflow: auto; scrollbar-width: thin; }
+.arden-app-shell .app-sidebar:not(.is-collapsed) .sidebar-navigation > * { flex-shrink: 0; }
 .arden-app-shell .navigation-label { margin: 16px 0 4px; padding: 0 10px; white-space: nowrap; }
 .arden-app-shell .navigation-label:first-child { margin-top: 12px; }
 .arden-app-shell .sidebar-nav-item {

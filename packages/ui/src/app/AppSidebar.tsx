@@ -3,7 +3,7 @@ import { Icon, type IconName } from "../shared/Icon";
 import type { Platform, WorkspaceView } from "../shared/types";
 import type { PrivateNotesController } from "../personal-workspace/usePrivateNotes";
 import { PrivateNotesNavSection } from "../personal-workspace/PrivateNotesTree";
-import { SharedWorkspaceTree, type SharedWorkspaceLocation } from "../personal-workspace/SharedWorkspaceTree";
+import { SharedWorkspaceTree } from "../personal-workspace/SharedWorkspaceTree";
 
 type AppSidebarProps = {
   activeView: WorkspaceView;
@@ -29,12 +29,7 @@ type AppSidebarProps = {
   onOpenSettings?: () => void;
   /** Private tree inside the main navigation (ADR 0029); omitted when the private workspace is unavailable. */
   privateNotes?: { controller: PrivateNotesController; pageVisible: boolean; onOpen: () => void };
-  sharedItems?: {
-    organizationId: string;
-    departmentId?: string | null;
-    selected?: SharedWorkspaceLocation;
-    onOpen: (location: SharedWorkspaceLocation) => void;
-  };
+  sharedItems?: React.ComponentProps<typeof SharedWorkspaceTree>;
   /** Private trash, reached from the account menu. */
   trashCount?: number;
   onOpenTrash?: () => void;
@@ -257,7 +252,7 @@ export function AppSidebar({
                 aria-controls={workspaceTreeId} onClick={() => setWorkspaceExpanded(!workspaceExpanded)}><Icon name="chevron" size={13} /></button>}
             </div>
             {!collapsed && workspaceExpanded && <div id={workspaceTreeId} className="workspace-nav-branches" role="group" aria-label="Workspace sections">
-              {sharedItems && <SharedWorkspaceTree key={sharedItems.organizationId} platform={platform} {...sharedItems} />}
+              {sharedItems && <SharedWorkspaceTree {...sharedItems} />}
               {privateNotes && <PrivateNotesNavSection controller={privateNotes.controller}
                 navItem={<button type="button" className="pn-row-main workspace-private-nav" onClick={() => onNavigate("personal-workspace")}>Private</button>}
                 pageVisible={privateNotes.pageVisible} collapsed={false} onOpen={privateNotes.onOpen} />}

@@ -14,7 +14,21 @@
 .arden-app-shell .workspace-shared-heading { width: 100%; }
 .arden-app-shell .workspace-shared-heading:hover { background: var(--arden-surface-hover); }
 .arden-app-shell .workspace-shared-heading > span { display: flex; align-items: center; }
-.arden-app-shell .workspace-shared-tree { max-height: min(32dvh, 280px); }
+.arden-app-shell .workspace-shared-tree { max-height: none; overflow: visible; }
+.arden-app-shell .workspace-shared-groups { max-height: min(42dvh, 365px); overflow: auto; scrollbar-width: thin; }
+.arden-app-shell .workspace-shared-tree[hidden], .arden-app-shell .pn-page[hidden] { display: none; }
+.arden-app-shell .workspace-shared-group { min-width: 0; }
+.arden-app-shell .workspace-shared-group + .workspace-shared-group { margin-top: 5px; }
+.arden-app-shell .workspace-shared-group-heading {
+  width: 100%; padding-inline: 7px; color: var(--arden-text-secondary); font-size: 12px; font-weight: 600;
+}
+.arden-app-shell .workspace-shared-group .pn-row-main { min-width: 0; }
+.arden-app-shell .workspace-shared-group .pn-row > button { padding-left: 13px; }
+.arden-app-shell .workspace-shared-group-heading:hover,
+.arden-app-shell .workspace-shared-heading.is-current,
+.arden-app-shell .workspace-shared-group-heading[aria-current="page"] {
+  background: var(--arden-surface-hover); color: var(--arden-text-primary);
+}
 @media (prefers-reduced-motion: no-preference) {
   .arden-app-shell :is(.workspace-nav-branches, .pn-tree) { animation: arden-fade-in var(--arden-motion-quick) var(--arden-motion-ease); }
   .arden-app-shell :is(.pn-row, .workspace-shared-heading, .workspace-private-nav, .workspace-overflow-trigger) {
@@ -172,8 +186,12 @@
 .arden-app-shell .pn-page-body, .arden-app-shell .pn-trash, .arden-app-shell .pn-archive { width: 100%; max-width: 760px; margin: 0 auto; padding: 36px 32px 96px; }
 .arden-app-shell .workspace-overview { display: grid; gap: 12px; max-width: 1120px; }
 .workspace-overview-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.workspace-overview-actions { display: flex; align-items: center; gap: 8px; }
+.arden-app-shell:not(.is-nav-collapsed) .workspace-compact-route { display: none; }
+@media (max-width: 899px) {
+  .arden-app-shell:not(.is-nav-collapsed) .workspace-compact-route { display: inline-flex; }
+}
 .arden-app-shell .pn-page-body > .workspace-search,
-.arden-app-shell .workspace-pdfs > .workspace-search { width: min(100%, 420px); }
 .arden-app-shell .pn-trash, .arden-app-shell .pn-archive { padding-top: 112px; }
 .arden-app-shell .pn-page-heading { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; min-width: 0; }
 .arden-app-shell .pn-page-heading :is(h1, h2) { margin: 0; font-size: 30px; line-height: 1.2; overflow-wrap: anywhere; }
@@ -196,6 +214,47 @@
 .arden-app-shell .pn-card-copy, .arden-app-shell .pn-trash-copy { display: grid; flex: 1 1 200px; gap: 2px; min-width: 0; }
 .arden-app-shell .pn-card-copy strong, .arden-app-shell .pn-trash-copy strong { overflow-wrap: anywhere; font-size: 14px; font-weight: 600; }
 .arden-app-shell .pn-card-copy span, .arden-app-shell .pn-trash-copy span { color: var(--arden-text-secondary); font-size: 12px; }
+.workspace-list-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
+.workspace-list-controls .workspace-search { flex: 1 1 200px; max-width: 420px; }
+.arden-app-shell .workspace-item-row {
+  display: flex; align-items: center; padding-right: 8px; min-width: 0;
+  border: 1px solid var(--arden-border); border-radius: 10px; background: var(--arden-surface-base);
+}
+.arden-app-shell .workspace-item-row:hover,
+.arden-app-shell .workspace-item-row:focus-within { background: var(--arden-surface-raised); }
+.arden-app-shell .workspace-item-row .pn-card { flex: 1; min-width: 0; border: 0; background: transparent; padding: 10px 12px; }
+.arden-app-shell .workspace-list-date {
+  flex: none; margin-inline: 8px 12px; color: var(--arden-text-secondary); font-size: 12px;
+}
+@media (max-width: 639px) {
+  .arden-app-shell .workspace-list-date { display: none; }
+}
+.arden-app-shell .workspace-item-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.arden-app-shell .workspace-format-tag {
+  display: inline-flex; width: fit-content; align-items: center; border: 1px solid var(--arden-border);
+  border-radius: 5px; padding: 0 5px; line-height: 16px; color: var(--arden-text-secondary); font-size: 11px;
+}
+.arden-app-shell .workspace-item-heading-copy { display: grid; min-width: 0; gap: 4px; }
+.arden-app-shell .workspace-note-format { margin-right: 6px; }
+.workspace-new-menu { position: relative; flex: none; }
+.workspace-new-menu summary { display: flex; list-style: none; align-items: center; gap: 6px; cursor: pointer; }
+.workspace-new-menu summary::-webkit-details-marker { display: none; }
+.workspace-new-menu summary svg:last-child { transform: rotate(90deg); }
+.workspace-new-menu[open] summary svg:last-child { transform: rotate(-90deg); }
+.workspace-new-options {
+  position: absolute; z-index: 5; inset-inline-end: 0; top: calc(100% + 6px); min-width: 150px;
+  display: grid; gap: 2px; padding: 4px; background: var(--arden-surface-raised); border: 1px solid var(--arden-border);
+  border-radius: 8px; box-shadow: 0 6px 20px rgb(0 0 0 / 20%);
+}
+.workspace-new-options button {
+  display: flex; align-items: center; gap: 8px; border: 0; border-radius: 5px;
+  padding: 7px 8px; color: var(--arden-text-primary); background: transparent; cursor: pointer; text-align: left;
+}
+.workspace-new-options button:hover:not(:disabled), .workspace-new-options button:focus-visible { background: var(--arden-surface-hover); }
+.workspace-new-options button:disabled { color: var(--arden-text-disabled); }
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-new-menu[open] .workspace-new-options { animation: arden-fade-in var(--arden-motion-quick) var(--arden-motion-ease); }
+}
 .arden-app-shell .pn-trash-row {
   display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 14px;
   border: 1px solid var(--arden-border); border-radius: 10px; background: var(--arden-surface-base);

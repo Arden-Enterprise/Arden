@@ -20,6 +20,7 @@ import { WaitingRoomPage } from "./WaitingRoomPage";
 import { InvitationLinkPage } from "../organization/InvitationLinkPage";
 import { OrganizationAdminPage } from "../organization/OrganizationAdminPage";
 import { usePrivateNotes } from "../personal-workspace/usePrivateNotes";
+import { SharedWorkspaceProvider } from "../personal-workspace/sharedWorkspace";
 import { isNoteDirty } from "../personal-workspace/noteDraftModel";
 import { TooltipLayer } from "../shared/TooltipLayer";
 import { SettingsDialog } from "../settings";
@@ -1210,6 +1211,8 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
   return (
     <NotificationProvider platform={platform} organizationId={serverSession ? serverOrganizationId : null}
       onOpenTarget={openNotificationTarget}>
+    <SharedWorkspaceProvider key={`${serverSession?.actor.id}:${serverOrganizationId}`} platform={platform}
+      organizationId={activeMembership ? serverOrganizationId : null} departmentId={activeMembership?.departmentId}>
     <ShellBridgeContext.Provider value={shellBridge}>
     <WorkspaceNavigationContext.Provider value={{ open: navOpen, setOpen: setNavOpen }}>
     <StatusIslandContext.Provider value={{ toast: islandToast, setToast: setIslandToast, confirm: islandConfirm, setConfirm: setIslandConfirm }}>
@@ -1240,11 +1243,12 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
         privateNotes={canUsePrivateNotes ? { controller: privateNotes, pageVisible: activeView === "personal-workspace",
           onOpen: () => navigate("personal-workspace") } : undefined}
         sharedItems={serverOrganizationId && activeMembership ? {
-          organizationId: serverOrganizationId,
-          departmentId: activeMembership.departmentId,
+          active: activeView === "knowledge" && knowledgeRoute.home.kind === "shared-list",
+          group: knowledgeRoute.home.kind === "shared-list" ? knowledgeRoute.home.group : undefined,
           selected: activeView === "knowledge" && (knowledgeRoute.home.kind === "shared" || knowledgeRoute.home.kind === "shared-publication")
             ? knowledgeRoute.home : undefined,
           onOpen: location => navigate("knowledge", location),
+          onBrowse: group => navigate("knowledge", group ? { kind: "shared-list", group } : { kind: "shared-list" }),
         } : undefined}
         trashCount={canUsePrivateNotes ? privateNotes.trash.length : undefined}
         onOpenTrash={canUsePrivateNotes ? () => { privateNotes.openTrash(); navigate("personal-workspace"); } : undefined}
@@ -1283,7 +1287,8 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
         ) : activeView === "personal-workspace" ? (
           <PersonalWorkspacePage key={`${serverSession?.actor.id ?? "preview"}:${serverOrganizationId ?? "none"}`}
             controller={privateNotes} platform={platform} organizationId={serverOrganizationId ?? ""}
-            authorEmail={serverSession?.actor.email ?? ""} onCreateReviewDraft={openPublishingFromSource} {...contextControl} />
+            authorEmail={serverSession?.actor.email ?? ""} onCreateReviewDraft={openPublishingFromSource}
+            onOpenShared={serverOrganizationId ? () => navigate("knowledge", "shared-list") : undefined} {...contextControl} />
         ) : activeView === "graph" ? (
           renderGraphView ? renderGraphView(contextControl) : serverOrganizationId ? (
             <Suspense fallback={
@@ -1444,6 +1449,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
     </StatusIslandContext.Provider>
     </WorkspaceNavigationContext.Provider>
     </ShellBridgeContext.Provider>
+    </SharedWorkspaceProvider>
     </NotificationProvider>
   );
 }

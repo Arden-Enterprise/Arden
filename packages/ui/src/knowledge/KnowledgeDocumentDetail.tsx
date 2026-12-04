@@ -78,9 +78,10 @@ function dateLabel(value: string): string {
 /**
  * The reader gives the PDF the main column and opens information over it when space is tight.
  */
-export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, informationActions, focusTarget, backLabel = "Home", onBack, onVersionChange, onEditSummary, summaryOptions, versionError, versionBusy, onRetryVersions }: {
+export function KnowledgeDocumentDetail({ metadata, content, formatTag, surfaceActions, informationActions, focusTarget, backLabel = "Home", onBack, onVersionChange, onEditSummary, summaryOptions, versionError, versionBusy, onRetryVersions }: {
   metadata: ReaderDocumentMetadata;
   content: ReactNode;
+  formatTag?: "PDF" | "Note";
   /** Actions for the viewer bar, such as Download PDF. */
   surfaceActions?: ReactNode;
   /** Actions shown inside the Document Information island (e.g. View in Graph, Manage links). */
@@ -275,7 +276,8 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
         <header className="knowledge-reader-surface-bar">
           <div className="knowledge-reader-heading">
             <Icon name="document" size={16} />
-            <h1>{metadata.title}</h1>
+            {formatTag ? <div className="workspace-item-heading-copy"><h1>{metadata.title}</h1>
+              <span className="workspace-format-tag">{formatTag}</span></div> : <h1>{metadata.title}</h1>}
           </div>
           <div className="knowledge-reader-toolbar">
             {informationHidden && <button type="button" className="island-icon-button knowledge-reader-expand" aria-expanded="false" aria-controls={informationId}

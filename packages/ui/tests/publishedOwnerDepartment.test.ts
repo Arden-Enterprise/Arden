@@ -44,8 +44,7 @@ describe("published owner department display", () => {
     await screen.findByRole("button", { name: "Read Employee lifecycle guide" });
     expect(screen.getByRole("cell", { name: owner, exact: true })).toBeTruthy();
     expect(screen.queryByText("Unassigned")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Search (Ctrl K)" }));
-    fireEvent.change(await screen.findByRole("searchbox"), { target: { value: owner } });
+    fireEvent.change(await screen.findByRole("searchbox", { name: "Search Shared" }), { target: { value: owner } });
     expect(screen.getByRole("button", { name: "Read Employee lifecycle guide" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Read Employee lifecycle guide" }));
     await screen.findByRole("heading", { name: "Document information" });

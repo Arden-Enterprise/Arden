@@ -139,7 +139,8 @@ export function PrivateNotesNavSection({ controller, navItem, pageVisible, colla
   };
   const favorites = favoriteItems(collections, state.notes, titleOf);
   const focus = controller.focus;
-  const selectedKey = focus.kind === "note" && state.selectedId ? `note:${state.selectedId}` : focus.kind === "collection" ? `collection:${focus.id}` : "";
+  const selectedKey = !pageVisible ? "" : focus.kind === "note" && state.selectedId ? `note:${state.selectedId}`
+    : focus.kind === "collection" ? `collection:${focus.id}` : "";
   const treeId = "private-notes-tree";
 
   const open = (item: TreeItem) => {
