@@ -1,18 +1,23 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { guidedFormFieldApplies, isValidGuidedFormValue } from "@arden/domain";
 import type { GuidedFormField, GuidedFormFile, GuidedFormPreparation, GuidedFormReview, GuidedFormTarget, GuidedFormValues } from "@arden/domain";
 import { downloadPdf } from "../knowledge/PdfDocument";
 import { apiRequest } from "../shared/api-client";
 import { Icon } from "../shared/Icon";
 import type { Platform } from "../shared/types";
+import { parseFormChatInput } from "./formChatInput";
+import type { FormChatInputBridge, FormChatInputResult } from "./useFormChatInput";
 
 function displayValue(field: GuidedFormField, value: string): string {
   return field.kind === "date" ? value.split("-").reverse().join("/") : value;
 }
 
-export function GuidedFormBlock({ platform, organizationId, target, onClose }: {
+export function GuidedFormBlock({ platform, organizationId, target, title, attachChatInput, onClose }: {
   platform: Platform;
   organizationId: string;
   target: GuidedFormTarget;
+  title: string;
+  attachChatInput?: FormChatInputBridge["attach"];
   onClose: () => void;
 }) {
   const titleId = useId();
@@ -68,10 +73,37 @@ export function GuidedFormBlock({ platform, organizationId, target, onClose }: {
     // Only move focus when the visible stage or a failure changes.
   }, [form, review, file, error]);
 
-  const applicable = (field: GuidedFormField) => !field.when || values[field.when.field] === field.when.equals;
-  const visibleFields = form?.fields.filter(applicable) ?? [];
+  const visibleFields = form?.fields.filter(field => guidedFormFieldApplies(field, values)) ?? [];
+  const neededFields = visibleFields.filter((field) => field.required && !isValidGuidedFormValue(field, values[field.id] ?? ""));
   const foundFields = visibleFields.filter((field) => Object.hasOwn(found, field.id));
   const inputFields = editingAll ? visibleFields : visibleFields.filter((field) => !Object.hasOwn(found, field.id));
+  const chatInput = useRef<(text: string) => FormChatInputResult>(() => ({ kind: "question" }));
+  useLayoutEffect(() => {
+    chatInput.current = (text) => {
+      const intake = parseFormChatInput(text, form?.fields ?? [], values);
+      if (intake.kind === "question") return { kind: "question" };
+      if (!form || inFlight.current) return { kind: "handled", clearDraft: false, notice: "Wait for the form to finish loading or checking." };
+      if (intake.kind === "mixed") return { kind: "handled", clearDraft: false,
+        notice: "Send your form details and policy question as separate messages." };
+      if (intake.kind !== "details") return { kind: "handled", clearDraft: false, offerQuestion: true,
+        notice: "Use a field name and value, or choose Ask as question." };
+      const updated = Object.keys(intake.values);
+      if (updated.length) {
+        setValues(previous => ({ ...previous, ...intake.values }));
+        if (!editingAll) setFound(previous => ({ ...previous, ...intake.values }));
+        setReview(null);
+        setConfirmed(false);
+        setFile(null);
+        setError(null);
+      }
+      const summary = updated.length ? "Updated " + updated.length + (updated.length === 1 ? " field in " : " fields in ") + form.title + "." : "";
+      const check = intake.check.length ? " Check " + intake.check.join(", ") + "." : "";
+      return { kind: "handled", notice: (summary + check).trim(), clearDraft: updated.length > 0 && !intake.check.length };
+    };
+  });
+  useLayoutEffect(() => attachChatInput?.({ conversationId: target.conversationId, title,
+    focus: () => statusHeading.current?.focus(), input: text => chatInput.current(text) }),
+    [attachChatInput, target.conversationId, title]);
   function handleReview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void perform<GuidedFormReview>("review", { values }, (result) => { setConfirmed(false); setReview(result); });
@@ -97,9 +129,9 @@ export function GuidedFormBlock({ platform, organizationId, target, onClose }: {
     {error && <p role="alert" className="ask-guided-form-error">{error}</p>}
     {!form && !busy && <button type="button" className="secondary-button" onClick={() => void prepare()}>Retry</button>}
     {form && !review && <form onSubmit={handleReview}>
-      <p>{inputFields.some((field) => field.required)
-        ? "Add the missing details below, then review them together."
-        : "Review your details before creating a PDF."}</p>
+      <p className="ask-guided-form-needed" role="status">{neededFields.length
+        ? <><strong>Still needed</strong> {neededFields.map(field => field.label).join(", ")}</>
+        : "All required fields are ready to review."}</p>
       {!editingAll && foundFields.length > 0 && <div className="ask-guided-form-prefill">
         <dl>{foundFields.map((field) => <div key={field.id}><dt>{field.label}</dt><dd>{displayValue(field, values[field.id]!)}</dd></div>)}</dl>
         <button type="button" className="island-link-button" onClick={() => setEditingAll(true)}>Edit prefilled details</button>

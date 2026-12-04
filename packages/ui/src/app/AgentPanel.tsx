@@ -12,6 +12,7 @@ import type { SurfaceActionHandler } from "../ask-arden/surface/types";
 import { CitationSourcesPanel } from "../ask-arden/CitationSourcesPanel";
 import { NewChatDialog } from "../ask-arden/NewChatDialog";
 import { useArdenChat, type ArdenChat, type ChatSource } from "../ask-arden/useArdenChat";
+import { useFormChatInput } from "../ask-arden/useFormChatInput";
 import { AskPanelResizeHandle, type AskPanelResize } from "./AskPanelResizeHandle";
 
 const ardenMark = new URL("../assets/arden-logo-white.png", import.meta.url).href;
@@ -52,6 +53,7 @@ function AgentPanelView({ open, source, chat, basket, onClose, onOpenCitation, o
   const prompts = chat.privateNote ? privateNoteStarterPrompts : companyStarterPrompts;
   const [resetting, setResetting] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const formInput = useFormChatInput(chat.currentId);
   const openHelp = () => { if (chat.historyOpen) chat.closeHistory(); setHelpOpen(true); };
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const historyButtonRef = useRef<HTMLButtonElement>(null);
@@ -162,16 +164,16 @@ function AgentPanelView({ open, source, chat, basket, onClose, onOpenCitation, o
             ))}
           </div>}
         </div> : <ChatMessages chat={chat} sourcesId={sourcesId} onSurfaceAction={handleSurfaceAction}
-          onPrefillPrompt={prefillPrompt} onFocusComposer={focusComposer} />}
+          onPrefillPrompt={prefillPrompt} onFocusComposer={focusComposer} attachFormInput={formInput.attach} />}
       </div>
       {source.kind !== "private-empty" && <ChatComposer chat={chat} basket={source.kind === "company" ? basket : undefined}
-        placement="panel" composerRef={composerRef} onOpenHelp={openHelp} />}
+        placement="panel" composerRef={composerRef} onOpenHelp={openHelp} formInput={formInput} />}
       {/* In the narrow panel, Close or Escape returns focus to the source control that opened the overlay. */}
       {chat.sourcePanel && <CitationSourcesPanel key={chat.sourcePanel.messageId} id={sourcesId} citations={chat.sourcePanel.citations}
         selected={chat.sourcePanel.selected} hideOpenDocument={chat.privateNote}
         onOpenDocument={chat.privateNote ? undefined : onOpenCitation} onClose={chat.closeSources} />}
       {helpOpen && <AskArdenHelp scope={chat.privateNote ? "private-note" : "company"} onClose={() => setHelpOpen(false)} />}
-      {resetting && <NewChatDialog hasDraft={Boolean(chat.draft.trim())} onCancel={() => setResetting(false)} onConfirm={startNewChat} />}
+      {resetting && <NewChatDialog hasDraft={Boolean(chat.draft.trim() || formInput.draft.trim())} onCancel={() => setResetting(false)} onConfirm={startNewChat} />}
     </>}
   </aside>;
 }

@@ -142,7 +142,11 @@ export function UiSurfaceRenderer({
 
   return (
     <div className="arden-ui-surface" data-surface-version={validatedSurface.schemaVersion}>
+      {validatedSurface.display === "FORM_ASSISTANCE" && <CitedAnswer body={fallbackAnswer ?? ""}
+        citations={citations} onOpen={onOpenCitation} />}
       {validatedSurface.display === "DOCUMENT_RESULTS" && <p className="ask-document-results-title">Documents found</p>}
+      {(validatedSurface.display === "FORM_FILL" || validatedSurface.display === "FORM_ASSISTANCE")
+        && <p className="ask-document-results-title">Forms found</p>}
       {ctx.renderNode(validatedSurface.rootId, new Set())}
     </div>
   );

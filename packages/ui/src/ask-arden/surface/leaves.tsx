@@ -112,7 +112,7 @@ export function DocumentItemBlock({
     );
   }
 
-  const isResult = ctx.surface.display === "DOCUMENT_RESULTS";
+  const isResult = ctx.surface.display !== undefined;
   const summarizing = ctx.summarizingVersionId === doc.publishedVersionId;
   return (
     <div className={isResult ? "arden-surface-doc is-search-result" : "arden-surface-doc"}>

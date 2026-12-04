@@ -6,7 +6,7 @@ import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import { validateStoredBoundSurface, type HydratedDocumentSummary } from "@arden/domain";
 import type { ArdenDataRepository, AuthorizedAiSource } from "../db/repository.js";
-import { HttpAskArdenClient, type AskArdenClient } from "./ai-client.js";
+import { ArdenAiAnswerError, HttpAskArdenClient, type AskArdenClient } from "./ai-client.js";
 import { MemoryConversationStore } from "./conversation.test-support.js";
 import { GovernedAnswering } from "./governed-answering.js";
 import type { ReaderSummaryResult } from "../reader-ai/summary.js";
@@ -84,6 +84,128 @@ function rerankFixture() {
 }
 
 describe("document lookup actions", () => {
+  it.each([
+    { query: "Find the Leave Request Form", intent: undefined, rewrite: undefined },
+    { query: "I need to make a leave request for vacation, but i dont know the where to find the form is there any?",
+      intent: "FORM_LOOKUP", rewrite: "Leave Request Form" },
+    { query: "Mình muốn xin nghỉ phép, có mẫu đơn nào không?", intent: "FORM_LOOKUP", rewrite: "Mẫu đơn xin nghỉ phép" },
+    { query: "Please fill the Leave Request Form for me", intent: "FORM_FILL", rewrite: "Leave Request Form" },
+    { query: "Can you fill in the Leave Request Form?", intent: "FORM_FILL",
+      rewrite: "Leave Request Form", unsupported: true },
+  ])("limits form discovery to matching forms for $query", async ({ query, intent, rewrite, unsupported }) => {
+    const f = fixture();
+    f.source.title = "Leave Request Form";
+    f.source.management = { ...f.source.management!, type: "Reference" };
+    if (!unsupported) f.evidence.snapshotContentHash = "002edbb83f5820ec8bc4dc2e360af5490fff9613b4bc6b6609171895e9ca22ea";
+    f.source.snapshotContentHash = f.evidence.snapshotContentHash;
+    f.source.chunks = [f.evidence];
+    const adjacentEvidence = { ...f.evidence, generationId: randomUUID(), snapshotVersionId: randomUUID(),
+      chunkId: "c".repeat(64), snapshotContentHash: "1".repeat(64) };
+    const policy: AuthorizedAiSource = { ...f.source, ...adjacentEvidence, title: "Annual leave and remote work policy",
+      draftId: randomUUID(), publishedVersionId: randomUUID(), chunks: [adjacentEvidence],
+      management: { ...f.source.management, type: "Policy & Standard" } };
+    const referenceEvidence = { ...adjacentEvidence, generationId: randomUUID(), snapshotVersionId: randomUUID(), chunkId: "d".repeat(64) };
+    const reference = { ...policy, ...referenceEvidence, title: "Annual leave balance",
+      draftId: randomUUID(), publishedVersionId: randomUUID(), chunks: [referenceEvidence], management: f.source.management };
+    const otherFormEvidence = { ...adjacentEvidence, generationId: randomUUID(), snapshotVersionId: randomUUID(), chunkId: "e".repeat(64) };
+    const otherForm = { ...reference, ...otherFormEvidence, title: "Travel Reimbursement Form",
+      draftId: randomUUID(), publishedVersionId: randomUUID(), chunks: [otherFormEvidence] };
+    const sources = rewrite === "Mẫu đơn xin nghỉ phép" ? [policy, reference, f.source] : [policy, reference, otherForm, f.source];
+    f.repository.listAuthorizedAiSources = vi.fn(async (_user, _org, generations) =>
+      sources.filter((source) => !generations || generations.includes(source.generationId)));
+    f.retrieve.mockImplementation(async (request) => ({
+      contractVersion: 2, requestId: request.requestId, usageContractVersion: 1, usageEvents: [],
+      retrievalMode: "HYBRID", standaloneQuery: request.query,
+      evidence: [adjacentEvidence, referenceEvidence, otherFormEvidence, f.evidence]
+        .filter((chunk) => request.allowedGenerationIds.includes(chunk.generationId)),
+    }));
+    f.ai.routeQuestion = vi.fn(async (request) => ({
+      contractVersion: 2, requestId: request.requestId, kind: "SEARCH", query: rewrite ?? request.query,
+      alternateQuery: null, message: null, searchIntent: intent,
+    }));
+
+    const answer = await f.engine.answer(f.user, f.org, { ...f.input, query: `${query}\nFull name: Demo Applicant` });
+
+    expect(f.ai.routeQuestion).toHaveBeenCalledWith(expect.objectContaining({ query }));
+    expect(f.retrieve.mock.calls[0]?.[0].allowedGenerationIds).toEqual([f.source.generationId]);
+    expect(answer.uiSurface).toMatchObject({ display: intent === "FORM_FILL" && !unsupported ? "FORM_FILL" : "DOCUMENT_RESULTS", bindings: {
+      documents: [{ documentId: f.source.draftId, publishedVersionId: f.source.publishedVersionId }],
+    } });
+    await expect(f.engine.resolveGuidedFormResult(f.user, f.org, {
+      conversationId: f.input.conversationId, sourceRequestId: f.input.requestId,
+      documentId: f.source.draftId, publishedVersionId: f.source.publishedVersionId,
+    })).resolves.toEqual({ contentHash: f.source.snapshotContentHash, question: `${query}\nFull name: Demo Applicant` });
+    expect(f.generate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { query: "Where can I find the Access guide?", intent: "DOCUMENT_LOOKUP", showsDocuments: true },
+    { query: "Find out what the Access guide requires", intent: "KNOWLEDGE_QUESTION", showsDocuments: false },
+  ])("routes by the requested deliverable for $query", async ({ query, intent, showsDocuments }) => {
+    const f = fixture();
+    f.ai.routeQuestion = vi.fn(async (request) => ({
+      contractVersion: 2, requestId: request.requestId, kind: "SEARCH", query: request.query,
+      alternateQuery: null, message: null, searchIntent: intent,
+    }));
+    const answer = await f.engine.answer(f.user, f.org, { ...f.input, query });
+    expect(answer.uiSurface?.display === "DOCUMENT_RESULTS").toBe(showsDocuments);
+    expect(f.generate).toHaveBeenCalledTimes(showsDocuments ? 0 : 1);
+    expect(answer.citations).toHaveLength(showsDocuments ? 0 : 1);
+  });
+
+  it.each(["answer", "empty", "provider failure"] as const)("keeps form results separate from policy outcome: %s", async (policyResult) => {
+    const f = fixture();
+    const formChunk = { ...f.evidence, generationId: randomUUID(), snapshotVersionId: randomUUID(), chunkId: "c".repeat(64) };
+    const form: AuthorizedAiSource = { ...f.source, ...formChunk, title: "Leave Request Form",
+      draftId: randomUUID(), publishedVersionId: randomUUID(), chunks: [formChunk],
+      management: { ...f.source.management!, type: "Reference" } };
+    f.repository.listAuthorizedAiSources = vi.fn(async (_user, _org, generations) =>
+      [f.source, form].filter((source) => !generations || generations.includes(source.generationId)));
+    const formQuery = "Leave Request Form";
+    const policyQuery = "When must I submit a leave request?";
+    const hasPolicy = policyResult === "answer";
+    f.retrieve.mockImplementation(async (request) => {
+      if (request.query === policyQuery && policyResult === "provider failure") throw new ArdenAiAnswerError("AI_SERVICE_HTTP_503");
+      return {
+        contractVersion: 2, requestId: request.requestId, usageContractVersion: 1, usageEvents: [],
+        retrievalMode: "HYBRID", standaloneQuery: request.query,
+        evidence: request.query === formQuery ? [formChunk] : hasPolicy ? [f.evidence] : [],
+      };
+    });
+    f.ai.routeQuestion = vi.fn(async (request) => ({
+      contractVersion: 2, requestId: request.requestId, kind: "SEARCH", query: policyQuery, formQuery,
+      alternateQuery: null, message: null, searchIntent: "FORM_WITH_QUESTION",
+    }));
+    const question = "Find the leave form and tell me when I need to submit it";
+    const answer = await f.engine.answer(f.user, f.org, { ...f.input, query: question });
+    expect(f.retrieve.mock.calls.map(([request]) => request.query).sort()).toEqual([formQuery, policyQuery].sort());
+    expect(f.retrieve.mock.calls.find(([request]) => request.query === formQuery)?.[0].allowedGenerationIds).toEqual([form.generationId]);
+    expect(f.generate).toHaveBeenCalledTimes(hasPolicy ? 1 : 0);
+    if (hasPolicy) expect(f.generate.mock.calls[0]?.[0].evidence.map((chunk) => chunk.generationId)).toEqual([f.source.generationId]);
+    expect(answer.citations.map((item) => item.versionId)).toEqual(hasPolicy ? [f.source.publishedVersionId] : []);
+    if (policyResult === "provider failure") expect(answer.answer).toContain("temporarily unavailable");
+    expect(answer.uiSurface).toMatchObject({ display: "FORM_ASSISTANCE", bindings: { documents: [
+      { documentId: form.draftId, publishedVersionId: form.publishedVersionId },
+    ] } });
+    expect(validateStoredBoundSurface(answer.uiSurface, { citationCount: answer.citations.length }).ok).toBe(true);
+    await expect(f.engine.resolveGuidedFormResult(f.user, f.org, {
+      conversationId: f.input.conversationId, sourceRequestId: f.input.requestId,
+      documentId: form.draftId, publishedVersionId: form.publishedVersionId,
+    })).resolves.toMatchObject({ question });
+  });
+
+  it("does not broaden a form lookup to policy evidence when no form is eligible", async () => {
+    const f = fixture();
+    f.ai.routeQuestion = vi.fn(async (request) => ({
+      contractVersion: 2, requestId: request.requestId, kind: "SEARCH", query: request.query,
+      alternateQuery: null, message: null, searchIntent: "FORM_LOOKUP",
+    }));
+    const result = await f.engine.answer(f.user, f.org, { ...f.input, query: "Where's the leave request form?" });
+    expect(result).toMatchObject({ status: "NO_MATCH", uiSurface: null });
+    expect(f.retrieve).not.toHaveBeenCalled();
+    expect(f.generate).not.toHaveBeenCalled();
+  });
+
   it("looks up documents without answer generation and saves an exact-version summary in the same chat", async () => {
     const f = fixture();
     const summarize = vi.fn(async (_user, _organization, publication, requestId): Promise<ReaderSummaryResult> => ({
@@ -519,12 +641,14 @@ describe("question orchestration", () => {
     const file = new URL("./fixtures/question-routing-v2.json", import.meta.url);
     const pairs = JSON.parse(readFileSync(file, "utf8")) as Record<string, {
       request: QuestionRouteInput;
-      response: { kind: string; query: string | null; message: string | null; answerStyle?: string };
+      response: { kind: string; query: string | null; message: string | null; answerStyle?: string; searchIntent?: string; formQuery?: string };
     }>;
     for (const { request, response } of Object.values(pairs)) {
       const route = await routeQuestion({ routeQuestion: async () => response }, request);
       expect(route).toMatchObject(response.kind === "SEARCH"
-        ? { kind: response.kind, query: response.query, ...(response.answerStyle ? { answerStyle: response.answerStyle } : {}) }
+        ? { kind: response.kind, query: response.query, ...(response.answerStyle ? { answerStyle: response.answerStyle } : {}),
+          ...(response.searchIntent ? { searchIntent: response.searchIntent } : {}),
+          ...(response.formQuery ? { formQuery: response.formQuery } : {}) }
         : { kind: response.kind, message: response.message });
     }
   });

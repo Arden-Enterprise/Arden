@@ -275,7 +275,7 @@ export interface SurfaceDocumentHandle {
 }
 
 export interface BoundUiSurface {
-  display?: "DOCUMENT_RESULTS";
+  display?: "DOCUMENT_RESULTS" | "FORM_FILL" | "FORM_ASSISTANCE";
   schemaVersion: typeof UI_SURFACE_SCHEMA_VERSION;
   rootId: NodeId;
   nodes: Record<NodeId, BoundUiNode>;
@@ -2065,7 +2065,8 @@ export function validateStoredBoundSurface(
     return fail("INVALID_SCHEMA_VERSION", "BoundUiSurface.schemaVersion must be 1.", undefined, "schemaVersion");
   }
   const display = ownProp(stored, "display");
-  if (display !== undefined && display !== "DOCUMENT_RESULTS") {
+  if (display !== undefined && display !== "DOCUMENT_RESULTS"
+    && display !== "FORM_FILL" && display !== "FORM_ASSISTANCE") {
     return fail("INVALID_FIELD_VALUE", "BoundUiSurface.display is unsupported.", undefined, "display");
   }
   const rootId = ownProp(stored, "rootId");
@@ -2199,7 +2200,8 @@ export function validateStoredBoundSurface(
   }
 
   const sortedCitations = [...boundCitationSet].sort((a, b) => a - b);
-  if (display === "DOCUMENT_RESULTS" && (!boundDocs.length || sortedCitations.length
+  if (display !== undefined && (!boundDocs.length || (display === "FORM_FILL" && boundDocs.length !== 1)
+    || sortedCitations.length
     || [...parsedMap.values()].some(({ node }) => node.kind !== "stack" && node.kind !== "document_item"))) {
     return fail("INVALID_SHAPE", "Document results contain only document items.");
   }

@@ -3,24 +3,37 @@ import type { ContextBasket } from "../graph/context-basket";
 import { Icon } from "../shared/Icon";
 import type { ArdenChat } from "./useArdenChat";
 import { isAskArdenHelpQuestion } from "./askArdenModel";
+import type { FormChatInputBridge } from "./useFormChatInput";
 
-export function ChatComposer({ chat, placement, composerRef, basket, onOpenHelp }: {
+export function ChatComposer({ chat, placement, composerRef, basket, onOpenHelp, formInput }: {
   chat: ArdenChat;
   placement: "center" | "dock" | "panel";
   composerRef: RefObject<HTMLTextAreaElement | null>;
   basket?: ContextBasket;
   onOpenHelp?: () => void;
+  formInput?: FormChatInputBridge;
 }) {
   const promptId = useId();
   const [expandedBranchIds, setExpandedBranchIds] = useState<Set<string>>(() => new Set());
+  const activeForm = formInput?.title ? formInput : null;
+  const draft = activeForm?.draft ?? chat.draft;
+  const setDraft = activeForm?.setDraft ?? chat.setDraft;
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
-    if (!chat.canAsk || chat.pending || !chat.draft.trim()) return;
-    if (onOpenHelp && isAskArdenHelpQuestion(chat.draft)) {
+    if (!chat.canAsk || chat.pending || !draft.trim()) return;
+    if (onOpenHelp && isAskArdenHelpQuestion(draft)) {
       onOpenHelp();
       return;
     }
-    void chat.submit();
+    if (activeForm) {
+      const result = activeForm.submit(draft.trim());
+      if (result.kind === "handled") {
+        if (result.clearDraft) activeForm.clearDraft();
+        return;
+      }
+      activeForm.setDraft("");
+      void chat.submit(draft);
+    } else void chat.submit();
   };
   const toggleBranch = (entryId: string) => {
     setExpandedBranchIds((current) => {
@@ -151,17 +164,26 @@ export function ChatComposer({ chat, placement, composerRef, basket, onOpenHelp 
         </button>
       </span>
     </div>}
+    {activeForm && <div className="ask-form-context">
+      <span id={promptId + "-form"}><Icon name="rectangle-list" size={13} /> Filling
+        <button type="button" className="island-link-button" onClick={activeForm.focusForm}>{activeForm.title}</button>
+      </span>
+      {activeForm.notice && <p role="status">{activeForm.notice}</p>}
+    </div>}
     <label className="sr-only" htmlFor={promptId}>Ask Arden</label>
-    <textarea id={promptId} ref={composerRef} rows={2} value={chat.draft} onChange={(event) => chat.setDraft(event.target.value)}
+    <textarea id={promptId} ref={composerRef} rows={2} value={draft} onChange={(event) => setDraft(event.target.value)}
+      aria-describedby={activeForm ? promptId + "-form" : undefined}
       onKeyDown={(event: KeyboardEvent<HTMLTextAreaElement>) => {
         if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) submit();
       }}
-      placeholder="Ask Arden…" />
+      placeholder={activeForm ? "Add form details or ask a policy question…" : "Ask Arden…"}/>
     <div className="ask-composer-tools">
       <div className="ask-composer-actions">
         {chat.pending ? <button type="button" className="island-link-button" onClick={() => { chat.stopWaiting(); composerRef.current?.focus(); }}>Stop waiting</button>
-          : chat.draft && <button type="button" className="island-link-button" onClick={() => { chat.setDraft(""); composerRef.current?.focus(); }}>Clear</button>}
-        <button type="submit" className="ask-send" disabled={!chat.draft.trim() || chat.pending || !chat.canAsk} aria-label="Send message"><Icon name="arrow" size={15} /></button>
+          : draft && <button type="button" className="island-link-button" onClick={() => { setDraft(""); composerRef.current?.focus(); }}>Clear</button>}
+        {activeForm?.offerQuestion && draft.trim() && <button type="button" className="island-link-button" disabled={chat.pending || !chat.canAsk}
+          onClick={() => { activeForm.setDraft(""); void chat.submit(draft); }}>Ask as question</button>}
+        <button type="submit" className="ask-send" disabled={!draft.trim() || chat.pending || !chat.canAsk} aria-label="Send message"><Icon name="arrow" size={15} /></button>
       </div>
     </div>
   </form>;

@@ -130,6 +130,20 @@
           "title": "Contractversion",
           "type": "integer"
         },
+        "formQuery": {
+          "anyOf": [
+            {
+              "maxLength": 4000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Formquery"
+        },
         "kind": {
           "enum": [
             "SEARCH",
@@ -170,6 +184,25 @@
           "format": "uuid",
           "title": "Requestid",
           "type": "string"
+        },
+        "searchIntent": {
+          "anyOf": [
+            {
+              "enum": [
+                "DOCUMENT_LOOKUP",
+                "KNOWLEDGE_QUESTION",
+                "FORM_LOOKUP",
+                "FORM_FILL",
+                "FORM_WITH_QUESTION"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Searchintent"
         }
       },
       "required": [

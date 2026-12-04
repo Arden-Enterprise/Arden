@@ -22,6 +22,7 @@ export type AskArdenMessage = {
   control?: boolean;
   unavailable?: boolean;
   requestId?: string;
+  prepareForm?: boolean;
   /** The request failed before an answer was saved; sending the same text retries it. */
   unsent?: boolean;
 };
@@ -87,7 +88,7 @@ export function parseTurnHydration(raw: unknown): TurnHydration | null {
   return { metrics, lineages };
 }
 
-export function answerMessage(answer: AskArdenAnswer, id: string): AskArdenMessage {
+export function answerMessage(answer: AskArdenAnswer, id: string, freshCompanyResponse = false): AskArdenMessage {
   if (isControlAnswer(answer.status)) return { id, role: "assistant", body: answer.answer, control: true };
   const uiSurface = isPlainRecord(answer.uiSurface) ? (answer.uiSurface as unknown as BoundUiSurface) : null;
   const turnHydration = parseTurnHydration(answer.turnHydration);
@@ -98,6 +99,7 @@ export function answerMessage(answer: AskArdenAnswer, id: string): AskArdenMessa
     requestId: answer.requestId,
     citations: answer.citations.length ? answer.citations : undefined,
     ...(uiSurface ? { uiSurface } : {}),
+    ...(freshCompanyResponse && uiSurface?.display === "FORM_FILL" ? { prepareForm: true } : {}),
     ...(turnHydration ? { turnHydration } : {}),
     insufficientEvidence: answer.status === "INSUFFICIENT_EVIDENCE",
     ...(answer.conversationId && answer.turnId ? { savedTurn: { conversationId: answer.conversationId, turnId: answer.turnId } } : {}),
