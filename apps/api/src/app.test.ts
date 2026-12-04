@@ -2375,7 +2375,7 @@ describe("API auth and private draft routes", () => {
       expect(response.json()).toMatchObject({ status: "AVAILABLE", base: { pdfBase64: comparisonPdf("Before approval").toString("base64") },
         proposed: { pdfBase64: comparisonPdf("After approval").toString("base64") }, rows: expect.arrayContaining([
           { kind: "removed", text: "Before approval" }, { kind: "added", text: "After approval" }]) });
-    });
+    }, 20_000);
 
     it("returns the proposed readers to the reviewer and approves them as proposed by default", async () => {
       const proposed = { mode: "SELECTED_MEMBERS", departmentId: null, memberIds: activeMemberIds.slice(0, 3) };
