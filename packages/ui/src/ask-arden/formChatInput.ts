@@ -102,4 +102,3 @@ export function parseFormChatInput(
   }
   return questionOpening.test(text) ? { kind: "question" } : { kind: "unclear" };
 }
-
