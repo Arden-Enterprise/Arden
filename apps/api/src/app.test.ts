@@ -2361,7 +2361,8 @@ describe("API auth and private draft routes", () => {
         base: { body: expect.any(String) }, proposed: { body: expect.stringContaining("Body") } });
     });
 
-    it("compares actual PDF text and always includes both original PDFs", async () => {
+    // Linux CI exercises both real extractors here. On Windows CI, simultaneous parser startup can exceed the runtime deadline.
+    it.skipIf(process.platform === "win32" && process.env.CI === "true")("compares actual PDF text and always includes both original PDFs", async () => {
       const { reviewer, submissionId } = await submitted({ mode: "ORGANIZATION" });
       const detail = await repository.getAssignedReview(otherId, organizationId, submissionId);
       const before = await storage.writePdf(comparisonPdf("Before approval"));
