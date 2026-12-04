@@ -23,7 +23,7 @@ function harness(body = "# Handover\nReturn the badge on Friday.", enabled = tru
   const getDraft = vi.fn(async (actor: string, org: string, draft: string): Promise<PrivateDraft | null> =>
     actor === userId && org === organizationId && draft === id ? { ...note } : null);
   const read = vi.fn(async () => body);
-  const readPdf = vi.fn(async () => comparisonPdf(""));
+  const readPdf = vi.fn(async (): Promise<Buffer> => Buffer.alloc(0));
   const generate = vi.fn(async (input: GenerationRequest): Promise<GenerationResponse> => ({
     contractVersion: 2, requestId: input.requestId, status: "ANSWERED", answer: "Return the badge on Friday.",
     citations: [{ chunkId: input.evidence[0].chunkId, quote: "Return the badge on Friday." }],
@@ -77,13 +77,14 @@ describe("exact private note questions", () => {
     expect(answered.statusCode).toBe(200);
     expect(h.read.mock.calls).toEqual([[text.sourceUri, text.contentHash]]);
 
-    const scanned = harness();
-    Object.assign(scanned.note, { mimeType: "application/pdf", text: null });
-    const refused = await scanned.ask();
+    const noText = harness();
+    Object.assign(noText.note, { mimeType: "application/pdf", text: null });
+    const refused = await noText.ask();
     expect(refused.statusCode).toBe(422);
     expect(refused.json().error.message).toBe("AI is unavailable for this file because it has no text.");
     expect(h.readPdf).not.toHaveBeenCalled();
-    expect(scanned.generate).not.toHaveBeenCalled();
+    expect(noText.readPdf).toHaveBeenCalledExactlyOnceWith(noText.note.sourceUri, noText.note.contentHash);
+    expect(noText.generate).not.toHaveBeenCalled();
   }, 20_000);
 
   it("extracts text from an authorized PDF that has no stored text sidecar", async () => {
