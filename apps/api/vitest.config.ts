@@ -12,5 +12,6 @@ export default defineConfig({
     // Test files launch PDF child processes with production deadlines. Running those files concurrently on
     // Windows CI starves the child processes during the workspace-wide test command.
     maxWorkers: windowsCi ? 1 : undefined,
+    testTimeout: windowsCi ? 10_000 : undefined,
   },
 });

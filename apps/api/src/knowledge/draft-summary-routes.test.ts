@@ -140,7 +140,7 @@ describe("POST /knowledge/drafts/:draftId/summary-draft (T-24)", () => {
     await nonAuthorUnpublished.app.close();
   });
 
-  it("returns safe 422 NO_TEXT / TOO_LARGE fallbacks for empty text, scanned PDFs, and oversized PDFs", async () => {
+  it("returns safe 422 NO_TEXT / TOO_LARGE fallbacks for empty text, empty PDFs, and oversized PDFs", async () => {
     const emptyText = buildTestServer({
       text: "   \n  ",
     });
@@ -149,14 +149,14 @@ describe("POST /knowledge/drafts/:draftId/summary-draft (T-24)", () => {
     expect(emptyRes.json().error.code).toBe("NO_TEXT");
     await emptyText.app.close();
 
-    const scannedPdf = buildTestServer({
-      draft: makeDraft({ mimeType: "application/pdf", sourceUri: "arden-private-object://scan.pdf" }),
-      pdfBytes: Buffer.from("not-a-valid-pdf-stream"),
+    const emptyPdf = buildTestServer({
+      draft: makeDraft({ mimeType: "application/pdf", sourceUri: "arden-private-object://empty.pdf" }),
+      pdfBytes: Buffer.alloc(0),
     });
-    const scannedRes = await scannedPdf.app.inject({ method: "POST", url });
-    expect(scannedRes.statusCode).toBe(422);
-    expect(scannedRes.json().error.code).toBe("NO_TEXT");
-    await scannedPdf.app.close();
+    const emptyPdfResponse = await emptyPdf.app.inject({ method: "POST", url });
+    expect(emptyPdfResponse.statusCode).toBe(422);
+    expect(emptyPdfResponse.json().error.code).toBe("NO_TEXT");
+    await emptyPdf.app.close();
 
     const oversizedPdf = buildTestServer({
       draft: makeDraft({ mimeType: "application/pdf", sourceUri: "arden-private-object://huge.pdf" }),

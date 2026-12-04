@@ -74,7 +74,8 @@ describe("guided form completion", () => {
     const result = await PDFDocument.load(output);
     expect(result.getPageCount()).toBe(1);
     expect(result.getPage(0).getSize()).toEqual({ width: 595.32, height: 841.92 });
-    expect(await extractPdfComparisonText(output)).toMatchObject({ text: expect.stringContaining(supplied.fullName) });
-    expect(await extractPdfComparisonText(output)).toMatchObject({ text: expect.stringContaining(supplied.reason) });
+    const extracted = await extractPdfComparisonText(output);
+    expect(extracted).toMatchObject({ text: expect.stringContaining(supplied.fullName) });
+    expect(extracted).toMatchObject({ text: expect.stringContaining(supplied.reason) });
   }, 20_000);
 });

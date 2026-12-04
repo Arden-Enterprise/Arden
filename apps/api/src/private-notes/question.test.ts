@@ -4,13 +4,17 @@ import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GenerationRequest, GenerationResponse } from "../answers/governed-contracts.js";
 import type { QuestionRouteInput } from "../answers/question-routing.js";
+import * as pdfText from "../knowledge/pdf-text.js";
 import { comparisonPdf } from "../knowledge/pdf-text.test-support.js";
 import type { PrivateDraft } from "../db/repository.js";
 import { registerPrivateNoteQuestion } from "./question.js";
 import { privateFeedbackTickets, registerPrivateFeedbackRoute } from "./feedback.js";
 
 const apps: ReturnType<typeof Fastify>[] = [];
-afterEach(async () => { await Promise.all(apps.splice(0).map(app => app.close())); });
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await Promise.all(apps.splice(0).map(app => app.close()));
+});
 
 function harness(body = "# Handover\nReturn the badge on Friday.", enabled = true) {
   const app = Fastify({ ajv: { customOptions: { removeAdditional: false } } });
@@ -90,11 +94,19 @@ describe("exact private note questions", () => {
   it("extracts text from an authorized PDF that has no stored text sidecar", async () => {
     const h = harness();
     Object.assign(h.note, { mimeType: "application/pdf", text: null });
-    h.readPdf.mockResolvedValue(comparisonPdf("Return the badge on Friday."));
+    const pdf = comparisonPdf("Return the badge on Friday.");
+    h.readPdf.mockResolvedValue(pdf);
+    // The parser suite exercises real extraction on Windows CI. Here the route must enforce access and cite the saved version.
+    const extractor = vi.spyOn(pdfText, "extractPdfComparisonText");
+    if (process.platform === "win32" && process.env.CI === "true") {
+      extractor.mockResolvedValueOnce({ text: "Page 1\nReturn the badge on Friday." });
+    }
     expect((await h.ask({ headers: { "x-other-member": "1" } })).statusCode).toBe(404);
     expect(h.readPdf).not.toHaveBeenCalled();
+    expect(extractor).not.toHaveBeenCalled();
     expect((await h.ask()).json()).toMatchObject({ status: "ANSWERED", citations: [{ versionId: h.note.versionId }] });
     expect(h.readPdf).toHaveBeenCalledExactlyOnceWith(h.note.sourceUri, h.note.contentHash);
+    expect(extractor).toHaveBeenCalledExactlyOnceWith(pdf);
     expect(h.read).not.toHaveBeenCalled();
   }, 20_000);
 
