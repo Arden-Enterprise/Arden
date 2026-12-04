@@ -54,7 +54,7 @@ describe("knowledge management components", () => {
     const legacy = { ...publication, id: "legacy", title: "Policy guide", management: null };
     expect(filterLibrary([legacy], catalog, "", { ...emptyLibraryFilters(), type: "Guide" })).toEqual([]);
   });
-  it("browses a handbook in Master List and keeps management off member Home", () => {
+  it("browses a handbook in Knowledge Base and keeps management off member Home", () => {
     const onOpen = vi.fn();
     function Browse() {
       const [filters, setFilters] = useState<ReturnType<typeof emptyLibraryFilters> | null>(null);
@@ -70,7 +70,7 @@ describe("knowledge management components", () => {
     expect(handbook.querySelector(".km-handbook-icon svg")?.getAttribute("aria-hidden")).toBe("true");
     expect(handbook.querySelector("img")).toBeNull();
     fireEvent.click(handbook);
-    expect(screen.getByRole("table", { name: "Master List" })).toBeTruthy();
+    expect(screen.getByRole("table", { name: "Knowledge Base" })).toBeTruthy();
     expect(screen.queryByRole("combobox", { name: "Topic" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Read Working together" })); expect(onOpen).toHaveBeenCalledWith("readable");
     fireEvent.change(screen.getByRole("combobox", { name: "Type" }), { target: { value: "Procedure" } });

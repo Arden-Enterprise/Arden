@@ -52,9 +52,10 @@ export type NavigationItem = {
   knowledgeSection?: KnowledgeSection;
 };
 
-/** Home is the unified published-knowledge start page (ADR 0042 / ADR 0046); Ask Arden lives in the Topbar. */
+/** Home is the discovery start page and Knowledge Base is the full organization register; Ask Arden lives in the Topbar. */
 export const workNavigation: NavigationItem[] = [
   { label: "Home", shortLabel: "Home", icon: "home", view: "knowledge", knowledgeSection: "home" },
+  { label: "Knowledge Base", shortLabel: "Knowledge", icon: "book-open", view: "knowledge", knowledgeSection: "master-list" },
   { label: "Workspace", shortLabel: "Workspace", icon: "folder", view: "personal-workspace" },
   { label: "Publishing", shortLabel: "Publish", icon: "paper-plane", view: "knowledge", knowledgeSection: "drafts" },
   { label: "Graph", shortLabel: "Graph", icon: "graph", view: "graph" },
@@ -67,7 +68,6 @@ export const knowledgeNavigation: NavigationItem[] = [
 export const adminNavigation: NavigationItem = { label: "Administration", shortLabel: "Admin", icon: "organization", view: "organization-access" };
 
 export function isNavigationItemActive(item: NavigationItem, view: WorkspaceView, knowledgeSection: KnowledgeSection): boolean {
-  if (item.knowledgeSection === "home") return view === "knowledge" && (knowledgeSection === "home" || knowledgeSection === "master-list");
   if (item.knowledgeSection === "drafts") return view === "knowledge" && ["drafts", "submissions", "create"].includes(knowledgeSection);
   if (item.view === "personal-workspace" && view === "knowledge" && knowledgeSection === "shared-list") return true;
   return item.view === view && (!item.knowledgeSection || item.knowledgeSection === knowledgeSection);

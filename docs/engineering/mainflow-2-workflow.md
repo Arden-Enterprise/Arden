@@ -306,7 +306,7 @@ The [Mainflow 3 error taxonomy](mainflow-3-phase-0-contract.md#error-taxonomy) i
 | **Document reader** | "Report a problem" with a required description (decision 0023). |
 | **Administration → Documents** | Organization Admin catalog (metadata only), reported problems, Inspect with a reason, Withdraw with a reason (decision 0023). |
 | **Home** | Browse document types and Handbooks, open Newly published, or find publications under Shared with me and Other documents. |
-| **Master List** | Search and filter current Organization publications, then open them in the reader. |
+| **Knowledge Base** | Search and filter current Organization publications, then open them in the reader (formerly Master List; `/master-list` aliases retained). |
 | **Administration → Reviewer access** | Create a "One department" or "Whole organization" grant, list grants, revoke. |
 
 Web and desktop share these screens. The desktop main process allowlists these routes and keeps session tokens outside the renderer.

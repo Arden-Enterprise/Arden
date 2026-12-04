@@ -14,7 +14,7 @@ export function MobileTabIsland({ activeView, authenticated, showReviews = true,
   onNavigate: (view: WorkspaceView, section?: KnowledgeSection) => void;
 }) {
   const items: NavigationItem[] = [
-    ...workNavigation,
+    ...workNavigation.filter((item) => item.view !== "graph"),
     ...(showReviews ? knowledgeNavigation.filter((item) => item.view === "review-queue") : []),
   ];
   return <nav className="mobile-tab-island" aria-label="Primary">
