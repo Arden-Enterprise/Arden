@@ -2210,7 +2210,7 @@ describe("API auth and private draft routes", () => {
       headers: { ...headers, "if-match": `"${version}"` }, payload });
 
     it.each([
-      { name: "1 member", targetReaders: { mode: "SELECTED_MEMBERS", memberIds: activeMemberIds.slice(0, 1) },
+      { name: "no members", targetReaders: { mode: "SELECTED_MEMBERS", memberIds: [] },
         field: "targetReaders.memberIds" },
       { name: "101 members", targetReaders: { mode: "SELECTED_MEMBERS", memberIds: activeMemberIds },
         field: "targetReaders.memberIds" },
@@ -2235,6 +2235,8 @@ describe("API auth and private draft routes", () => {
     });
 
     it.each([
+      // Decision 0049: one named reader is a complete selection.
+      { mode: "SELECTED_MEMBERS", departmentId: null, memberIds: activeMemberIds.slice(0, 1) },
       { mode: "SELECTED_MEMBERS", departmentId: null,
         memberIds: [activeMemberIds[2], activeMemberIds[0], activeMemberIds[1]] },
       { mode: "SELECTED_MEMBERS", departmentId: null, memberIds: activeMemberIds.slice(0, 100) },
@@ -2416,7 +2418,7 @@ describe("API auth and private draft routes", () => {
     });
 
     it.each([
-      { name: "one member", approvedReaders: { mode: "SELECTED_MEMBERS", memberIds: [activeMemberIds[0]] }, field: "approvedReaders.memberIds" },
+      { name: "no members", approvedReaders: { mode: "SELECTED_MEMBERS", memberIds: [] }, field: "approvedReaders.memberIds" },
       { name: "a repeated member", approvedReaders: { mode: "SELECTED_MEMBERS", memberIds: [activeMemberIds[0], activeMemberIds[0]] }, field: "approvedReaders.memberIds" },
       { name: "a suspended member", approvedReaders: { mode: "SELECTED_MEMBERS", memberIds: [activeMemberIds[0], suspendedMemberId] }, field: "approvedReaders.memberIds" },
       { name: "another organization's member", approvedReaders: { mode: "SELECTED_MEMBERS", memberIds: [activeMemberIds[0], foreignMemberId] }, field: "approvedReaders.memberIds" },
