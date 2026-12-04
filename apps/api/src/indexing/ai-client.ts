@@ -31,7 +31,8 @@ export class HttpArdenAiClient implements IndexGenerationClient {
     try {
       response = await fetch(this.endpoint, {
         method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${this.serviceToken}` },
+        headers: { "content-type": "application/json", authorization: `Bearer ${this.serviceToken}`,
+          ...(request.snapshotMimeType === "application/pdf" ? { "x-arden-form-layout": "1" } : {}) },
         body: JSON.stringify(request),
         signal: AbortSignal.timeout(this.timeoutMs),
       });

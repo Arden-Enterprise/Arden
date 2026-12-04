@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readPdfFormLayout, type PdfFormLayout } from "../answers/form-templates.js";
 import { readUsageEnvelope, usageEnvelopeKeys, type ProviderUsageEvent } from "../answers/usage-contracts.js";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -63,6 +64,7 @@ export type IndexGenerationManifest = {
   markdownContentHash: string;
   chunksDigest: string;
   chunks: ChunkManifestEntry[];
+  formLayout?: PdfFormLayout;
   usageEvents: ProviderUsageEvent[];
 };
 
@@ -112,7 +114,7 @@ export function parseIndexGenerationManifest(value: unknown, job: IndexGeneratio
   // Arden-AI services, omit it. Those generations stay readable and report incomplete usage.
   exactKeys(manifest, ["contractVersion", "jobId", "generationId", "snapshotVersionId",
     "snapshotContentHash", "compilerVersion", "chunkingVersion", "embeddingModel",
-    "embeddingDimensions", "markdownContentHash", "chunksDigest", "chunks"], usageEnvelopeKeys);
+    "embeddingDimensions", "markdownContentHash", "chunksDigest", "chunks"], [...usageEnvelopeKeys, "formLayout"]);
   if (manifest.contractVersion !== 1 || manifest.jobId !== job.jobId
     || manifest.generationId !== job.generationId || manifest.snapshotVersionId !== job.snapshotVersionId
     || manifest.snapshotContentHash !== job.snapshotContentHash) {
@@ -144,7 +146,9 @@ export function parseIndexGenerationManifest(value: unknown, job: IndexGeneratio
   }
   const actualDigest = createHash("sha256").update(canonicalJson(chunks), "utf8").digest("hex");
   if (actualDigest !== chunksDigest) throw new IndexContractError("Manifest chunk digest is invalid");
+  const layout = job.mimeType === "application/pdf" ? readPdfFormLayout(manifest.formLayout) : undefined;
   return {
+    ...(layout ? { formLayout: layout } : {}),
     contractVersion: 1,
     jobId: job.jobId,
     generationId: job.generationId,

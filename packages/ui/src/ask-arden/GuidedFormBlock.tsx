@@ -145,7 +145,7 @@ export function GuidedFormBlock({ platform, organizationId, target, title, attac
           <label htmlFor={fieldId}>{label}</label>
           {field.kind === "select"
             ? <select id={fieldId} required={field.required} disabled={busy} value={value} onChange={(event) => change(event.target.value)}>
-              <option value="">Select leave type</option>
+              <option value="">Select an option</option>
               {field.options?.map((option) => <option key={option}>{option}</option>)}
             </select>
             : <input id={fieldId} required={field.required} disabled={busy} maxLength={field.maxLength}

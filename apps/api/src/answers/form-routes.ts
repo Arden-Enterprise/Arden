@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   guidedFormFieldId, guidedFormValueCount, guidedFormValueLength,
   type GuidedFormTarget, type GuidedFormValues,
@@ -8,7 +9,7 @@ import type { PrivateContentStorage } from "../private-notes/content-storage.js"
 import { canRead } from "../target-readers/policy.js";
 import { issueFormConfirmation, validFormConfirmation } from "./form-confirmation.js";
 import { FormLayoutError, generateFormPdf } from "./form-pdf.js";
-import { getGuidedPdfTemplate, normalizeFormValues, prefillForm } from "./form-templates.js";
+import { normalizeFormValues, prefillForm } from "./form-templates.js";
 import type { GovernedAnswering } from "./governed-answering.js";
 
 type FormBody = GuidedFormTarget & { values?: GuidedFormValues; confirmation?: string };
@@ -67,18 +68,20 @@ export function registerGuidedFormRoutes(
           if (!bound) return unavailable();
           const publication = await getPublication();
           if (!publication || publication.contentHash !== bound.contentHash) return unavailable();
-          const template = getGuidedPdfTemplate(publication.contentHash);
-          if (!template) return unavailable();
+          const layout = bound.layout;
 
           if (step === "prepare") return {
-            title: publication.title, fields: template.fields, values: prefillForm(template, bound.question),
+            title: publication.title,
+            fields: layout.fields.map(({ id, label, kind, required, maxLength, options, when }) =>
+              ({ id, label, kind, required, maxLength, options, when })),
+            values: prefillForm(layout, bound.question),
           };
 
-          const { values, invalid } = normalizeFormValues(template, target.values!);
+          const { values, invalid } = normalizeFormValues(layout, target.values!);
           if (invalid.length) {
             return fail(reply, 422, "FORM_FIELDS_INVALID", "Check these fields: " + invalid.join(", ") + ".", request.id);
           }
-          const proof = { userId, organizationId, target, contentHash: publication.contentHash, values };
+          const proof = { userId, organizationId, target, contentHash: publication.contentHash, layoutHash: createHash("sha256").update(JSON.stringify(layout)).digest("hex"), values };
           if (step === "review") return { values, confirmation: issueFormConfirmation(secret, proof) };
           if (!validFormConfirmation(secret, proof, target.confirmation!)) {
             return fail(reply, 409, "FORM_REVIEW_REQUIRED", "Review your current details again before creating the PDF.", request.id);
@@ -86,11 +89,12 @@ export function registerGuidedFormRoutes(
           const source = await storage.readPdf(publication.sourceUri, publication.contentHash);
           const latest = await getPublication();
           if (!latest || latest.contentHash !== publication.contentHash || latest.sourceUri !== publication.sourceUri) return unavailable();
-          const bytes = await generateFormPdf(template, source, values);
+          const bytes = await generateFormPdf(layout, source, values);
           const final = await getPublication();
           if (!final || final.contentHash !== publication.contentHash || final.sourceUri !== publication.sourceUri
             || !await engine.publishedVersionsAvailable(userId, organizationId, [target.publishedVersionId])) return unavailable();
-          return { filename: template.filename, pdfBase64: Buffer.from(bytes).toString("base64") };
+          const name = publication.title.replace(/[\\/:*?"<>|\p{Cc}]/gu, "_").trim().slice(0, 100) || "Form";
+          return { filename: name + " - filled.pdf", pdfBase64: Buffer.from(bytes).toString("base64") };
         } catch (error) {
           if (error instanceof FormLayoutError) return fail(reply, 422, "FORM_VALUE_LAYOUT", error.message, request.id);
           request.log.warn({ requestId: request.id, errorType: error instanceof Error ? error.name : "Unknown" }, "Guided form unavailable");

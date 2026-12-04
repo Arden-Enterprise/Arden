@@ -83,6 +83,9 @@ function rerankFixture() {
   return { ...f, ai, engine, config, candidates, valid, retrieveCandidates, rerankPassages };
 }
 
+const sampleFormLayout = { version: 1, fields: [{ id: "fullName", label: "Full name", kind: "text",
+  required: true, maxLength: 40, slots: [{ page: 0, x: 100, top: 100, width: 100, erase: 30, height: 12 }] }] };
+
 describe("document lookup actions", () => {
   it.each([
     { query: "Find the Leave Request Form", intent: undefined, rewrite: undefined },
@@ -96,12 +99,13 @@ describe("document lookup actions", () => {
     const f = fixture();
     f.source.title = "Leave Request Form";
     f.source.management = { ...f.source.management!, type: "Reference" };
-    if (!unsupported) f.evidence.snapshotContentHash = "002edbb83f5820ec8bc4dc2e360af5490fff9613b4bc6b6609171895e9ca22ea";
+    f.source.canFillForm = !unsupported;
+    f.source.formLayout = unsupported ? undefined : sampleFormLayout;
     f.source.snapshotContentHash = f.evidence.snapshotContentHash;
     f.source.chunks = [f.evidence];
     const adjacentEvidence = { ...f.evidence, generationId: randomUUID(), snapshotVersionId: randomUUID(),
       chunkId: "c".repeat(64), snapshotContentHash: "1".repeat(64) };
-    const policy: AuthorizedAiSource = { ...f.source, ...adjacentEvidence, title: "Annual leave and remote work policy",
+    const policy: AuthorizedAiSource = { ...f.source, ...adjacentEvidence, canFillForm: false, formLayout: undefined, title: "Annual leave and remote work policy",
       draftId: randomUUID(), publishedVersionId: randomUUID(), chunks: [adjacentEvidence],
       management: { ...f.source.management, type: "Policy & Standard" } };
     const referenceEvidence = { ...adjacentEvidence, generationId: randomUUID(), snapshotVersionId: randomUUID(), chunkId: "d".repeat(64) };
@@ -134,7 +138,7 @@ describe("document lookup actions", () => {
     await expect(f.engine.resolveGuidedFormResult(f.user, f.org, {
       conversationId: f.input.conversationId, sourceRequestId: f.input.requestId,
       documentId: f.source.draftId, publishedVersionId: f.source.publishedVersionId,
-    })).resolves.toEqual({ contentHash: f.source.snapshotContentHash, question: `${query}\nFull name: Demo Applicant` });
+    })).resolves.toEqual(unsupported ? null : { layout: sampleFormLayout, contentHash: f.source.snapshotContentHash, question: `${query}\nFull name: Demo Applicant` });
     expect(f.generate).not.toHaveBeenCalled();
   });
 
@@ -157,6 +161,7 @@ describe("document lookup actions", () => {
     const f = fixture();
     const formChunk = { ...f.evidence, generationId: randomUUID(), snapshotVersionId: randomUUID(), chunkId: "c".repeat(64) };
     const form: AuthorizedAiSource = { ...f.source, ...formChunk, title: "Leave Request Form",
+      canFillForm: true, formLayout: sampleFormLayout,
       draftId: randomUUID(), publishedVersionId: randomUUID(), chunks: [formChunk],
       management: { ...f.source.management!, type: "Reference" } };
     f.repository.listAuthorizedAiSources = vi.fn(async (_user, _org, generations) =>

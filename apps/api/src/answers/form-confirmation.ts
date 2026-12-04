@@ -8,6 +8,7 @@ type ProofContext = {
   organizationId: string;
   target: GuidedFormTarget;
   contentHash: string;
+  layoutHash: string;
   values: GuidedFormValues;
 };
 
@@ -15,8 +16,8 @@ function signature(secret: Uint8Array, scope: ProofContext, expires: number): st
   const target = scope.target;
   const orderedValues = Object.entries(scope.values).sort(([a], [b]) => a.localeCompare(b));
   return createHmac("sha256", secret).update(JSON.stringify([
-    "arden-guided-form-confirmation-v1", expires, scope.userId, scope.organizationId,
-    target.conversationId, target.sourceRequestId, target.documentId, target.publishedVersionId, scope.contentHash, orderedValues,
+    "arden-guided-form-confirmation-v2", expires, scope.userId, scope.organizationId,
+    target.conversationId, target.sourceRequestId, target.documentId, target.publishedVersionId, scope.contentHash, scope.layoutHash, orderedValues,
   ])).digest("hex");
 }
 
