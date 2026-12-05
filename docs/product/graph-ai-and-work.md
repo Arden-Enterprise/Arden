@@ -248,6 +248,9 @@ answer text, case findings, review assistance, document summaries and status mes
 in English. Input and retrieval can use other languages. Document titles, approved
 form labels and values, and citation spans keep their original text. Writing actions
 preserve the edited content's language unless the user explicitly requests translation.
+Reader and Private Note Q&A require the answer field to be in English even when
+all evidence and the question use the same other language. The citation fields
+carry exact quotations in the source language.
 
 Arden-AI checks generated prose locally. Clearly non-English output uses the existing
 bounded retry where one exists or the route's safe failure response. A language

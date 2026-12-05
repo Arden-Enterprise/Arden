@@ -155,11 +155,16 @@ def test_reader_provider_has_independent_budget_and_source_only_prompt(monkeypat
         openai_api_key=SecretStr("test-only"), openai_chat_model="gpt-6-luna",
         openai_reasoning_effort="high",
     ))
-    asyncio.run(provider.generate_grounded(reader_generation()))
+    value = reader_generation().model_copy(update={"query": "日本語で回答してください。"})
+    asyncio.run(provider.generate_grounded(value))
     assert options[0]["max_retries"] == 3  # General chat unchanged.
     assert options[1]["max_retries"] == 0 and options[1]["timeout"] == 45
     assert options[1]["max_completion_tokens"] == 4_096 and options[1]["store"] is False
     assert options[1]["model"] == "gpt-6-luna"
     assert options[1]["reasoning"] == {"effort": "high"}
     assert "one document" in captured[0].content and "untrusted" in captured[0].content
-    assert "dialogue" not in json.loads(captured[1].content)
+    assert captured[0].content.startswith("Write the answer field in English")
+    assert "source-language quotations in the citations quote fields" in captured[0].content
+    payload = json.loads(captured[1].content)
+    assert "dialogue" not in payload
+    assert payload["question"] == value.query
