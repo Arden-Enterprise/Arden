@@ -1,6 +1,6 @@
 # Arden product flows
 
-Baseline checked 2026-12-03 against `origin/staging` `21629260` (migrations `0001`–`0115`, 54-table schema: 50 `arden` + 4 `arden_system` tables; `0110` retired `uploaded_pdf`; ADRs `0039`–`0043` and `0045`–`0047` implemented and merged to `staging`, ADR `0044` slices 1–2 partial on `staging`). All product specs, flow maps, and derived Mermaid ERDs live in this repository and update in the same PR as every feature or contract change.
+Baseline checked 2026-12-05 against `origin/staging` `58c63cba` (migrations `0001`–`0118`, 54-table schema: 50 `arden` + 4 `arden_system` tables; `0110` retired `uploaded_pdf`; `0118` added `case_event.details` and restrictive discussion policies; ADRs `0039`–`0043` and `0045`–`0049` implemented and merged to `staging`, ADR `0044` slices 1–2 partial on `staging`). All product specs, flow maps, and derived Mermaid ERDs live in this repository and update in the same PR as every feature or contract change.
 
 | Flow | Role in the lifecycle | Owning specification | Derived Mermaid ERD |
 | --- | --- | --- | --- |
@@ -24,7 +24,7 @@ flowchart LR
 
 Organization deletion update, 1–2 December 2026: [ADR 0044](../../decisions/0044-organization-deletion-and-retention.md) and [F02-DEL](../../features/organization-deletion/SPEC.md) track Root-only organization deletion (slices 1–2 landed in `0111`/`0113` with scheduling disabled outside tests; purge remains pending). Existing child relationships are removed only by the future verified purge; there is no blanket cascade-delete contract.
 
-**Source-of-truth rule:** Product specifications, accepted ADRs, and SQL migrations (`apps/api/migrations/0001`–`0115`) are the source of truth. Mermaid ERDs are derived visual references — never treat an ERD as authority over a spec or migration.
+**Source-of-truth rule:** Product specifications, accepted ADRs, and SQL migrations (`apps/api/migrations/0001`–`0118`) are the source of truth. Mermaid ERDs are derived visual references — never treat an ERD as authority over a spec or migration.
 
 Whenever a new feature or spec change adds, removes, renames, or alters entities, keys, or relationships, update the matching ERD under `docs/product/flows/erd/` in the same PR using Arden's classic monochrome style config ([`mermaid-erd-style.json`](mermaid-erd-style.json)):
 

@@ -146,6 +146,7 @@ Hosted backend commands now exist: `pnpm dev:remote`, `pnpm remote:preview`, and
 | `ARDEN_LOCAL_FLOW1_TEST_MODE` | Unset | Manual local browser-test auth; only `true` with loopback API/PostgreSQL, database `arden_test_*`, no Supabase config, and non-production mode |
 | `ARDEN_LOCAL_TEST_USERS` | Unset | JSON list of synthetic `@example.test` accounts, required only in fenced local Mainflow 1 test mode; keep the passwords in the launching shell, not files/Git |
 | `ARDEN_TEST_SUPABASE_*` | Unset | Optional live Supabase Auth smoke test using a synthetic account in a dedicated test project |
+| `ARDEN_LOCAL_PDF_EDITOR_PACKAGE` | Unset | Development-only loopback Vite setting (`apps/web/localPdfEditor.ts`) pointing to a locally installed `@pdftron/webviewer` package for inline Maintenance correction preview. Ignored in production builds and Electron; never set in shared staging/production |
 
 - Current API reads shell/process environment and dev defaults; `.env.example` is a reference. It does not mean Fastify/tsx automatically load an API `.env` file. Introduce explicit loading/validation if needed and document precedence.
 - Keep secret values out of tracked env/config files. Track sanitized examples with descriptions, defaults, required status, consumer, and restart/build implications. Treat `.env.production` as sensitive even if the current ignore patterns do not cover it.
@@ -225,7 +226,7 @@ like `0116`.
 
 #### Maintenance discussion migration 0118
 
-[Migration 0118](../../apps/api/migrations/0118_maintenance_case_discussion.sql) is operator-class. It adds nullable `case_event.details`, a check constraint and restrictive discussion policies. It preserves existing events and adds no table or `SECURITY DEFINER` function. The release receiver requires the migration to be applied to the target ledger before activating PR #210 or a later candidate containing it.
+[Migration 0118](../../apps/api/migrations/0118_maintenance_case_discussion.sql) is operator-class. It adds nullable `case_event.details` with `GRANT INSERT (details)` to `arden_runtime`, adds check constraint `ck_case_event_details`, creates the `SECURITY INVOKER` helper `arden.maintenance_discussion_visible(uuid, uuid, text)` (`GRANT EXECUTE` to `arden_runtime`), and adds restrictive discussion policies `maintenance_discussion_read` and `maintenance_discussion_write`. It preserves existing events and adds no table or `SECURITY DEFINER` function. The release receiver requires the migration to be applied to the target ledger before activating PR #210 or a later candidate containing it.
 
 Verify the target, its existing ledger through 0117, its backup and tested restore, and the exact SQL checksum before an authorized application. Rehearse recovery and restricted runtime access on a disposable database. After application, confirm the validated constraint, the two restrictive policies, and the recorded checksum. Then retry the signed staging workflow and compare the running `release.json` with the release commit and tree. Exercise the assigned reviewer, reporter, and excluded actor paths after rollout. The old app can continue reading existing events during the cutover. Preserve the expanded schema and case events if an application rollback is needed.
 
