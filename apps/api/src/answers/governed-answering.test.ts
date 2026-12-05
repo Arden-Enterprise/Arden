@@ -205,8 +205,9 @@ describe("document lookup actions", () => {
       contractVersion: 2, requestId: request.requestId, kind: "SEARCH", query: request.query,
       alternateQuery: null, message: null, searchIntent: "FORM_LOOKUP",
     }));
-    const result = await f.engine.answer(f.user, f.org, { ...f.input, query: "Where's the leave request form?" });
-    expect(result).toMatchObject({ status: "NO_MATCH", uiSurface: null });
+    const result = await f.engine.answer(f.user, f.org, { ...f.input, query: "Đơn xin nghỉ phép ở đâu?" });
+    expect(result).toMatchObject({ status: "NO_MATCH", uiSurface: null,
+      answer: "I couldn’t find information in the company documents in your current scope that answers your question." });
     expect(f.retrieve).not.toHaveBeenCalled();
     expect(f.generate).not.toHaveBeenCalled();
   });
@@ -740,7 +741,8 @@ describe("question orchestration", () => {
     expect(f.retrieve).not.toHaveBeenCalled();
     f.retrieve.mockImplementation(async value => ({ contractVersion: 2, requestId: value.requestId,
       standaloneQuery: value.query, usageContractVersion: 1, usageEvents: [], retrievalMode: "HYBRID", evidence: [] }));
-    expect(await reply("Travel receipts", 2)).toMatchObject({ status: "NO_MATCH", answer: expect.stringContaining("Travel receipts") });
+    expect(await reply("Travel receipts", 2)).toMatchObject({ status: "NO_MATCH",
+      answer: "I couldn’t find information in the company documents in your current scope that answers your question." });
     expect(f.retrieve).toHaveBeenCalledTimes(2);
     f.retrieve.mockRejectedValueOnce(new Error("Connection failed"));
     await expect(reply("Travel policy", 3)).rejects.toThrow("Connection failed");

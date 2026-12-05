@@ -75,16 +75,11 @@ export function routingAnswer(route: Exclude<QuestionRoute, { kind: "SEARCH" }>)
   return { status: route.kind, answer: route.message, citations: [] };
 }
 
-export function noMatchAnswer(query: string, scope: QuestionScope) {
-  const subject = query.replace(/\s+/gu, " ").replace(/[<>]/gu, "").slice(0, 140);
+export function noMatchAnswer(scope: QuestionScope) {
   const where = scope === "COMPANY" ? "the company documents in your current scope"
     : scope === "PRIVATE_NOTE" ? "this note" : "this document";
-  const vietnamese = /[ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]/iu.test(query);
-  const viScope = scope === "COMPANY" ? "các tài liệu công ty trong phạm vi hiện tại"
-    : scope === "PRIVATE_NOTE" ? "ghi chú này" : "tài liệu này";
-  return { status: "NO_MATCH" as const, answer: vietnamese
-    ? `Mình chưa tìm thấy thông tin hỗ trợ cho câu hỏi “${subject}” trong ${viScope}.`
-    : `I couldn’t find supporting information for “${subject}” in ${where}.`, citations: [] };
+  return { status: "NO_MATCH" as const,
+    answer: `I couldn’t find information in ${where} that answers your question.`, citations: [] };
 }
 
 export function isEvidenceAnswer(status: string): status is "ANSWERED" | "INSUFFICIENT_EVIDENCE" {

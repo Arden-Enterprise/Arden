@@ -273,20 +273,21 @@ describe("exact private note questions", () => {
     const h = harness();
     h.routeQuestion.mockResolvedValueOnce({ contractVersion: 2, requestId: h.payload.requestId, kind: "CLARIFICATION_REQUIRED",
       query: null, alternateQuery: null, message: "Which part of the handover do you mean?" });
-    const first = await h.ask({ payload: { ...h.payload, query: "When?" } });
-    expect(first.json()).toMatchObject({ status: "CLARIFICATION_REQUIRED", citations: [] });
+    const first = await h.ask({ payload: { ...h.payload, query: "Quand ?" } });
+    expect(first.json()).toMatchObject({ status: "CLARIFICATION_REQUIRED", citations: [],
+      answer: "Which part of the handover do you mean?" });
     expect(first.json().feedbackToken).toBeUndefined();
     expect(h.read).not.toHaveBeenCalled();
     expect(h.generate).not.toHaveBeenCalled();
 
     const requestId = randomUUID();
     h.routeQuestion.mockResolvedValueOnce({ contractVersion: 2, requestId, kind: "SEARCH",
-      query: "When do I return the badge?", alternateQuery: null, message: null });
-    const second = await h.ask({ payload: { ...h.payload, requestId, query: "Returning the badge",
-      context: { question: "When?" } } });
+      query: "Quand dois-je rendre le badge ?", alternateQuery: null, message: null });
+    const second = await h.ask({ payload: { ...h.payload, requestId, query: "Rendre le badge",
+      context: { question: "Quand ?" } } });
     expect(second.json()).toMatchObject({ status: "ANSWERED", feedbackToken: expect.any(String) });
     expect(h.generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      query: "When do I return the badge?", history: [],
+      query: "Quand dois-je rendre le badge ?", history: [],
       evidence: [expect.objectContaining({ snapshotVersionId: h.note.versionId })],
     }));
   });

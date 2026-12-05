@@ -756,7 +756,7 @@ export class GovernedAnswering {
           return { documents: [], references: [], failure: true };
         }
       })().then((result) => ({ result }), (error: unknown) => ({ error })) : null;
-      const noMatch = noMatchAnswer(isFormLookup ? routedQuestion : route.query, focused ? "READER" : "COMPANY");
+      const noMatch = noMatchAnswer(focused ? "READER" : "COMPANY");
       const priorReferences = allReferences;
       const initialGenerations = new Set(searchSources.map((source) => source.generationId));
       let generationQuery = route.query;
@@ -886,7 +886,7 @@ export class GovernedAnswering {
           boundSurface = documentResultsSurface(documents, "FORM_ASSISTANCE");
         } else {
           const note = failure ? "Form search is temporarily unavailable. Please try again."
-            : noMatchAnswer(formQuery, "COMPANY").answer;
+            : noMatchAnswer("COMPANY").answer;
           answer = { ...answer, answer: answer.answer + "\n\n" + note };
           boundSurface = null;
         }
