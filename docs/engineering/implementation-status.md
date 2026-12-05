@@ -74,10 +74,10 @@ The reconciliation retains staging's implementation and restores only missing co
 
 [F02-DEL](../features/organization-deletion/SPEC.md) records the accepted Root-only workflow and [implementation plan](../features/organization-deletion/PLAN.md) against staging `41b5a79e` / main `fdaba40c` (same tree, migrations through `0108`). It covers immediate access denial, a 30-day cancellation window, resumable database/file/AI purge and an installation receipt. The API/schema design is proposed. Slice 1 on `feat/organization-deletion` adds migration `0111` (lifecycle journal, restrictive membership/private-item/outbox gates, index fence), Root preview/status/schedule/cancel routes and the shared UI; scheduling is refused unless a test enables it. Slice 2 adds migration `0113` and the lifecycle email worker: scheduling and cancellation notices are enqueued with the transition and emailed while the organization is locked, and scheduling also needs SMTP and the notification worker login. Purge, the AI fence and the receipt are not built. Not merged or deployed. Retention is decided (receipt and backups 6 months; the org's audit history is erased with it). A restart-safe AI write fence and the external-notice design are implementation prerequisites. Suspend/archive/restore commands remain deferred.
 
-## Root user and IAM admins (ADR 0041) — slices B–F, 30 November–1 December 2026
+## Root user and Organization admins (ADR 0041) — slices B–F, 30 November–1 December 2026
 
 [ADR 0041](../decisions/0041-root-and-iam-administration.md) replaces the read-only, no-membership System Admin with one
-installation **Root** and turns Organization Admins into permission-scoped **IAM admins**. This supersedes the System
+installation **Root** and turns Organization Admins into permission-scoped **Organization admins**. This supersedes the System
 Admin description in the historical inventory below.
 
 | Slice | State | Migrations | Evidence and limits |
@@ -88,8 +88,8 @@ Admin description in the historical inventory below.
 | E: author and Root notices (B3, B4), Root renewal on behalf | PR #145, merged (`b75215a`) | `0104` | Mutation-checked real-database tests; Root reads its notices in the console |
 | F: one Root, setup into existing organizations, recovery command | PR #145, merged (`b75215a`) | `0105` | Mutation-checked real-database tests; the built command was run on a disposable database |
 | Root workspace screens ([spec](../features/root-workspace/SPEC.md)) | PR #150, in review | `0108` | Component tests for RW-AC1 to RW-AC11 and G1 to G15; real PostgreSQL in CI for the organization summary, renewal guard and hint, Root names, department options, version history, review queue and Ask Arden recheck |
-| [ADR 0043](../decisions/0043-self-approval-permission.md): Root and Self-approval IAM admins decide their own submissions; reviewers never do; sidebar hint | Branch `feat/admin-self-approval-permission`, not merged | `0109` | Unit tests; real PostgreSQL 17 after full ownership handoff (CI rehearsal run locally); not rehearsed on a shared target or deployed |
-| [ADR 0048](../decisions/0048-iam-review-all-submissions.md): Root-toggled Review all submissions makes an IAM admin a reviewer for every department without a grant | Branch `feat/iam-review-all-submissions`, not merged | `0116` | Unit tests; real PostgreSQL 17 locally before and after the full-schema ownership handoff, schema-recovery rehearsal; not rehearsed on a shared target or deployed |
+| [ADR 0043](../decisions/0043-self-approval-permission.md): Root and Self-approval Organization admins decide their own submissions; reviewers never do; sidebar hint | Branch `feat/admin-self-approval-permission`, not merged | `0109` | Unit tests; real PostgreSQL 17 after full ownership handoff (CI rehearsal run locally); not rehearsed on a shared target or deployed |
+| [ADR 0048](../decisions/0048-iam-review-all-submissions.md): Root-toggled Review all submissions makes an Organization admin a reviewer for every department without a grant | Branch `feat/iam-review-all-submissions`, not merged | `0116` | Unit tests; real PostgreSQL 17 locally before and after the full-schema ownership handoff, schema-recovery rehearsal; not rehearsed on a shared target or deployed |
 | [ADR 0049](../decisions/0049-single-selected-reader.md): Selected Members may name a single reader; reviewers may narrow to one | Branch `feat/single-selected-reader`, not merged | `0117` | API and UI unit tests; real PostgreSQL integration tests updated, see the branch report for what ran locally; not rehearsed on a shared target or deployed |
 
 Root keeps the isolated `arden_system` sign-in. Its hidden, department-less membership in each organization holds the

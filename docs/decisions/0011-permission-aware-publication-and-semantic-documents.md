@@ -1,7 +1,7 @@
 # 0011: Permission-aware publication lifecycle and Semantic Documents
 
 Status: accepted
-Superseded in part by: [0041](0041-root-and-iam-administration.md) — Organization Admin review authority and admin self-approval: Root decides others' submissions without a grant, IAM admins only with a matching grant, and no admin decides their own.
+Superseded in part by: [0041](0041-root-and-iam-administration.md) — Organization Admin review authority and admin self-approval: Root decides others' submissions without a grant, Organization admins only with a matching grant, and no admin decides their own.
 Date: 2026-10-21
 Decision owner/approval: project lead, explicitly approved during Mainflow 3 Phase 0
 Implementation: partial — review contract, mutable drafts, clean-content reset and Semantic Document v1 implemented; indexing/activation follows in ARD-55/ARD-56

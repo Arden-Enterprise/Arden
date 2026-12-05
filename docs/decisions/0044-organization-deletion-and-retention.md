@@ -28,7 +28,7 @@ An organization contains owner-private originals as well as shared publications.
 
 1. Only the installation Root may preview, request, cancel or retry organization deletion. No IAM permission grants it and no review approval is introduced.
 2. Before scheduling, show exact organization identity, truthful aggregate impact and scope, including private originals. Require the current org name, reason, private-data acknowledgement and current Root password through the isolated auth boundary.
-3. Scheduling closes org access immediately and starts a fixed **30 × 24-hour** recovery window. Queue an external-channel notice usable after lockout for active ordinary members, including IAM admins. Root retains lifecycle status/cancellation access, not content access.
+3. Scheduling closes org access immediately and starts a fixed **30 × 24-hour** recovery window. Queue an external-channel notice usable after lockout for active ordinary members, including Organization admins. Root retains lifecycle status/cancellation access, not content access.
 4. Root may cancel before the deadline. Restore the exact prior active/suspended/archived state; do not resurrect revoked tokens/authority or replay unvalidated work.
 5. At the deadline, a narrow Core worker may claim irreversible, resumable purge. Cleanup covers canonical data, private and shared files, all AI generations/derivatives/history and tenant relationships. Failure keeps access closed and completion pending.
 6. Preserve global account/provider identities, the installation Root, system definitions and other organizations. No private-item transfer/export privilege is created. Deleting the last org is valid and leaves Root able to create another.

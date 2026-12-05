@@ -1,7 +1,7 @@
 # 0024: Admin-only direct withdrawal and inspection-notification release scope
 
 Status: accepted
-Superseded in part by: [0041](0041-root-and-iam-administration.md) — direct withdrawal by Root or an IAM admin with governance permission notifies the author; the inspection-notification deferral ends.
+Superseded in part by: [0041](0041-root-and-iam-administration.md) — direct withdrawal by Root or an Organization admin with governance permission notifies the author; the inspection-notification deferral ends.
 Date: 2026-11-17
 Decision owner/approval: project maintainer, explicitly choosing Admin-only direct withdrawal and accepting inspection without notifications for this release after the alternatives and consequences were presented.
 Brainstorm originator: project maintainers; record author: coding agent.

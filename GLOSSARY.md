@@ -35,7 +35,7 @@ A published version whose guidance currently applies. An upcoming version can be
 
 **Eligible reviewer**
 
-An active member with review authority covering the document's scope who did not author the pinned version, or Root, or an IAM admin holding Self-approval strictly for a version they authored.
+An active member with review authority covering the document's scope who did not author the pinned version, or Root, or an Organization admin holding Self-approval strictly for a version they authored.
 
 **Case link**
 
@@ -92,7 +92,7 @@ An alternate Knowledge Graph grouping organized by Organization Collections (sin
 
 **Governance Monitor Mode**
 
-An opt-in graph overlay available only to accountable roles (authors and eligible department contributors for their documents, responsible reviewers for their granted scope, IAM admins with Document governance for metadata-only oversight, and Root) that highlights expiry risk, authorized open maintenance cases, unassigned Organization-wide documents, and optionally expired documents awaiting renewal or withdrawal.
+An opt-in graph overlay available only to accountable roles (authors and eligible department contributors for their documents, responsible reviewers for their granted scope, Organization admins with Document governance for metadata-only oversight, and Root) that highlights expiry risk, authorized open maintenance cases, unassigned Organization-wide documents, and optionally expired documents awaiting renewal or withdrawal.
 
 **Document Relationship**
 
@@ -142,14 +142,14 @@ _Avoid_: System Admin, Org Admin, superuser
 The place where Root works: the list of organizations, plus the library, reviews (including Maintenance), contributions, Ask Arden, notices and administration of the organization Root has chosen, and the installation's overview and reports.
 _Avoid_: System Console
 
-**IAM admin**
+**Organization admin**
 
-A member whom Root lets help run one organization through specific permissions (members, departments, reviewer grants, document governance, sharing, self-approval). An IAM admin is still an ordinary member for everything else.
-_Avoid_: Org Admin, organization administrator
+A member whom Root lets help run one organization through specific permissions (members, departments, reviewer grants, document governance, sharing, self-approval, review all submissions). An Organization admin is still an ordinary member for everything else. Named "IAM admin" in decisions 0041–0048 until 2026-12-05; the `IAM_*` permission codes, `/iam-admins` routes and `ORG_ADMIN` marker keep their names.
+_Avoid_: IAM admin, Org Admin, organization administrator
 
 **Needs Root**
 
-An organization with something only Root can act on: submissions waiting for review, unread Root notices, or no IAM admin.
+An organization with something only Root can act on: submissions waiting for review, unread Root notices, or no Organization admin.
 
 ## Knowledge lifecycle and authorship
 

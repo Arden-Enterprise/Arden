@@ -195,7 +195,7 @@ operator-class. It seeds the `IAM_SELF_APPROVAL` system role and its permission,
 - `arden_system.set_iam_admin_permissions` accepts the new role.
 - `arden_system.list_root_organizations` counts Root's own pending submissions.
 
-No table, no new SECURITY DEFINER routine and no owner change. Nobody receives the new role, so no IAM admin gains
+No table, no new SECURITY DEFINER routine and no owner change. Nobody receives the new role, so no Organization admin gains
 self-approval on upgrade. After the upgrade, ordinary reviewers can no longer decide their own pending submissions or
 their own on-behalf renewals. Another matching reviewer or Root decides those. Apply it as the trusted superuser, like
 `0108`.
@@ -207,12 +207,12 @@ operator-class. It seeds the `IAM_REVIEW_ALL` system role and its permission, ad
 `iam_review_all_held` (execute for `arden_runtime`), and replaces routines with `CREATE OR REPLACE`, which keeps their
 owners and grants:
 
-- `actor_has_review_scope` (invoker) also passes for an active IAM admin holding the role.
+- `actor_has_review_scope` (invoker) also passes for an active Organization admin holding the role.
 - `governance_is_responsible_reviewer`, `maintenance_reviewer_covers`, `list_maintenance_eligible_reviewers`,
   `organization_has_active_reviewer_grant` and `list_graph_monitor_documents` treat the role as every reviewer grant.
 - `arden_system.set_iam_admin_permissions` accepts the new role.
 
-No table, no new SECURITY DEFINER routine and no owner change. Nobody receives the new role, so no IAM admin's review
+No table, no new SECURITY DEFINER routine and no owner change. Nobody receives the new role, so no Organization admin's review
 authority changes on upgrade. Apply it as the trusted superuser, like `0109`.
 
 #### Single selected reader migration 0117
@@ -225,7 +225,7 @@ like `0116`.
 
 #### Recovering a lost Root
 
-Members and IAM admins use the normal email password-reset flow. Root uses the isolated `arden_system` identity rather than Supabase Auth and has no email reset, so a forgotten Root password or lost Root account must be reset with the server recovery command on the API host, using the same `ARDEN_SYSTEM_AUTH_DATABASE_URL` the API uses; holding that secret is the proof of owning the installation. Pass the new password on standard input so it stays out of the process list and shell history:
+Members and Organization admins use the normal email password-reset flow. Root uses the isolated `arden_system` identity rather than Supabase Auth and has no email reset, so a forgotten Root password or lost Root account must be reset with the server recovery command on the API host, using the same `ARDEN_SYSTEM_AUTH_DATABASE_URL` the API uses; holding that secret is the proof of owning the installation. Pass the new password on standard input so it stays out of the process list and shell history:
 
 ```sh
 printf '%s\n' "$NEW_ROOT_PASSWORD" | node dist/system-auth/recover-root.js --email root@example.org --full-name "Root"

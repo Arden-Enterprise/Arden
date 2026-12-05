@@ -54,9 +54,9 @@ The current approved `Change readers` workflow is the event source. This change 
 | `PUBLICATION_RENEWAL_ON_BEHALF` | A renewal request was filed on behalf of the author. |
 | `DOCUMENT_SHARED_DIRECT` | A colleague shared a private note or PDF directly with the recipient (ADR 0034). |
 | `MAINTENANCE_CASE_UPDATED` | A Flow 4 Maintenance case was submitted, updated, or resolved (`0087`). |
-| `DOCUMENT_INSPECTED` | Root opened the author's document detail (once per document per day), or an IAM admin opened an inspection with a reason (ADR 0041 B4, `0104`). |
+| `DOCUMENT_INSPECTED` | Root opened the author's document detail (once per document per day), or an Organization admin opened an inspection with a reason (ADR 0041 B4, `0104`). |
 | `PUBLICATION_WITHDRAWN` | An administrator withdrew the author's publication directly, with a reason (ADR 0041 B4, `0104`). |
-| `ADMIN_DEPARTMENT_CHANGED` | Root only: an IAM admin changed their own primary department (ADR 0041 B3, `0104`). Root reads it in the System Console's Notices tab. |
+| `ADMIN_DEPARTMENT_CHANGED` | Root only: an Organization admin changed their own primary department (ADR 0041 B3, `0104`). Root reads it in the System Console's Notices tab. |
 | `ORGANIZATION_DELETION_SCHEDULED`, `ORGANIZATION_DELETION_CANCELLED` | Email only, never listed in the inbox or broadcast over Realtime (ADR 0044, `0113`): Root scheduled or cancelled deletion of the organization. Resource type `ORGANIZATION_DELETION`, resource id the operation. See [Organization deletion](../features/organization-deletion/SPEC.md#lifecycle-notice-delivery). |
 
 The API provides paged `all`/`unread` inbox reads with an unread count, mark-one-read, mark-all-read and a short-lived Realtime credential. Every request, item target and membership is checked using current server policy. A share notification names the person who requested the share and the published document title, without document body or excerpts. Core returns these details and a target only while the recipient can still read the current publication through PostgreSQL RLS; otherwise it returns generic unavailable text and no target.
