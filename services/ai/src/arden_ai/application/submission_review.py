@@ -18,6 +18,7 @@ from arden_ai.contracts.submission_review import (
     SubmissionReviewResponseV2,
 )
 from arden_ai.domain.pdf import compile_pdf
+from arden_ai.domain.response_language import require_english
 from arden_ai.domain.semantic_document import (
     ARDEN_DOCUMENT_PREFIX,
     AssetBlock,
@@ -149,6 +150,7 @@ class SubmissionReviewer:
                 raise InvalidSubmissionReview("unverifiable review point")
             sources = [passages[source_id] for source_id in ids]
             citations = list({(source.page, source.excerpt): source for source in sources}.values())
+            require_english(point.text)
             return {"text": point.text.strip(), "citation": citations[0],
                     **({"additionalCitations": citations[1:]} if multi_source else {})}
 

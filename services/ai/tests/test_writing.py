@@ -122,7 +122,7 @@ def test_protected_links_and_code_cannot_change() -> None:
 def test_no_change_message_does_not_need_to_repeat_protected_content() -> None:
     source = request("IMPROVE", "See [guide](https://example.test).")
     result = asyncio.run(
-        Writer(Provider({"status": "UNCHANGED", "text": "No changes needed."})).run(source)
+        Writer(Provider({"status": "UNCHANGED", "text": "Không cần chỉnh sửa."})).run(source)
     )
     assert result.status == "UNCHANGED" and result.text == "No changes needed."
 

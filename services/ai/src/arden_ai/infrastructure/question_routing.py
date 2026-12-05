@@ -10,6 +10,7 @@ from arden_ai.contracts.question_routing import (
     QuestionRoutingDecision,
     QuestionRoutingRequest,
 )
+from arden_ai.domain.response_language import ENGLISH_RESPONSE
 from arden_ai.infrastructure.settings import Settings
 
 QUESTION_ROUTING_TIMEOUT_SECONDS = 5
@@ -51,7 +52,10 @@ _QUESTION_ROUTING_PROMPT = (
     "optional and can only reformulate the same primary lookup, never add a second task. "
     "Use DIRECT for a single fact, including necessary caveats, and STRUCTURED for comparisons, "
     "procedures and multi-part answers. SEARCH has a null message. For other outcomes use a "
-    "short message in the user's language with all query, style and intent fields set to null."
+    "short message with all query, style and intent fields set to null. "
+    + ENGLISH_RESPONSE
+    + " This language rule applies to the displayed message, while search queries remain in "
+    "their retrieval language."
 )
 
 

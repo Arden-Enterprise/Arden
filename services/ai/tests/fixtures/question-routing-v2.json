@@ -120,7 +120,7 @@
       "kind": "CLARIFICATION_REQUIRED",
       "query": null,
       "alternateQuery": null,
-      "message": "Bạn muốn hỏi cách dùng phần nào trong ghi chú này?"
+      "message": "Which part of this note would you like to know how to use?"
     }
   },
   "followUp": {
@@ -131,7 +131,7 @@
       "query": "VPN",
       "context": {
         "question": "Cách dùng",
-        "clarification": "Bạn muốn hỏi cách dùng phần nào trong ghi chú này?"
+        "clarification": "Which part of this note would you like to know how to use?"
       }
     },
     "response": {

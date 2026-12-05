@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from arden_ai.application.reader_summary import InvalidSummary
 from arden_ai.contracts.maintenance_analysis import InvalidMaintenanceOutput
 from arden_ai.contracts.usage import ProviderOutputRejectedError
+from arden_ai.domain.response_language import NonEnglishResponse
 
 SummaryFailure = Literal[
     "TIMEOUT", "PROVIDER_BUSY", "PROVIDER_AUTH", "INVALID_OUTPUT", "UNAVAILABLE",
@@ -33,6 +34,7 @@ def summary_failure(error: BaseException) -> SummaryFailure:
         (
             InvalidSummary,
             InvalidMaintenanceOutput,
+            NonEnglishResponse,
             ProviderOutputRejectedError,
             OutputParserException,
             ValidationError,

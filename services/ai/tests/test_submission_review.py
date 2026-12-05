@@ -82,6 +82,27 @@ def test_service_auth_snapshot_integrity_and_grounded_result() -> None:
     assert "decision" not in result
 
 
+def test_review_english_prose_with_japanese_passage_and_rejects_japanese_prose() -> None:
+    class ForeignProvider(Provider):
+        async def generate(
+            self, passages: dict[str, ReviewCitation], max_sources: int,
+        ) -> ModelReview:
+            output = await super().generate(passages, max_sources)
+            output.summary[0].text = "管理者は休暇申請を確認する必要があります。"
+            return output
+
+    text = "管理者が例外を承認します。"
+    body = payload(text)
+    ok = client(Provider()).post(PATH, json=body, headers=AUTH)
+    assert ok.status_code == 200
+    point = ok.json()["summary"][0]
+    assert point["text"] == "Managers approve exceptions."
+    assert point["citation"]["excerpt"] == text
+    wrong = client(ForeignProvider()).post(PATH, json=body, headers=AUTH)
+    assert wrong.status_code == 502
+    assert wrong.json()["detail"]["code"] == "INVALID_OUTPUT"
+
+
 def test_rejects_unknown_ids_and_does_not_review_over_limit_text() -> None:
     provider = Provider("S99")
     api = client(provider)

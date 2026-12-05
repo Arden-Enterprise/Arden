@@ -68,6 +68,31 @@ class Generator:
         return self.mutation(result) if self.mutation else result
 
 
+def test_reader_summary_rejects_foreign_prose_and_keeps_the_original_quote() -> None:
+    text = "Nhân viên có thể xin nghỉ phép hai ngày."
+
+    def change_language(result):
+        result["points"][0]["text"] = text
+        return result
+
+    for provider, status in [(Generator(), 200), (Generator(change_language), 502)]:
+        client = TestClient(create_api(
+            service_token=SecretStr("test-only"), summaries=ReaderSummarizer(provider)
+        ))
+        reply = client.post(
+            "/v1/reader-summaries", headers={"Authorization": "Bearer test-only"},
+            json=source(text).model_dump(mode="json", by_alias=True),
+        )
+        assert reply.status_code == status
+        if status == 200:
+            point = reply.json()["points"][0]
+            assert point["text"] == "Source-bound outline."
+            assert point["citations"][0]["quote"] == text
+        else:
+            assert reply.json()["detail"]["code"] == "INVALID_OUTPUT"
+            assert len(provider.calls) == 2
+
+
 def test_complete_text_including_tail_and_headings_not_top_k() -> None:
     text = "\n".join(f"Section {i}: exact rule number {i} 🔐, with its own condition."
                      for i in range(310))

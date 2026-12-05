@@ -153,8 +153,21 @@ def test_maintenance_v3_validates_fixture_quotes_20k_cap_and_usage_envelope() ->
     assert ok.status_code == 200
     assert ok.json() == fixture["response"]
 
+    quote = "従業員は端末を再起動してください。"
+    source = fixture["request"]["sources"][0]
+    multilingual = {
+        **fixture["request"],
+        "reportedDescription": "端末が起動しません。",
+        "sources": [{**source, "text": quote, "textHash": sha256(quote.encode()).hexdigest()}],
+    }
+    checked = enabled.post(path, json=multilingual, headers=headers)
+    assert checked.status_code == 200
+    assert checked.json()["findings"][0]["quote"] == quote
+    assert checked.json()["findings"][0]["summary"].startswith("The supplied version")
+
     # 20,000-char source succeeds, 20,001-char source is rejected with 422 without text leak.
     prefix = "Restart the synthetic test client."
+    quote = prefix
     text_20k = prefix + ("a" * (20_000 - len(prefix)))
     big_ok = enabled.post(
         path,

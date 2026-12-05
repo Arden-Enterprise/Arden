@@ -46,6 +46,18 @@ def test_maintenance_similarity_v1_validates_fixture_auth_and_candidate_ids() ->
     assert ok.status_code == 200
     assert ok.json() == fixture["response"]
 
+    returned_suggestions[0] = {
+        **returned_suggestions[0],
+        "reason": "Ces rapports décrivent le même incident après la mise à jour.",
+    }
+    multilingual = {**fixture["request"], "sourceCase": {
+        **fixture["request"]["sourceCase"], "description": "Le portail ne fonctionne plus.",
+    }}
+    foreign = enabled.post(path, json=multilingual, headers=headers)
+    assert foreign.status_code == 200
+    assert foreign.json()["suggestions"] == []
+    assert foreign.json()["usageEvents"] == fixture["response"]["usageEvents"]
+
     # Rejects self-candidate with 422 and no description leak.
     self_bad = enabled.post(
         path,

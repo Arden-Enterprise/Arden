@@ -90,6 +90,7 @@ from arden_ai.contracts.writing import (
 )
 from arden_ai.domain.pdf_forms import detect_pdf_form
 from arden_ai.domain.quotations import recover_verbatim_quote
+from arden_ai.domain.response_language import NonEnglishResponse, require_english
 from arden_ai.presentation.summary_failures import summary_failure
 
 logger = logging.getLogger(__name__)
@@ -118,6 +119,7 @@ def _verify_maintenance_findings(
             quote = recover_verbatim_quote(finding.quote, source.text, max_length=240)
         except ValueError as error:
             raise InvalidMaintenanceOutput("Unverifiable maintenance citation") from error
+        require_english(finding.summary, source_literals=[quote])
         verified.append({
             "versionId": finding.version_id,
             "summary": finding.summary,
@@ -384,6 +386,7 @@ def create_api(
             cleaned = " ".join(output.summary.split()).strip()
             if not cleaned or len(cleaned) > MAX_DRAFT_SUMMARY_CHARS:
                 raise ValueError("Invalid draft summary output")
+            require_english(cleaned, source_literals=[request.title])
             return DraftSummaryResponse.model_validate({
                 "contractVersion": 1,
                 "requestId": str(request.request_id),
@@ -575,6 +578,9 @@ def create_api(
                         "usageEvents": [usage_event.model_dump(by_alias=True)],
                     })
             allowed = {candidate.case_id for candidate in request.candidates}
+            titles = [
+                request.source_case.title, *(candidate.title for candidate in request.candidates)
+            ]
             seen: set[object] = set()
             valid = []
             rejected = False
@@ -584,6 +590,11 @@ def create_api(
                     or item.case_id in seen
                     or not item.reason.strip()
                 ):
+                    rejected = True
+                    break
+                try:
+                    require_english(item.reason, source_literals=titles)
+                except NonEnglishResponse:
                     rejected = True
                     break
                 seen.add(item.case_id)
@@ -770,6 +781,20 @@ def create_api(
                 if alternate is not None and alternate.casefold() == query.casefold():
                     alternate = None
             style = decision.answer_style
+            message = decision.message
+            if message is not None:
+                try:
+                    require_english(message, source_literals=[request.source_title or ""])
+                except NonEnglishResponse:
+                    if decision.kind == "OUT_OF_SCOPE":
+                        message = "I can help with knowledge you have access to in Arden."
+                    else:
+                        subject = {
+                            "COMPANY": "company knowledge",
+                            "PRIVATE_NOTE": "this note",
+                            "READER": "this document",
+                        }[request.scope]
+                        message = f"What would you like to know about {subject}?"
             include_intent = (
                 decision.kind == "SEARCH" and request.scope == "COMPANY"
                 and "search_intent" in decision.model_fields_set
@@ -781,7 +806,7 @@ def create_api(
                     "kind": decision.kind,
                     "query": query,
                     "alternateQuery": alternate,
-                    "message": decision.message,
+                    "message": message,
                     **({"answerStyle": style} if style is not None else {}),
                     **({"searchIntent": decision.search_intent} if include_intent else {}),
                     **({"formQuery": decision.form_query}
