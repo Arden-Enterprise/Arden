@@ -215,11 +215,15 @@ export class MaintenanceCaseService {
     } else if (page !== undefined) {
       throw new MaintenanceError("REPORT_PAGE_UNVERIFIABLE");
     }
-    if (!passage) return;
+    if (!passage) {
+      if (source !== null && await tx.isRoot?.()) await tx.recordRootDocumentView?.(publication.publishedVersionId);
+      return;
+    }
     if (!text?.trim()) throw new MaintenanceError("REPORT_PASSAGE_UNVERIFIABLE");
     if (!text.split("\f").some(section => matchesReportPassage(section, passage))) {
       throw new MaintenanceError("REPORT_PASSAGE_MISMATCH");
     }
+    if (await tx.isRoot?.()) await tx.recordRootDocumentView?.(publication.publishedVersionId);
   }
 
   createCase(userId: string, organizationId: string, input: IntakeInput, requestKey: string): Promise<CaseProjection> {
@@ -771,9 +775,8 @@ export class MaintenanceCaseService {
       const view = row ? await this.safeView(tx, actor, row) : null;
       if (!row || !view || !(await tx.supportsActivity?.())) throw new MaintenanceError("DENIED");
       if (view.kind === "minimal") return { items: [], nextCursor: null };
-      const [canReadReporter, canReadReviewer] = await Promise.all([
-        tx.canDiscuss?.(caseId, "REPORTER"), tx.canDiscuss?.(caseId, "REVIEWER"),
-      ]);
+      const canReadReporter = await tx.canDiscuss?.(caseId, "REPORTER");
+      const canReadReviewer = await tx.canDiscuss?.(caseId, "REVIEWER");
       if (feed === "discussion" && !canReadReporter && !canReadReviewer) throw new MaintenanceError("DENIED");
       if ((channel === "REVIEWER" && !canReadReviewer) || (channel === "REPORTER" && !canReadReporter)) {
         throw new MaintenanceError("DENIED");
@@ -1627,12 +1630,13 @@ function normalizeDiscussionText(value: string): string {
 function cleanDiscussionAnchor(anchor: DiscussionAnchor | undefined): DiscussionAnchor | undefined {
   if (!anchor) return undefined;
   assertUuid(anchor.versionId);
+  const versionId = anchor.versionId.toLowerCase();
   const passage = anchor.passage === undefined ? undefined : normalizeDiscussionText(anchor.passage);
   if ((passage?.length ?? 0) > 500 || (!passage && anchor.page === undefined)
       || (anchor.page !== undefined && (!Number.isInteger(anchor.page) || anchor.page < 1 || anchor.page > 500))) {
     throw new MaintenanceError("INVALID");
   }
-  return { versionId: anchor.versionId, ...(anchor.page === undefined ? {} : { page: anchor.page }), ...(passage ? { passage } : {}) };
+  return { versionId, ...(anchor.page === undefined ? {} : { page: anchor.page }), ...(passage ? { passage } : {}) };
 }
 
 function auditLabel(event: CaseEventRecord): string | null {

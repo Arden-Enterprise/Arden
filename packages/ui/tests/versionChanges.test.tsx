@@ -3,7 +3,11 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { VersionChanges } from "../src/maintenance/VersionChanges";
 
-afterEach(() => cleanup());
+vi.mock("../src/knowledge/PdfReader", () => ({
+  PdfReader: ({ title }: { title: string }) => <div data-page-number="3"><span data-testid="pdf-page-text">{title} body text</span></div>,
+}));
+
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe("version changes", () => {
   it("labels additions and removals and offers the manual path", () => {
@@ -58,5 +62,39 @@ describe("version changes", () => {
     expect(screen.getByText(/one published version/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Open reported version" }));
     expect(open).toHaveBeenCalledOnce();
+  });
+
+  it("hides comment tools when a PDF original has empty base64 and keeps them for readable PDFs", () => {
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:version-changes-pdf");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+    const onComment = vi.fn();
+    const versionId = "10000000-0000-4000-8000-000000000001";
+    const { rerender } = render(<VersionChanges comparison={null} pinnedVersionId={versionId} onComment={onComment}
+      original={{ unavailable: false, label: "1.0", versionId, mimeType: "application/pdf", pdfBase64: "" }} />);
+    expect(screen.getByText("This original is unavailable.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Comment on page" })).toBeNull();
+    expect(screen.queryByText("Select a passage to comment on it.")).toBeNull();
+
+    rerender(<VersionChanges comparison={null} pinnedVersionId={versionId} onComment={onComment}
+      original={{ unavailable: false, label: "1.0", versionId, mimeType: "application/pdf", pdfBase64: btoa("%PDF-1.4\n%%EOF\n") }} />);
+    expect(screen.getByRole("button", { name: "Comment on page" })).toBeTruthy();
+  });
+
+  it("captures the page number when the browser selection anchor is an Element node", () => {
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:version-changes-pdf");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+    const onComment = vi.fn();
+    const versionId = "10000000-0000-4000-8000-000000000001";
+    render(<VersionChanges comparison={null} pinnedVersionId={versionId} onComment={onComment}
+      original={{ unavailable: false, label: "1.0", versionId, mimeType: "application/pdf", pdfBase64: btoa("%PDF-1.4\n%%EOF\n") }} />);
+    const pageBox = screen.getByTestId("pdf-page-text").closest("[data-page-number]")!;
+    const range = document.createRange();
+    range.selectNodeContents(pageBox);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+    fireEvent.pointerUp(pageBox);
+    fireEvent.click(screen.getByRole("button", { name: "Comment on selection" }));
+    expect(onComment).toHaveBeenCalledWith({ versionId, page: 3, passage: "1.0 body text" });
+    window.getSelection()?.removeAllRanges();
   });
 });

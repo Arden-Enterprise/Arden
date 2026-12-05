@@ -131,10 +131,11 @@ function OriginalPanel({ view, documentTitle, onComment, previewAnchor }: {
   const [pageNumber, setPageNumber] = useState("1");
   const [selectionError, setSelectionError] = useState("");
   const pdf = !view.unavailable && view.pdfBase64 !== undefined;
+  const hasSource = !view.unavailable && (view.pdfBase64 === undefined || Boolean(view.pdfBase64));
   const versionId = view.versionId;
   const draft = previewAnchor?.versionId === versionId ? previewAnchor : undefined;
   const pdfDraftFocus = useMemo(() => draft?.page ? { page: draft.page, excerpt: draft.passage ?? "", samePage: true } : undefined, [draft]);
-  const canComment = Boolean(onComment && versionId && !view.unavailable);
+  const canComment = Boolean(onComment && versionId && hasSource);
   const anchor = selected?.view === view ? selected.anchor : null;
 
   function captureSelection() {
@@ -151,7 +152,8 @@ function OriginalPanel({ view, documentTitle, onComment, previewAnchor }: {
       setSelectionError("Select up to 500 characters.");
       return;
     }
-    const pageOf = (node: Node | null) => node?.parentElement?.closest<HTMLElement>("[data-page-number]")?.dataset.pageNumber;
+    const pageOf = (node: Node | null) =>
+      (node instanceof Element ? node : node?.parentElement)?.closest<HTMLElement>("[data-page-number]")?.dataset.pageNumber;
     const firstPage = pageOf(selection.anchorNode);
     if (pdf && (!firstPage || firstPage !== pageOf(selection.focusNode))) {
       setSelected(null);
