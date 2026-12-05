@@ -194,8 +194,7 @@ when the highlight is incomplete or unavailable. For PDFs, it still opens the
 cited page when the page is valid and the passage cannot be resolved.
 
 Opening an Ask Arden source for a current Organization publication uses the
-Knowledge Base reader (`/knowledge-base/:id`) and returns to Knowledge Base for any author. This includes
-Open primary source when it has no passage anchor. Restricted publications
+Knowledge Base reader (`/knowledge-base/:id`) and returns to Knowledge Base for any author. Restricted publications
 open the exact readable version and return to Workspace, where Shared is a sidebar branch.
 Earlier Organization versions remain in the published reader with Home as
 their return destination.
@@ -358,17 +357,32 @@ and Core's verified document bindings.
 | **Summarize** | On an eligible document card, start a follow-up in the same chat. Bind it to the selected document and exact published version. Return the summary with source references. Reuse exact-source summary preparation and citation validation where compatible. |
 | **Ask about this document** | Pin the exact version next to the composer, keep any text already typed, and focus the input. Send a request when the user submits a question. |
 
-Explicit document lookup in Company returns up to five distinct cards from
+Explicit document lookup in Company returns up to three distinct cards from
 authorized retrieval results. A card exposes its actions after live metadata
 hydration. Each action targets its own card. The summary request carries the
 originating request ID and document version, which Core resolves against the
-stored result turn's verified bindings. Ordinary answers keep their existing
-citations and View sources interaction. Core rechecks membership, read access, and
+stored result turn's verified bindings. Core rechecks membership, read access, and
 version identity on click and before delivery. A version change or revoked
 access produces an unavailable state for that action. The renderer derives
 the buttons from Core's document-results surface. Evidence covers the same
 conversation, exact-version selection, replay, a mismatched version, and
 revoked access. The UI preview uses synthetic documents.
+
+**Answer presentation refinement, 5 December 2026.** The requesting project
+maintainer directed and approved the change against staging source `a947f6d1`.
+Record author: Codex. On the Company page and sidebar, a knowledge question
+shows the answer and its verified citations. **View sources** shows only
+cited passages and opens the exact readable version at the cited anchor.
+The same presentation applies when reopening an older answer. Document cards
+appear for explicit document or form requests. A combined form and policy
+request shows the cited policy answer and the requested form. Cards omit
+the routine **Current** badge and retain expiry notices.
+
+| Acceptance | Expected behavior |
+| --- | --- |
+| F13 answer with multiple retrieval candidates | Show the answer and cited passages. Opening a citation targets its exact version, page and anchor. |
+| F13 explicit search | Show matching document cards and their existing actions. |
+| F13 explicit form and policy question | Show the requested form and the cited policy answer. |
 
 During summary generation, show progress on the selected card and suppress
 duplicate clicks for the same in-flight version. On a recoverable failure, retry

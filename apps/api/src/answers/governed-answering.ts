@@ -1,6 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
-  normalizeAndValidateSurface,
   validateStoredBoundSurface,
   type AnswerScopeFilter,
   type BoundUiSurface,
@@ -44,7 +43,6 @@ import {
   computeTurnHydration,
   stripUnauthorizedHandoffs,
   documentResultsSurface,
-  synthesizeFallbackSurface,
   type TurnSurfaceInput,
 } from "./ui-surface-hydrator.js";
 
@@ -92,10 +90,8 @@ export type AnswerResult = StoredAnswer & {
 };
 
 export interface GovernedAnsweringOptions {
-  /** Whether `/v3/generations` modular UiSurface emission is enabled (parsed once at startup). Defaults to true. */
+  /** Whether to use the v3 generation endpoint when available. Defaults to true. */
   useUiSurfaceV3?: boolean;
-  /** Privacy-safe fallback counter/logger hook (receives closed reason codes only, never content or UUIDs). */
-  onSurfaceFallback?: (reasonCode: string) => void;
   onUsageFailure?: UsageTelemetryFailure;
   onResultFailure?: UsageTelemetryFailure;
   onQuestionStage?: QuestionStageObserver;
@@ -780,17 +776,14 @@ export class GovernedAnswering {
           allReferences = uniqueReferences([...priorReferences, ...context.references, ...references]);
           if (allReferences.length > 64 || !await this.referencesAvailable(user, organization, allReferences)) throw unavailable();
           if (evidence.length) {
-            const evidenceDocs: SurfaceDocumentHandle[] = orderedEvidenceSources.map((source) => ({
-              documentId: source.draftId,
-              publishedVersionId: source.publishedVersionId,
-            }));
-            const allowedEvidenceKeys = new Set(evidenceDocs.map((d) => `${d.documentId}:${d.publishedVersionId}`));
-
             if (isLookup) {
-              const matches = evidenceDocs.slice(0, 3);
+              const matchedSources = orderedEvidenceSources.slice(0, 3);
+              const matches = matchedSources.map((source) => ({
+                documentId: source.draftId, publishedVersionId: source.publishedVersionId,
+              }));
               const ids = new Set(matches.map((doc) => doc.publishedVersionId));
               allReferences = uniqueReferences([...context.references, ...references.filter((ref) => ids.has(ref.publishedVersionId))]);
-              const titles = orderedEvidenceSources.slice(0, matches.length).map((source) => "- " + source.title);
+              const titles = matchedSources.map((source) => "- " + source.title);
               answer = { status: "ANSWERED", answer: ["Documents found", ...titles].join("\n"), citations: [] };
               const canPrepare = wantsFill && searchSources.length === 1 && matches.length === 1
                 && orderedEvidenceSources[0]!.canFillForm === true;
@@ -798,15 +791,8 @@ export class GovernedAnswering {
             } else {
               const useV3 = typeof ai.generateV3 === "function" && this.options?.useUiSurfaceV3 !== false;
               if (useV3) {
-                const uiSurfaceMode = formQuery || route.answerStyle === "DIRECT" ? "DISABLED" : "AUTO";
-                const catalogMetadata = uiSurfaceMode === "AUTO" && this.repository.uiSurfaceHydrator
-                  ? await this.repository.uiSurfaceHydrator.loadCatalogMetadata(
-                    user,
-                    organization,
-                    orderedEvidenceSources.map((s) => s.publishedVersionId),
-                  )
-                  : new Map();
-                const { sourceCatalog, handleMap } = buildSourceCatalogAndHandleMap(orderedEvidenceSources, catalogMetadata);
+                // The v3 transport requires a catalog even when the answer returns only cited prose.
+                const { sourceCatalog } = buildSourceCatalogAndHandleMap(orderedEvidenceSources);
                 const v3Request: GenerationV3Request = {
                   contractVersion: 3,
                   purpose: "PUBLISHED_CHAT",
@@ -816,7 +802,7 @@ export class GovernedAnswering {
                   history: context.history,
                   evidence,
                   sourceCatalog,
-                  uiSurfaceMode,
+                  uiSurfaceMode: "DISABLED",
                 };
                 signal?.throwIfAborted();
                 const generatedV3 = parseGenerationV3Response(await measureQuestionStage(observe, "GENERATION",
@@ -826,25 +812,6 @@ export class GovernedAnswering {
                 const citations = this.buildCitations(generatedV3.citations, evidence, current);
                 answer = { status: generatedV3.status, answer: generatedV3.answer, citations };
 
-                if (generatedV3.status === "INSUFFICIENT_EVIDENCE") {
-                  boundSurface = synthesizeFallbackSurface("INSUFFICIENT_EVIDENCE", generatedV3.answer, [], []);
-                } else if (uiSurfaceMode === "DISABLED") {
-                  boundSurface = synthesizeFallbackSurface("ANSWERED", generatedV3.answer, citations, evidenceDocs);
-                } else if (generatedV3.uiSurfaceStatus === "GENERATED" && generatedV3.uiSurface !== null) {
-                  const normalized = normalizeAndValidateSurface(generatedV3.uiSurface, handleMap, citations.length);
-                  const bindingsWithinEvidence = normalized.ok && normalized.surface.bindings.documents.every(
-                    (doc) => allowedEvidenceKeys.has(`${doc.documentId}:${doc.publishedVersionId}`),
-                  );
-                  if (normalized.ok && bindingsWithinEvidence) {
-                    boundSurface = normalized.surface;
-                  } else {
-                    this.options?.onSurfaceFallback?.(normalized.ok ? "BINDINGS_OUTSIDE_EVIDENCE" : normalized.error.code);
-                    boundSurface = synthesizeFallbackSurface("ANSWERED", generatedV3.answer, citations, evidenceDocs);
-                  }
-                } else {
-                  this.options?.onSurfaceFallback?.(generatedV3.uiSurfaceStatus);
-                  boundSurface = synthesizeFallbackSurface("ANSWERED", generatedV3.answer, citations, evidenceDocs);
-                }
               } else {
                 const request = {
                   contractVersion: 2 as const,
@@ -862,7 +829,6 @@ export class GovernedAnswering {
                 if (!await this.referencesAvailable(user, organization, allReferences)) throw unavailable();
                 const citations = this.buildCitations(generated.citations, evidence, current);
                 answer = { status: generated.status, answer: generated.answer, citations };
-                boundSurface = synthesizeFallbackSurface(generated.status, generated.answer, citations, evidenceDocs);
               }
             }
           }

@@ -483,20 +483,19 @@ describe("ArdenShell browser history", () => {
     await waitFor(() => expect(window.location.pathname).toBe(backPath));
   });
 
-  it("opens an answer's primary source in Knowledge Base reader even without a passage anchor", async () => {
+  it("opens an explicit document result in Knowledge Base without a passage anchor", async () => {
     const documentId = "00000000-0000-4000-8000-000000000001";
     const versionId = "00000000-0000-4000-8000-000000000002";
     const publication = { ...organizationPublication, id: versionId, draftId: documentId, isAuthor: true };
     const load = vi.spyOn(apiClient, "loadPublishedKnowledge").mockResolvedValue(publication);
     vi.spyOn(apiClient, "askArden").mockResolvedValue({
-      status: "ANSWERED", answer: "Twelve days.", citations: [],
+      status: "ANSWERED", answer: "Documents found", citations: [],
       conversationId: "conversation-primary", revision: 1, turnId: "turn-primary",
       uiSurface: {
-        schemaVersion: 1, rootId: "root",
+        display: "DOCUMENT_RESULTS", schemaVersion: 1, rootId: "root",
         nodes: {
-          root: { kind: "stack", gap: "sm", childIds: ["answer", "source"] },
-          answer: { kind: "prose", markdown: "Twelve days." },
-          source: { kind: "open_reader", label: "Open primary source", documentId, publishedVersionId: versionId },
+          root: { kind: "stack", gap: "sm", childIds: ["source"] },
+          source: { kind: "document_item", documentId, publishedVersionId: versionId },
         },
         bindings: { documents: [{ documentId, publishedVersionId: versionId }], citationIndexes: [] },
       },
@@ -511,9 +510,9 @@ describe("ArdenShell browser history", () => {
     window.history.replaceState(null, "", "/ask");
     await enterWorkspace();
     const ask = within(await screen.findByRole("main", { name: "Ask Arden" }));
-    fireEvent.change(ask.getByRole("textbox", { name: "Ask Arden" }), { target: { value: "How many leave days?" } });
+    fireEvent.change(ask.getByRole("textbox", { name: "Ask Arden" }), { target: { value: "Find the annual leave policy" } });
     fireEvent.click(ask.getByRole("button", { name: "Send message" }));
-    fireEvent.click(await ask.findByRole("button", { name: "Open primary source" }));
+    fireEvent.click(await ask.findByRole("button", { name: `Open document · ${publication.title}` }));
     await screen.findByRole("heading", { name: publication.title });
     await waitFor(() => expect(window.location.pathname).toBe(`/knowledge-base/${versionId}`));
     expect(load).toHaveBeenCalledWith("web", "org-1", versionId);

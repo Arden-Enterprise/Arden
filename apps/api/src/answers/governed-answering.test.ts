@@ -931,7 +931,7 @@ function v3Fixture() {
   };
 }
 
-describe("v3 modular UiSurface orchestration, fallback, 4-path revocation & paging", () => {
+describe("Company answer presentation, document-result revocation and paging", () => {
   it("keeps the same citation checks and uses the concise v3 response for a direct answer", async () => {
     const f = v3Fixture();
     f.ai.routeQuestion = vi.fn(async input => ({
@@ -955,80 +955,56 @@ describe("v3 modular UiSurface orchestration, fallback, 4-path revocation & pagi
     expect(result.citations).toEqual([expect.objectContaining({
       versionId: f.source.publishedVersionId, excerpt: "All team members must use MFA.",
     })]);
-    expect(validateStoredBoundSurface(result.uiSurface, { citationCount: 1 }).ok).toBe(true);
+    expect(result.uiSurface).toBeNull();
   });
 
-  it("calls /v3/generations with opaque handles, strips unauthorized workflow_handoff, persists bindings, and returns hydrated surface", async () => {
+  it("keeps only the cited passage even if retrieval returns another document and the provider sends a surface", async () => {
     const f = v3Fixture();
-    const res = await f.engine.answer(f.user, f.org, f.input);
-
-    expect(f.generateV3).toHaveBeenCalledTimes(1);
-    expect(f.generate).not.toHaveBeenCalled();
-    const sentCatalog = f.generateV3.mock.calls[0]![0].sourceCatalog;
-    expect(sentCatalog).toHaveLength(1);
-    expect(sentCatalog[0]!.docRef).toBe("D1");
-    expect(JSON.stringify(sentCatalog)).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
-
-    expect(res.uiSurface).not.toBeNull();
-    expect(validateStoredBoundSurface(res.uiSurface, { citationCount: 1 }).ok).toBe(true);
-    // canRenew is false, so renew_1 workflow_handoff must be stripped from response surface.
-    expect(res.uiSurface!.nodes.renew_1).toBeUndefined();
-    expect(res.uiSurface!.nodes.doc_card).toMatchObject({ footerIds: ["open_1"] });
-    expect(res.hydratedDocuments[f.source.publishedVersionId]?.title).toBe("Access guide");
-    expect(res.turnHydration?.metrics.metrics).toEqual([
-      { key: "MATCHED_DOCS", label: "Matched documents", value: 1, tone: "neutral" },
-      { key: "OPEN_MAINTENANCE_CASES", label: "Open maintenance cases", value: 2, tone: "attention" },
-    ]);
-
-    const stored = await f.store.load(f.user, f.org, f.input.conversationId);
-    expect(stored?.turns[0]?.surfaceBindings).toEqual([
-      { documentId: f.source.draftId, publishedVersionId: f.source.publishedVersionId },
-    ]);
-  });
-
-  it("falls back cleanly to synthesizeFallbackSurface on malformed v3 uiSurface without failing chat delivery", async () => {
-    const f = v3Fixture();
-    f.generateV3.mockImplementationOnce(async (value) => ({
-      contractVersion: 3,
-      requestId: value.requestId,
-      status: "ANSWERED",
-      answer: "MFA is required [1].",
-      citations: [{ chunkId: f.evidence.chunkId, quote: "All team members must use MFA." }],
-      usedEvidence: value.evidence.map((chunk) => chunk.chunkId),
-      uiSurfaceStatus: "GENERATED",
-      uiSurface: {
-        schemaVersion: 1,
-        rootId: "root",
-        nodes: [
-          { id: "root", kind: "stack", childIds: ["bad_callout"] },
-          // Forbidden LLM callout tone "warning" must be rejected by UiSurfaceValidator -> fallback!
-          { id: "bad_callout", kind: "callout", tone: "warning", title: "Spoof", body: "Expired!", citationIndexes: [1] },
-        ],
-      },
+    const adjacentChunk = { ...f.evidence, generationId: randomUUID(), snapshotVersionId: randomUUID(),
+      chunkId: "d".repeat(64), snapshotContentHash: "c".repeat(64) };
+    const adjacent = { ...f.source, ...adjacentChunk, title: "Uncited onboarding guide",
+      publishedVersionId: randomUUID(), draftId: randomUUID(), chunks: [adjacentChunk] };
+    f.repository.listAuthorizedAiSources = vi.fn(async (_user, _org, generations) =>
+      [f.source, adjacent].filter((source) => !generations || generations.includes(source.generationId)));
+    f.retrieve.mockImplementationOnce(async (request) => ({
+      contractVersion: 2, usageContractVersion: 1, usageEvents: [], requestId: request.requestId,
+      standaloneQuery: request.query, retrievalMode: "HYBRID", evidence: [f.evidence, adjacentChunk],
     }));
 
-    const res = await f.engine.answer(f.user, f.org, f.input);
-    expect(res.status).toBe("ANSWERED");
-    expect(res.answer).toBe("MFA is required [1].");
-    expect(res.uiSurface).not.toBeNull();
-    expect(validateStoredBoundSurface(res.uiSurface, { citationCount: 1 }).ok).toBe(true);
-    expect(Object.values(res.uiSurface!.nodes).some((n) => n.kind === "callout")).toBe(false);
-    expect(Object.values(res.uiSurface!.nodes).some((n) => n.kind === "prose")).toBe(true);
+    const result = await f.engine.answer(f.user, f.org, f.input);
+
+    expect(f.generateV3).toHaveBeenCalledWith(expect.objectContaining({
+      uiSurfaceMode: "DISABLED", evidence: [
+        expect.objectContaining({ chunkId: f.evidence.chunkId }),
+        expect.objectContaining({ chunkId: adjacentChunk.chunkId }),
+      ],
+    }), undefined);
+    expect(f.generate).not.toHaveBeenCalled();
+    expect(f.hydrator.loadCatalogMetadata).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      answer: "MFA is required [1].", uiSurface: null, hydratedDocuments: {},
+      citations: [{ documentId: f.source.draftId, versionId: f.source.publishedVersionId, page: 2,
+        excerpt: "All team members must use MFA." }],
+    });
+    expect(result.citations).toHaveLength(1);
+    const stored = await f.store.load(f.user, f.org, f.input.conversationId);
+    expect(stored?.turns[0]?.surfaceBindings).toEqual([]);
   });
 
-  it("falls back to /v2/generations when useUiSurfaceV3 is false and still synthesizes fallback surface", async () => {
+  it("returns a cited answer without a source card through the v2 generation endpoint", async () => {
     const f = v3Fixture();
     const engine = new GovernedAnswering(f.repository, f.ai, { useUiSurfaceV3: false });
-    const res = await engine.answer(f.user, f.org, f.input);
+    const result = await engine.answer(f.user, f.org, f.input);
     expect(f.generateV3).not.toHaveBeenCalled();
     expect(f.generate).toHaveBeenCalledTimes(1);
-    expect(res.uiSurface).not.toBeNull();
-    expect(validateStoredBoundSurface(res.uiSurface, { citationCount: 1 }).ok).toBe(true);
+    expect(result.uiSurface).toBeNull();
+    expect(result.citations).toHaveLength(1);
   });
 
   it("enforces 4-path fail-closed revocation on surfaceBindings (load, replay, context, append)", async () => {
     const f = v3Fixture();
-    await f.engine.answer(f.user, f.org, f.input);
+    const lookup = { ...f.input, query: "Find the Access guide" };
+    await f.engine.answer(f.user, f.org, lookup);
 
     // Revoke ONLY via surfaceBindings availability check (even if evidence source mock still lists the chunk!).
     f.revokeBinding();
@@ -1046,14 +1022,14 @@ describe("v3 modular UiSurface orchestration, fallback, 4-path revocation & pagi
     expect(view?.turns[0]).not.toHaveProperty("evidence");
 
     // Path 3: replay rejects with ACCESS_CHANGED.
-    await expect(f.engine.answer(f.user, f.org, f.input)).rejects.toMatchObject({ code: "ACCESS_CHANGED" });
+    await expect(f.engine.answer(f.user, f.org, lookup)).rejects.toMatchObject({ code: "ACCESS_CHANGED" });
 
     // Path 4: context excludes revoked turn from follow-up history, and Path 1: append rejects revoked surface binding.
     await expect(f.engine.answer(f.user, f.org, {
       ...f.input,
       requestId: randomUUID(),
       expectedRevision: 1,
-      query: "Follow-up?",
+      query: "Find the Access guide",
     })).rejects.toMatchObject({ code: "ACCESS_CHANGED" });
     expect(f.retrieve.mock.calls[1]![0].history).toEqual([]);
   });
@@ -1061,31 +1037,28 @@ describe("v3 modular UiSurface orchestration, fallback, 4-path revocation & pagi
   it("replays with live hydrated metadata and rejects scopeFilterHash mismatch with CONFLICT", async () => {
     const f = v3Fixture();
     const documentIds = [f.source.draftId, randomUUID()];
-    const first = await f.engine.answer(f.user, f.org, { ...f.input, scopeFilter: { documentIds } });
+    const lookup = { ...f.input, query: "Find the Access guide" };
+    const first = await f.engine.answer(f.user, f.org, { ...lookup, scopeFilter: { documentIds } });
     expect(first.hydratedDocuments[f.source.publishedVersionId]?.validUntil).toBe("2026-12-31");
 
-    // Live renewal updates validUntil and openCases — replay must return LIVE hydrated metadata!
+    // A replay of a document lookup uses current metadata.
     f.setLiveHydration({ validUntil: "2028-01-15", openCases: 5 });
     const replayed = await f.engine.answer(f.user, f.org, {
-      ...f.input, scopeFilter: { documentIds: [...documentIds].reverse() },
+      ...lookup, scopeFilter: { documentIds: [...documentIds].reverse() },
     });
-    expect(f.generateV3).toHaveBeenCalledTimes(1);
+    expect(f.retrieve).toHaveBeenCalledTimes(1);
     expect(replayed.hydratedDocuments[f.source.publishedVersionId]?.validUntil).toBe("2028-01-15");
-    expect(replayed.turnHydration?.metrics.metrics).toContainEqual({
-      key: "OPEN_MAINTENANCE_CASES",
-      label: "Open maintenance cases",
-      value: 5,
-      tone: "attention",
-    });
+
 
     // Different scopeFilterHash for same requestId -> 409 CONFLICT.
-    await expect(f.engine.answer(f.user, f.org, { ...f.input, scopeFilter: { documentIds: [f.source.draftId] } }))
+    await expect(f.engine.answer(f.user, f.org, { ...lookup, scopeFilter: { documentIds: [f.source.draftId] } }))
       .rejects.toMatchObject({ code: "CONFLICT" });
   });
 
   it.each(["load", "replay", "new answer"] as const)("rechecks a turn at delivery after hydration (%s)", async (path) => {
     const f = v3Fixture();
-    if (path !== "new answer") await f.engine.answer(f.user, f.org, f.input);
+    const lookup = { ...f.input, query: "Find the Access guide" };
+    if (path !== "new answer") await f.engine.answer(f.user, f.org, lookup);
     vi.mocked(f.hydrator.hydrateConversationSurfaces).mockImplementationOnce(async (user, org, turns) => {
       const hydrated = await hydrateConversationSurfaces(f.hydrator, user, org, turns);
       if (path === "replay") f.revoke();
@@ -1104,14 +1077,14 @@ describe("v3 modular UiSurface orchestration, fallback, 4-path revocation & pagi
       });
       expect(view?.hydratedDocuments).toEqual({});
     } else {
-      await expect(f.engine.answer(f.user, f.org, f.input)).rejects.toMatchObject({ code: "ACCESS_CHANGED" });
+      await expect(f.engine.answer(f.user, f.org, lookup)).rejects.toMatchObject({ code: "ACCESS_CHANGED" });
     }
-    expect(f.generateV3).toHaveBeenCalledTimes(1);
+    expect(f.retrieve).toHaveBeenCalledTimes(1);
   });
 
   it("degrades corrupted stored ui_surface gracefully to null without failing conversation load", async () => {
     const f = v3Fixture();
-    await f.engine.answer(f.user, f.org, f.input);
+    await f.engine.answer(f.user, f.org, { ...f.input, query: "Find the Access guide" });
 
     // Corrupt stored uiSurface directly in backing store.
     const record = f.store.records.get(f.input.conversationId)!;
@@ -1121,7 +1094,7 @@ describe("v3 modular UiSurface orchestration, fallback, 4-path revocation & pagi
     expect(view).not.toBeNull();
     expect(view?.turns[0]).toMatchObject({
       status: "ANSWERED",
-      answer: "MFA is required [1].",
+      answer: "Documents found\n- Access guide",
       uiSurface: null,
       turnHydration: null,
     });
@@ -1178,10 +1151,14 @@ describe("v3 modular UiSurface orchestration, fallback, 4-path revocation & pagi
     const record = f.store.records.get(f.input.conversationId)!.value;
     const sample = record.turns[0]!;
     const text = "語".repeat(11_000) + " [1].";
-    const surface = structuredClone(sample.uiSurface!);
-    const prose = surface.nodes.prose_1;
-    if (prose?.kind !== "prose") throw new Error("Missing fixture prose");
-    prose.markdown = text;
+    const surface = {
+      schemaVersion: 1 as const, rootId: "root",
+      nodes: {
+        root: { kind: "stack" as const, childIds: ["prose"] },
+        prose: { kind: "prose" as const, markdown: text, citationIndexes: [1] },
+      },
+      bindings: { documents: [], citationIndexes: [1] },
+    };
     expect(validateStoredBoundSurface(surface, { citationCount: 1 }).ok).toBe(true);
     record.turns = Array.from({ length: 50 }, (_, index) => ({
       ...sample, id: randomUUID(), requestId: randomUUID(), sequence: index + 1, answer: text, uiSurface: surface,

@@ -65,6 +65,7 @@ function ValidityBadge({
 }: {
   doc: Pick<HydratedDocumentSummary, "validityStatus" | "daysUntilExpiry">;
 }) {
+  if (doc.validityStatus === "Current") return null;
   const badge = formatValidityBadge(doc.validityStatus, doc.daysUntilExpiry);
   return (
     <span
@@ -187,7 +188,7 @@ function renderGovernanceFieldValue(
     case "validUntil":
       return formatSurfaceDate(doc.validUntil);
     case "validityStatus":
-      return <ValidityBadge doc={doc} />;
+      return doc.validityStatus === "Current" ? null : <ValidityBadge doc={doc} />;
     case "readerScope":
       return formatReaderScope(doc.readerScope);
     case "collectionName":
