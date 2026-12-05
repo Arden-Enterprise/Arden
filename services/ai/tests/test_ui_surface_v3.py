@@ -1358,7 +1358,7 @@ def test_openai_v3_provider_uses_strict_schema_zero_uuids_and_translates_nodes(
                         {
                             "status": "ANSWERED",
                             "answer": "MFA is required for production accounts [1].",
-                            "citations": [{"evidence_id": "E1", "quote": TEXT_1}],
+                            "citation_span_ids": ["E1S1"],
                         }
                     )
 
@@ -1395,7 +1395,11 @@ def test_openai_v3_provider_uses_strict_schema_zero_uuids_and_translates_nodes(
     disabled_result = asyncio.run(
         GovernedV3Answerer(provider).generate_v3(v3_request(uiSurfaceMode="DISABLED"))
     )
-    assert captured["schema"] is answering._GovernedOutput
+    assert captured["schema"] is answering._SpanGroundedOutput
+    payload = json.loads(captured["messages"][1].content)
+    assert payload["evidence"][0]["passages"][0] == {"id": "E1S1", "text": TEXT_1}
+    assert disabled_result.citations[0].quote == TEXT_1
+    assert disabled_result.citations[0].chunk_id == CHUNK_1
     assert disabled_result.ui_surface is None
     assert disabled_result.ui_surface_status == "DISABLED"
 

@@ -87,6 +87,27 @@ const sampleFormLayout = { version: 1, fields: [{ id: "fullName", label: "Full n
   required: true, maxLength: 40, slots: [{ page: 0, x: 100, top: 100, width: 100, erase: 30, height: 12 }] }] };
 
 describe("document lookup actions", () => {
+  it("restricts a named lookup to the exact title when the query adds its document type", async () => {
+    const f = fixture();
+    f.source.title = "Domestic Business Travel";
+    f.source.management = { ...f.source.management!, type: "Procedure" };
+    const adjacentEvidence = { ...f.evidence, generationId: randomUUID(), snapshotVersionId: randomUUID(),
+      chunkId: "c".repeat(64) };
+    const adjacent: AuthorizedAiSource = { ...f.source, ...adjacentEvidence,
+      title: "Domestic Business Travel Expense Limits", draftId: randomUUID(), publishedVersionId: randomUUID(),
+      management: { ...f.source.management, type: "Reference" }, chunks: [adjacentEvidence] };
+    f.repository.listAuthorizedAiSources = vi.fn(async (_user, _org, generations) =>
+      [adjacent, f.source].filter((source) => !generations || generations.includes(source.generationId)));
+    f.ai.routeQuestion = vi.fn(async (request) => ({ contractVersion: 2, requestId: request.requestId,
+      kind: "SEARCH", query: request.query, alternateQuery: null, message: null, searchIntent: "DOCUMENT_LOOKUP" }));
+
+    const answer = await f.engine.answer(f.user, f.org, { ...f.input, query: "Find the Domestic Business Travel procedure." });
+
+    expect(f.retrieve.mock.calls[0]?.[0].allowedGenerationIds).toEqual([f.source.generationId]);
+    expect(answer.uiSurface?.bindings.documents.map((document) => document.publishedVersionId))
+      .toEqual([f.source.publishedVersionId]);
+  });
+
   it.each([
     { query: "Find the Leave Request Form", intent: undefined, rewrite: undefined },
     { query: "I need to make a leave request for vacation, but i dont know the where to find the form is there any?",
