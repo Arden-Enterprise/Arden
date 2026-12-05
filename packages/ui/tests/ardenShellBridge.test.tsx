@@ -566,9 +566,12 @@ describe("ArdenShell GraphIntentBus desktop parity and shell ReportIssueDialog h
 
     window.history.replaceState(null, "", "/ask");
     render(createElement(ArdenShell, { platform: "web", renderGraphView: (ctx) => createElement(GraphHarness, ctx) }));
+    await screen.findByRole("button", { name: /Workspace: Test Org/i });
     const askMain = await screen.findByRole("main", { name: "Ask Arden" });
 
-    fireEvent.click(within(askMain).getByRole("button", { name: "History" }));
+    const trigger = within(askMain).getByRole<HTMLButtonElement>("button", { name: "History" });
+    await waitFor(() => expect(trigger.disabled).toBe(false));
+    fireEvent.click(trigger);
     const dialog = await within(askMain).findByRole("dialog", { name: "Chat history" });
     expect(await within(dialog).findByRole("button", { name: /^Onboarding checklist/ })).toBeTruthy();
   });

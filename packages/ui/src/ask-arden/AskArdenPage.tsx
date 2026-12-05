@@ -146,7 +146,7 @@ function AskArdenPageContent({ chat, basket, onOpenCitation, onSurfaceAction, ac
         <span className="ask-history-anchor">
           <button ref={historyButton} type="button" className={`island-link-button ask-history-trigger${chat.historyOpen ? " is-open" : ""}`}
             aria-expanded={chat.historyOpen} aria-controls={chat.historyOpen ? historyId : undefined}
-            disabled={chat.pending && !chat.historyOpen} onClick={chat.toggleHistory}>History <Icon name="arrow-down" size={11} /></button>
+            disabled={!chat.canAsk || (chat.pending && !chat.historyOpen)} onClick={chat.toggleHistory}>History <Icon name="arrow-down" size={11} /></button>
           {chat.historyOpen && <ChatHistoryPopover id={historyId} anchor={historyButton} items={chat.history}
             loading={chat.historyLoading} error={chat.historyError} currentId={chat.currentId} openingId={chat.openingId}
             onOpen={(id) => { openingSaved.current = true; void chat.openConversation(id, true).then((opened) => { if (opened) focusComposer(); }); }}

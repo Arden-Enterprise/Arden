@@ -497,7 +497,7 @@ describe.skipIf(!databaseUrl)("UiSurface v3 persistence, hydration & 4-path revo
     ] });
   });
 
-  it("persists ui_surface + turn_display_source and enforces 4-path fail-closed revocation on real PostgreSQL", async () => {
+  it("persists citation-only answers and document results and withholds both after access is revoked", async () => {
     if (!pool || !repository) throw new Error("Database unavailable");
     const engine = new GovernedAnswering(repository, stubAiClient());
     const conversationId = id();
@@ -512,14 +512,11 @@ describe.skipIf(!databaseUrl)("UiSurface v3 persistence, hydration & 4-path revo
       scopeFilter,
     });
 
-    expect(res.uiSurface).not.toBeNull();
-    expect(validateStoredBoundSurface(res.uiSurface, { citationCount: 1 }).ok).toBe(true);
-    // Reader lacks maintenance visibility: maint_1 stripped, OPEN_MAINTENANCE_CASES tile omitted!
-    expect(res.uiSurface!.nodes.maint_1).toBeUndefined();
-    expect(res.uiSurface!.nodes.report_1).toBeDefined();
-    expect(res.turnHydration?.metrics.metrics.map((m) => m.key)).toEqual(["MATCHED_DOCS"]);
+    expect(res).toMatchObject({ uiSurface: null, hydratedDocuments: {}, citations: [
+      { documentId: ids.docPrimary, versionId: primaryVersionId, page: 2, excerpt: primaryText },
+    ] });
 
-    // Replay returns live hydrated surface; mismatched scopeFilterHash returns CONFLICT.
+    // A repeated request preserves its citations and exact scope.
     const replayed = await engine.answer(ids.reader, ids.org, {
       conversationId,
       requestId,
@@ -528,6 +525,7 @@ describe.skipIf(!databaseUrl)("UiSurface v3 persistence, hydration & 4-path revo
       scopeFilter,
     });
     expect(replayed.turnId).toBe(res.turnId);
+    expect(replayed.citations).toEqual(res.citations);
     await expect(engine.answer(ids.reader, ids.org, {
       conversationId,
       requestId,
@@ -535,6 +533,17 @@ describe.skipIf(!databaseUrl)("UiSurface v3 persistence, hydration & 4-path revo
       query: "What is the MFA policy?",
       scopeFilter: { documentIds: [ids.docPeer] },
     })).rejects.toMatchObject({ code: "CONFLICT" });
+
+    const lookup = { conversationId, requestId: id(), expectedRevision: 1,
+      query: "Find the Security Policy", scopeFilter };
+    const result = await engine.answer(ids.reader, ids.org, lookup);
+    expect(result.uiSurface?.display).toBe("DOCUMENT_RESULTS");
+    expect(validateStoredBoundSurface(result.uiSurface, { citationCount: 0 }).ok).toBe(true);
+    expect(result.hydratedDocuments[primaryVersionId]?.title).toBe("Security Policy");
+    const stored = await repository.conversations.load(ids.reader, ids.org, conversationId);
+    expect(stored?.turns.map((turn) => turn.surfaceBindings)).toEqual([
+      [], [{ documentId: ids.docPrimary, publishedVersionId: primaryVersionId }],
+    ]);
 
     // Revoke reader access by narrowing target readers to selRestricted (author + admin only).
     await asSuperuser(async (client) => {
@@ -557,6 +566,7 @@ describe.skipIf(!databaseUrl)("UiSurface v3 persistence, hydration & 4-path revo
         uiSurface: null,
         turnHydration: null,
       });
+      expect(loaded?.turns[1]).toMatchObject({ status: "UNAVAILABLE", citations: [], uiSurface: null });
 
       // Path 3: replay rejects with ACCESS_CHANGED.
       await expect(engine.answer(ids.reader, ids.org, {
@@ -566,9 +576,10 @@ describe.skipIf(!databaseUrl)("UiSurface v3 persistence, hydration & 4-path revo
         query: "What is the MFA policy?",
         scopeFilter,
       })).rejects.toMatchObject({ code: "ACCESS_CHANGED" });
+      await expect(engine.answer(ids.reader, ids.org, lookup)).rejects.toMatchObject({ code: "ACCESS_CHANGED" });
 
       // Path 1: direct store append with revoked surface binding rejects with ACCESS_CHANGED.
-      await expect(repository.conversations.append(ids.reader, ids.org, conversationId, 1, {
+      await expect(repository.conversations.append(ids.reader, ids.org, conversationId, 2, {
         id: id(),
         requestId: id(),
         question: "Direct append",
