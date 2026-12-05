@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MaintenanceCaseScreen } from "../src/maintenance/MaintenanceCaseScreen";
 import type { MaintenanceCase } from "../src/maintenance/maintenance-client";
 import * as maintenance from "../src/maintenance/maintenance-client";
+import { ApiError } from "../src/shared/api-client";
 
 vi.mock("../src/knowledge/PdfReader", () => ({
   PdfReader: ({ title, base64 }: { title: string; base64: string }) => <div data-testid="mock-pdf-reader" data-title={title} data-base64={base64}>PDF viewer</div>,
@@ -326,5 +327,131 @@ describe("maintenance case screen", () => {
     expect(createUrl).toHaveBeenCalledOnce();
     view.unmount();
     expect(revokeUrl).toHaveBeenCalledWith("blob:maintenance-pdf");
+  });
+
+  it("reuses the idempotency key and original revision when retrying an unchanged draft after a lost response", async () => {
+    const activeCase = { ...item, activityAvailable: true as const, discussionAvailable: true as const,
+      hasReporter: true, revision: 2 };
+    vi.spyOn(maintenance, "listCaseActivity").mockResolvedValue({ items: [], nextCursor: null });
+    const write = vi.spyOn(maintenance, "postCaseDiscussion")
+      .mockRejectedValueOnce(new TypeError("network failed"))
+      .mockResolvedValueOnce(activeCase);
+    const props = { platform: "web" as const, organizationId: "org", history: null, loading: false, error: "", busy: false,
+      onBack: vi.fn(), onClaim: vi.fn(), onResolve: vi.fn(), onReassign: vi.fn(), onMoreHistory: vi.fn(), onRetry: vi.fn() };
+    const view = render(<MaintenanceCaseScreen {...props} item={activeCase} />);
+    await screen.findByText("No messages yet.");
+    fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "Checking the updated paragraph." } });
+    fireEvent.click(screen.getByRole("button", { name: "Send to reporter" }));
+    await screen.findByRole("alert");
+    // Background refresh advances the case revision while the same draft awaits retry.
+    view.rerender(<MaintenanceCaseScreen {...props} item={{ ...activeCase, revision: 3 }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Send to reporter" }));
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+    expect(write.mock.calls[1]![4]).toBe(write.mock.calls[0]![4]);
+    expect(write.mock.calls[1]![3]).toEqual(write.mock.calls[0]![3]);
+  });
+
+  it("clears a stored idempotency key after a definitive 409 rejection so retry adopts the refreshed revision", async () => {
+    const activeCase = { ...item, activityAvailable: true as const, discussionAvailable: true as const,
+      hasReporter: true, revision: 2 };
+    vi.spyOn(maintenance, "listCaseActivity").mockResolvedValue({ items: [], nextCursor: null });
+    const write = vi.spyOn(maintenance, "postCaseDiscussion")
+      .mockRejectedValueOnce(new ApiError(409, "STALE", "stale"))
+      .mockResolvedValueOnce({ ...activeCase, revision: 3 });
+    const props = { platform: "web" as const, organizationId: "org", history: null, loading: false, error: "", busy: false,
+      onBack: vi.fn(), onClaim: vi.fn(), onResolve: vi.fn(), onReassign: vi.fn(), onMoreHistory: vi.fn(), onRetry: vi.fn() };
+    const view = render(<MaintenanceCaseScreen {...props} item={activeCase} />);
+    await screen.findByText("No messages yet.");
+    fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "Needs another check." } });
+    fireEvent.click(screen.getByRole("button", { name: "Send to reporter" }));
+    await screen.findByRole("alert");
+    view.rerender(<MaintenanceCaseScreen {...props} item={{ ...activeCase, revision: 3 }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Send to reporter" }));
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+    expect(write.mock.calls[1]![4]).not.toBe(write.mock.calls[0]![4]);
+    expect(write.mock.calls[1]![3].expectedRevision).toBe(3);
+  });
+
+  it("keeps the reader's scrolled-up transcript window when a disjoint latest page arrives until Jump to latest", async () => {
+    const activeCase = { ...item, activityAvailable: true as const, discussionAvailable: true as const,
+      hasReporter: true, revision: 2 };
+    const initial = {
+      items: [
+        { sequence: 1, occurredAt: "2026-12-05T00:00:00Z", author: "Reporter", audience: "REPORTER" as const, mine: false, message: "First message" },
+        { sequence: 2, occurredAt: "2026-12-05T00:01:00Z", author: "Reviewer", audience: "REPORTER" as const, mine: true, message: "Second message" },
+      ],
+      nextCursor: "older-cursor",
+    };
+    const disjoint = {
+      items: [
+        { sequence: 30, occurredAt: "2026-12-05T00:30:00Z", author: "Reporter", audience: "REPORTER" as const, mine: false, message: "Latest message thirty" },
+        { sequence: 31, occurredAt: "2026-12-05T00:31:00Z", author: "Reporter", audience: "REPORTER" as const, mine: false, message: "Latest message thirty-one" },
+      ],
+      nextCursor: "gap-cursor",
+    };
+    vi.spyOn(maintenance, "listCaseActivity")
+      .mockResolvedValueOnce(initial)
+      .mockResolvedValueOnce(disjoint);
+    render(<MaintenanceCaseScreen item={activeCase} platform="web" organizationId="org" history={null}
+      loading={false} error="" busy={false} onBack={vi.fn()} onClaim={vi.fn()} onResolve={vi.fn()} onReassign={vi.fn()}
+      onMoreHistory={vi.fn()} onRetry={vi.fn()} />);
+    await screen.findByText("First message");
+    const log = screen.getByRole("log", { name: "Reporter conversation" });
+    Object.defineProperty(log, "scrollHeight", { configurable: true, value: 600 });
+    Object.defineProperty(log, "clientHeight", { configurable: true, value: 200 });
+    Object.defineProperty(log, "scrollTop", { configurable: true, writable: true, value: 0 });
+    fireEvent.scroll(log);
+    const jumpBefore = await screen.findByRole("button", { name: /Jump to latest/ });
+    expect(jumpBefore).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh messages" }));
+    await waitFor(() => expect(maintenance.listCaseActivity).toHaveBeenCalledTimes(2));
+    expect(screen.getByText("First message")).toBeTruthy();
+    expect(screen.queryByText("Latest message thirty-one")).toBeNull();
+    const jump = screen.getByRole("button", { name: /new message/i });
+    fireEvent.click(jump);
+    expect(await screen.findByText("Latest message thirty-one")).toBeTruthy();
+    expect(screen.queryByText("First message")).toBeNull();
+  });
+
+  it("does not re-attach a consumed passage or steal focus when returning to Discussion via View discussion", async () => {
+    const versionId = "10000000-0000-4000-8000-000000000001";
+    const activeCase = { ...item, activityAvailable: true as const, discussionAvailable: true as const,
+      hasReporter: true, publishedVersionId: versionId, revision: 2 };
+    vi.spyOn(maintenance, "postCaseDiscussion").mockResolvedValue(activeCase);
+    vi.spyOn(maintenance, "listCaseActivity").mockResolvedValue({ items: [], nextCursor: null });
+    render(<MaintenanceCaseScreen item={activeCase} platform="web" organizationId="org" history={null}
+      loading={false} error="" busy={false} original={{ unavailable: false, label: "1.0", versionId, text: "Check the old step." }}
+      onBack={vi.fn()} onClaim={vi.fn()} onResolve={vi.fn()} onReassign={vi.fn()} onMoreHistory={vi.fn()} onRetry={vi.fn()} />);
+    const source = screen.getByText("Check the old step.");
+    const range = document.createRange();
+    range.selectNodeContents(source);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+    fireEvent.pointerUp(source);
+    fireEvent.click(screen.getByRole("button", { name: "Comment on selection" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Review note" }), { target: { value: "Logged note." } });
+    fireEvent.click(screen.getByRole("button", { name: "Post review note" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Remove selection" })).toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: "Audit history" }));
+    fireEvent.click(screen.getByRole("button", { name: "View discussion" }));
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Case activity");
+    expect(screen.queryByRole("button", { name: "Remove selection" })).toBeNull();
+    window.getSelection()?.removeAllRanges();
+  });
+
+  it("does not poll or attach focus refresh listeners for resolved cases", async () => {
+    const setIntervalSpy = vi.spyOn(window, "setInterval");
+    const resolvedCase = { ...item, reporterStatus: "Resolved" as const, activityAvailable: true as const,
+      discussionAvailable: true as const, hasReporter: true, revision: 4 };
+    const read = vi.spyOn(maintenance, "listCaseActivity").mockResolvedValue({ items: [], nextCursor: null });
+    render(<MaintenanceCaseScreen item={resolvedCase} platform="web" organizationId="org" history={null}
+      loading={false} error="" busy={false} onBack={vi.fn()} onClaim={vi.fn()} onResolve={vi.fn()} onReassign={vi.fn()}
+      onMoreHistory={vi.fn()} onRetry={vi.fn()} />);
+    await screen.findByText("No messages yet.");
+    expect(setIntervalSpy.mock.calls.filter(([, delay]) => delay === 12_000)).toHaveLength(0);
+    fireEvent(window, new Event("focus"));
+    expect(read).toHaveBeenCalledTimes(1);
   });
 });

@@ -61,7 +61,10 @@ export function localPdfEditor(packagePath: string | undefined): Plugin | null {
           response.setHeader("Content-Type", contentTypes[extname(file)] ?? "application/octet-stream");
           response.setHeader("Content-Security-Policy", "connect-src 'self' blob: data:; form-action 'none'");
           if (request.method === "HEAD") { response.end(); return; }
-          createReadStream(file).on("error", () => response.destroy()).pipe(response);
+          const stream = createReadStream(file);
+          const cleanup = () => { if (!stream.destroyed) stream.destroy(); };
+          response.once("close", cleanup);
+          stream.on("error", () => { cleanup(); response.destroy(); }).pipe(response);
         } catch { response.writeHead(404).end(); }
       });
     },
