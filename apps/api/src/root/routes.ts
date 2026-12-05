@@ -53,6 +53,7 @@ export function registerRootRoutes(app: FastifyInstance, options: {
   systemActor: SystemActorResolver;
   gateway: RootGateway;
   createOrganization: RootOrganizationCreator;
+  onMembershipChanged?: (organizationId: string, membershipId: string) => void;
   /** Organization upload routes (path relative to `/api/v1/organizations/:organizationId/`). */
   uploadRoutes?: readonly RootUploadRoute[];
 }) {
@@ -164,6 +165,7 @@ export function registerRootRoutes(app: FastifyInstance, options: {
           request.params.membershipId, request.body.permissions, request.id);
         if (!updated) return reply.code(404).send(safeError("RESOURCE_NOT_AVAILABLE", "This resource is not available.",
           request.id));
+        options.onMembershipChanged?.(request.params.organizationId, request.params.membershipId);
         return reply.code(204).send();
       } catch (error) { return failure(error, request, reply); }
     });

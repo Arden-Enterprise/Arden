@@ -25,6 +25,7 @@ import { isNoteDirty } from "../personal-workspace/noteDraftModel";
 import { TooltipLayer } from "../shared/TooltipLayer";
 import { SettingsDialog } from "../settings";
 import { NotificationProvider } from "../notifications/NotificationProvider";
+import { useLiveSession } from "./useLiveSession";
 import { RootWorkspace } from "../root-workspace/RootWorkspace";
 import { isRootPath, rememberRootReturnPath, takeRootReturnPath } from "../root-workspace/rootRoute";
 import { SystemSetupPage } from "../system-console/SystemSetupPage";
@@ -658,6 +659,28 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
     privateNotes.reset();
   };
 
+  const refreshLiveSession = useLiveSession(platform, serverSession?.actor.id ?? null, serverOrganizationId,
+    (current) => {
+      setServerSession(current);
+      const membership = current.memberships.find(item => item.organization.id === serverOrganizationId);
+      if (serverOrganizationId && membership?.status !== "active") {
+        setAssignedReviewCount(undefined);
+        setServerOrganizationId(null);
+        privateNotes.reset();
+        setEntryView("workspace-select");
+      }
+    }, finishSignOut);
+
+  const previousPrivateAccess = useRef({ organizationId: serverOrganizationId, allowed: canUsePrivateNotes });
+  useEffect(() => {
+    const previous = previousPrivateAccess.current;
+    previousPrivateAccess.current = { organizationId: serverOrganizationId, allowed: canUsePrivateNotes };
+    if (entryView !== "workspace" || !serverOrganizationId || previous.organizationId !== serverOrganizationId
+      || previous.allowed === canUsePrivateNotes) return;
+    if (canUsePrivateNotes) void privateNotes.connectServer(platform, serverOrganizationId);
+    else privateNotes.reset();
+  }, [entryView, platform, serverOrganizationId, canUsePrivateNotes]);
+
   useEffect(() => {
     if (!serverSession?.sessionExpiresAt) return;
     const expiresAt = Date.parse(serverSession.sessionExpiresAt);
@@ -1209,7 +1232,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
   };
 
   return (
-    <NotificationProvider platform={platform} organizationId={serverSession ? serverOrganizationId : null}
+    <NotificationProvider platform={platform} organizationId={serverSession ? serverOrganizationId : null} onDataChanged={() => { void refreshLiveSession(); }}
       onOpenTarget={openNotificationTarget}>
     <SharedWorkspaceProvider key={`${serverSession?.actor.id}:${serverOrganizationId}`} platform={platform}
       organizationId={activeMembership ? serverOrganizationId : null} departmentId={activeMembership?.departmentId}>
@@ -1239,7 +1262,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
         knowledgeSection={knowledgeSection}
         onNavigate={(view, section) => view === "personal-workspace" ? openMyWorkspace() : navigate(view, section)}
         onSignOut={signOut}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={() => { setSettingsOpen(true); void refreshLiveSession(); }}
         privateNotes={canUsePrivateNotes ? { controller: privateNotes, pageVisible: activeView === "personal-workspace",
           onOpen: () => navigate("personal-workspace") } : undefined}
         sharedItems={serverOrganizationId && activeMembership ? {
@@ -1338,6 +1361,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
           citationTarget={knowledgeCitationTarget}
           requestedReviewId={requestedReviewId} onReviewTargetHandled={() => setRequestedReviewId(null)}
           onAssignedReviewCount={setAssignedReviewCount} awaitingAssignment={isUnassignedMember}
+          canReview={canUseReviews}
           onDirtyChange={setKnowledgeDirty}
           routeRequest={knowledgeRouteRequest} onRouteChange={onKnowledgeRouteChange} onRouteSettled={settleRoute}
           onNavigate={navigate} {...contextControl} />

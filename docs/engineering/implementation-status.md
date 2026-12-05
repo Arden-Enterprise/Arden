@@ -1,5 +1,9 @@
 # Implementation status and rollout boundaries
 
+## Session, Reviews and Maintenance freshness — 5 December 2026
+
+`feat/workspace-live-updates`, based on staging `a947f6d`, adds notification/reconnect invalidation and 15-second visible reconciliation for session department/roles, pending-publication count (including outside Reviews), the Reviews board/detail, and visible Maintenance lists/cases/analysis. Root IAM writes add a recipient-only data-free `session-changed` hint with additive desktop IPC. Core remains authoritative; no schema, new infrastructure or dependency changes. Owning acceptance: F01-LIVE, F09-LIVE, KM-LIVE. PR evidence records executed checks; live multi-session Realtime/provider/native acceptance, staging merge and deployment are not implied.
+
 ## Flow 4 governance alignment, department provenance, document summary & navigation consolidation (ADRs 0045–0047) — 3 December 2026
 
 All three implementation batches (`T-19`–`T-25`) from [PLAN.md](../features/knowledge-maintenance/PLAN.md) were implemented, verified in GitHub CI, squash-merged into `staging`, and deployed live on staging (`https://staging.ardenai.tech`; Core verified at `969601d` and subsequently updated on staging to `21629260`, Arden-AI live at `4e8d1e7`), preserving the **54-table schema baseline** (`0` new tables, `0` new PostgreSQL extensions):

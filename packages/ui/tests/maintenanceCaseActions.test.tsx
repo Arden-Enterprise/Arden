@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createElement } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "../src/shared/api-client";
 import * as maintenance from "../src/maintenance/maintenance-client";
@@ -15,6 +15,9 @@ vi.mock("../src/knowledge/PdfReader", () => ({
     <div data-testid="mock-pdf-reader" data-title={title} data-base64={base64} data-focus-excerpt={focus?.excerpt ?? ""}>PDF viewer</div>,
 }));
 vi.mock("../src/shared/WorkspaceTopbar", () => ({ WorkspaceTopbar: () => null }));
+const liveChanges = vi.hoisted(() => ({ listeners: new Set<() => void>(),
+  subscribe: (listener: () => void) => { liveChanges.listeners.add(listener); return () => { liveChanges.listeners.delete(listener); }; } }));
+vi.mock("../src/notifications/NotificationProvider", () => ({ useNotifications: () => ({ subscribeChanges: liveChanges.subscribe }) }));
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const caseId = "11111111-1111-4111-8111-111111111111";
@@ -63,6 +66,30 @@ async function writeNotes() {
 }
 
 describe("maintenance case actions", () => {
+  it("receives external case/history updates without losing typed notes", async () => {
+    const { getCase, openCase, view } = openReviews();
+    await openCase(); await writeNotes();
+    const explanation = screen.getByLabelText("Reporter explanation");
+    getCase.mockResolvedValue({ ...assigned, revision: 3 });
+    vi.mocked(maintenance.listMaintenanceHistory).mockResolvedValue({ items: [
+      { sequence: 1, message: "Reporter replied from another session", occurredAt: "2026-12-05T01:00:00Z" },
+    ], nextCursor: null });
+    await act(async () => { for (const listener of liveChanges.listeners) listener(); });
+    expect(await screen.findByText("Reporter replied from another session")).toBeTruthy();
+    expect(screen.getByLabelText("Reporter explanation")).toBe(explanation);
+    expect(explanation).toHaveProperty("value", "Step 3 now names the right menu.");
+    view.unmount(); expect(liveChanges.listeners.size).toBe(0);
+  });
+
+  it("drops loaded case content when realtime reconciliation reports revoked access", async () => {
+    const { getCase, openCase } = openReviews();
+    await openCase(); await writeNotes();
+    getCase.mockRejectedValue(new api.ApiError(404, "Case unavailable"));
+    await act(async () => { for (const listener of liveChanges.listeners) listener(); });
+    expect(await screen.findByText("That case is unavailable")).toBeTruthy();
+    expect(screen.queryByLabelText("Reporter explanation")).toBeNull();
+    expect(screen.queryByText("Step 3 is wrong.")).toBeNull();
+  });
   it("keeps the case and the reviewer's notes when a decision fails, then shows the latest case", async () => {
     const { getCase, openCase } = openReviews();
     const resolve = vi.spyOn(maintenance, "resolveMaintenanceCase")

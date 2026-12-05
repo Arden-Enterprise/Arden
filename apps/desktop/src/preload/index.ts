@@ -10,6 +10,11 @@ contextBridge.exposeInMainWorld("ardenDesktop", {
   pasteIntoEditor: (): Promise<void> => ipcRenderer.invoke("arden:editor:paste"),
   startNotificationStream: (organizationId: string): Promise<void> => ipcRenderer.invoke("arden:notifications:start", organizationId),
   stopNotificationStream: (organizationId?: string): Promise<void> => ipcRenderer.invoke("arden:notifications:stop", organizationId),
+  subscribeSessionEvents: (listener: () => void): (() => void) => {
+    const handler = () => listener();
+    ipcRenderer.on("arden:session-event", handler);
+    return () => ipcRenderer.removeListener("arden:session-event", handler);
+  },
   subscribeNotificationEvents: (listener: (notificationId: string) => void): (() => void) => {
     const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
       if (typeof value === "string") listener(value);
