@@ -165,7 +165,8 @@ export type HistoryPage = {
 };
 
 export class MaintenanceError extends Error {
-  constructor(readonly code: "DENIED" | "CONFLICT" | "STALE" | "INVALID" | "UNAVAILABLE" | "EXPIRED") {
+  constructor(readonly code: "DENIED" | "CONFLICT" | "STALE" | "INVALID" | "UNAVAILABLE" | "EXPIRED"
+    | "REPORT_PAGE_OUT_OF_RANGE" | "REPORT_PAGE_UNVERIFIABLE" | "REPORT_PASSAGE_MISMATCH" | "REPORT_PASSAGE_UNVERIFIABLE") {
     super(code);
   }
 }

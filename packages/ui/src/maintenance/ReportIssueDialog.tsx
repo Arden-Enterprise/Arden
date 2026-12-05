@@ -1,9 +1,11 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { KnowledgeDialog } from "../knowledge/KnowledgeDialog";
 import { Icon } from "../shared/Icon";
 import { ApiError } from "../shared/api-client";
 
 const versionChip = (label: string) => /^\d/.test(label) ? `v${label}` : label;
+
+type ReportField = "description" | "page" | "passage";
 
 /**
  * Report dialog for one published version.
@@ -30,8 +32,10 @@ export function ReportIssueDialog({ title, versionLabel, busy, purpose = "report
   const errorId = useId();
   const descriptionErrorId = useId();
   const pageErrorId = useId();
+  const passageErrorId = useId();
   const descriptionInput = useRef<HTMLTextAreaElement>(null);
   const pageInput = useRef<HTMLInputElement>(null);
+  const passageInput = useRef<HTMLInputElement>(null);
   const requestKeys = useRef<Record<"report" | "review", { payload: string; key: string } | null>>({
     report: null,
     review: null,
@@ -40,28 +44,33 @@ export function ReportIssueDialog({ title, versionLabel, busy, purpose = "report
   const [description, setDescription] = useState("");
   const [page, setPage] = useState("");
   const [passage, setPassage] = useState("");
-  const [invalidField, setInvalidField] = useState<"description" | "page" | null>(null);
+  const [validation, setValidation] = useState<{ field: ReportField; message: string } | null>(null);
   const [failure, setFailure] = useState<{ message: string; recovery: "retry" | "edit" | "blocked" } | null>(null);
   const [caseId, setCaseId] = useState<string | null>(null);
   const reviewing = mode === "review";
   const showModeToggle = canStartReview && Boolean(onSubmitReview);
-  const descriptionInvalid = invalidField === "description";
-  const pageInvalid = invalidField === "page";
-  const editField = (field?: "description" | "page") => {
-    if (invalidField === field) setInvalidField(null);
+  const descriptionInvalid = validation?.field === "description";
+  const pageInvalid = validation?.field === "page";
+  const passageInvalid = validation?.field === "passage";
+  useEffect(() => {
+    if (!busy && validation) {
+      const inputs = { description: descriptionInput, page: pageInput, passage: passageInput };
+      inputs[validation.field].current?.focus();
+    }
+  }, [busy, validation]);
+  const editField = (field: ReportField) => {
+    if (validation?.field === field || (field === "page" && passageInvalid)) setValidation(null);
     if (failure?.recovery !== "blocked") setFailure(null);
   };
   const submit = async () => {
     const text = description.trim();
     if (text.length < 1) {
-      setInvalidField("description");
-      descriptionInput.current?.focus();
+      setValidation({ field: "description", message: "Describe the issue." });
       return;
     }
     const parsedPage = page.trim() === "" ? undefined : Number(page);
     if (parsedPage !== undefined && (!Number.isInteger(parsedPage) || parsedPage < 1 || parsedPage > 10000)) {
-      setInvalidField("page");
-      pageInput.current?.focus();
+      setValidation({ field: "page", message: "Enter a page from 1 to 10,000." });
       return;
     }
     // Keep independent idempotency keys per mode so an intervening review attempt never replaces a pending report's key.
@@ -69,7 +78,7 @@ export function ReportIssueDialog({ title, versionLabel, busy, purpose = "report
     const existing = requestKeys.current[mode];
     const current = existing?.payload === payload ? existing : { payload, key: crypto.randomUUID() };
     requestKeys.current[mode] = current;
-    setInvalidField(null);
+    setValidation(null);
     setFailure(null);
     try {
       const submitHandler = reviewing && onSubmitReview ? onSubmitReview : onSubmit;
@@ -79,6 +88,14 @@ export function ReportIssueDialog({ title, versionLabel, busy, purpose = "report
       }));
     } catch (cause) {
       const status = cause instanceof ApiError ? cause.status : 0;
+      if (cause instanceof ApiError && status === 400) {
+        const field = cause.code?.startsWith("REPORT_PAGE_") ? "page"
+          : cause.code?.startsWith("REPORT_PASSAGE_") ? "passage" : null;
+        if (field) {
+          setValidation({ field, message: cause.message });
+          return;
+        }
+      }
       const blocked = status === 401 || status === 403 || status === 404;
       const retryable = status === 0 || status === 408 || status === 429 || status >= 500;
       const message = status === 401 ? "Sign in again to continue."
@@ -131,12 +148,14 @@ export function ReportIssueDialog({ title, versionLabel, busy, purpose = "report
               aria-invalid={pageInvalid || undefined} aria-describedby={pageInvalid ? pageErrorId : undefined}
               onChange={(event) => { setPage(event.target.value); editField("page"); }} />
           </label>
-          {pageInvalid && <small id={pageErrorId} className="field-error" role="alert">Enter a page from 1 to 10,000.</small>}
+          {pageInvalid && <small id={pageErrorId} className="field-error" role="alert">{validation.message}</small>}
         </div>
         <label className="island-field" htmlFor={passageId}>
           <span>Passage</span>
-          <input id={passageId} value={passage} disabled={busy} maxLength={500}
-            onChange={(event) => { setPassage(event.target.value); editField(); }} />
+          <input id={passageId} ref={passageInput} value={passage} disabled={busy} maxLength={500}
+            aria-invalid={passageInvalid || undefined} aria-describedby={passageInvalid ? passageErrorId : undefined}
+            onChange={(event) => { setPassage(event.target.value); editField("passage"); }} />
+          {passageInvalid && <small id={passageErrorId} className="field-error" role="alert">{validation.message}</small>}
         </label>
       </fieldset>
       {failure && <p id={errorId} className="field-error" role="alert">{failure.message}</p>}

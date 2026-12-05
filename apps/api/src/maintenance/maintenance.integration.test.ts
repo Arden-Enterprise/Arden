@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ArdenRepository } from "../db/repository.js";
 import { MaintenanceCaseService } from "./case-service.js";
 import { MaintenanceError } from "./contracts.js";
+import { comparisonPdf } from "../knowledge/pdf-text.test-support.js";
 
 // Requires a disposable, fully migrated arden_test_* database reached by its owner login (CI's
 // ARDEN_TEST_DATABASE_URL). The service runs through a restricted login created for this file only.
@@ -112,7 +113,7 @@ async function seed(target: Pool) {
     [documentId, org, author.membershipId, department]);
     const draftVersion = await client.query<{ shared_draft_version_id: string }>(`INSERT INTO working_version
         (document_id, version_no, file_uri, mime_type, content_hash)
-      VALUES ($1, 3, 'arden-private-object://flow4-v3', 'text/plain', $2) RETURNING id AS shared_draft_version_id`,
+      VALUES ($1, 3, 'arden-private-object://flow4-v3.pdf', 'application/pdf', $2) RETURNING id AS shared_draft_version_id`,
     [documentId, hash]);
     const submission = await client.query<{ submission_id: string }>(`INSERT INTO review_submission (
         private_version_id, working_version_id, submitted_by_id, target_scope, status,
@@ -120,7 +121,7 @@ async function seed(target: Pool) {
         policy_version, file_uri, mime_type, content_hash, submit_request_id,
         publication_state, review_rule, request_type, proposed_reader_policy_id, approved_reader_policy_id)
       VALUES (NULL, $1, $2, 'ORGANIZATION', 'APPROVED', $3, $4, 3, $5, 'IT Support Guide', 'INTERNAL',
-        1, 'arden-private-object://flow4-v3', 'text/plain', $6, $7, 'ACTIVE', 'GRANT_SCOPE', 'CONTENT', $8, $8)
+        1, 'arden-private-object://flow4-v3.pdf', 'application/pdf', $6, $7, 'ACTIVE', 'GRANT_SCOPE', 'CONTENT', $8, $8)
       RETURNING id AS submission_id`,
     [draftVersion.rows[0]?.shared_draft_version_id, author.membershipId, org, documentId, department, hash, randomUUID(),
       readerSelectionId]);
@@ -129,7 +130,7 @@ async function seed(target: Pool) {
     await client.query(`INSERT INTO published_version (id, review_submission_id, knowledge_base_id,
         title, version_no, file_uri, content_hash, document_id, classification, owner_department_id,
         valid_from, author_id, reader_policy_id)
-      VALUES ($1, $2, $3, 'IT Support Guide', 3, 'arden-private-object://flow4-v3', $4, $5, 'INTERNAL', $6, now(), $7, $8)`,
+      VALUES ($1, $2, $3, 'IT Support Guide', 3, 'arden-private-object://flow4-v3.pdf', $4, $5, 'INTERNAL', $6, now(), $7, $8)`,
     [versionId, submission.rows[0]?.submission_id, knowledgeBase.rows[0]?.knowledge_base_id, hash, documentId, department,
       author.membershipId, readerSelectionId]);
     await client.query(`INSERT INTO current_publication (document_id, organization_id, published_version_id,
@@ -163,6 +164,7 @@ describe.skipIf(!adminUrl)("maintenance manual path on disposable PostgreSQL", (
     if (runtime.superuser || runtime.bypass) throw new Error("The maintenance check connection must be the restricted API login");
     service = new MaintenanceCaseService(new ArdenRepository(pool, {
       read: async () => "Line 1\nLine 2",
+      readPdf: async () => comparisonPdf("Line 1. Line 2. Open the retired portal URL."),
     }).maintenance);
     const client = await pool.connect();
     try {
@@ -465,15 +467,19 @@ describe.skipIf(!adminUrl)("maintenance manual path on disposable PostgreSQL", (
     expect(new Set([...p1.items, ...p2.items].map((item) => item.caseId)).size).toBe(3);
 
     // 7. Hybrid case linking (T-21): synchronous intake auto-link, confirm, dismiss, and manual re-link under RLS.
+    const report = { origin: "READER_REPORT" as const, documentId, publishedVersionId: versionId,
+      description: "VPN client restart instruction step 4 points to the retired portal URL." };
+    const requestKey = randomUUID();
+    await expect(service.createCase(reporter.userId, org, {
+      ...report, anchor: { page: 6, passage: "Unrelated passage" },
+    }, requestKey)).rejects.toMatchObject({ code: "REPORT_PAGE_OUT_OF_RANGE" });
     const sim1 = await service.createCase(reporter.userId, org, {
-      origin: "READER_REPORT", documentId, publishedVersionId: versionId,
-      description: "VPN client restart instruction step 4 points to the retired portal URL.",
-      anchor: { page: 4, passage: "Open the retired portal URL." },
-    }, randomUUID());
+      ...report, anchor: { page: 1, passage: "Open the retired portal URL." },
+    }, requestKey);
     const sim2 = await service.createCase(reporter.userId, org, {
       origin: "READER_REPORT", documentId, publishedVersionId: versionId,
       description: "Step 4 VPN client restart instruction still links to the retired portal URL.",
-      anchor: { page: 4, passage: "Open the retired portal URL." },
+      anchor: { page: 1, passage: "Open the retired protal URL." },
     }, randomUUID());
     const autoLinked = await service.listRelated(reviewer.userId, org, sim2.caseId);
     expect(autoLinked).toContainEqual(expect.objectContaining({ caseId: sim1.caseId, linkOrigin: "SYSTEM_SUGGESTED" }));

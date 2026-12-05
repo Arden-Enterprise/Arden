@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
+import { PDFDocument, StandardFonts } from "pdf-lib";
 import { describe, expect, it } from "vitest";
 import type { ActorRecord, AnchorRecord, CaseEventRecord, CaseRecord, NotificationRecord, PublicationSubmission } from "./contracts.js";
 import { MaintenanceCaseService, type MaintenancePort, type MaintenanceTx } from "./case-service.js";
 import { publicationProofFromPointer } from "./publication-proof.js";
 import { MaintenanceError, canonicalIds } from "./contracts.js";
+import { comparisonPdf } from "../knowledge/pdf-text.test-support.js";
 
 const org = "11111111-1111-4111-8111-111111111111";
 const otherOrg = "22222222-2222-4222-8222-222222222222";
@@ -43,6 +45,10 @@ class MemoryMaintenance {
       readAnchor: async (document, version) => {
         const anchor = this.anchors.get(`${document}:${version}`);
         return anchor && anchor.organizationId === organizationId && this.readable.has(version) ? anchor : null;
+      },
+      readIntakeContent: async (anchor) => {
+        const source = this.versions.get(anchor.publishedVersionId);
+        return source?.pdfBase64 ? Buffer.from(source.pdfBase64, "base64") : source?.text ?? null;
       },
       canReadDocument: async (document) => [...this.anchors.values()]
         .some((anchor) => anchor.documentId === document && this.readable.has(anchor.publishedVersionId)),
@@ -159,6 +165,34 @@ describe("maintenance intake", () => {
     expect(memory.cases[0]).toMatchObject({ documentId, publishedVersionId: versionId, reporterStatus: "Submitted" });
   });
 
+  it("checks the reported PDF page first and only accepts a close passage from that page", async () => {
+    const memory = setup();
+    const pdf = await PDFDocument.create();
+    const font = await pdf.embedFont(StandardFonts.Helvetica);
+    pdf.addPage().drawText("The annual travel allowance is paid in December.", { font });
+    pdf.addPage().drawText("Taxi fare requires a valid receipt.", { font });
+    memory.versions.set(versionId, { documentId, text: null, mimeType: "application/pdf",
+      pdfBase64: Buffer.from(await pdf.save()).toString("base64") });
+    const service = serviceFor(memory, reporter);
+    const input = { origin: "READER_REPORT" as const, documentId, publishedVersionId: versionId, description: "Please verify the travel policy." };
+    const key = randomUUID();
+    await expect(service.createCase(reporter.userId, org, { ...input,
+      anchor: { page: 6, passage: "Unrelated text" } }, key)).rejects.toMatchObject({ code: "REPORT_PAGE_OUT_OF_RANGE" });
+    await expect(service.createCase(reporter.userId, org, { ...input,
+      anchor: { page: 2, passage: "The annual travel allowance is paid in December." } }, key))
+      .rejects.toMatchObject({ code: "REPORT_PASSAGE_MISMATCH" });
+    expect(await service.listCases(reporter.userId, org, "mine")).toHaveLength(0);
+    const validated = await service.createCase(reporter.userId, org, { ...input,
+      anchor: { page: 2, passage: "Taxi fares requires a valid reciept!" } }, key);
+    expect(validated).toMatchObject({ anchorPage: 2, anchorPassage: "Taxi fares requires a valid reciept!" });
+    await expect(service.createCase(reporter.userId, org, { ...input,
+      anchor: { passage: "Annual travel allowance is paid in December" } }, randomUUID()))
+      .resolves.toMatchObject({ anchorPage: null });
+    await expect(service.createCase(reporter.userId, org, { ...input,
+      anchor: { passage: "Board meetings are on Mondays." } }, randomUUID()))
+      .rejects.toMatchObject({ code: "REPORT_PASSAGE_MISMATCH" });
+  }, 20_000);
+
   it("keeps an independent report when the text changes", async () => {
     const memory = setup();
     const service = serviceFor(memory, reporter);
@@ -189,13 +223,14 @@ describe("maintenance intake", () => {
 
   it("pins an optional passage and lets a reviewer open a case without a reporter", async () => {
     const memory = setup();
+    memory.versions.set(versionId, { documentId, text: "Step 3. Restart the service." });
     const created = await serviceFor(memory, reviewer).createCase(reviewer.userId, org, {
       origin: "REVIEWER_INTAKE", documentId, publishedVersionId: versionId, description: "Check step 3.",
-      anchor: { page: 4, passage: "Restart the service." },
+      anchor: { passage: "Restart the service." },
     }, randomUUID());
     expect(created.kind).toBe("queue");
     expect(memory.cases[0]).toMatchObject({
-      origin: "REVIEWER_INTAKE", reporterMembershipId: null, anchorPage: 4, anchorPassage: "Restart the service.",
+      origin: "REVIEWER_INTAKE", reporterMembershipId: null, anchorPage: null, anchorPassage: "Restart the service.",
     });
     await expect(serviceFor(memory, author).createCase(author.userId, org, {
       origin: "REVIEWER_INTAKE", documentId, publishedVersionId: versionId, description: "Own document.",
@@ -823,9 +858,8 @@ describe("Flow 4 ADR 0045 governance, expiry, COI, B4 notices & pagination (T-19
     memory.anchors.get(`${documentId}:${versionId}`)!.isExpired = false;
     const created = await serviceWith(reporter).createCase(reporter.userId, org, {
       origin: "READER_REPORT", documentId, publishedVersionId: versionId, description: "Expires mid-case",
-      anchor: { page: 4, passage: "Restart service" },
     }, randomUUID());
-    expect(created).toMatchObject({ kind: "reporter", anchorPage: 4, anchorPassage: "Restart service" });
+    expect(created.kind).toBe("reporter");
     const claimed = await serviceWith(reviewer).claimCase(reviewer.userId, org, created.caseId, 1, randomUUID());
     if (claimed.kind !== "assigned") throw new Error("expected assigned");
     memory.proofs.set(documentId, { state: "pending", outcome: null, publishedVersionId: null, pinnedExpired: true } as never);
@@ -943,6 +977,8 @@ describe("Flow 4 T-20 PDF comparison, org AI opt-in, v3 quotes, and async backgr
     });
     memory.grants.add(reviewer.membershipId);
     const comparable = new Map<string, { documentId: string; text: string | null; isPdf?: boolean; reason?: "NO_TEXT" | "TOO_LARGE" }>();
+    memory.versions.set(versionId, { documentId, text: null,
+      pdfBase64: comparisonPdf("Old step 1.").toString("base64") });
     comparable.set(versionId, { documentId, text: "Page 1\nOld step 1.\n" + "a".repeat(25_000), isPdf: true });
     comparable.set(otherVersion, { documentId, text: "Page 1\nNew step 1.\n" + "a".repeat(25_000), isPdf: true });
 

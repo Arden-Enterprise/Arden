@@ -157,7 +157,7 @@ Consume the authoritative Core publication facts. The case link verifies submiss
 
 | ID | Observable behavior |
 | --- | --- |
-| MA-01 | Authorized report pins exact version and optional passage. A retry returns one outcome, independent reports remain separate, stale/denied inputs neither leak info nor write a case. |
+| MA-01 | Authorized intake pins the exact readable version. Page and passage are optional. Core checks that any supplied PDF page exists, then checks that any supplied passage closely matches text on that page. Without a page, any page in the reported PDF or the reported note's text can supply the match. Minor typos and spacing or punctuation differences are accepted. Invalid or unverifiable fields block submission and can be corrected or cleared. A retry returns one outcome, independent reports remain separate, stale/denied inputs neither leak info nor write a case. |
 | MA-02 | Exactly one eligible independent reviewer claims. Author/wrong scope cannot claim. Admin can reassign with audit. Grant loss blocks the former assignee immediately. |
 | MA-03 | Reporter sees the proper status and allowed messages. Revocation yields the minimal case projection. Loss of membership denies the case. Peers and authors see only their permitted projections. |
 | MA-04 | Case events persist with state updates, paginate deterministically, appear in the authorized timeline and redact other audience data. Notifications deduplicate and reauthorize on open. |

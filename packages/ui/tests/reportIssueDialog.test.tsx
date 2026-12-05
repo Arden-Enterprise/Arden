@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ReportIssueDialog } from "../src/maintenance/ReportIssueDialog";
 
+import { ApiError } from "../src/shared/api-client";
 import { installTestDialogs } from "./dialogTestSupport";
 
 let restoreDialogs: () => void;
@@ -90,4 +91,28 @@ describe("report an issue dialog", () => {
     expect(keys).toHaveLength(2);
     expect(keys[1]).not.toBe(keys[0]);
   });
+
+  it.each([
+    ["Page", "REPORT_PAGE_OUT_OF_RANGE", "That page is outside this PDF."],
+    ["Passage", "REPORT_PASSAGE_MISMATCH", "Use a passage from the reported version and page."],
+  ])("shows a server validation error at %s and lets the reporter clear it", async (field, code, message) => {
+    const submitReport = vi.fn().mockRejectedValueOnce(new ApiError(400, message, code)).mockResolvedValue("case");
+
+    render(<ReportIssueDialog title="IT Support Guide" versionLabel="v3" busy={false} onClose={() => undefined}
+      onSubmit={submitReport} onViewReports={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText("What needs attention?"), { target: { value: "Please check this." } });
+    const input = screen.getByLabelText(field);
+    fireEvent.change(input, { target: { value: field === "Page" ? "6" : "Unrelated passage" } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit report", hidden: true }));
+    expect((await screen.findByRole("alert")).textContent).toBe(message);
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(input);
+    expect(submitReport).toHaveBeenCalledTimes(1);
+    fireEvent.change(input, { target: { value: "" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Submit report", hidden: true }));
+    expect((await screen.findByRole("status")).textContent).toContain("Report sent");
+    expect(submitReport).toHaveBeenLastCalledWith("Please check this.", expect.any(String), { page: undefined, passage: undefined });
+  });
+
 });

@@ -12,9 +12,13 @@ import { compareLines, type DiffRow } from "./diff.js";
 import { type PublicationProof } from "./publication-proof.js";
 import { actorCanReviewCase, projectCase, type CaseAccess } from "./policy.js";
 
+import { extractPdfReportText } from "../knowledge/pdf-text.js";
+import { matchesReportPassage } from "./report-passage.js";
+
 export interface MaintenanceTx {
   actor(): Promise<ActorRecord | null>;
   readAnchor(documentId: string, publishedVersionId: string): Promise<AnchorRecord | null>;
+  readIntakeContent(anchor: AnchorRecord): Promise<string | Buffer | null>;
   /** The caller can read the document's current publication; a replaced pin does not hide the case. */
   canReadDocument(documentId: string): Promise<boolean>;
   /** The actor may review this exact published version (decision 0015/0043/0045). */
@@ -191,6 +195,30 @@ export class MaintenanceCaseService {
       : tx.readVersionText(publishedVersionId);
   }
 
+  private async verifyReportLocation(tx: MaintenanceTx, publication: AnchorRecord, location: IntakeInput["anchor"]): Promise<void> {
+    const page = location?.page;
+    const passage = location?.passage?.trim();
+    if (page === undefined && !passage) return;
+
+    const source = await tx.readIntakeContent(publication);
+    let text = typeof source === "string" ? source : null;
+    if (Buffer.isBuffer(source)) {
+      const extracted = await extractPdfReportText(source, page, Boolean(passage));
+      if ("reason" in extracted) {
+        if (extracted.reason === "PAGE_OUT_OF_RANGE") throw new MaintenanceError("REPORT_PAGE_OUT_OF_RANGE");
+        throw new MaintenanceError(page !== undefined && !passage ? "REPORT_PAGE_UNVERIFIABLE" : "REPORT_PASSAGE_UNVERIFIABLE");
+      }
+      text = extracted.text;
+    } else if (page !== undefined) {
+      throw new MaintenanceError("REPORT_PAGE_UNVERIFIABLE");
+    }
+    if (!passage) return;
+    if (!text?.trim()) throw new MaintenanceError("REPORT_PASSAGE_UNVERIFIABLE");
+    if (!text.split("\f").some(section => matchesReportPassage(section, passage))) {
+      throw new MaintenanceError("REPORT_PASSAGE_MISMATCH");
+    }
+  }
+
   createCase(userId: string, organizationId: string, input: IntakeInput, requestKey: string): Promise<CaseProjection> {
     assertUuid(organizationId);
     assertUuid(input.documentId);
@@ -226,6 +254,7 @@ export class MaintenanceCaseService {
         );
         if (!allowed) throw new MaintenanceError("DENIED");
       }
+      await this.verifyReportLocation(tx, anchor, input.anchor);
       const now = new Date().toISOString();
       const row: CaseRecord = {
         caseId: randomUUID(), organizationId, origin: input.origin,

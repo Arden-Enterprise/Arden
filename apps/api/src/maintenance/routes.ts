@@ -2,6 +2,13 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { MaintenanceError, canonicalIds, type IntakeInput } from "./contracts.js";
 import type { MaintenanceCaseService } from "./case-service.js";
 
+const reportLocationErrors: Partial<Record<MaintenanceError["code"], string>> = {
+  REPORT_PAGE_OUT_OF_RANGE: "That page is outside this PDF. Enter a page shown in the PDF or leave it blank.",
+  REPORT_PAGE_UNVERIFIABLE: "Arden couldn’t verify that page. Check the PDF or leave Page blank.",
+  REPORT_PASSAGE_MISMATCH: "Use text from the reported version. If you entered a page, use text from that page.",
+  REPORT_PASSAGE_UNVERIFIABLE: "Arden couldn’t read the text to verify this passage. Leave Passage blank and include it in the issue description.",
+};
+
 export function registerMaintenanceRoutes(app: FastifyInstance, service: MaintenanceCaseService | undefined,
   actor: (request: FastifyRequest, reply: FastifyReply) => Promise<{ userId: string } | null>, uuid: string) {
   const base = "/api/v1/organizations/:organizationId/knowledge/maintenance";
@@ -24,6 +31,8 @@ export function registerMaintenanceRoutes(app: FastifyInstance, service: Mainten
       return await work(user.userId);
     } catch (error) {
       if (!(error instanceof MaintenanceError)) throw error;
+      const locationError = reportLocationErrors[error.code];
+      if (locationError) return reply.code(400).send({ error: { code: error.code, message: locationError } });
       const status = error.code === "INVALID" ? 400 : error.code === "DENIED" ? 404 : error.code === "UNAVAILABLE" ? 503 : 409;
       const code = error.code === "DENIED" ? "MAINTENANCE_UNAVAILABLE"
         : error.code === "STALE" ? "MAINTENANCE_STALE"

@@ -132,6 +132,29 @@ class PgMaintenanceTx implements MaintenanceTx {
     };
   }
 
+  async readIntakeContent(anchor: AnchorRecord): Promise<string | Buffer | null> {
+    if (!this.content) return null;
+    // Intake runs before there is an assignee. Use the reader's current publication access.
+    const result = await this.client.query<{ file_uri: string; content_hash: string }>(`
+      SELECT pv.file_uri, pv.content_hash
+        FROM published_version pv
+        JOIN current_publication cp ON cp.published_version_id = pv.id
+       WHERE pv.id = $1 AND pv.document_id = $2 AND cp.organization_id = $3 AND pv.content_hash = $4
+         AND pv.id IN (SELECT id FROM readable_document_versions(pv.document_id))`,
+    [anchor.publishedVersionId, anchor.documentId, this.organizationId, anchor.contentHash]);
+    const row = result.rows[0];
+    if (!row) return null;
+    try {
+      if (row.file_uri.endsWith(".pdf")) {
+        const bytes = await this.content.readPdf?.(row.file_uri, row.content_hash);
+        return bytes && bytes.length <= maxMaintenancePdfBytes && bytes.subarray(0, 5).equals(pdfMagicHeader) ? bytes : null;
+      }
+      return visibleVersionText(await this.content.read(row.file_uri, row.content_hash), "text/plain");
+    } catch {
+      return null;
+    }
+  }
+
   async canReadDocument(documentId: string): Promise<boolean> {
     // Runs under the caller's publication RLS: true only when they can read the document's current publication.
     const result = await this.client.query(`SELECT 1 FROM current_publication cp
