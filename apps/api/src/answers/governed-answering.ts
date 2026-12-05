@@ -121,7 +121,14 @@ function isFormSource(source: AuthorizedAiSource): boolean {
 
 function exactLookupSources(sources: AuthorizedAiSource[], query: string): AuthorizedAiSource[] {
   const subject = namedLookupSubject(query);
-  return subject ? sources.filter((source) => normalizeTitle(source.title) === subject) : [];
+  if (!subject) return [];
+  const exact = sources.filter((source) => normalizeTitle(source.title) === subject);
+  if (exact.length) return exact;
+  return sources.filter((source) => {
+    const title = normalizeTitle(source.title);
+    const type = normalizeTitle(source.management?.type ?? "");
+    return type && (subject === `${title} ${type}` || subject === `${type} ${title}`);
+  });
 }
 
 function documentSummaryAnswer(summary: ReaderSummaryResult): StoredAnswer {

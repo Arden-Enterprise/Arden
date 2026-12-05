@@ -378,6 +378,14 @@ appear for explicit document or form requests. A combined form and policy
 request shows the cited policy answer and the requested form. Cards omit
 the routine **Current** badge and retain expiry notices.
 
+For a knowledge answer, Arden-AI v3 presents passages from the authorized
+chunks with short identifiers. The model selects the supporting identifiers,
+and Arden-AI resolves them to the original text. This avoids losing an answer
+when the model changes the wording of a quotation. Core verifies the original
+chunk and publication access before exposing a citation. Explicit document
+lookup also recognizes the exact title followed or preceded by its type, such
+as “Domestic Business Travel procedure”, and searches the matching publication.
+
 | Acceptance | Expected behavior |
 | --- | --- |
 | F13 answer with multiple retrieval candidates | Show the answer and cited passages. Opening a citation targets its exact version, page and anchor. |
