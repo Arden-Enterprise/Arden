@@ -44,6 +44,18 @@ function openAdmin() {
 }
 
 describe("organization admin manual findings", () => {
+  it("shows only the sections Root turned on and loads when the grants list is forbidden", async () => {
+    vi.mocked(apiClient.loadOrganizationAdministration).mockResolvedValue({ ...administration, permissions: ["MEMBERS"] });
+    vi.mocked(apiClient.listReviewerGrants).mockRejectedValue(new ApiError(404, "This resource is not available.", "RESOURCE_NOT_AVAILABLE"));
+    openAdmin();
+    expect(await screen.findByRole("tab", { name: /Members/i })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /Invitations/i })).toBeTruthy();
+    for (const hidden of [/Departments/i, /Review permissions/i, /Documents/i, /Sharing/i]) {
+      expect(screen.queryByRole("tab", { name: hidden })).toBeNull();
+    }
+    expect(screen.queryByText(/Couldn’t load administration/)).toBeNull();
+  });
+
   it("shows department creation failures beside the name field", async () => {
     vi.mocked(apiClient.createDepartment).mockRejectedValue(new ApiError(500, "Could not create department.", "INTERNAL_ERROR"));
     openAdmin();

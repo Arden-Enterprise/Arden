@@ -501,6 +501,7 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
       expect.objectContaining({ id: ids.ownerMembership, isOrganizationAdmin: true }),
       expect.objectContaining({ id: ids.managerMembership, name: "Synthetic Manager", isOrganizationAdmin: false, roleNames: expect.arrayContaining(["Department Administrator"]) }),
     ]));
+    expect(administration?.permissions).toEqual(expect.arrayContaining(["MEMBERS", "REVIEWER_GRANTS"]));
     await expect(repository.getOrganizationAdministration(ids.manager, ids.organization)).resolves.toBeNull();
     await expect(repository.getOrganizationAdministration(ids.owner, randomUUID())).resolves.toBeNull();
 
