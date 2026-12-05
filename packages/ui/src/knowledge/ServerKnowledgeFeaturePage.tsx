@@ -30,7 +30,7 @@ import { ownerDepartment, ownerPrimaryDepartment } from "./readerSelection";
 import { ResponsibleDepartmentPicker } from "./ResponsibleDepartmentPicker";
 import { KnowledgeCatalogEditor } from "./KnowledgeCatalogEditor";
 import { KnowledgeMasterList } from "./KnowledgeMasterList";
-import { emptyLibraryFilters, todayIso } from "./KnowledgeLibraryBrowse";
+import { DocumentRegister, emptyLibraryFilters, filterLibrary, todayIso } from "./KnowledgeLibraryBrowse";
 import { KnowledgeHomeBrowse } from "./KnowledgeHomeBrowse";
 import { SubmissionRegister } from "./SubmissionRegister";
 import { PublishingDraftPicker, type PublishingSource } from "./PublishingDraftPicker";
