@@ -139,7 +139,13 @@ The server-backed `Document text` field keeps one compact formatting toolbar (No
 
 ## Knowledge-context naming refinement (23 November 2026)
 
-**My Workspace** opens owned Notes and PDFs. Its right Ask Arden sidebar uses the
+**Workspace** opens on Private, with an in-page switch to Shared. Both views use
+a bordered file table in the Publishing style, visible search, and one disclosure
+for scope-specific filters. The heading, view switch, search and table use the same
+layout in both views so they do not move when switching. Active filters are visible
+when the disclosure is closed. Only Private offers file creation; Shared rows say
+why they are there (department, selected
+members, direct share, or other readable). The right Ask Arden sidebar uses the
 saved item currently open. Switching items or editing the note resets the sidebar.
 **Publishing** is the entry for Drafts, Submissions and New draft. Creating a review
 draft copies an owned saved source. Share with people opens a separate named-member dialog.

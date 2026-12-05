@@ -247,7 +247,7 @@ export function GraphOutlineView({
               }}
               onKeyDown={(event) => handleRowKeyDown(event, row, index)}
             >
-              <div role="gridcell" className="graph-treegrid-name" style={{ paddingLeft: `${(row.level - 1) * 18 + 10}px` }}>
+              <div role="gridcell" className="graph-treegrid-name" style={{ paddingLeft: `${(row.level - 1) * 18}px` }}>
                 {row.hasChildren ? (
                   <button
                     type="button"

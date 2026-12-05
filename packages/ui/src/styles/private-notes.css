@@ -184,13 +184,14 @@
 .arden-app-shell .pn-header-button { width: 32px; height: 32px; border-radius: 8px; }
 .arden-app-shell .pn-star.is-on { color: var(--arden-warning); }
 .arden-app-shell .pn-page-body, .arden-app-shell .pn-trash, .arden-app-shell .pn-archive { width: 100%; max-width: 760px; margin: 0 auto; padding: 36px 32px 96px; }
-.arden-app-shell .workspace-overview { display: grid; gap: 12px; max-width: 1120px; }
-.workspace-overview-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.arden-app-shell .workspace-inventory-content { max-width: none; grid-template-rows: minmax(0, 1fr); }
+.workspace-inventory-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable both-edges; }
+.arden-app-shell .workspace-inventory-scroll > .workspace-scroll-content { padding: 0; }
+.workspace-overview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; width: 100%; max-width: 1320px; margin-inline: auto; padding: 16px 16px 40px; }
+.workspace-overview-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: var(--arden-control-lg); }
 .workspace-overview-actions { display: flex; align-items: center; gap: 8px; }
-.arden-app-shell:not(.is-nav-collapsed) .workspace-compact-route { display: none; }
-@media (max-width: 899px) {
-  .arden-app-shell:not(.is-nav-collapsed) .workspace-compact-route { display: inline-flex; }
-}
+.workspace-file-views { justify-self: start; width: fit-content; }
+.arden-app-shell .workspace-file-views button { min-width: 74px; }
 .arden-app-shell .pn-page-body > .workspace-search,
 .arden-app-shell .pn-trash, .arden-app-shell .pn-archive { padding-top: 112px; }
 .arden-app-shell .pn-page-heading { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; min-width: 0; }
@@ -214,25 +215,40 @@
 .arden-app-shell .pn-card-copy, .arden-app-shell .pn-trash-copy { display: grid; flex: 1 1 200px; gap: 2px; min-width: 0; }
 .arden-app-shell .pn-card-copy strong, .arden-app-shell .pn-trash-copy strong { overflow-wrap: anywhere; font-size: 14px; font-weight: 600; }
 .arden-app-shell .pn-card-copy span, .arden-app-shell .pn-trash-copy span { color: var(--arden-text-secondary); font-size: 12px; }
-.workspace-list-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
-.workspace-list-controls .workspace-search { flex: 1 1 200px; max-width: 420px; }
-.arden-app-shell .workspace-item-row {
-  display: flex; align-items: center; padding-right: 8px; min-width: 0;
-  border: 1px solid var(--arden-border); border-radius: 10px; background: var(--arden-surface-base);
+.workspace-list-controls { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+.workspace-list-controls .workspace-search { flex: 1; min-width: 0; max-width: 420px; }
+.arden-app-shell .workspace-browse-controls .workspace-search { display: flex; }
+.workspace-filters-button { display: inline-flex; align-items: center; gap: 7px; flex: none; }
+.workspace-filter-fields:not([hidden]) {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 12px;
+  margin-bottom: 12px; padding: 12px; border: 1px solid var(--arden-border); border-radius: 12px;
+  background: var(--arden-surface-base);
 }
-.arden-app-shell .workspace-item-row:hover,
-.arden-app-shell .workspace-item-row:focus-within { background: var(--arden-surface-raised); }
-.arden-app-shell .workspace-item-row .pn-card { flex: 1; min-width: 0; border: 0; background: transparent; padding: 10px 12px; }
-.arden-app-shell .workspace-list-date {
-  flex: none; margin-inline: 8px 12px; color: var(--arden-text-secondary); font-size: 12px;
+.workspace-filter-field { display: grid; gap: 4px; min-width: 0; color: var(--arden-text-secondary); font-size: 12px; }
+.workspace-filter-field select {
+  min-width: 0; width: 100%; padding: 6px 8px; border: 1px solid var(--arden-border-strong);
+  border-radius: 8px; color: var(--arden-text-primary); background: var(--arden-surface-raised); font: inherit;
 }
-@media (max-width: 639px) {
-  .arden-app-shell .workspace-list-date { display: none; }
+.workspace-active-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 0 12px; }
+.workspace-active-filters > span {
+  max-width: 100%; overflow-wrap: anywhere; padding: 3px 8px; border-radius: 6px;
+  background: var(--arden-surface-raised); color: var(--arden-text-secondary); font-size: 12px;
+}
+.workspace-file-list .island-row-name { padding-block: 8px; }
+.workspace-table-status { margin: 0; padding-block: 8px; }
+@container workspace (max-width: 640px) {
+  .workspace-file-list .island-row:not(.is-head) {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; padding: 4px 8px 8px;
+  }
+  .workspace-file-list .library-row-date { grid-column: 1; padding-inline-start: 28px; }
+  .workspace-file-list .library-row-date:empty { display: none; }
+  .workspace-file-list .island-row-cell:last-child { grid-column: 2; grid-row: 1; }
 }
 .arden-app-shell .workspace-item-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.arden-app-shell .workspace-item-meta > span { min-width: 0; overflow-wrap: anywhere; }
 .arden-app-shell .workspace-format-tag {
   display: inline-flex; width: fit-content; align-items: center; border: 1px solid var(--arden-border);
-  border-radius: 5px; padding: 0 5px; line-height: 16px; color: var(--arden-text-secondary); font-size: 11px;
+  border-radius: 6px; padding: 0 5px; line-height: 16px; color: var(--arden-text-secondary); font-size: 11px;
 }
 .arden-app-shell .workspace-item-heading-copy { display: grid; min-width: 0; gap: 4px; }
 .arden-app-shell .workspace-note-format { margin-right: 6px; }
@@ -314,6 +330,8 @@
 }
 @media (max-width: 639px) {
   .arden-app-shell .pn-page { padding-top: 0; }
+  .workspace-inventory-scroll { scrollbar-width: thin; }
+  .workspace-overview { padding: 12px 12px 112px; }
   .arden-app-shell .pn-trash, .arden-app-shell .pn-archive { padding-top: 24px; }
   .arden-app-shell .pn-page-status { margin-top: 12px; }
   .arden-app-shell .pn-row, .arden-app-shell .pn-row-main { height: 36px; }

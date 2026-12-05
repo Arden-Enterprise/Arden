@@ -115,6 +115,10 @@ The requester approved this Home and Workspace layout on 3 December 2026 (refine
 
 Desktop navigation fades in the destination page while preserving screen state. Handbook pagination animates the results grid, and the Workspace, Shared and Private branches fade in when expanded. These transitions respect reduced motion.
 
+**Workspace file browsing (F10-AC7 refinement, 5 December 2026).** The requester clarified that Workspace should show both shared files (including department and person-to-person sharing) and private files. Keep the default Private entry and existing bookmarks, with a visible switch between Private and Shared in the page on both clients. Shared combines department and selected-member publications, direct shares, and already-readable legacy entries in one list. Organization-wide publications stay in Knowledge Base. Private remains the owner's inventory. No access, authorship, or publishing rule changes.
+
+Keep search visible and expose additional fields behind one Filters control. Shared supports format, share type, owning department, person, shared date, and sort. Private supports format, folder, favorites, date added, and sort. Filters combine before ten-item pagination; changing a filter returns to page one, and clearing filters does not erase the search. Existing sidebar groups and reader links still open their corresponding views. Show only authorized results and derive filter options and counts from those results.
+
 | Acceptance ID | Complete path to verify | Evidence / remaining |
 | --- | --- | --- |
 | F10-AC1 | Current effective publication references exactly the approved content/policy and has separate review/publication audit evidence; no partial or unapproved version becomes visible. | G1: main publishes in the approval transaction; branch prepares/indexes before atomic activation. Resolve before dependent changes. |
@@ -122,7 +126,7 @@ Desktop navigation fades in the destination page while preserving screen state. 
 | F10-AC3 | Published reading, search, RAG and history apply the same current-access/version policy; unpublish/revoke/re-publish and historical citation behavior match the accepted contract. | Branch removal of temporal validity and republish authority require explicit integration reconciliation. |
 | F10-AC4 | Direct withdrawal requires current same-organization Admin authority, reason and audit. Reviewer grants alone are refused without side effects. Existing author-request review remains separate. | [ADR 0024 GWD-01–04](../decisions/0024-admin-only-direct-withdrawal.md); forward operator 0038, API/UI and real post-ownership database verification. PR #52 only, not deployment. |
 | F10-AC6 | Knowledge Base (`/knowledge-base`, legacy `/master-list` alias) requests Organization publications. Search and filters operate on that list. Home's type and handbook shortcuts open Knowledge Base with their corresponding filter preselected. When a selected publication is missing, inaccessible, or has restricted readership, its Knowledge Base link shows an unavailable state. | Verify scope selection, shortcuts, search, reader return and reload in the shared renderer. |
-| F10-AC7 | Home shows type shortcuts, six Handbooks per page, and an inline Newly published table with current Organization publications. Workspace groups private browsing and shared discovery. | Verify paging, scoped table order, Share and Private navigation, exact-document opening, and return or reload from the reader. |
+| F10-AC7 | Home shows type shortcuts, six Handbooks per page, and an inline Newly published table with current Organization publications. Workspace offers Private and Shared with searchable, filterable inventories. | Verify paging, scoped table order, switching between Workspace inventories, combined filters, source isolation, exact-document opening, and return or reload from the reader. |
 
 ## Published version history and update comparison
 

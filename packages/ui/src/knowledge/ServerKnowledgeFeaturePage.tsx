@@ -30,7 +30,7 @@ import { ownerDepartment, ownerPrimaryDepartment } from "./readerSelection";
 import { ResponsibleDepartmentPicker } from "./ResponsibleDepartmentPicker";
 import { KnowledgeCatalogEditor } from "./KnowledgeCatalogEditor";
 import { KnowledgeMasterList } from "./KnowledgeMasterList";
-import { DocumentRegister, emptyLibraryFilters, filterLibrary, todayIso } from "./KnowledgeLibraryBrowse";
+import { emptyLibraryFilters, todayIso } from "./KnowledgeLibraryBrowse";
 import { KnowledgeHomeBrowse } from "./KnowledgeHomeBrowse";
 import { SubmissionRegister } from "./SubmissionRegister";
 import { PublishingDraftPicker, type PublishingSource } from "./PublishingDraftPicker";
@@ -38,8 +38,9 @@ import { NewlyPublishedSection } from "./NewlyPublishedSection";
 import { useHomePublications } from "./useHomePublications";
 import { useKnowledgeScreenData } from "./useKnowledgeScreenData";
 import { SharedItemReader } from "./DirectShares";
-import { SharedWorkspaceList } from "../personal-workspace/SharedWorkspaceList";
-import { useSharedWorkspace, useSharedWorkspaceState, type SharedWorkspaceLocation } from "../personal-workspace/sharedWorkspace";
+import { emptySharedFilters, SharedWorkspaceList, useSharedWorkspaceBrowse } from "../personal-workspace/SharedWorkspaceList";
+import { WorkspaceFileViews } from "../personal-workspace/WorkspaceBrowseControls";
+import { sharedPublicationEntry, useSharedWorkspace, useSharedWorkspaceState } from "../personal-workspace/sharedWorkspace";
 import { DraftAuthorFields, DraftReviewer, KnowledgeMetadataFields, editableKnowledgeMetadata, effectiveVersion, minimumVersion } from "./KnowledgeMetadataFields";
 import { readerSelectionError } from "./TargetReadersField";
 import { RootPdfSubmissionForm } from "./RootPdfSubmissionForm";
@@ -218,6 +219,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   /** Decision 0034: the directly shared private item open in the read-only reader. */
   const [sharedItemId, setSharedItemId] = useState<string | null>(null);
   const [sharedGroup, setSharedGroup] = useState<SharedWorkspaceGroup>();
+  const [workspaceSharedFilters, setWorkspaceSharedFilters] = useState(emptySharedFilters);
   const [librarySection, setLibrarySection] = useState<"organization" | "shared" | "reports">("organization");
   const standaloneShared = useSharedWorkspaceState(platform, !sharedContext && librarySection === "shared" ? organizationId : null);
   const shared = sharedContext ?? standaloneShared;
@@ -293,9 +295,6 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const setQuery = (value: string) => {
     if (searchScope) setQueries(previous => ({ ...previous, [searchScope]: value }));
   };
-  const sharedQuery = queries.shared.trim().toLocaleLowerCase();
-  const sharedResults = useListPage(shared.entries.filter(entry => (!sharedGroup || entry.group === sharedGroup)
-    && entry.title.toLocaleLowerCase().includes(sharedQuery)), `${sharedGroup ?? "all"}:${sharedQuery}`);
   const viewInGraph = shellBridge
     ? (documentId: string) => shellBridge.dispatchGraphIntent({ type: "focus_nodes", documentIds: [documentId] }) : undefined;
   const [busy, setBusy] = useState(false);
@@ -1617,6 +1616,15 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const departmentName = (id: string | null) => options?.departments.find((item) => item.id === id)?.name ?? "Unassigned";
   const publicationDepartmentName = (item: PublishedKnowledge) =>
     item.responsibleDepartmentName?.trim() || departmentName(item.responsibleDepartmentId);
+  // Keep the current page while the reader replaces the list.
+  const sharedBrowse = useSharedWorkspaceBrowse(
+    librarySection === "shared"
+      ? [...shared.entries, ...home.views.other.items.filter(item => !item.earlier).map(item => sharedPublicationEntry(item))]
+        .map(entry => entry.ownerDepartment && !entry.ownerDepartment.name
+          ? { ...entry, ownerDepartment: { ...entry.ownerDepartment, name: departmentName(entry.ownerDepartment.id) } } : entry)
+      : [],
+    queries.shared, workspaceSharedFilters, sharedGroup,
+  );
   /** Plain-language readers; member identities are never sent to the reader. */
   const publishedReadersLabel = (item: PublishedKnowledge): string | undefined => {
     const readers = item.targetReaders;
@@ -1797,6 +1805,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         closeHomeScreen();
         setLibrarySection("shared");
         setSharedGroup(location.group);
+        if (location.group && location.group !== sharedGroup) setWorkspaceSharedFilters(emptySharedFilters);
       }, true);
       case "shared-publication": return show(homeDirty, () => openPublished(location.id, "shared-list"), true);
       case "reports": return show(homeDirty, () => { closeHomeScreen(); setLibrarySection("reports"); }, true);
@@ -1875,14 +1884,16 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     && caseSurface === "reviews" && showingMaintenanceCase;
   const showingReportedCase = view === "knowledge" && screen === "library" && librarySection === "reports"
     && !managingCatalog && caseSurface === "reports" && showingMaintenanceCase;
+  const showingSharedInventory = view === "knowledge" && screen === "library" && librarySection === "shared";
   const Wrapper: "div" | "main" = embedded ? "div" : "main";
   return <Wrapper id={active && !embedded ? "arden-main" : undefined}
-    className={draftList || submissionHistory ? "workspace-page release-document-register-page" : "workspace-page"} tabIndex={-1}>
+    className={showingSharedInventory ? "workspace-page workspace-inventory-page"
+      : draftList || submissionHistory ? "workspace-page release-document-register-page" : "workspace-page"} tabIndex={-1}>
     {!embedded && <WorkspaceTopbar breadcrumb={breadcrumb} contextOpen={contextOpen} onToggleContext={onToggleContext}
       search={librarySearch} searchActive={Boolean(librarySearch && query && !draftList && !submissionHistory)}
       chrome={screen === "document" && document ? "reader" : "full"} />}
     {embedded && librarySearch && <div className="knowledge-embedded-search">{librarySearch}</div>}
-    <div className={`knowledge-feature-page knowledge-live-page${screen === "editor" || screen === "create" ? " is-draft-workspace" : ""}${view === "review-queue" && !showingReviewMaintenanceCase ? " is-review" : ""}${publicationReviews && !review ? " is-publication-review-list" : ""}${showingReviewMaintenanceCase || showingReportedCase ? " is-maintenance-case" : ""}`}>
+    <div className={showingSharedInventory ? "workspace-inventory-scroll" : `knowledge-feature-page knowledge-live-page${screen === "editor" || screen === "create" ? " is-draft-workspace" : ""}${view === "review-queue" && !showingReviewMaintenanceCase ? " is-review" : ""}${publicationReviews && !review ? " is-publication-review-list" : ""}${showingReviewMaintenanceCase || showingReportedCase ? " is-maintenance-case" : ""}`}>
       {!embedded && (draftList || submissionHistory) && <header className="publishing-header">
         <h1>Publishing</h1>
         <div className="publishing-toolbar">
@@ -2602,37 +2613,36 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       : <>
         {awaitingAssignment && <p className="island-note knowledge-awaiting-assignment" role="status">
           Waiting for an admin to assign your department. You can read documents shared with the whole organization.</p>}
-        <KnowledgeHeading eyebrow={librarySection === "shared" ? "WORKSPACE" : "KNOWLEDGE"} title={browseTitle}
+        {librarySection !== "shared" && <KnowledgeHeading eyebrow="KNOWLEDGE" title={browseTitle}
           action={!managingCatalog && <div className="knowledge-live-actions">
-          {librarySection === "shared" && onOpenMyWorkspace && <button type="button" className="secondary-button workspace-compact-route"
-            onClick={onOpenMyWorkspace}>Private</button>}
           {librarySection === "organization" && <button type="button" className="secondary-button" onClick={showMyReports}>My reports</button>}
           <button type="button" className="island-icon-button" aria-label="Refresh" data-tooltip="Refresh" disabled={busy} onClick={() => {
             setError("");
             if (librarySection === "reports") void loadReports();
-            else if (librarySection === "shared") void refreshShared();
             else void refreshHome();
           }}><Icon name="refresh" size={16} /></button>
             {catalog?.canManage && librarySection === "organization" && home.views.organization.status !== "ready"
               && <button type="button" className="secondary-button" onClick={() => setManagingCatalog(true)}>Manage handbooks</button>}
-          </div>} />
+          </div>} />}
         {managingCatalog && catalog?.canManage ? <KnowledgeCatalogEditor platform={platform} organizationId={organizationId}
           catalog={catalog} publications={home.views.organization.items} publicationsUnavailable={home.views.organization.status === "error"}
           onSaved={refreshHome} onClose={() => setManagingCatalog(false)} />
-          : librarySection === "shared" ? <div className="workspace-shared-content">
-            <SharedWorkspaceList group={sharedGroup} onGroupChange={setSharedGroup} query={queries.shared}
-              onSearch={value => setQueries(previous => ({ ...previous, shared: value }))} results={sharedResults}
-              loading={shared.loading} partial={shared.partial} onRetry={shared.refresh}
-              onOpen={(location: SharedWorkspaceLocation) => {
+          : librarySection === "shared" ? <div className="workspace-overview">
+            <header className="workspace-overview-toolbar">
+              <div className="pn-page-heading"><h1>Shared</h1></div>
+              <button type="button" className="island-icon-button" aria-label="Refresh" data-tooltip="Refresh" disabled={busy}
+                onClick={() => { setError(""); void refreshShared(); }}><Icon name="refresh" size={16} /></button>
+            </header>
+            <WorkspaceFileViews current="Shared" onSwitch={onOpenMyWorkspace} />
+            <SharedWorkspaceList browse={sharedBrowse} onClearGroup={() => setSharedGroup(undefined)} query={queries.shared}
+              onSearch={value => setQueries(previous => ({ ...previous, shared: value }))}
+              filters={workspaceSharedFilters} onFilters={setWorkspaceSharedFilters}
+              loading={shared.loading || (!sharedGroup && home.views.other.status === "loading")}
+              partial={shared.partial || (!sharedGroup && home.views.other.status === "error")} onRetry={refreshShared}
+              onOpen={location => {
                 if (location.kind === "shared-publication") void openPublished(location.id, "shared-list");
                 else { setSharedItemId(location.id); setScreen("shared"); }
               }} />
-            {!sharedGroup && home.views.other.items.length > 0 && <section aria-labelledby="workspace-other-heading">
-              <header className="km-section-heading"><h2 id="workspace-other-heading">Other readable documents</h2></header>
-              <DocumentRegister label="Other readable documents" items={filterLibrary(home.views.other.items.map(item =>
-                ({ ...item, responsibleDepartmentName: publicationDepartmentName(item) })), null, query, emptyLibraryFilters())}
-                onOpen={id => void openPublished(id, "shared-list")} />
-            </section>}
           </div> : librarySection === "organization" && <KnowledgeHomeBrowse source="organization" state={{ ...home.views.organization,
               items: home.views.organization.items.map(item => ({ ...item, responsibleDepartmentName: publicationDepartmentName(item) })) }}
             catalog={catalog} catalogError={catalogError} catalogLoading={catalogRequest.loading}

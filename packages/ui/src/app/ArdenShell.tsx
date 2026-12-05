@@ -628,7 +628,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
   useLayoutEffect(() => {
     if (entryView !== "workspace" || window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return;
     const page = shellRef.current?.querySelector<HTMLElement>("#arden-main");
-    if (!page?.animate) return;
+    if (!page?.animate || page.classList.contains("workspace-inventory-page")) return;
     const motion = getComputedStyle(page);
     const duration = Number.parseFloat(motion.getPropertyValue("--arden-motion-quick"));
     const easing = motion.getPropertyValue("--arden-motion-ease").trim();
