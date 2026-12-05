@@ -121,6 +121,8 @@ type Props = ContextControlProps & {
   onRouteSettled?: (history?: "push") => void;
   onAssignedReviewCount?: (count: number) => void;
   onDirtyChange?: (dirty: boolean) => void;
+  onBlockingDirtyChange?: (dirty: boolean) => void;
+  discardEpoch?: number;
   awaitingAssignment?: boolean;
   isAdmin?: boolean;
   canReview?: boolean;
@@ -173,7 +175,7 @@ export function ServerKnowledgeFeaturePage(props: Props) {
 function ConnectedKnowledgePage({ platform, organizationId, organizationName, authorName = "", authorEmail = "",
   view, active, workspaceNotes = [], workspaceNotesLoading = false, onOpenMyWorkspace, citationTarget, requestedReviewId, onReviewTargetHandled,
   routeRequest, onRouteChange, onRouteSettled,
-  onAssignedReviewCount, onDirtyChange, awaitingAssignment = false, canReview = true,
+  onAssignedReviewCount, onDirtyChange, onBlockingDirtyChange, discardEpoch = 0, awaitingAssignment = false, canReview = true,
   contextOpen, onToggleContext, onOpenReviews, groupReviewsByDepartment = false, chooseResponsibleDepartment = false,
   departmentMemberCounts, onOpenAdministration, embedded = false }: Props) {
   const shellBridge = useShellBridge();
@@ -188,6 +190,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const [replacementPdf, setReplacementPdf] = useState<File | null>(null);
   const [correction, setCorrection] = useState<(NonNullable<KnowledgeRouteRequest["maintenanceCorrection"]> & { draftId: string }) | null>(null);
   const [correctionVersion, setCorrectionVersion] = useState<number | null>(null);
+  const [correctionEditorDirty, setCorrectionEditorDirty] = useState(false);
+  const lastDiscardEpoch = useRef(discardEpoch);
   const [replacementError, setReplacementError] = useState("");
   const [draftDetailsOpen, setDraftDetailsOpen] = useState(true);
   const [submitAttempted, setSubmitAttempted] = useState(false);
@@ -1007,6 +1011,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     const loaded = await loadKnowledgeDraft(platform, organizationId, id);
     setCorrection(draftOptions?.correction ? { ...draftOptions.correction, draftId: id } : null);
     setCorrectionVersion(null);
+    setCorrectionEditorDirty(false);
     if (screen !== "editor") setEditorBack(backTo ?? (screen === "submissions" || embedded ? "submissions" : "drafts"));
     setReplacementPdf(null); setReplacementError(""); setSubmitAttempted(false); setSubmitError(null);
     setSummaryDraftError(""); setSummarizingDraft(false);
@@ -1098,17 +1103,17 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const savedValues = useRef<{ key: string; json: string } | null>(null);
   /** The values and file whose save failed: autosave waits for a new change (or Retry) instead of repeating it. */
   const failedValues = useRef<{ values: unknown; pdf: File | null } | null>(null);
-  const persistDraft = (force = false): Promise<KnowledgeDraftRecord | null> => {
-    if (savingDraft.current) return savingDraft.current.then(saved => saved ? persistDraft() : null);
+  const persistDraft = (force = false, pdfOverride?: File): Promise<KnowledgeDraftRecord | null> => {
+    if (savingDraft.current) return savingDraft.current.then(saved => saved ? persistDraft(false, pdfOverride) : null);
     const current = latestDraft.current;
     const values = latestEditor.current;
-    const pdf = latestPdf.current;
+    const pdf = pdfOverride ?? latestPdf.current;
     if (!current || !values) return Promise.resolve(null);
     if (current.hasPublishedVersion && current.activeEditor && !current.activeEditor.isSelf) {
       return Promise.resolve(null);
     }
     if (!values.title.trim()) {
-      failedValues.current = { values, pdf };
+      failedValues.current = { values, pdf: pdfOverride ? null : pdf };
       setAutosave({ state: "error" });
       return Promise.resolve(null);
     }
@@ -1135,7 +1140,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         savedValues.current = { key: `${saved.id}:${saved.currentVersion.version}`, json: sentJson };
         latestDraft.current = saved;
         setDraft(saved);
-        if (latestPdf.current === pdf) {
+        if (!pdfOverride && latestPdf.current === pdf) {
           latestPdf.current = null;
           setReplacementPdf(null);
         }
@@ -1144,7 +1149,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         return saved;
       }, (cause: unknown) => {
         if (draftSessionEpoch.current !== sessionEpoch) return null;
-        failedValues.current = { values, pdf };
+        failedValues.current = { values, pdf: pdfOverride ? null : pdf };
         setAutosave(cause instanceof ApiError && cause.code === "DRAFT_LOCKED"
           ? { state: "conflict", message: cause.message || "Another teammate is currently editing this document." }
           : cause instanceof ApiError && (cause.status === 412 || cause.status === 409)
@@ -1243,6 +1248,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       const reloaded = await loadKnowledgeDraft(platform, organizationId, draft.id);
       savedValues.current = null;
       failedValues.current = null;
+      setCorrectionVersion(null); setCorrectionEditorDirty(false);
       setReplacementPdf(null); setReplacementError(""); setSubmitAttempted(false); setSubmitError(null);
       submitRequestKey.current = null;
       latestDraft.current = reloaded;
@@ -1418,6 +1424,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
           setReaderBack(source === "master-list" ? "master-list" : "library");
           setLibrarySection(source === "shared-list" ? "shared" : "organization");
         }
+        setCorrectionVersion(null); setCorrectionEditorDirty(false);
         setOpenedCitation(null); setDocument(loaded); setScreen("document");
       } catch (cause) {
         if (request !== publicationRequest.current) return;
@@ -1462,6 +1469,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             setReaderBack(loaded.isAuthor ? "submissions" : "library");
             setLibrarySection(isOrganizationPublication(loaded) ? "organization" : "shared");
           }
+          setCorrectionVersion(null); setCorrectionEditorDirty(false);
           setOpenedCitation(citation?.blockId || citation?.page || citation?.excerpt ? citation : null);
           setDocument(loaded); setScreen("document");
         })
@@ -1525,9 +1533,18 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     && (savedVersion.trim() || (draft.management?.type && draft.targetReaders)));
   const readersOutOfSync = Boolean(draft?.targetReaders?.mode === "DEPARTMENT" && ownerDepartmentId
     && draft.targetReaders.departmentId !== ownerDepartmentId);
-  const unsaved = (screen === "create" && creationDirty) || (screen === "editor" && dirty) || Boolean(review && comment.trim());
+  const pdfCorrectionDirty = screen === "editor" && correctionVersion !== null && correctionEditorDirty;
+  const unsaved = (screen === "create" && creationDirty) || (screen === "editor" && (dirty || pdfCorrectionDirty)) || Boolean(review && comment.trim());
   useEffect(() => { onDirtyChange?.(unsaved); }, [unsaved, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+  useEffect(() => { onBlockingDirtyChange?.(pdfCorrectionDirty); }, [pdfCorrectionDirty, onBlockingDirtyChange]);
+  useEffect(() => () => onBlockingDirtyChange?.(false), [onBlockingDirtyChange]);
+  useEffect(() => {
+    if (discardEpoch === lastDiscardEpoch.current) return;
+    lastDiscardEpoch.current = discardEpoch;
+    setCorrectionVersion(null);
+    setCorrectionEditorDirty(false);
+  }, [discardEpoch]);
   const guardDiscard = (changed: boolean, action: () => void) => {
     if (busy) return;
     if (changed) setDiscardAction(() => action); else action();
@@ -1548,6 +1565,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const cancelCreation = () => guardDiscard(creationDirty, embedded ? showSubmissions : showDrafts);
   const leaveEditor = () => {
     draftSessionEpoch.current += 1;
+    setCorrectionVersion(null);
+    setCorrectionEditorDirty(false);
     setSummarizingDraft(false);
     setSummaryDraftError("");
     if (draft) setEditor(valuesFromDraft(draft));
@@ -1563,6 +1582,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   };
   const cancelEditing = () => {
     if (busy) return;
+    if (pdfCorrectionDirty) { setDiscardAction(() => leaveEditor); return; }
     if (lockedByOther || (!dirty && !savingDraft.current)) { leaveEditor(); return; }
     void run(async () => {
       const saved = await persistDraft();
@@ -1659,6 +1679,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     decide(action);
   };
   const openCreate = (source?: string, navigationId?: string) => {
+    setCorrectionVersion(null); setCorrectionEditorDirty(false);
     setError(""); setDraftSource({ key: source, navigationId }); setScreen("create");
   };
   const readerPdfUrl = usePdfObjectUrl(screen === "document" && !document?.earlier && document?.mimeType === "application/pdf" ? document.pdfBase64 : null);
@@ -1738,6 +1759,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     setManagingCatalog(false);
     if (screen === "document" && document) readerReturnId.current = document.id;
     if (screen === "editor") {
+      setCorrectionVersion(null);
+      setCorrectionEditorDirty(false);
       if (draft) setEditor(valuesFromDraft(draft));
       setReplacementPdf(null);
     }
@@ -1747,11 +1770,16 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const closeReview = () => { reviewAccess.current.epoch++; setReview(null); setComment(""); setCommentSubmitted(false); decisionRequest.current = null; };
   const showLocation = ({ location, focusDocumentId, navigationId, history, draftSource, maintenanceCorrection }: KnowledgeRouteRequest) => {
     const settle = () => onRouteSettled?.(history);
-    const homeDirty = screen === "create" && creationDirty;
+    const homeDirty = (screen === "create" && creationDirty) || pdfCorrectionDirty;
     const reviewDirty = Boolean(review && comment.trim());
     // Unsaved work keeps its screen behind the discard dialog; the shell restores the address meanwhile.
     const show = (changed: boolean, action: () => void | Promise<void>, leavingEditor = false) => {
       if (busy) { settle(); return; }
+      if (leavingEditor && pdfCorrectionDirty) {
+        setDiscardAction(() => () => { void action(); });
+        settle();
+        return;
+      }
       if (leavingEditor && screen === "editor" && (dirty || savingDraft.current)) {
         void run(async () => {
           const saved = await persistDraft();
@@ -2377,17 +2405,17 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
                   onChange={(body) => setEditor({ ...editor, body })} /></Suspense>
               </div>}
             </div>
-            {active && correctionVersion !== null && correction?.draftId === draft.id && draft.pdfBase64
+            {correctionVersion !== null && correction?.draftId === draft.id && draft.pdfBase64
               && !draft.hasPendingSubmission && !lockedByOther && <Suspense fallback={<DocumentSurfaceLoading />}>
-              <CorrectionPdfEditor title={draft.title} base64={draft.pdfBase64}
+              <CorrectionPdfEditor title={draft.title} base64={draft.pdfBase64} active={active}
                 location={correction.location?.contentHash === draft.currentVersion.contentHash ? correction.location : undefined}
-                onClose={() => setCorrectionVersion(null)} onSave={async file => {
+                onDirtyChange={setCorrectionEditorDirty}
+                onClose={() => { setCorrectionVersion(null); setCorrectionEditorDirty(false); }} onSave={async file => {
                   const current = latestDraft.current;
                   if (current?.id !== correction.draftId || current.currentVersion.version !== correctionVersion
                     || current.hasPendingSubmission || savingDraft.current || latestPdf.current) return false;
-                  latestPdf.current = file;
-                  const saved = await persistDraft();
-                  if (latestPdf.current === file) latestPdf.current = null;
+                  const saved = await persistDraft(false, file);
+                  if (saved) setCorrectionVersion(saved.currentVersion.version);
                   return saved !== null;
                 }} />
             </Suspense>}

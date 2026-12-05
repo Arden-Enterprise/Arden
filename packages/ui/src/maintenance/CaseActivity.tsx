@@ -1,4 +1,4 @@
-﻿import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type Ref } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type Ref } from "react";
 import { ApiError } from "../shared/api-client";
 import { Icon } from "../shared/Icon";
 import type { Platform } from "../shared/types";
@@ -9,17 +9,23 @@ import {
 
 export type CaseActivityView = "discussion" | "audit";
 export type DiscussionRequest = { audience: DiscussionAudience; anchor?: DiscussionAnchor };
-type LoadedPage = CaseActivityPage & { key: string; animateAfter?: number };
+type LoadedPage = CaseActivityPage & { key: string; animateAfter?: number; deferredLatest?: CaseActivityPage };
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 const time = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
 const chatRefreshMs = 12_000;
 
-function mergeRecent(previous: LoadedPage | null, recent: CaseActivityPage, key: string): LoadedPage {
+function mergeRecent(previous: LoadedPage | null, recent: CaseActivityPage, key: string, pinned: boolean): LoadedPage {
   const oldestRecent = recent.items[0]?.sequence;
   const previousEnd = previous?.key === key ? previous.items.at(-1)?.sequence ?? 0 : undefined;
   const recentEnd = recent.items.at(-1)?.sequence ?? 0;
   const animateAfter = previousEnd !== undefined && recentEnd > previousEnd ? previousEnd : previous?.key === key ? previous.animateAfter : undefined;
-  if (previous?.key !== key || oldestRecent === undefined || !previous.items.some(item => item.sequence === oldestRecent)) {
+  if (previous?.key !== key || oldestRecent === undefined) {
+    return { ...recent, key, animateAfter };
+  }
+  if (!previous.items.some(item => item.sequence === oldestRecent)) {
+    if (!pinned && previous.items.length > 0 && previousEnd !== undefined && oldestRecent > previousEnd) {
+      return { ...previous, deferredLatest: recent };
+    }
     return { ...recent, key, animateAfter };
   }
   const earlier = previous.items.filter(item => item.sequence < oldestRecent);
@@ -120,19 +126,22 @@ export function CaseActivity({ platform, organizationId, item, request, selected
   const [postError, setPostError] = useState("");
   const [atLatest, setAtLatest] = useState(true);
   const [unseen, setUnseen] = useState(0);
-  const command = useRef<Partial<Record<DiscussionAudience, { payload: string; id: string }>>>({});
+  const command = useRef<Partial<Record<DiscussionAudience, { payload: string; revision: number; id: string }>>>({});
   const field = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const transcript = useRef<HTMLOListElement>(null);
-  const lastLayout = useRef<{ key: string; last: number; bottom?: number } | null>(null);
+  const lastLayout = useRef<{ key: string; last: number; deferredEnd?: number; bottom?: number } | null>(null);
   const settle = useRef<Animation | null>(null);
   const preserveScroll = useRef<{ top: number; height: number } | null>(null);
   const pinnedToLatest = useRef(true);
   const generation = useRef(0);
   const stale = useRef(onStale);
+  const appliedRequest = useRef<DiscussionRequest | null>(null);
+  const pendingFocusRequest = useRef<DiscussionRequest | null>(null);
+  const open = item.reporterStatus !== "Resolved";
   const key = JSON.stringify([platform, organizationId, caseId, item.revision, feed, channel]);
   const visible = page?.key === key ? page : null;
-  const canWrite = Boolean(item.discussionAvailable && item.revision && item.reporterStatus !== "Resolved"
+  const canWrite = Boolean(item.discussionAvailable && item.revision && open
     && (item.kind === "reporter" || item.canDecide));
   const recipient = visible?.recipient;
   const recipientRole = item.kind === "reporter" ? "Assigned reviewer" : "Reporter";
@@ -140,7 +149,9 @@ export function CaseActivity({ platform, organizationId, item, request, selected
   useEffect(() => { stale.current = onStale; }, [onStale]);
 
   useEffect(() => {
-    if (!request || !canWrite) return;
+    if (!request || !canWrite || appliedRequest.current === request) return;
+    appliedRequest.current = request;
+    pendingFocusRequest.current = request;
     onSelect("discussion");
     setAudience(request.audience === "REPORTER" && !canAskReporter ? "REVIEWER" : request.audience);
     setAnchor(request.anchor);
@@ -148,7 +159,10 @@ export function CaseActivity({ platform, organizationId, item, request, selected
   }, [request, canWrite, canAskReporter, onSelect]);
 
   useEffect(() => {
-    if (request && feed === "discussion" && canWrite) field.current?.focus();
+    if (pendingFocusRequest.current && feed === "discussion" && canWrite) {
+      pendingFocusRequest.current = null;
+      field.current?.focus();
+    }
   }, [feed, request, canWrite]);
 
   useEffect(() => {
@@ -170,13 +184,17 @@ export function CaseActivity({ platform, organizationId, item, request, selected
     if (!visible || !scroll) return;
     const old = lastLayout.current;
     const last = visible.items.at(-1)?.sequence ?? 0;
+    const deferred = visible.deferredLatest;
+    const deferredEnd = deferred?.items.at(-1)?.sequence ?? last;
+    const previousKnownEnd = old?.key === visible.key ? (old.deferredEnd ?? old.last) : undefined;
     const arrival = old?.key === visible.key && last > old.last;
+    const deferredArrival = Boolean(deferred && previousKnownEnd !== undefined && deferredEnd > previousKnownEnd);
     const list = transcript.current;
     const bottomOf = (sequence: number) => {
       const row = list?.querySelector('[data-sequence="' + sequence + '"]');
       return row ? row.getBoundingClientRect().bottom - scroll.getBoundingClientRect().top : undefined;
     };
-    lastLayout.current = { key: visible.key, last };
+    lastLayout.current = { key: visible.key, last, deferredEnd };
     const restore = preserveScroll.current;
     if (restore) {
       scroll.scrollTop = restore.top + scroll.scrollHeight - restore.height;
@@ -185,6 +203,9 @@ export function CaseActivity({ platform, organizationId, item, request, selected
     }
     if (!pinnedToLatest.current) {
       if (arrival) setUnseen(count => count + visible.items.filter(entry => entry.sequence > old.last).length);
+      else if (deferredArrival && deferred) {
+        setUnseen(count => count + Math.max(deferred.items.filter(entry => entry.sequence > previousKnownEnd!).length, 1));
+      }
       return;
     }
     const start = scroll.scrollTop;
@@ -234,7 +255,7 @@ export function CaseActivity({ platform, organizationId, item, request, selected
         const result = await listCaseActivity(platform, organizationId, caseId, feed, undefined, channel);
         if (current !== generation.current) return;
         setLoadError("");
-        setPage(previous => channel ? mergeRecent(previous, result, key) : { ...result, key });
+        setPage(previous => channel ? mergeRecent(previous, result, key, pinnedToLatest.current) : { ...result, key });
       } catch (error) {
         if (current !== generation.current) return;
         setLoadError("Couldn’t load case activity.");
@@ -246,7 +267,7 @@ export function CaseActivity({ platform, organizationId, item, request, selected
     }
     void loadLatest();
     const tick = () => { if (!document.hidden) void loadLatest(); };
-    const timer = channel === "REPORTER" ? window.setInterval(tick, chatRefreshMs) : undefined;
+    const timer = channel === "REPORTER" && open ? window.setInterval(tick, chatRefreshMs) : undefined;
     if (timer !== undefined) window.addEventListener("focus", tick);
     return () => {
       generation.current += 1;
@@ -255,7 +276,7 @@ export function CaseActivity({ platform, organizationId, item, request, selected
         window.removeEventListener("focus", tick);
       }
     };
-  }, [key, refresh, platform, organizationId, caseId, feed, channel]);
+  }, [key, refresh, platform, organizationId, caseId, feed, channel, open]);
 
   async function loadMore() {
     const cursor = visible?.nextCursor;
@@ -287,6 +308,9 @@ export function CaseActivity({ platform, organizationId, item, request, selected
     pinnedToLatest.current = true;
     setAtLatest(true);
     setUnseen(0);
+    setPage(previous => previous?.key === key && previous.deferredLatest
+      ? { ...previous.deferredLatest, key, animateAfter: previous.items.at(-1)?.sequence }
+      : previous);
     const scroll = log.current;
     if (scroll) scroll.scrollTop = scroll.scrollHeight;
   }
@@ -295,11 +319,13 @@ export function CaseActivity({ platform, organizationId, item, request, selected
     event.preventDefault();
     const message = drafts[audience].trim();
     if (!canWrite || !message || sending || !item.revision) return;
-    const input = { expectedRevision: item.revision, audience, message, ...(anchor ? { anchor } : {}) };
-    const payload = JSON.stringify(input);
+    const payload = JSON.stringify([organizationId, caseId, audience, message, anchor ?? null]);
     const pending = command.current[audience];
-    const id = pending?.payload === payload ? pending.id : crypto.randomUUID();
-    command.current[audience] = { payload, id };
+    const reused = pending?.payload === payload ? pending : undefined;
+    const expectedRevision = reused ? reused.revision : item.revision;
+    const id = reused ? reused.id : crypto.randomUUID();
+    const input = { expectedRevision, audience, message, ...(anchor ? { anchor } : {}) };
+    command.current[audience] = { payload, revision: expectedRevision, id };
     setSending(true);
     setPostError("");
     try {
@@ -311,6 +337,9 @@ export function CaseActivity({ platform, organizationId, item, request, selected
       setRefresh(current => current + 1);
       field.current?.focus({ preventScroll: true });
     } catch (error) {
+      if (error instanceof ApiError && [400, 401, 403, 404, 409].includes(error.status)) {
+        delete command.current[audience];
+      }
       setPostError(error instanceof ApiError && error.status === 400
         ? "The selection couldn’t be verified. Update or remove it and try again."
         : "Couldn’t send your message. Your draft is ready to retry.");
@@ -356,7 +385,12 @@ export function CaseActivity({ platform, organizationId, item, request, selected
             const latest = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 36;
             pinnedToLatest.current = latest;
             setAtLatest(latest);
-            if (latest) setUnseen(0);
+            if (latest) {
+              setUnseen(0);
+              setPage(previous => previous?.key === key && previous.deferredLatest
+                ? { ...previous.deferredLatest, key, animateAfter: previous.items.at(-1)?.sequence }
+                : previous);
+            }
           }}>
           {visible?.nextCursor && <button type="button" className="maintenance-text-button maintenance-chat-older" disabled={loadingMore}
             onClick={() => void loadMore()}>{loadingMore ? "Loading…" : "Older messages"}</button>}

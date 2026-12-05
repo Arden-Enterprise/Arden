@@ -17,6 +17,8 @@ export type KnowledgeFeaturePageProps = ContextControlProps & {
   onOpenMyWorkspace?: () => void;
   onAssignedReviewCount?: (count: number) => void;
   onDirtyChange?: (dirty: boolean) => void;
+  onBlockingDirtyChange?: (dirty: boolean) => void;
+  discardEpoch?: number;
   citationTarget?: KnowledgeReaderTarget | null;
   requestedReviewId?: string | null;
   onReviewTargetHandled?: () => void;
@@ -42,6 +44,8 @@ export function KnowledgeFeaturePage(props: KnowledgeFeaturePageProps) {
       workspaceNotes={props.workspaceNotes} workspaceNotesLoading={props.workspaceNotesLoading}
       onOpenMyWorkspace={props.onOpenMyWorkspace}
       onDirtyChange={props.onDirtyChange}
+      onBlockingDirtyChange={props.onBlockingDirtyChange}
+      discardEpoch={props.discardEpoch}
       citationTarget={props.citationTarget} requestedReviewId={props.requestedReviewId}
       onReviewTargetHandled={props.onReviewTargetHandled} routeRequest={props.routeRequest} onRouteChange={props.onRouteChange} onRouteSettled={props.onRouteSettled}
       awaitingAssignment={props.awaitingAssignment}

@@ -33,6 +33,17 @@ type Viewer = {
   };
 };
 
+type PdfEditorSdk = {
+  default: {
+    Iframe: (options: { path: string; fullAPI: boolean }, element: HTMLElement) => Promise<Viewer>;
+  };
+};
+
+const defaultLoadSdk = (): Promise<PdfEditorSdk> => {
+  const sdk = "/_arden-pdf-editor/webviewer.esm.js";
+  return import(/* @vite-ignore */ sdk) as Promise<PdfEditorSdk>;
+};
+
 async function enterContentEditMode({ Core, UI }: Viewer) {
   const manager = Core.documentViewer.getContentEditManager();
   await manager.startContentEditMode();
@@ -40,39 +51,75 @@ async function enterContentEditMode({ Core, UI }: Viewer) {
   UI.setToolMode(Core.Tools.ToolNames.CONTENT_EDIT);
 }
 
-export default function CorrectionPdfEditor({ title, base64, location, onSave, onClose }: {
+export default function CorrectionPdfEditor({ title, base64, location, active = true, onDirtyChange, onSave, onClose, loadSdk = defaultLoadSdk }: {
   title: string;
   base64: string;
   location?: MaintenanceCorrectionLocation;
+  active?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
   onSave: (file: File) => Promise<boolean>;
   onClose: () => void;
+  loadSdk?: () => Promise<PdfEditorSdk>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const viewer = useRef<Viewer | null>(null);
   const pending = useRef(false);
   const lastEditActivity = useRef(0);
+  const editRevision = useRef(0);
+  const initialDocument = useRef({ base64, title, location, loadSdk });
+  const latestTitle = useRef(title);
+  latestTitle.current = title;
   const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
   const [edited, setEdited] = useState(false);
+  const [dirty, setDirty] = useState(false);
   const [error, setError] = useState("");
   const [excerpt, setExcerpt] = useState("");
   const label = useId();
-  const page = location?.page;
+  const page = initialDocument.current.location?.page;
 
   useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
+    const node = dialog.current;
+    if (!node) return;
+    if (active) {
+      if (!node.open) node.showModal();
+    } else if (node.open) {
+      node.close();
+    }
+  }, [active]);
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+
+  useEffect(() => () => {
+    onDirtyChange?.(false);
+  }, [onDirtyChange]);
+
+  useEffect(() => {
+    const container = host.current;
+    if (!container) return;
+    if (saving) container.setAttribute("inert", "");
+    else container.removeAttribute("inert");
+  }, [saving]);
 
   useEffect(() => {
     if (!host.current) return;
+    const snapshot = initialDocument.current;
     const mount = document.createElement("div");
     mount.style.height = "100%";
     host.current.append(mount);
     let cancelled = false;
+    let openedReady = false;
     let instance: Viewer | null = null;
     let editorDocument: Document | undefined;
     let inputStarted = false;
+    const blockDuringSave = (event: Event) => {
+      if (!pending.current) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
     const recordInput = (event: Event) => {
       if (!(event.target as HTMLElement | null)?.isContentEditable) return;
       if (pending.current) {
@@ -81,17 +128,23 @@ export default function CorrectionPdfEditor({ title, base64, location, onSave, o
         return;
       }
       inputStarted = true;
+      editRevision.current += 1;
       lastEditActivity.current = performance.now();
+      setDirty(true);
     };
-    const sdk = "/_arden-pdf-editor/webviewer.esm.js";
     const timeout = window.setTimeout(() => {
-      if (!cancelled) setError("The PDF editor took too long to open. You can close it and use Replace PDF.");
+      if (cancelled || openedReady) return;
+      cancelled = true;
+      setError("The PDF editor took too long to open. You can close it and use Replace PDF.");
+      if (instance) {
+        const stale = instance;
+        instance = null;
+        void stale.UI.dispose({ shouldClearConsole: false }).catch(() => undefined);
+      }
     }, 30_000);
 
     void (async () => {
-      const { default: sdkModule } = await import(/* @vite-ignore */ sdk) as { default: {
-        Iframe: (options: { path: string; fullAPI: boolean }, element: HTMLElement) => Promise<Viewer>;
-      } };
+      const { default: sdkModule } = await snapshot.loadSdk();
       if (cancelled) return;
       const opened = await sdkModule.Iframe({ path: "/_arden-pdf-editor", fullAPI: true }, mount);
       if (cancelled) { await opened.UI.dispose({ shouldClearConsole: false }); return; }
@@ -106,31 +159,44 @@ export default function CorrectionPdfEditor({ title, base64, location, onSave, o
         "menuButton", "downloadButton", "printButton", "searchButton", "searchPanelToggle", "notesPanelToggle", "textEditingPanel",
       ]);
       UI.setToolbarGroup("toolbarGroup-EditText", false);
-      const binary = atob(base64);
+      const binary = atob(snapshot.base64);
       const bytes = Uint8Array.from(binary, byte => byte.charCodeAt(0));
-      if (location?.length) {
-        void loadExcerpt(bytes.slice(), location).then(value => { if (!cancelled) setExcerpt(value); });
+      if (snapshot.location?.length) {
+        void loadExcerpt(bytes.slice(), snapshot.location).then(value => { if (!cancelled) setExcerpt(value); });
       }
       const loaded = new Promise<void>(resolve => documentViewer.addEventListener("documentLoaded", resolve, { once: true }));
-      await UI.loadDocument(new Blob([bytes], { type: "application/pdf" }), { filename: pdfFileName(title) });
+      await UI.loadDocument(new Blob([bytes], { type: "application/pdf" }), { filename: pdfFileName(snapshot.title) });
       await loaded;
       if (cancelled) return;
-      if (page && page <= documentViewer.getPageCount()) documentViewer.setCurrentPage(page);
+      if (snapshot.location?.page && snapshot.location.page <= documentViewer.getPageCount()) {
+        documentViewer.setCurrentPage(snapshot.location.page);
+      }
       const manager = documentViewer.getContentEditManager();
       await enterContentEditMode(instance);
       if (cancelled) return;
       editorDocument = documentViewer.getScrollViewElement().ownerDocument;
       editorDocument.addEventListener("beforeinput", recordInput, true);
+      editorDocument.addEventListener("keydown", blockDuringSave, true);
       manager.addEventListener("undoRedoStatusChanged", () => {
         if (cancelled) return;
-        if (inputStarted) lastEditActivity.current = performance.now();
-        if (documentViewer.getContentEditHistoryManager().canUndo()) setEdited(true);
+        const canUndo = documentViewer.getContentEditHistoryManager().canUndo();
+        if (inputStarted || pending.current || canUndo) {
+          editRevision.current += 1;
+          lastEditActivity.current = performance.now();
+        }
+        if (canUndo) {
+          setEdited(true);
+          setDirty(true);
+        }
       });
       manager.addEventListener("textContentUpdated", () => {
         if (cancelled) return;
+        editRevision.current += 1;
         lastEditActivity.current = performance.now();
         setEdited(true);
+        setDirty(true);
       });
+      openedReady = true;
       viewer.current = instance;
       setError("");
       setReady(true);
@@ -142,11 +208,12 @@ export default function CorrectionPdfEditor({ title, base64, location, onSave, o
       cancelled = true;
       window.clearTimeout(timeout);
       editorDocument?.removeEventListener("beforeinput", recordInput, true);
+      editorDocument?.removeEventListener("keydown", blockDuringSave, true);
       viewer.current = null;
       if (instance) void instance.UI.dispose({ shouldClearConsole: false }).catch(() => undefined);
       mount.remove();
     };
-  }, [base64, title, page, location]);
+  }, []);
 
   async function save() {
     const instance = viewer.current;
@@ -168,15 +235,26 @@ export default function CorrectionPdfEditor({ title, base64, location, onSave, o
       const activeBlock = manager.getActiveEditingContentBox();
       if (activeBlock) await manager.stopEditingContentBox(activeBlock.getPlaceholderAnnotation());
       if (manager.isInContentEditMode()) await manager.endContentEditMode();
+      const exportedRevision = editRevision.current;
       const bytes = await documentViewer.getDocument().getFileData();
-      const file = new File([bytes], pdfFileName(title), { type: "application/pdf" });
+      const file = new File([bytes], pdfFileName(latestTitle.current), { type: "application/pdf" });
       const invalid = validatePdfFile(file);
       if (invalid) {
         setError(invalid);
       } else if (await onSave(file)) {
-        saved = true;
-        onClose();
-        return;
+        if (editRevision.current !== exportedRevision) {
+          setEdited(true);
+          setDirty(true);
+          setError("Your earlier PDF edits were saved, but newer changes were detected. Review them and click Save to draft again.");
+        } else {
+          saved = true;
+          lastEditActivity.current = 0;
+          setEdited(false);
+          setDirty(false);
+          onDirtyChange?.(false);
+          onClose();
+          return;
+        }
       } else {
         setError("The draft couldn’t be saved. The editor is still open so you can retry.");
       }
@@ -192,7 +270,7 @@ export default function CorrectionPdfEditor({ title, base64, location, onSave, o
   }
 
   function close() {
-    const hasUnsavedChanges = edited || lastEditActivity.current > 0;
+    const hasUnsavedChanges = dirty || edited || lastEditActivity.current > 0;
     if (!pending.current && (!hasUnsavedChanges || window.confirm("Close the PDF editor and discard unsaved PDF edits?"))) onClose();
   }
 
@@ -217,7 +295,8 @@ export default function CorrectionPdfEditor({ title, base64, location, onSave, o
     {page && <aside className="maintenance-pdf-editor-source" aria-label="Reported passage">
       <strong>Page {page}</strong>{excerpt && <span>“{excerpt}”</span>}
     </aside>}
-    <div ref={host} className="maintenance-pdf-editor-viewer" aria-busy={saving || undefined} />
+    <div ref={host} className="maintenance-pdf-editor-viewer" aria-busy={saving || undefined}
+      style={saving ? { pointerEvents: "none" } : undefined} />
   </dialog>;
 }
 
