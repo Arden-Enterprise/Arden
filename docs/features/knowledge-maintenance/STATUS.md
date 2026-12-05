@@ -1,5 +1,13 @@
 # Flow 4 implementation status
 
+## Dev-1 Maintenance review integration, 2026-12-05
+
+[PR #210](https://github.com/Arden-Enterprise/Arden/pull/210) was squash-merged into `staging` at `58c63cba`. It includes report entry and validation, the simpler review actions, Discussion and Audit history, one-at-a-time originals with passage highlights, and the Publishing correction handoff. [Acceptance cases](SPEC.md#maintenance-review-refinements-from-dev-1) · [Architecture](ARCHITECTURE.md#discussion-audit-and-correction-handoff)
+
+GitHub checks passed on Ubuntu, Windows, and disposable PostgreSQL. The recovery rehearsal upgraded through 0118, restored the prior schema and ledger, and checked that the external schema was preserved. The authorization suite ran after the schema ownership handoff. CodeRabbit skipped automatic review on the staging target and posted no inline findings. [Staging CI](https://github.com/Arden-Enterprise/Arden/actions/runs/47506285705) · [CodeRabbit status](https://github.com/Arden-Enterprise/Arden/pull/210#issuecomment-7435702700)
+
+The first staging release attempt stopped at `REQUIRES_OPERATOR` for 0118. The approved staging operator run verified all 117 prior ledger checksums, restored a fresh Arden backup and rehearsed the migration on isolated PostgreSQL. Staging then committed 0118 and verified the ledger, constraint and restrictive policies. The signed release was retried. A signed-in staging walkthrough remains open. Inline PDF editing remains a loopback development preview. [Release run](https://github.com/Arden-Enterprise/Arden/actions/runs/47506285705) · [Operator procedure](../../engineering/operations.md#maintenance-discussion-migration-0118)
+
 - Last updated — 2026-12-03
 - Integration baseline — Arden `origin/staging` `21629260` (54-table schema, migrations `0001`–`0115`), Arden-AI live on staging at `4e8d1e7`.
 - Delivered PRs — [PR #163](https://github.com/Arden-Enterprise/Arden/pull/163) (`d11aa99`, Batch 1 `T-19`–`T-21`, migration `0112`), [PR #165](https://github.com/Arden-Enterprise/Arden/pull/165) (`1c9d407`, Batch 2 `T-22`–`T-23`, migration `0114`), [PR #171](https://github.com/Arden-Enterprise/Arden/pull/171) (`4e8d1e7`, Batch 3 `T-24`–`T-25`, 0 migrations).
