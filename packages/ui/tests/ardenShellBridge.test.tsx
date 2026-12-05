@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { BoundUiSurface, HydratedDocumentSummary } from "@arden/domain";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createElement, useEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ArdenShell } from "../src/app/ArdenShell";
@@ -356,64 +355,6 @@ describe("ArdenShell unified Company chat and Private isolation", () => {
 });
 
 describe("ArdenShell GraphIntentBus desktop parity and shell ReportIssueDialog host", () => {
-  it.each(["web", "desktop"] as const)("opens Graph from a %s answer and rekeys a failed send when the scope changes", async (platform) => {
-    const documentId = "00000000-0000-4000-8000-000000000001";
-    const publishedVersionId = "00000000-0000-4000-8000-000000000002";
-    const doc: HydratedDocumentSummary = {
-      documentId, publishedVersionId, title: "Travel Policy", type: "Guide", version: "1.0",
-      ownerDepartmentId: "dept-1", ownerDepartmentName: "Operations", authorDisplayName: null,
-      publishedAt: "2026-11-01T00:00:00Z", validUntil: null, validityStatus: "Current", daysUntilExpiry: null,
-      readerScope: "ORGANIZATION", collectionName: null, openMaintenanceCaseCount: null,
-      openTarget: "READER", canReportIssue: true, canOpenMaintenance: false, canRenew: false,
-    };
-    const uiSurface: BoundUiSurface = {
-      schemaVersion: 1, rootId: "root",
-      nodes: {
-        root: { kind: "stack", gap: "sm", childIds: ["answer", "graph", "pin"] },
-        answer: { kind: "prose", markdown: "Travel approval is required." },
-        graph: { kind: "graph_action", label: "Show travel policy in Graph", action: { op: "focus_nodes", documentIds: [documentId] } },
-        pin: { kind: "graph_action", label: "Scope to travel policy", action: { op: "pin_to_context", documentIds: [documentId] } },
-      },
-      bindings: { documents: [{ documentId, publishedVersionId }], citationIndexes: [] },
-    };
-    const ask = vi.spyOn(apiClient, "askArden")
-      .mockResolvedValueOnce({ status: "ANSWERED", answer: "Travel approval is required.", citations: [],
-        conversationId: "company-chat", revision: 1, turnId: "turn-1", uiSurface,
-        hydratedDocuments: { [publishedVersionId]: doc } })
-      .mockRejectedValueOnce(new Error("Temporary failure"))
-      .mockResolvedValueOnce({ status: "ANSWERED", answer: "Keep a receipt.", citations: [],
-        conversationId: "company-chat", revision: 2, turnId: "turn-2" });
-    render(createElement(ArdenShell, { platform, renderGraphView: (ctx) => createElement(GraphHarness, ctx) }));
-    await screen.findByRole("button", { name: /Workspace: Test Org/i });
-    const askPanel = within(await openAskArdenPanel());
-    fireEvent.change(askPanel.getByRole("textbox", { name: "Ask Arden" }), { target: { value: "What is the policy?" } });
-    fireEvent.click(askPanel.getByRole("button", { name: "Send message" }));
-    fireEvent.click(await askPanel.findByRole("button", { name: "Show travel policy in Graph" }));
-    await screen.findByRole("main", { name: "Knowledge Graph" });
-    expect(window.location.pathname).toBe(platform === "web" ? "/graph" : "/");
-    expect(screen.getByTestId("graph-intents").textContent).toContain(documentId);
-
-    const panel = within(screen.getByRole("complementary", { name: "Ask Arden" }));
-    expect(panel.getByText("Travel approval is required.")).toBeTruthy();
-    fireEvent.click(panel.getByRole("button", { name: "Scope to travel policy" }));
-    expect(panel.getByText("Scoped to 1 document")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
-    expect(panel.queryByText("Scoped to 1 document")).toBeNull();
-    fireEvent.click(panel.getByRole("button", { name: "Scope to travel policy" }));
-    fireEvent.change(panel.getByRole("textbox", { name: "Ask Arden" }), { target: { value: "What is the follow-up?" } });
-    fireEvent.click(panel.getByRole("button", { name: "Send message" }));
-    await waitFor(() => expect(ask.mock.calls[1]?.[3]).toMatchObject({
-      conversationId: "company-chat", expectedRevision: 1, scopeFilter: { documentIds: [documentId] },
-    }));
-    await panel.findByRole("alert");
-    fireEvent.click(panel.getByRole("button", { name: "Clear scope" }));
-    fireEvent.click(panel.getByRole("button", { name: "Send message" }));
-    expect(await panel.findByText("Keep a receipt.")).toBeTruthy();
-    const retry = ask.mock.calls[2]?.[3];
-    expect(retry?.scopeFilter).toBeUndefined();
-    expect(retry?.requestId).not.toBe(ask.mock.calls[1]?.[3]?.requestId);
-  });
-
   it("dispatches GraphIntentBus intents identically on Electron (routing === false) and Web with live Company chat", async () => {
     vi.spyOn(apiClient, "askArden").mockResolvedValue({
       status: "ANSWERED",
@@ -527,68 +468,6 @@ describe("ArdenShell GraphIntentBus desktop parity and shell ReportIssueDialog h
     await waitFor(() => expect(window.location.pathname).toBe("/reports/case-99"));
   });
 
-  it("renders pin_to_context confirmation toast with Undo on AskArdenPage (/ask) and auto-dismisses it", async () => {
-    const documentId = "00000000-0000-4000-8000-000000000011";
-    const publishedVersionId = "00000000-0000-4000-8000-000000000012";
-    const doc: HydratedDocumentSummary = {
-      documentId, publishedVersionId, title: "Expense Policy", type: "Policy & Standard", version: "2.0",
-      ownerDepartmentId: "dept-fin", ownerDepartmentName: "Finance", authorDisplayName: null,
-      publishedAt: "2026-11-01T00:00:00Z", validUntil: null, validityStatus: "Current", daysUntilExpiry: null,
-      readerScope: "ORGANIZATION", collectionName: null, openMaintenanceCaseCount: null,
-      openTarget: "READER", canReportIssue: true, canOpenMaintenance: false, canRenew: false,
-    };
-    const uiSurface: BoundUiSurface = {
-      schemaVersion: 1, rootId: "root",
-      nodes: {
-        root: { kind: "stack", gap: "sm", childIds: ["answer", "pin"] },
-        answer: { kind: "prose", markdown: "Submit expenses within 30 days." },
-        pin: { kind: "graph_action", label: "Scope to expense policy", action: { op: "pin_to_context", documentIds: [documentId] } },
-      },
-      bindings: { documents: [{ documentId, publishedVersionId }], citationIndexes: [] },
-    };
-    vi.spyOn(apiClient, "askArden").mockResolvedValueOnce({
-      status: "ANSWERED",
-      answer: "Submit expenses within 30 days.",
-      citations: [],
-      conversationId: "ask-toast-chat",
-      revision: 1,
-      turnId: "turn-1",
-      uiSurface,
-      hydratedDocuments: { [publishedVersionId]: doc },
-    });
-
-    render(createElement(ArdenShell, { platform: "web", renderGraphView: (ctx) => createElement(GraphHarness, ctx) }));
-    await screen.findByRole("button", { name: /Workspace: Test Org/i });
-
-    const askMain = await openAskArdenPage();
-    fireEvent.change(within(askMain).getByRole("textbox", { name: "Ask Arden" }), { target: { value: "Expense rules?" } });
-    fireEvent.click(within(askMain).getByRole("button", { name: "Send message" }));
-
-    fireEvent.click(await within(askMain).findByRole("button", { name: "Scope to expense policy" }));
-
-    // Toast with Undo button must visibly render right inside AskArdenPage (which has no WorkspaceTopbar).
-    expect(within(askMain).getByText("Scoped to 1 document")).toBeTruthy();
-    expect(within(askMain).getByText("Scoped Ask Arden to 1 document.")).toBeTruthy();
-    const undoButton = within(askMain).getByRole("button", { name: "Undo" });
-    fireEvent.click(undoButton);
-
-    expect(within(askMain).queryByText("Scoped to 1 document")).toBeNull();
-    expect(within(askMain).queryByText("Scoped Ask Arden to 1 document.")).toBeNull();
-
-    // Pin again and verify auto-dismiss removes the toast cleanly after 8s.
-    vi.useFakeTimers();
-    try {
-      fireEvent.click(within(askMain).getByRole("button", { name: "Scope to expense policy" }));
-      expect(within(askMain).getByText("Scoped Ask Arden to 1 document.")).toBeTruthy();
-      act(() => { vi.advanceTimersByTime(7_900); });
-      expect(within(askMain).getByText("Scoped Ask Arden to 1 document.")).toBeTruthy();
-      act(() => { vi.advanceTimersByTime(200); });
-      expect(within(askMain).queryByText("Scoped Ask Arden to 1 document.")).toBeNull();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it("toggles .is-context-resizing on .arden-app-shell during Ask Arden panel drag", async () => {
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 });
     vi.stubGlobal("ResizeObserver", class {
@@ -687,9 +566,12 @@ describe("ArdenShell GraphIntentBus desktop parity and shell ReportIssueDialog h
 
     window.history.replaceState(null, "", "/ask");
     render(createElement(ArdenShell, { platform: "web", renderGraphView: (ctx) => createElement(GraphHarness, ctx) }));
+    await screen.findByRole("button", { name: /Workspace: Test Org/i });
     const askMain = await screen.findByRole("main", { name: "Ask Arden" });
 
-    fireEvent.click(within(askMain).getByRole("button", { name: "History" }));
+    const trigger = within(askMain).getByRole<HTMLButtonElement>("button", { name: "History" });
+    await waitFor(() => expect(trigger.disabled).toBe(false));
+    fireEvent.click(trigger);
     const dialog = await within(askMain).findByRole("dialog", { name: "Chat history" });
     expect(await within(dialog).findByRole("button", { name: /^Onboarding checklist/ })).toBeTruthy();
   });

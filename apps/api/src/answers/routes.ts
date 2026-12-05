@@ -33,7 +33,6 @@ export function registerAnswerRoutes(app: FastifyInstance, repository: ArdenData
     onUsageFailure: usageFailure("CHAT_USAGE"),
     onResultFailure: usageFailure("CHAT_RESULT"),
     onQuestionStage: (stage, elapsedMs) => app.log.info({ scope: "COMPANY", stage, elapsedMs }, "Ask Arden question stage"),
-    onSurfaceFallback: (fallbackReason) => app.log.info({ fallbackReason }, "UiSurface degraded to fallback"),
   });
   if (options.guidedForms) {
     registerGuidedFormRoutes(app, engine, repository, options.guidedForms.storage, actor, uuidPattern, options.guidedForms.secret);

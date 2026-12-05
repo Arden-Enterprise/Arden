@@ -16,6 +16,13 @@
 
 ## 1. Objective
 
+The [5 December answer presentation refinement](../../product/graph-ai-and-work.md#f13-actions-on-documents-found-in-chat)
+supersedes the general Company answer surface behavior described below.
+Company knowledge questions use cited prose in Web and Desktop. Explicit
+document discovery and guided form requests still use Core-bound cards.
+The typed surface contract and historical turn validation remain available
+for stored conversations and compatible callers.
+
 Enable Company Ask Arden (`AgentPanel` and `AskArdenPage`) to return **modular, composable Typed UI Blocks (`UiSurface` v1)** inspired by Google A2UI's flat adjacency architecture—letting structured answers nest layout containers, Core-hydrated governance/document blocks, cited comparison tables, and allowlisted non-mutating actions—while guaranteeing:
 - **Zero breakage to `/v2/generations`** (Reader Q&A, Private Note Q&A, and un-upgraded Core callers stay untouched via an additive **`Arden-AI /v3/generations`** endpoint);
 - **OpenAI `strict=True` structured-output compatibility** via opaque `sourceCatalog` handles (`D1..D8`) and flat array node encoding;

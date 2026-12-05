@@ -55,7 +55,7 @@ export function ChatMessages({ chat, sourcesId, onSurfaceAction, onPrefillPrompt
         <Icon name="warning" size={14} /><span>Based on selected passages. Other parts of this note were not reviewed.</span>
       </div>}
       <div className="ask-message-body">{message.role === "assistant" && !message.control
-        ? (!message.unavailable && message.uiSurface
+        ? (!message.unavailable && message.uiSurface?.display
           ? <UiSurfaceRenderer
             surface={message.uiSurface}
             hydratedDocuments={chat.hydratedDocuments}
