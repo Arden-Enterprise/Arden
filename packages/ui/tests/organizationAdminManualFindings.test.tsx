@@ -12,7 +12,7 @@ vi.mock("../src/shared/api-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/shared/api-client")>();
   return { ...actual,
     loadOrganizationAdministration: vi.fn(), listReviewerGrants: vi.fn(),
-    createDepartment: vi.fn(), deleteDepartment: vi.fn(),
+    createDepartment: vi.fn(), deleteDepartment: vi.fn(), createReviewerGrant: vi.fn(),
   };
 });
 
@@ -54,6 +54,28 @@ describe("organization admin manual findings", () => {
       expect(screen.queryByRole("tab", { name: hidden })).toBeNull();
     }
     expect(screen.queryByText(/Couldn’t load administration/)).toBeNull();
+  });
+
+  it("shows the server's self-grant refusal and adds no grant (DS-01b, decision 0041 B2)", async () => {
+    vi.mocked(apiClient.loadOrganizationAdministration).mockResolvedValue({ ...administration,
+      permissions: ["MEMBERS", "REVIEWER_GRANTS"],
+      members: [...administration.members, { id: "self", name: "Ada Admin", email: "ada@example.test", status: "ACTIVE",
+        departmentId: null, isOrganizationAdmin: true, roleIds: [], roleNames: [] }] });
+    vi.mocked(apiClient.createReviewerGrant).mockRejectedValue(
+      new ApiError(403, "Ask another administrator to grant you review permission.", "REVIEWER_GRANT_SELF"));
+    openAdmin();
+    // DS-01a: sections Root did not turn on never appear, not even while the permissions are loading.
+    expect(screen.queryAllByRole("tab")).toEqual([]);
+    await waitFor(() => expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.replace(/\d+$/, "")))
+      .toEqual(["Members", "Invitations", "Review permissions"]));
+    fireEvent.click(screen.getByRole("tab", { name: /Review permissions/i }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Reviewer" }), { target: { value: "self" } });
+    fireEvent.click(screen.getByRole("button", { name: "Whole organization" }));
+    fireEvent.click(screen.getByRole("button", { name: "Assign reviewer" }));
+    await waitFor(() => expect(apiClient.createReviewerGrant).toHaveBeenCalledWith("web", "org",
+      { reviewerMembershipId: "self", scope: "ORGANIZATION", departmentId: null, validUntil: null }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Ask another administrator to grant you review permission.");
+    expect(screen.getByText("No active review permissions")).toBeTruthy();
   });
 
   it("shows department creation failures beside the name field", async () => {

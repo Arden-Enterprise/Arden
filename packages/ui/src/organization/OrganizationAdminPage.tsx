@@ -233,8 +233,8 @@ export function OrganizationAdminPage({ platform, organizationId, organizationNa
     if (!confirmation) return;
     void perform(confirmation.run, `${confirmation.action} completed.`).then((succeeded) => { if (succeeded) setConfirmation(null); });
   };
-  const allowedTabs = (Object.keys(tabNames) as AdminTab[])
-    .filter((name) => !data?.permissions || data.permissions.includes(tabPermissions[name]));
+  const allowedTabs = data ? (Object.keys(tabNames) as AdminTab[])
+    .filter((name) => !data.permissions || data.permissions.includes(tabPermissions[name])) : [];
   useEffect(() => {
     if (data && allowedTabs.length > 0 && !allowedTabs.includes(tab)) setTab(allowedTabs[0]);
   });
