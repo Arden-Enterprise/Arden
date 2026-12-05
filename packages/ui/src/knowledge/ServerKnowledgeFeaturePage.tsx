@@ -297,6 +297,9 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     caseLoad.current.request++;
     reportsRequestGen.current++;
     maintenanceQueueRequestGen.current++;
+    // Strict Mode replays setup after cleanup; allow its new reads to own the initial route again.
+    handledRoute.current = null;
+    requestedReviewHandled.current = null;
   }, [organizationId]);
   const [pendingAction, setPendingAction] = useState<"open-draft" | "open-review" | "submit-draft" | null>(null);
   const [error, setError] = useState("");
@@ -355,6 +358,20 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const publicationReviews = active && view === "review-queue" && reviewSection === "publication"
     && incomingRoute !== "maintenance" && incomingRoute !== "maintenance-case";
   const trackReviews = canReview && !awaitingAssignment && (publicationReviews || Boolean(onAssignedReviewCount));
+  const reviewAllowed = canReview && !awaitingAssignment;
+  const reviewAccess = useRef({ allowed: reviewAllowed, epoch: 0 });
+  if (reviewAccess.current.allowed !== reviewAllowed) reviewAccess.current = { allowed: reviewAllowed, epoch: reviewAccess.current.epoch + 1 };
+  const maintenanceActive = active && ((view === "review-queue" && reviewSection === "maintenance" && reviewAllowed)
+    || (onLibrary && librarySection === "reports"));
+  const maintenanceVisible = useRef(maintenanceActive);
+  maintenanceVisible.current = maintenanceActive;
+  const readCurrentReview = useCallback(async (id: string) => {
+    if (!reviewAccess.current.allowed) return null;
+    const epoch = ++reviewAccess.current.epoch;
+    const loaded = await loadKnowledgeReview(platform, organizationId, id);
+    return reviewAccess.current.allowed && epoch === reviewAccess.current.epoch ? loaded : null;
+  }, [platform, organizationId]);
+  useEffect(() => () => { reviewAccess.current.epoch++; }, [organizationId]);
   const { reviewBoard, contributions, drafts: draftRequest, submissions: submissionRequest,
     renewals: renewalRequest, uploads: uploadRequest, catalog: catalogRequest, options: optionsRequest } =
     useKnowledgeScreenData(platform, organizationId, {
@@ -412,11 +429,16 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     else void home.refresh("organization");
   }, [homeBrowse, librarySection, home.refresh]);
   useEffect(() => { if (masterBrowse) void home.refresh("organization"); }, [masterBrowse, home.refresh]);
+  const clearReviewBoard = reviewBoard.clear;
   useEffect(() => {
-    if (!canReview || awaitingAssignment) { onAssignedReviewCount?.(0); setReview(null); return; }
+    if (!reviewAllowed) {
+      clearReviewBoard(); onAssignedReviewCount?.(0); setReview(null); setComment(""); setCommentSubmitted(false);
+      setDecisionToConfirm(null); pendingNextReview.current = null; decisionRequest.current = null;
+      return;
+    }
     if (reviewBoard.data) onAssignedReviewCount?.(reviewBoard.data.items.length);
     if (reviewBoard.error instanceof ApiError && [401, 403, 404].includes(reviewBoard.error.status)) onAssignedReviewCount?.(0);
-  }, [canReview, awaitingAssignment, reviewBoard.data, reviewBoard.error, onAssignedReviewCount]);
+  }, [reviewAllowed, clearReviewBoard, reviewBoard.data, reviewBoard.error, onAssignedReviewCount]);
   const liveReview = useRef({ review, busy });
   liveReview.current = { review, busy };
   useLiveRefresh(trackReviews ? `${organizationId}:reviews` : null, async (isCurrent) => {
@@ -456,8 +478,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     }
   }, [platform, organizationId]);
   const loadMoreReports = useCallback(async () => {
-    if (!reportsNextCursor || reportsLoadingMore) return;
-    const gen = reportsRequestGen.current;
+    if (!reportsNextCursor || reportsLoading || reportsLoadingMore) return;
+    const gen = ++reportsRequestGen.current;
     setReportsLoadingMore(true);
     setReportsLoadMoreError("");
     try {
@@ -474,7 +496,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     } finally {
       if (reportsRequestGen.current === gen) setReportsLoadingMore(false);
     }
-  }, [platform, organizationId, reportsNextCursor, reportsLoadingMore]);
+  }, [platform, organizationId, reportsNextCursor, reportsLoading, reportsLoadingMore]);
   const loadMaintenanceQueue = useCallback(async () => {
     const gen = ++maintenanceQueueRequestGen.current;
     setMaintenanceQueueLoading(true);
@@ -494,8 +516,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     }
   }, [platform, organizationId]);
   const loadMoreMaintenanceQueue = useCallback(async () => {
-    if (!maintenanceQueueNextCursor || maintenanceQueueLoadingMore) return;
-    const gen = maintenanceQueueRequestGen.current;
+    if (!maintenanceQueueNextCursor || maintenanceQueueLoading || maintenanceQueueLoadingMore) return;
+    const gen = ++maintenanceQueueRequestGen.current;
     setMaintenanceQueueLoadingMore(true);
     setMaintenanceQueueLoadMoreError("");
     try {
@@ -512,7 +534,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     } finally {
       if (maintenanceQueueRequestGen.current === gen) setMaintenanceQueueLoadingMore(false);
     }
-  }, [platform, organizationId, maintenanceQueueNextCursor, maintenanceQueueLoadingMore]);
+  }, [platform, organizationId, maintenanceQueueNextCursor, maintenanceQueueLoading, maintenanceQueueLoadingMore]);
   const applyVersionPair = useCallback(async (caseId: string, items: MaintenanceVersion[], index: number, request: number,
     reportedVersionId?: string, toIndex = index + 1) => {
     if (caseLoad.current.request !== request) return;
@@ -639,10 +661,10 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     for (let attempt = 0; attempt < 40; attempt += 1) {
       if (waitFirst || attempt > 0) {
         await new Promise((resolve) => setTimeout(resolve, 1500));
-        if (analysisEpoch.current !== request) return;
       }
+      if (analysisEpoch.current !== request || window.document.hidden || !maintenanceVisible.current) return;
       const next = await readMaintenanceAnalysis(platform, organizationId, caseId);
-      if (analysisEpoch.current !== request) return;
+      if (analysisEpoch.current !== request || window.document.hidden || !maintenanceVisible.current) return;
       setAnalysisRun(next);
       if (next?.state !== "queued" && next?.state !== "running") return;
     }
@@ -816,16 +838,18 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     if (requestedCaseId.current) void openMaintenanceCase(requestedCaseId.current, caseSurface);
     else void fallback();
   };
-  const maintenanceActive = active && ((view === "review-queue" && reviewSection === "maintenance" && canReview)
-    || (onLibrary && librarySection === "reports"));
   const liveCase = useRef({ item: maintenanceCase, busy });
   liveCase.current = { item: maintenanceCase, busy };
   useEffect(() => {
-    if (!canReview && caseSurface === "reviews") {
-      clearMaintenanceCaseView();
-      setMaintenanceError("Review access is no longer available.");
+    if (!reviewAllowed) {
+      maintenanceQueueRequestGen.current++;
+      setMaintenanceQueue([]); setMaintenanceQueueNextCursor(null); setMaintenanceQueueLoading(false); setMaintenanceQueueLoadingMore(false);
+      if (caseSurface === "reviews") {
+        clearMaintenanceCaseView();
+        setMaintenanceError("Review access is no longer available.");
+      }
     }
-  }, [canReview, caseSurface, clearMaintenanceCaseView]);
+  }, [reviewAllowed, caseSurface, clearMaintenanceCaseView]);
   useLiveRefresh(maintenanceActive ? `${organizationId}:maintenance:${caseSurface}:${maintenanceCase?.caseId ?? "list"}` : null,
     async (isCurrent) => {
       if (liveCase.current.busy || maintenanceLoading) return;
@@ -868,7 +892,14 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         if (!previous || previous.kind !== item.kind || Boolean(previous.needsReassignment) !== Boolean(item.needsReassignment)) {
           await openMaintenanceCase(caseId, caseSurface); return;
         }
-        const history = await listMaintenanceHistory(platform, organizationId, caseId);
+        const firstPage = await listMaintenanceHistory(platform, organizationId, caseId);
+        const history = { items: [...firstPage.items], nextCursor: firstPage.nextCursor };
+        // The history API is oldest-first. Reach the newest events instead of replacing loaded history with page one.
+        while (history.nextCursor) {
+          if (!current()) return;
+          const page = await listMaintenanceHistory(platform, organizationId, caseId, history.nextCursor);
+          history.items.push(...page.items); history.nextCursor = page.nextCursor;
+        }
         if (!current()) return;
         const loaded = caseLoadVisible(caseLoad.current, request, item, history);
         if (!loaded) return;
@@ -948,8 +979,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   useEffect(() => { setReportOpen(false); setMaintenanceCase(null); setMaintenanceHistory(null); setRelatedCases([]); setMaintenanceComparison(null); setVersionPair(null); setReviewerChoices([]); setReportsNextCursor(null); setMaintenanceQueueNextCursor(null); }, [organizationId]);
   useEffect(() => { if (onLibrary && librarySection === "reports") void loadReports(); }, [onLibrary, librarySection, loadReports]);
   useEffect(() => {
-    if (active && view === "review-queue" && reviewSection === "maintenance" && (!maintenanceCase || caseSurface !== "reviews")) void loadMaintenanceQueue();
-  }, [active, view, reviewSection, maintenanceCase, caseSurface, loadMaintenanceQueue]);
+    if (reviewAllowed && active && view === "review-queue" && reviewSection === "maintenance" && (!maintenanceCase || caseSurface !== "reviews")) void loadMaintenanceQueue();
+  }, [reviewAllowed, active, view, reviewSection, maintenanceCase, caseSurface, loadMaintenanceQueue]);
 
   const lastFocusRefresh = useRef(0);
   useEffect(() => {
@@ -1294,7 +1325,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   });
 
   const openReview = (id: string) => guardDiscard(Boolean(comment.trim()), () => { void run(async () => {
-    const loaded = await loadKnowledgeReview(platform, organizationId, id);
+    const loaded = await readCurrentReview(id);
+    if (!loaded) return;
     setReview(loaded); setComment(""); setCommentSubmitted(false); decisionRequest.current = null;
   }, "open-review"); });
 
@@ -1350,7 +1382,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   }, [review?.id]);
   // After a decision clears the submission and the queue refreshes, open its neighbour if it is still listed.
   useEffect(() => {
-    if (busy) return;
+    if (busy || !reviewAllowed) return;
     const next = pendingNextReview.current;
     if (review) { pendingNextReview.current = null; return; }
     if (!next) return;
@@ -1358,13 +1390,13 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     if (!reviews.some((item) => item.submissionId === next)) return;
     // Loaded directly rather than through run(), which would clear the decision's status-island message.
     let present = true;
-    void loadKnowledgeReview(platform, organizationId, next).then((loaded) => {
-      if (!present) return;
+    void readCurrentReview(next).then((loaded) => {
+      if (!present || !loaded) return;
       replaceRoute.current = true;
       setReview(loaded); setComment(""); setCommentSubmitted(false); decisionRequest.current = null;
     }).catch((cause: unknown) => { if (present) setError(errorMessage(cause)); });
     return () => { present = false; };
-  }, [busy, review, reviews, platform, organizationId]);
+  }, [busy, review, reviews, readCurrentReview, reviewAllowed]);
 
   useEffect(() => {
     setReaderVersions([]); setReaderVersionsError(false);
@@ -1722,7 +1754,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     if (caseSurface === "reports" && maintenanceCase) leaveMaintenanceCase();
     setOpenedCitation(null); setError(""); setScreen(destination);
   };
-  const closeReview = () => { setReview(null); setComment(""); setCommentSubmitted(false); decisionRequest.current = null; };
+  const closeReview = () => { reviewAccess.current.epoch++; setReview(null); setComment(""); setCommentSubmitted(false); decisionRequest.current = null; };
   const showLocation = ({ location, focusDocumentId, navigationId, history, draftSource }: KnowledgeRouteRequest) => {
     const settle = () => onRouteSettled?.(history);
     const homeDirty = screen === "create" && creationDirty;
@@ -1768,7 +1800,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       }, true);
       case "reviews": return show(reviewDirty, () => { closeReview(); setReviewSection("publication"); leaveMaintenanceCase(); });
       case "review": return show(reviewDirty, () => run(async () => {
-        const loaded = await loadKnowledgeReview(platform, organizationId, location.id);
+        const loaded = await readCurrentReview(location.id);
+        if (!loaded) return;
         setReviewSection("publication"); leaveMaintenanceCase();
         setReview(loaded); setComment(""); setCommentSubmitted(false); decisionRequest.current = null;
       }));
@@ -1850,7 +1883,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       {(pendingAction === "open-review" || pendingAction === "open-draft" || loadingVersion) &&
         <KnowledgeLoading className="knowledge-loading-notice"
           label={pendingAction === "open-review" ? "Opening submission…" : pendingAction === "open-draft" ? "Opening draft…" : "Opening version…"} />}
-      {view === "review-queue" && reviewSection === "maintenance" ? <>
+      {view === "review-queue" && !reviewAllowed ? <div className="island island-empty"><p role="alert">Review access is no longer available.</p></div>
+      : view === "review-queue" && reviewSection === "maintenance" ? <>
         <div className="island-seg maintenance-section-switch" role="group" aria-label="Review sections">
           <button type="button" aria-pressed={false} onClick={() => { setReviewSection("publication"); leaveMaintenanceCase(); }}>Publications</button>
           <button type="button" aria-pressed={true} onClick={() => setReviewSection("maintenance")}>Maintenance</button>
