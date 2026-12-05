@@ -16,6 +16,21 @@ export type MaintenanceOrigin = "READER_REPORT" | "REVIEWER_INTAKE";
 export type ReporterStatus = "Submitted" | "In Progress" | "Resolved";
 export type CaseAudience = "PUBLIC" | "REVIEWER";
 export type CaseEventType = "SUBMITTED" | "CLAIMED" | "REASSIGNED" | "RESOLVED" | "IMPORTED" | "MESSAGE" | "LINK_UPDATED";
+export type DiscussionAudience = "REVIEWER" | "REPORTER";
+export type DiscussionAnchor = { versionId: string; page?: number; passage?: string };
+export type DiscussionInput = { expectedRevision: number; audience: DiscussionAudience; message: string; anchor?: DiscussionAnchor };
+export type CaseEventDetails =
+  | { kind: "COMMENT"; audience: DiscussionAudience; body: string; anchor?: DiscussionAnchor }
+  | { kind: "PUBLICATION_LINK" }
+  | { kind: "OWNER_HANDOFF"; body: string; anchor?: DiscussionAnchor };
+export type CaseActivityFeed = "discussion" | "audit";
+export type DiscussionRecipient = { role: "Reporter" | "Assigned reviewer"; displayName: string | null; assigned: boolean };
+export type DiscussionItem = {
+  sequence: number; audience: DiscussionAudience | "OWNER_DEPARTMENT"; message: string; occurredAt: string; author: "Reviewer" | "Reporter";
+  mine: boolean;
+  anchor?: DiscussionAnchor;
+};
+export type AuditItem = { sequence: number; message: string; occurredAt: string; actor: "Reviewer" | "Reporter" | "System" };
 export type CaseLinkOrigin = "MANUAL" | "SYSTEM_SUGGESTED";
 export type CaseLinkState = "ACTIVE" | "DISMISSED";
 
@@ -117,6 +132,7 @@ export type CaseEventRecord = {
   audience: CaseAudience;
   message: string;
   occurredAt: string;
+  details?: CaseEventDetails;
 };
 
 export type NotificationRecord = {
@@ -128,7 +144,7 @@ export type NotificationRecord = {
   message: string;
 };
 
-export type CaseProjection =
+export type CaseProjection = (
   | { kind: "minimal"; caseId: string; reporterStatus: ReporterStatus; unread: boolean }
   | { kind: "reporter"; caseId: string; documentId: string; publishedVersionId: string; title: string;
       description: string; anchorPage: number | null; anchorPassage: string | null;
@@ -143,7 +159,8 @@ export type CaseProjection =
       canDecide: boolean; canClaim?: boolean; needsReassignment: boolean; canReassign: boolean; unread: boolean;
       publicationLinkVersionId: string | null;
       publicationLinkSubmissionId: string | null;
-      publicationProof?: PublicationProof; analysisAvailable?: boolean; publicationReady?: boolean };
+      publicationProof?: PublicationProof; analysisAvailable?: boolean; publicationReady?: boolean }
+) & { activityAvailable?: true; discussionAvailable?: true; hasReporter?: boolean };
 
 export type MaintenanceCasePage = {
   items: CaseProjection[];
@@ -165,7 +182,8 @@ export type HistoryPage = {
 };
 
 export class MaintenanceError extends Error {
-  constructor(readonly code: "DENIED" | "CONFLICT" | "STALE" | "INVALID" | "UNAVAILABLE" | "EXPIRED") {
+  constructor(readonly code: "DENIED" | "CONFLICT" | "STALE" | "INVALID" | "UNAVAILABLE" | "EXPIRED"
+    | "REPORT_PAGE_OUT_OF_RANGE" | "REPORT_PAGE_UNVERIFIABLE" | "REPORT_PASSAGE_MISMATCH" | "REPORT_PASSAGE_UNVERIFIABLE") {
     super(code);
   }
 }

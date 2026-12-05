@@ -1,7 +1,7 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../shared/Icon";
-import type { EligibleReviewer, LinkableCase, MaintenanceCase, MaintenanceHistory, MaintenancePublicationRequest, RelatedCase, SuggestedCase } from "./maintenance-client";
-import { CaseDecision } from "./CaseDecision";
+import type { DiscussionAnchor, EligibleReviewer, LinkableCase, MaintenanceCase, MaintenanceHistory, MaintenancePublicationRequest, RelatedCase, SuggestedCase } from "./maintenance-client";
+import { CaseDecision, type CaseDecisionAction } from "./CaseDecision";
 import { CaseHistory } from "./CaseHistory";
 import { NoteField } from "./CaseFields";
 import { Expand } from "./Expand";
@@ -26,7 +26,9 @@ export type CaseRailProps = {
   onMoreHistory: () => void;
   onRetry: () => void;
   onAsk?: (message: string) => void | Promise<void>;
-  onHandoffToOwnerDepartment?: (note: string) => void | Promise<void>;
+  activity?: ReactNode;
+  onHandoffToOwnerDepartment?: (note: string, anchor?: DiscussionAnchor) => void | Promise<void>;
+  handoffAnchor?: DiscussionAnchor;
   onConfirmPublication?: (explanation: string, rationale: string) => void;
   onLinkPublication?: () => void;
   onLinkPublicationRequest?: (submissionId: string) => void;
@@ -36,29 +38,134 @@ export type CaseRailProps = {
   onDismissRelatedLink?: (relatedCaseId: string) => void;
 };
 
-function Conversation({ label, placeholder, actionLabel, busy, onSend }: {
-  label: string; placeholder: string; actionLabel: string; busy: boolean; onSend: (message: string) => void | Promise<void>;
+function CaseDisclosure({ label, children }: { label: string; children: ReactNode }) {
+  const id = useId();
+  const [expanded, setExpanded] = useState(false);
+  return <div className="maintenance-disclosure">
+    <button type="button" className="maintenance-disclosure-toggle" aria-expanded={expanded} aria-controls={id}
+      onClick={() => setExpanded(open => !open)}>
+      {label}<Icon name="chevron" size={12} />
+    </button>
+    <Expand id={id} open={expanded}>{children}</Expand>
+  </div>;
+}
+
+function Conversation({ label, placeholder, help, actionLabel, busy, onSend, anchor }: {
+  label: string; placeholder: string; help?: string; actionLabel: string; busy: boolean;
+  onSend: (message: string, anchor?: DiscussionAnchor) => void | Promise<void>; anchor?: DiscussionAnchor;
 }) {
   const [text, setText] = useState("");
+  const [attached, setAttached] = useState<DiscussionAnchor>();
   const send = () => {
     const message = text.trim();
-    void Promise.resolve(onSend(message)).then(() => setText((current) => current.trim() === message ? "" : current)).catch(() => undefined);
+    const sent = attached && attached === anchor ? onSend(message, attached) : onSend(message);
+    void Promise.resolve(sent).then(() => {
+      setText((current) => current.trim() === message ? "" : current);
+      setAttached(undefined);
+    }).catch(() => undefined);
   };
   return <section className="maintenance-rail-section maintenance-conversation">
-    <NoteField label={label} placeholder={placeholder} value={text} onChange={setText} maxLength={2000} />
+    <NoteField label={label} placeholder={placeholder} help={help} value={text} onChange={setText} maxLength={2000} />
+    {anchor?.page && <label className="maintenance-handoff-selection">
+      <input type="checkbox" checked={attached === anchor} disabled={busy}
+        onChange={event => setAttached(event.target.checked ? anchor : undefined)} />
+      <span>Include {anchor.passage ? "selected passage on" : ""} page {anchor.page}
+        {anchor.passage && <small>{anchor.passage}</small>}
+      </span>
+    </label>}
     <button type="button" className="secondary-button" disabled={busy || !text.trim()} onClick={send}>{actionLabel}</button>
   </section>;
 }
 
+type ReviewerAction = CaseDecisionAction | "ask" | "handoff";
+
+function ReviewerActions({ item, busy, publicationRequests, onAsk, onHandoffToOwnerDepartment, handoffAnchor, onResolve,
+  onConfirmPublication, onLinkPublication, onLinkPublicationRequest }: Pick<CaseRailProps,
+    "item" | "busy" | "publicationRequests" | "onAsk" | "onHandoffToOwnerDepartment" | "handoffAnchor" | "onResolve"
+    | "onConfirmPublication" | "onLinkPublication" | "onLinkPublicationRequest">) {
+  const optionsId = useId();
+  const actionId = useId();
+  const optionsTrigger = useRef<HTMLButtonElement>(null);
+  const primaryTrigger = useRef<HTMLButtonElement>(null);
+  const actionPanel = useRef<HTMLDivElement>(null);
+  const [choosing, setChoosing] = useState(false);
+  const [action, setAction] = useState<ReviewerAction | null>(null);
+  const canConfirm = Boolean(onConfirmPublication && item.publicationReady
+    && item.publicationProof?.state === "applicable" && item.publicationProof.publishedVersionId);
+  const canLinkEffectiveChange = Boolean(onLinkPublication && item.publicationProof?.state === "applicable"
+    && item.publicationProof.publishedVersionId);
+  const linkedRequest = publicationRequests?.find(request => request.submissionId === item.publicationLinkSubmissionId);
+  const waitingMessage = linkedRequest?.status === "PENDING_REVIEW"
+    ? linkedRequest.requestType === "WITHDRAWAL" ? "Withdrawal in review" : "Replacement in review"
+    : linkedRequest?.status === "APPROVED" && linkedRequest.publicationState === "PREPARING"
+      ? "Waiting for the update to go live" : null;
+  const primaryAction = canConfirm ? { action: "confirm", label: "Confirm resolution" } as const
+    : canLinkEffectiveChange ? { action: "publication", label: item.publicationProof?.outcome === "WITHDRAWN"
+      ? "Link the withdrawal" : "Link the published update" } as const
+      : !waitingMessage && onHandoffToOwnerDepartment ? { action: "handoff", label: "Request a correction" } as const
+        : null;
+  const showAction = !choosing && action !== null;
+
+  useEffect(() => {
+    if (showAction) actionPanel.current?.focus();
+  }, [showAction, action]);
+
+  function select(next: ReviewerAction) {
+    setAction(next);
+    setChoosing(false);
+  }
+
+  function closeAction() {
+    const trigger = action === primaryAction?.action ? primaryTrigger.current : optionsTrigger.current;
+    trigger?.focus();
+    setAction(null);
+  }
+
+  return <>
+    <div className="maintenance-next-actions">
+      {primaryAction && <button ref={primaryTrigger} type="button" className="primary-button" aria-controls={actionId}
+        aria-expanded={showAction && action === primaryAction.action} onClick={() => select(primaryAction.action)}>{primaryAction.label}</button>}
+      {!primaryAction && waitingMessage && <p className="maintenance-rail-copy" role="status">{waitingMessage}</p>}
+      <button ref={optionsTrigger} type="button" className="maintenance-text-button maintenance-more-actions"
+        aria-expanded={choosing} aria-controls={optionsId} onClick={() => setChoosing(!choosing)}>
+        More actions<Icon name="chevron" size={12} />
+      </button>
+    </div>
+    <div id={optionsId} hidden={!choosing}>
+      <div className="maintenance-step-options" role="group" aria-label="Available case actions">
+        {onAsk && <button type="button" className="secondary-button" onClick={() => select("ask")}>Ask reporter</button>}
+        {onHandoffToOwnerDepartment && primaryAction?.action !== "handoff"
+          && <button type="button" className="secondary-button" onClick={() => select("handoff")}>Request a correction</button>}
+        {primaryAction?.action !== "publication" && (onLinkPublication || onLinkPublicationRequest || item.publicationProof)
+          && <button type="button" className="secondary-button" onClick={() => select("publication")}>Link a replacement or withdrawal</button>}
+        <button type="button" className="secondary-button" onClick={() => select("no-change")}>Close without changes</button>
+      </div>
+    </div>
+    <div id={actionId} ref={actionPanel} hidden={!showAction} tabIndex={-1} role="region" aria-label="Selected case action">
+      {onAsk && <div hidden={action !== "ask"}>
+        <Conversation label="Question for the reporter" placeholder="Ask for a page, a photo or more detail…"
+          help="The reporter receives the question in My reports." actionLabel="Ask" busy={busy} onSend={onAsk} />
+      </div>}
+      {onHandoffToOwnerDepartment && <div hidden={action !== "handoff"}>
+        <Conversation label="What needs to change?" placeholder="Describe the correction…"
+          help="Eligible Owner Department maintainers receive this request." actionLabel="Send correction request"
+          busy={busy} onSend={onHandoffToOwnerDepartment} anchor={handoffAnchor} />
+      </div>}
+      <CaseDecision action={action === "ask" || action === "handoff" ? null : action}
+        item={item} publicationRequests={publicationRequests} busy={busy} onResolve={onResolve}
+        onConfirmPublication={onConfirmPublication} onLinkPublication={onLinkPublication} onLinkPublicationRequest={onLinkPublicationRequest} />
+      <button type="button" className="maintenance-text-button maintenance-action-close" onClick={closeAction}>Close action</button>
+    </div>
+  </>;
+}
+
 function Reassign({ reviewers, busy, onReassign }: Pick<CaseRailProps, "reviewers" | "busy" | "onReassign">) {
-  const headingId = useId();
   const pickerId = useId();
   const pickerHelpId = useId();
   const [membershipId, setMembershipId] = useState("");
   const [reason, setReason] = useState("");
   const ready = reviewers.some((reviewer) => reviewer.membershipId === membershipId) && Boolean(reason.trim());
-  return <section className="maintenance-rail-section" aria-labelledby={headingId}>
-    <h3 id={headingId}>Reassign</h3>
+  return <div className="maintenance-rail-section">
     <div className="maintenance-field">
       <label className="island-field" htmlFor={pickerId}>
         <span>Reviewer</span>
@@ -72,14 +179,21 @@ function Reassign({ reviewers, busy, onReassign }: Pick<CaseRailProps, "reviewer
     <NoteField label="Reason for reassignment" placeholder="Why this case needs a new reviewer" value={reason} onChange={setReason} maxLength={500} required />
     <button type="button" className="secondary-button" disabled={busy || !ready}
       onClick={() => onReassign(membershipId.trim(), reason.trim())}>Reassign</button>
-  </section>;
+  </div>;
+}
+
+function RelatedCaseLabel({ title, status, icon }: { title: string; status: RelatedCase["reporterStatus"]; icon: "chevron" | "plus" }) {
+  return <>
+    <span className="maintenance-related-title">{title}</span>
+    <MaintenanceStatus status={status} />
+    <span className="maintenance-related-indicator" aria-hidden="true"><Icon name={icon} size={12} /></span>
+  </>;
 }
 
 function RelatedCases({
   relatedCases, suggestedCases = [], linkableCases = [], busy,
   onOpenRelated, onLinkRelated, onConfirmRelatedLink, onDismissRelatedLink,
 }: Pick<CaseRailProps, "relatedCases" | "suggestedCases" | "linkableCases" | "busy" | "onOpenRelated" | "onLinkRelated" | "onConfirmRelatedLink" | "onDismissRelatedLink">) {
-  const headingId = useId();
   const panelId = useId();
   const searchId = useId();
   const [linking, setLinking] = useState(false);
@@ -91,18 +205,36 @@ function RelatedCases({
     || (candidate.title ?? "").toLowerCase().includes(lowered)
     || candidate.caseId.toLowerCase().includes(lowered)).slice(0, 8);
   const directUuid = uuidInput.test(trimmed) ? trimmed : null;
-  return <section className="maintenance-rail-section" aria-labelledby={headingId}>
-    <div className="maintenance-rail-heading">
-      <h3 id={headingId}>Related cases</h3>
-      {onLinkRelated && <button type="button" className="maintenance-text-button" aria-expanded={linking} aria-controls={panelId}
-        onClick={() => setLinking((open) => !open)}>Link a case</button>}
-    </div>
-    {relatedCases.length > 0 && <ul className="maintenance-related">
-      {relatedCases.map((related) => <li key={related.caseId} className="maintenance-related-item">
+  return <CaseDisclosure label="Related cases"><div className="maintenance-rail-section maintenance-related-section">
+    {onLinkRelated && <div className="maintenance-related-search">
+      <button type="button" className="secondary-button maintenance-related-add" aria-expanded={linking} aria-controls={panelId}
+        onClick={() => setLinking((open) => !open)}><Icon name="plus" size={13} />Link a case</button>
+      <Expand id={panelId} open={linking}>
+        <div className="maintenance-field maintenance-related-picker">
+          <label className="island-field" htmlFor={searchId}>
+            <span>Find a case</span>
+            <input id={searchId} value={query} placeholder="Search by title or paste a case ID"
+              autoComplete="off" spellCheck={false} onChange={(event) => setQuery(event.target.value)} />
+          </label>
+          {filteredLinkable.length > 0 && <ul className="maintenance-picker-list" aria-label="Available cases to link">
+            {filteredLinkable.map((candidate) => <li key={candidate.caseId}>
+              <button type="button" className="maintenance-related-row maintenance-picker-item" disabled={busy}
+                onClick={() => { onLinkRelated(candidate.caseId); setQuery(""); setLinking(false); }}>
+                <RelatedCaseLabel title={candidate.title || candidate.caseId} status={candidate.reporterStatus} icon="plus" />
+              </button>
+            </li>)}
+          </ul>}
+          {directUuid && <button type="button" className="secondary-button" disabled={busy}
+            onClick={() => { onLinkRelated(directUuid); setQuery(""); setLinking(false); }}>Link case</button>}
+          {trimmed && !filteredLinkable.length && !directUuid && <p className="maintenance-rail-copy">No matching cases.</p>}
+        </div>
+      </Expand>
+    </div>}
+    {relatedCases.length > 0 && <ul className="maintenance-related" aria-label="Linked cases">
+      {relatedCases.map((related) => <li key={related.caseId} className="maintenance-related-card">
         <button type="button" className="maintenance-related-row" aria-label={`Open ${related.title || "related case"}, ${related.reporterStatus}`}
           onClick={() => onOpenRelated?.(related.caseId)}>
-          <span data-tooltip={related.title || undefined}>{related.title || "Related case"}</span>
-          <MaintenanceStatus status={related.reporterStatus} />
+          <RelatedCaseLabel title={related.title || "Related case"} status={related.reporterStatus} icon="chevron" />
         </button>
         {related.linkOrigin === "SYSTEM_SUGGESTED" ? <div className="maintenance-related-meta">
           <span className="island-chip has-dot tone-info">System-suggested</span>
@@ -117,51 +249,30 @@ function RelatedCases({
         </div>}
       </li>)}
     </ul>}
-    {suggestedCases.length > 0 && <div className="maintenance-suggestions" aria-label="Suggested similar cases">
+    {suggestedCases.length > 0 && <section className="maintenance-suggestions" aria-label="Suggested similar cases">
       <p className="maintenance-suggestions-title">Suggested similar cases</p>
       <ul className="maintenance-related">
-        {suggestedCases.map((suggestion) => <li key={suggestion.caseId} className="maintenance-suggestion-row">
-          <button type="button" className="maintenance-related-row" aria-label={`Open suggested case ${suggestion.title || suggestion.caseId}`}
+        {suggestedCases.map((suggestion) => <li key={suggestion.caseId} className="maintenance-related-card">
+          <button type="button" className="maintenance-related-row" aria-label={`Open suggested case ${suggestion.title || suggestion.caseId}, ${suggestion.reporterStatus}`}
             onClick={() => onOpenRelated?.(suggestion.caseId)}>
-            <span>{suggestion.title || "Related case"}</span>
-            <MaintenanceStatus status={suggestion.reporterStatus} />
+            <RelatedCaseLabel title={suggestion.title || "Related case"} status={suggestion.reporterStatus} icon="chevron" />
           </button>
           <p className="maintenance-suggestion-reason">{suggestion.reason}</p>
           <div className="maintenance-related-meta">
             {!suggestion.sameDocument && <span className="island-chip">Other document</span>}
             {onLinkRelated && <button type="button" className="maintenance-text-button" disabled={busy}
-              onClick={() => onLinkRelated(suggestion.caseId)}>Link</button>}
+              onClick={() => onLinkRelated(suggestion.caseId)}><Icon name="plus" size={12} />Link</button>}
             {onDismissRelatedLink && <button type="button" className="maintenance-text-button" disabled={busy}
               onClick={() => onDismissRelatedLink(suggestion.caseId)}>Dismiss</button>}
           </div>
         </li>)}
       </ul>
-    </div>}
-    {onLinkRelated && <Expand id={panelId} open={linking}>
-      <div className="maintenance-field">
-        <label className="island-field" htmlFor={searchId}>
-          <span>Find a case</span>
-          <input id={searchId} value={query} placeholder="Search by title or paste a case ID"
-            autoComplete="off" spellCheck={false} onChange={(event) => setQuery(event.target.value)} />
-        </label>
-        {filteredLinkable.length > 0 && <ul className="maintenance-picker-list" aria-label="Available cases to link">
-          {filteredLinkable.map((candidate) => <li key={candidate.caseId}>
-            <button type="button" className="maintenance-picker-item" disabled={busy}
-              onClick={() => { onLinkRelated(candidate.caseId); setQuery(""); setLinking(false); }}>
-              <span>{candidate.title || candidate.caseId}</span>
-              <MaintenanceStatus status={candidate.reporterStatus} />
-            </button>
-          </li>)}
-        </ul>}
-        {directUuid && <button type="button" className="secondary-button" disabled={busy}
-          onClick={() => { onLinkRelated(directUuid); setQuery(""); setLinking(false); }}>Link case</button>}
-      </div>
-    </Expand>}
-  </section>;
+    </section>}
+  </div></CaseDisclosure>;
 }
 
-export function CaseRail({ item, history, busy, reviewers, relatedCases, suggestedCases, linkableCases, publicationRequests, actionError, onClaim, onResolve, onReassign, onMoreHistory, onRetry, onAsk,
-  onHandoffToOwnerDepartment, onConfirmPublication, onLinkPublication, onLinkPublicationRequest, onOpenRelated, onLinkRelated, onConfirmRelatedLink, onDismissRelatedLink }: CaseRailProps) {
+export function CaseRail({ item, history, busy, reviewers, relatedCases, suggestedCases, linkableCases, publicationRequests, actionError, onClaim, onResolve, onReassign, onMoreHistory, onRetry, onAsk, activity,
+  onHandoffToOwnerDepartment, handoffAnchor, onConfirmPublication, onLinkPublication, onLinkPublicationRequest, onOpenRelated, onLinkRelated, onConfirmRelatedLink, onDismissRelatedLink }: CaseRailProps) {
   const open = item.reporterStatus !== "Resolved";
   const reviewerView = item.kind === "assigned" || item.kind === "queue";
   return <aside className="case-aside" aria-label="Case actions">
@@ -174,20 +285,21 @@ export function CaseRail({ item, history, busy, reviewers, relatedCases, suggest
         {busy ? "Claiming…" : "Claim"}
       </button>
     </div>}
-    {open && onAsk && item.canDecide && <Conversation label="Question for the reporter" placeholder="Ask for a page, a photo or more detail…" actionLabel="Ask" busy={busy} onSend={onAsk} />}
-    {open && onAsk && item.kind === "reporter" && <Conversation label="Reply" placeholder="Write a reply to the reviewer…" actionLabel="Send reply" busy={busy} onSend={onAsk} />}
-    {open && onHandoffToOwnerDepartment && item.canDecide && (
-      <Conversation label="Request Owner Department update" placeholder="Describe what the Owner Department should update…"
-        actionLabel="Notify Owner Department" busy={busy} onSend={onHandoffToOwnerDepartment} />
-    )}
-    {open && item.canDecide && <CaseDecision item={item} publicationRequests={publicationRequests} busy={busy} onResolve={onResolve} onConfirmPublication={onConfirmPublication}
+    {open && item.canDecide && <ReviewerActions item={item} busy={busy} publicationRequests={publicationRequests}
+      onAsk={onAsk} onHandoffToOwnerDepartment={onHandoffToOwnerDepartment} handoffAnchor={handoffAnchor} onResolve={onResolve} onConfirmPublication={onConfirmPublication}
       onLinkPublication={onLinkPublication} onLinkPublicationRequest={onLinkPublicationRequest} />}
-    {open && item.canReassign && <Reassign reviewers={reviewers} busy={busy} onReassign={onReassign} />}
+    {open && onAsk && item.kind === "reporter" && <Conversation label="Reply" placeholder="Write a reply to the reviewer…" actionLabel="Send reply" busy={busy} onSend={onAsk} />}
+    {open && item.canReassign && <CaseDisclosure label="Reassign reviewer">
+      <Reassign reviewers={reviewers} busy={busy} onReassign={onReassign} />
+    </CaseDisclosure>}
+    {activity}
     {reviewerView && <RelatedCases relatedCases={relatedCases} suggestedCases={item.needsReassignment ? [] : suggestedCases} linkableCases={item.needsReassignment ? [] : linkableCases} busy={busy}
       onOpenRelated={onOpenRelated}
       onLinkRelated={item.needsReassignment ? undefined : onLinkRelated}
       onConfirmRelatedLink={item.needsReassignment ? undefined : onConfirmRelatedLink}
       onDismissRelatedLink={item.needsReassignment ? undefined : onDismissRelatedLink} />}
-    <CaseHistory history={history} loading={false} error="" onMore={onMoreHistory} onRetry={onRetry} />
+    {!activity && (reviewerView ? <CaseDisclosure label="Audit history">
+      <CaseHistory history={history} loading={false} error="" onMore={onMoreHistory} onRetry={onRetry} showHeading={false} />
+    </CaseDisclosure> : <CaseHistory history={history} loading={false} error="" onMore={onMoreHistory} onRetry={onRetry} />)}
   </aside>;
 }

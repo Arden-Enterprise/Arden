@@ -1,4 +1,4 @@
-"""Rehearse the publication reset, 0022-0117 forward upgrade and scoped restore on a disposable CI DB.
+"""Rehearse the publication reset, 0022-0118 forward upgrade and scoped restore on a disposable CI DB.
 
 This is verification, not a release/migration command. It accepts only the
 GitHub job's PostgreSQL service and creates its own unpredictable test database.
@@ -14,9 +14,12 @@ import subprocess
 import uuid
 
 
+REVIEWED_FORWARD_MIGRATION = 118
+
+
 def validate_migration_inventory(migrations):
     """Keep this destructive disposable rehearsal bounded to reviewed history."""
-    if [p.name[:4] for p in migrations] != [f"{n:04}" for n in range(1, 118)]:
+    if [p.name[:4] for p in migrations] != [f"{n:04}" for n in range(1, REVIEWED_FORWARD_MIGRATION + 1)]:
         raise ValueError("Revisit this bounded rehearsal before changing migration inventory")
 
 
@@ -140,7 +143,15 @@ def main():
                         'arden-private-object://rehearsal.pdf', repeat('a', 64), 123);
         """)
         sql("BEGIN; " + migration_sql(migrations[109:]) + "\nCOMMIT;")
-        assert sql("SELECT count(*) FROM public.arden_schema_migrations;").strip() == b"117"
+        assert sql("SELECT count(*) FROM public.arden_schema_migrations;").strip() == str(REVIEWED_FORWARD_MIGRATION).encode()
+        assert sql(
+            "SELECT convalidated FROM pg_constraint WHERE conrelid='arden.case_event'::regclass "
+            "AND conname='ck_case_event_details';"
+        ).strip() == b"t"
+        assert sql(
+            "SELECT count(*) FROM pg_policy WHERE polrelid='arden.case_event'::regclass "
+            "AND NOT polpermissive AND polname IN ('maintenance_discussion_read','maintenance_discussion_write');"
+        ).strip() == b"2"
         assert sql(
             "SELECT convalidated AND pg_get_constraintdef(oid) LIKE '%CLARIFICATION_REQUIRED%' "
             "FROM pg_constraint WHERE conrelid = 'arden.conversation_turn'::regclass "
@@ -167,7 +178,7 @@ def main():
         assert sql("SELECT value FROM public.outside_restore_boundary;").strip() == b"preserve-external-service"
         assert sql("SELECT to_regclass('arden.knowledge_index_generation') IS NULL;").strip() == b"t"
         assert sql("SELECT count(*) FROM pg_trigger WHERE tgname='trg_audit_event_append_only';").strip() == b"1"
-        print("PASS: atomic reset/forward failures, populated 0021->0117 upgrade, "
+        print(f"PASS: atomic reset/forward failures, populated 0021->{REVIEWED_FORWARD_MIGRATION:04} upgrade, "
               "exact table/ledger restore, external boundary preserved")
     finally:
         docker("exec", container, "dropdb", "-U", "postgres", database)

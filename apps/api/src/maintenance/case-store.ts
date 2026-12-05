@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import type {
-  ActorRecord, AnchorRecord, CaseEventRecord, CaseLinkRecord, CaseRecord, MaintenanceVersionItem, NotificationRecord, PublicationProof, PublicationSubmission,
+  ActorRecord, AnchorRecord, CaseEventRecord, CaseLinkRecord, CaseRecord, DiscussionAudience, MaintenanceVersionItem,
+  NotificationRecord, PublicationProof, PublicationSubmission,
 } from "./contracts.js";
 import { publicationProofFromPointer, type PublicationPointer } from "./publication-proof.js";
 import type { AnalysisFinding, AnalysisRun, AnalysisState } from "./analysis.js";
@@ -130,6 +131,29 @@ class PgMaintenanceTx implements MaintenanceTx {
       authorMembershipId: row.author_membership_id,
       isExpired: Boolean(row.is_expired),
     };
+  }
+
+  async readIntakeContent(anchor: AnchorRecord): Promise<string | Buffer | null> {
+    if (!this.content) return null;
+    // Intake runs before there is an assignee. Use the reader's current publication access.
+    const result = await this.client.query<{ file_uri: string; content_hash: string }>(`
+      SELECT pv.file_uri, pv.content_hash
+        FROM published_version pv
+        JOIN current_publication cp ON cp.published_version_id = pv.id
+       WHERE pv.id = $1 AND pv.document_id = $2 AND cp.organization_id = $3 AND pv.content_hash = $4
+         AND pv.id IN (SELECT id FROM readable_document_versions(pv.document_id))`,
+    [anchor.publishedVersionId, anchor.documentId, this.organizationId, anchor.contentHash]);
+    const row = result.rows[0];
+    if (!row) return null;
+    try {
+      if (row.file_uri.endsWith(".pdf")) {
+        const bytes = await this.content.readPdf?.(row.file_uri, row.content_hash);
+        return bytes && bytes.length <= maxMaintenancePdfBytes && bytes.subarray(0, 5).equals(pdfMagicHeader) ? bytes : null;
+      }
+      return visibleVersionText(await this.content.read(row.file_uri, row.content_hash), "text/plain");
+    } catch {
+      return null;
+    }
   }
 
   async canReadDocument(documentId: string): Promise<boolean> {
@@ -352,24 +376,51 @@ class PgMaintenanceTx implements MaintenanceTx {
   }
 
   async insertEvent(event: CaseEventRecord) {
+    const columns = event.details ? ", details" : "";
+    const detailsValue = event.details ? ", $10::jsonb" : "";
+    const values = [event.eventId, event.organizationId, event.caseId, event.sequence, event.actorMembershipId,
+      event.eventType, event.audience, event.message, event.occurredAt];
+    if (event.details) values.push(JSON.stringify(event.details));
     await this.client.query(`INSERT INTO case_event
-      (id, organization_id, case_id, sequence, actor_id, event_type, visibility, message, occurred_at)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-    [event.eventId, event.organizationId, event.caseId, event.sequence, event.actorMembershipId,
-      event.eventType, event.audience, event.message, event.occurredAt]);
+      (id, organization_id, case_id, sequence, actor_id, event_type, visibility, message, occurred_at${columns})
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9${detailsValue})`, values);
   }
 
-  async listEvents(caseId: string, afterSequence: number, limit: number): Promise<CaseEventRecord[]> {
+  async supportsActivity(): Promise<boolean> {
+    const result = await this.client.query<{ supported: boolean }>(`
+      SELECT EXISTS (SELECT 1 FROM pg_attribute
+        WHERE attrelid = 'arden.case_event'::regclass AND attname = 'details' AND NOT attisdropped) AS supported`);
+    return result.rows[0]?.supported === true;
+  }
+
+  async canDiscuss(caseId: string, audience: DiscussionAudience): Promise<boolean> {
+    const result = await this.client.query<{ allowed: boolean }>(
+      `SELECT maintenance_discussion_visible($1, $2, $3) AS allowed`,
+      [caseId, this.organizationId, audience]);
+    return result.rows[0]?.allowed === true;
+  }
+
+  async discussionRecipientName(membershipId: string): Promise<string | null> {
+    const result = await this.client.query<{ display_name: string }>(`
+      SELECT display_name FROM knowledge_reader_directory('', ARRAY[$1::uuid])
+      WHERE email NOT LIKE 'root+%@root.arden.invalid'`, [membershipId]);
+    return result.rows[0]?.display_name ?? null;
+  }
+
+  async listEvents(caseId: string, sequence: number, limit: number, withDetails = false, newestFirst = false): Promise<CaseEventRecord[]> {
+    const detailsColumn = withDetails ? ", details" : "";
     const result = await this.client.query<{
       event_id: string; organization_id: string; case_id: string; sequence: string; actor_membership_id: string | null;
       event_type: CaseEventRecord["eventType"]; audience: CaseEventRecord["audience"]; message: string; occurred_at: Date;
-    }>(`SELECT id AS event_id, organization_id, case_id, sequence, actor_id AS actor_membership_id, event_type, visibility AS audience, message, occurred_at
-      FROM case_event WHERE case_id = $1 AND organization_id = $2 AND sequence > $3
-      ORDER BY sequence LIMIT $4`, [caseId, this.organizationId, afterSequence, limit]);
+      details?: CaseEventRecord["details"];
+    }>(`SELECT id AS event_id, organization_id, case_id, sequence, actor_id AS actor_membership_id,
+        event_type, visibility AS audience, message, occurred_at${detailsColumn}
+      FROM case_event WHERE case_id = $1 AND organization_id = $2 AND sequence ${newestFirst ? "<" : ">"} $3
+      ORDER BY sequence ${newestFirst ? "DESC" : "ASC"} LIMIT $4`, [caseId, this.organizationId, sequence, limit]);
     return result.rows.map((row) => ({
       eventId: row.event_id, organizationId: row.organization_id, caseId: row.case_id, sequence: Number(row.sequence),
       actorMembershipId: row.actor_membership_id, eventType: row.event_type, audience: row.audience,
-      message: row.message, occurredAt: row.occurred_at.toISOString(),
+      message: row.message, occurredAt: row.occurred_at.toISOString(), ...(row.details ? { details: row.details } : {}),
     }));
   }
 

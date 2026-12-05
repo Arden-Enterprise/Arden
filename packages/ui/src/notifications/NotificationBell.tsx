@@ -46,7 +46,11 @@ export function NotificationBell() {
   const openNotification = (item: (typeof notifications.items)[number]) => {
     void notifications.markRead(item.id);
     if (!item.target) return;
-    notifications.openTarget(item.target);
+    if (item.type === "MAINTENANCE_CASE_UPDATED" && item.target.view === "contribution" && item.target.openDraft) {
+      notifications.openTarget(item.target, item);
+    } else {
+      notifications.openTarget(item.target);
+    }
     close();
   };
 

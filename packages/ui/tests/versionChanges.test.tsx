@@ -49,7 +49,7 @@ describe("version changes", () => {
     ] }} />);
     expect(screen.getByText("Unchanged context")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Open later version: Record the ticket number." }));
-    expect(open).toHaveBeenCalledWith("later");
+    expect(open).toHaveBeenCalledExactlyOnceWith("later", "Record the ticket number.");
   });
 
   it("opens the reported version when a case has a single published version", () => {

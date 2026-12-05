@@ -42,7 +42,7 @@ describe("published owner department display", () => {
       routeRequest: { location: { kind: "shared-list" }, navigationId: "show-shared" },
     }));
     await screen.findByRole("button", { name: "Read Employee lifecycle guide" });
-    expect(screen.getByRole("cell", { name: owner, exact: true })).toBeTruthy();
+    expect(screen.getByText(owner, { exact: true })).toBeTruthy();
     expect(screen.queryByText("Unassigned")).toBeNull();
     fireEvent.change(await screen.findByRole("searchbox", { name: "Search Shared" }), { target: { value: owner } });
     expect(screen.getByRole("button", { name: "Read Employee lifecycle guide" })).toBeTruthy();
@@ -63,6 +63,6 @@ describe("published owner department display", () => {
       routeRequest: { location: { kind: "shared-list" }, navigationId: "show-shared" },
     }));
     await screen.findByRole("button", { name: "Read Employee lifecycle guide" });
-    expect(screen.getByRole("cell", { name: "Engineering", exact: true })).toBeTruthy();
+    expect(screen.getByText("Engineering", { exact: true })).toBeTruthy();
   });
 });

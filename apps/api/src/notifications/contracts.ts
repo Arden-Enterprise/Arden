@@ -11,6 +11,7 @@ export const notificationTypes = [
 export type NotificationType = typeof notificationTypes[number];
 export type NotificationResourceType = "SUBMISSION" | "PUBLICATION" | "DOCUMENT" | "DEPARTMENT" | "REVIEWER_GRANT"
   | "PRIVATE_ITEM" | "MAINTENANCE_CASE";
+export type MaintenanceCorrectionLocation = { page: number; offset: number; length: number; contentHash: string };
 export type NotificationRecord = {
   id: string;
   type: NotificationType;
@@ -24,7 +25,7 @@ export type NotificationRecord = {
   expiresOn?: string;
   /** PUBLICATION_RENEWAL_ON_BEHALF, PUBLICATION_WITHDRAWN and DOCUMENT_INSPECTED (IAM inspection): the stated reason. */
   requestReason?: string;
-  maintenance?: { message: string; reporter: boolean; documentHandoff?: boolean };
+  maintenance?: { message: string; reporter: boolean; documentHandoff?: boolean; correction?: MaintenanceCorrectionLocation };
   /** Immutable review outcome; Core rechecks author access before disclosing it. */
   approval?: { title: string; documentId: string; readersNarrowed: boolean };
   createdAt: string;

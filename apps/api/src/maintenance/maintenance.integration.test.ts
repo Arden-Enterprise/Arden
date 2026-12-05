@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ArdenRepository } from "../db/repository.js";
 import { MaintenanceCaseService } from "./case-service.js";
 import { MaintenanceError } from "./contracts.js";
+import { comparisonPdf } from "../knowledge/pdf-text.test-support.js";
 
 // Requires a disposable, fully migrated arden_test_* database reached by its owner login (CI's
 // ARDEN_TEST_DATABASE_URL). The service runs through a restricted login created for this file only.
@@ -112,7 +113,7 @@ async function seed(target: Pool) {
     [documentId, org, author.membershipId, department]);
     const draftVersion = await client.query<{ shared_draft_version_id: string }>(`INSERT INTO working_version
         (document_id, version_no, file_uri, mime_type, content_hash)
-      VALUES ($1, 3, 'arden-private-object://flow4-v3', 'text/plain', $2) RETURNING id AS shared_draft_version_id`,
+      VALUES ($1, 3, 'arden-private-object://flow4-v3.pdf', 'application/pdf', $2) RETURNING id AS shared_draft_version_id`,
     [documentId, hash]);
     const submission = await client.query<{ submission_id: string }>(`INSERT INTO review_submission (
         private_version_id, working_version_id, submitted_by_id, target_scope, status,
@@ -120,7 +121,7 @@ async function seed(target: Pool) {
         policy_version, file_uri, mime_type, content_hash, submit_request_id,
         publication_state, review_rule, request_type, proposed_reader_policy_id, approved_reader_policy_id)
       VALUES (NULL, $1, $2, 'ORGANIZATION', 'APPROVED', $3, $4, 3, $5, 'IT Support Guide', 'INTERNAL',
-        1, 'arden-private-object://flow4-v3', 'text/plain', $6, $7, 'ACTIVE', 'GRANT_SCOPE', 'CONTENT', $8, $8)
+        1, 'arden-private-object://flow4-v3.pdf', 'application/pdf', $6, $7, 'ACTIVE', 'GRANT_SCOPE', 'CONTENT', $8, $8)
       RETURNING id AS submission_id`,
     [draftVersion.rows[0]?.shared_draft_version_id, author.membershipId, org, documentId, department, hash, randomUUID(),
       readerSelectionId]);
@@ -129,7 +130,7 @@ async function seed(target: Pool) {
     await client.query(`INSERT INTO published_version (id, review_submission_id, knowledge_base_id,
         title, version_no, file_uri, content_hash, document_id, classification, owner_department_id,
         valid_from, author_id, reader_policy_id)
-      VALUES ($1, $2, $3, 'IT Support Guide', 3, 'arden-private-object://flow4-v3', $4, $5, 'INTERNAL', $6, now(), $7, $8)`,
+      VALUES ($1, $2, $3, 'IT Support Guide', 3, 'arden-private-object://flow4-v3.pdf', $4, $5, 'INTERNAL', $6, now(), $7, $8)`,
     [versionId, submission.rows[0]?.submission_id, knowledgeBase.rows[0]?.knowledge_base_id, hash, documentId, department,
       author.membershipId, readerSelectionId]);
     await client.query(`INSERT INTO current_publication (document_id, organization_id, published_version_id,
@@ -163,6 +164,7 @@ describe.skipIf(!adminUrl)("maintenance manual path on disposable PostgreSQL", (
     if (runtime.superuser || runtime.bypass) throw new Error("The maintenance check connection must be the restricted API login");
     service = new MaintenanceCaseService(new ArdenRepository(pool, {
       read: async () => "Line 1\nLine 2",
+      readPdf: async () => comparisonPdf("Line 1. Line 2. Open the retired portal URL."),
     }).maintenance);
     const client = await pool.connect();
     try {
@@ -288,8 +290,63 @@ describe.skipIf(!adminUrl)("maintenance manual path on disposable PostgreSQL", (
     expect(choices).toContainEqual({ membershipId: next.membershipId, displayName: "Synthetic Next" });
     expect(choices.some((item) => item.membershipId === author.membershipId)).toBe(false);
     const former = winner.assigneeMembershipId === reviewer.membershipId ? reviewer : rival;
+    const privateNote = {
+      expectedRevision: winner.revision, audience: "REVIEWER" as const, message: "Internal correction.",
+      anchor: { versionId, page: 1, passage: "Line 2" },
+    };
+    const command = randomUUID();
+    await expect(service.postDiscussion(former.userId, org, created.caseId, {
+      ...privateNote, anchor: { versionId, page: 1, passage: "Text absent from the pinned version." },
+    }, randomUUID())).rejects.toMatchObject({ code: "INVALID" });
+    await service.postDiscussion(former.userId, org, created.caseId, privateNote, command);
+    await service.postDiscussion(former.userId, org, created.caseId, privateNote, command);
+    await service.postDiscussion(former.userId, org, created.caseId, {
+      ...privateNote, audience: "REPORTER", message: "Which line needs changing?",
+    }, randomUUID());
+    await expect(service.postDiscussion(reporter.userId, org, created.caseId, privateNote, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
+    await service.postDiscussion(reporter.userId, org, created.caseId, {
+      expectedRevision: winner.revision, audience: "REPORTER", message: "Line 2 needs the correction.",
+    }, randomUUID());
+    const reporterDiscussion = await service.listActivity(reporter.userId, org, created.caseId, "discussion", null);
+    expect(reporterDiscussion.items).toMatchObject([
+      { message: "Which line needs changing?", anchor: { versionId, page: 1, passage: "Line 2" } },
+      { message: "Line 2 needs the correction.", author: "Reporter" },
+    ]);
+    const reviewerDiscussion = await service.listActivity(former.userId, org, created.caseId, "discussion", null);
+    expect(reviewerDiscussion.items.filter(item => item.message === "Internal correction.")).toHaveLength(1);
+    const reporterChat = await service.listActivity(reporter.userId, org, created.caseId, "discussion", null, "REPORTER");
+    expect(reporterChat.recipient).toMatchObject({ role: "Assigned reviewer", assigned: true, displayName: expect.stringMatching(/^Synthetic /) });
+    expect(reporterChat.items).toMatchObject([{ mine: false }, { mine: true }]);
+    const reviewerChat = await service.listActivity(former.userId, org, created.caseId, "discussion", null, "REPORTER");
+    expect(reviewerChat.recipient).toEqual({ role: "Reporter", assigned: true, displayName: "Synthetic Reporter" });
+    expect(reviewerChat.items).toMatchObject([{ mine: true }, { mine: false }]);
+    const notes = await service.listActivity(former.userId, org, created.caseId, "discussion", null, "REVIEWER");
+    expect(notes.items).toMatchObject([{ mine: true, message: "Internal correction." }]);
+    await expect(service.listActivity(reporter.userId, org, created.caseId, "discussion", null, "REVIEWER"))
+      .rejects.toMatchObject({ code: "DENIED" });
+    await adminPool!.query(`INSERT INTO arden.case_event
+      (id, organization_id, case_id, sequence, actor_id, event_type, visibility, message, details, occurred_at)
+      SELECT gen_random_uuid(), $1, $2, initial.sequence + n, $3, 'MESSAGE', 'PUBLIC', 'Reporter replied.',
+        jsonb_build_object('kind', 'COMMENT', 'audience', 'REPORTER', 'body', 'Follow-up ' || n), now()
+      FROM (SELECT max(sequence) AS sequence FROM arden.case_event WHERE case_id=$2) initial
+      CROSS JOIN generate_series(1, 21) n`, [org, created.caseId, reporter.membershipId]);
+    const latest = await service.listActivity(reporter.userId, org, created.caseId, "discussion", null, "REPORTER");
+    expect(latest.items).toHaveLength(20);
+    expect(latest.items[0]?.message).toBe("Follow-up 2");
+    expect(latest.items.at(-1)?.message).toBe("Follow-up 21");
+    expect(latest.nextCursor).toBe(String(latest.items[0]?.sequence));
+    const earlier = await service.listActivity(reporter.userId, org, created.caseId, "discussion", latest.nextCursor, "REPORTER");
+    expect(earlier.items.map(entry => entry.message)).toEqual(["Which line needs changing?", "Line 2 needs the correction.", "Follow-up 1"]);
+    await expect(service.listActivity(admin.userId, org, created.caseId, "discussion", null)).rejects.toMatchObject({ code: "DENIED" });
+    const timeline = await service.listActivity(former.userId, org, created.caseId, "audit", null);
+    expect(timeline.items.map(item => item.message)).toEqual(["Case submitted.", "Review claimed."]);
     const moved = await service.reassignCase(admin.userId, org, created.caseId, winner.revision, next.membershipId, "Coverage changed.", randomUUID());
     if (moved.kind !== "assigned") throw new Error("expected the admin to see the reassigned case");
+    await expect(service.listActivity(former.userId, org, created.caseId, "discussion", null)).rejects.toMatchObject({ code: "DENIED" });
+    await expect(service.listActivity(next.userId, org, created.caseId, "discussion", null))
+      .resolves.toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ message: "Internal correction." })]) });
+    await expect(service.listActivity(next.userId, org, created.caseId, "discussion", null, "REVIEWER"))
+      .resolves.toMatchObject({ items: [{ mine: false, message: "Internal correction." }] });
     await expect(service.decideNoChange(former.userId, org, created.caseId, winner.revision,
       "Nothing to change.", "Former reviewer note.", randomUUID())).rejects.toMatchObject({ code: "DENIED" });
     await expect(service.decideNoChange(next.userId, org, created.caseId, winner.revision,
@@ -298,8 +355,11 @@ describe.skipIf(!adminUrl)("maintenance manual path on disposable PostgreSQL", (
       "The published step is still correct.", "Checked the source note.", randomUUID());
     expect(resolved).toMatchObject({ reporterStatus: "Resolved" });
     const reporterHistory = await service.listHistory(reporter.userId, org, created.caseId, null);
-    expect(reporterHistory.items.map((item) => item.message)).toContain("The published step is still correct.");
-    expect(reporterHistory.items.map((item) => item.message)).not.toContain("Checked the source note.");
+    expect(reporterHistory.nextCursor).not.toBeNull();
+    const reporterHistoryTail = await service.listHistory(reporter.userId, org, created.caseId, reporterHistory.nextCursor);
+    const reporterHistoryMessages = [...reporterHistory.items, ...reporterHistoryTail.items].map(item => item.message);
+    expect(reporterHistoryMessages).toContain("The published step is still correct.");
+    expect(reporterHistoryMessages).not.toContain("Checked the source note.");
     const firstPage = await service.listHistory(next.userId, org, created.caseId, null);
     expect(firstPage.items.length).toBeGreaterThan(0);
 
@@ -307,6 +367,7 @@ describe.skipIf(!adminUrl)("maintenance manual path on disposable PostgreSQL", (
     const hidden = await service.getCase(reporter.userId, org, created.caseId);
     expect(hidden).toEqual({ kind: "minimal", caseId: created.caseId, reporterStatus: "Resolved", unread: false });
     await expect(service.listHistory(reporter.userId, org, created.caseId, null)).resolves.toEqual({ items: [], nextCursor: null });
+    await expect(service.listActivity(reporter.userId, org, created.caseId, "discussion", null)).resolves.toEqual({ items: [], nextCursor: null });
   }, 30_000);
 
   it("enforces ADR 0045 Root/IAM governance, expiry, RLS hardening, and batched pagination (T-19)", async () => {
@@ -326,7 +387,8 @@ describe.skipIf(!adminUrl)("maintenance manual path on disposable PostgreSQL", (
       await setupClient.query(`DELETE FROM role_assignment WHERE membership_id = $1`, [rootActor.membershipId]);
       await setupClient.query(`DELETE FROM membership WHERE id = $1`, [rootActor.membershipId]);
       await setupClient.query(`DELETE FROM account WHERE id = $1`, [rootActor.userId]);
-      await setupClient.query(`INSERT INTO account (id, email, full_name) VALUES ($1, 'flow4-root@example.test', 'Synthetic Root')`, [rootActor.userId]);
+      await setupClient.query(`INSERT INTO account (id, email, full_name) VALUES ($1, $2, 'Synthetic Root')`,
+        [rootActor.userId, `root+${rootActor.userId}@root.arden.invalid`]);
       await setupClient.query(`INSERT INTO membership (id, organization_id, account_id) VALUES ($1, $2, $3)`, [rootActor.membershipId, org, rootActor.userId]);
       const scopeRow = await setupClient.query<{ id: string }>(`SELECT id FROM access_scope WHERE organization_id = $1 AND scope = 'ORGANIZATION' LIMIT 1`, [org]);
       const scopeId = scopeRow.rows[0]!.id;
@@ -384,6 +446,8 @@ describe.skipIf(!adminUrl)("maintenance manual path on disposable PostgreSQL", (
        WHERE organization_id = $1 AND event_type = 'DOCUMENT_INSPECTED' AND resource_id = $2`, [org, documentId]);
     expect(b4Notice.rows.map((r) => r.recipient_id)).toContain(author.membershipId);
     const rootClaimed = await service.claimCase(rootActor.userId, org, c1.caseId, 1, randomUUID());
+    await expect(service.listActivity(reporter.userId, org, c1.caseId, "discussion", null, "REPORTER"))
+      .resolves.toMatchObject({ recipient: { role: "Assigned reviewer", assigned: true, displayName: null } });
     if (rootClaimed.kind !== "assigned") throw new Error("expected assigned for Root");
     await service.decideNoChange(rootActor.userId, org, c1.caseId, rootClaimed.revision,
       "Verified accurate.", "Root verified directly.", randomUUID());
@@ -465,15 +529,19 @@ describe.skipIf(!adminUrl)("maintenance manual path on disposable PostgreSQL", (
     expect(new Set([...p1.items, ...p2.items].map((item) => item.caseId)).size).toBe(3);
 
     // 7. Hybrid case linking (T-21): synchronous intake auto-link, confirm, dismiss, and manual re-link under RLS.
+    const report = { origin: "READER_REPORT" as const, documentId, publishedVersionId: versionId,
+      description: "VPN client restart instruction step 4 points to the retired portal URL." };
+    const requestKey = randomUUID();
+    await expect(service.createCase(reporter.userId, org, {
+      ...report, anchor: { page: 6, passage: "Unrelated passage" },
+    }, requestKey)).rejects.toMatchObject({ code: "REPORT_PAGE_OUT_OF_RANGE" });
     const sim1 = await service.createCase(reporter.userId, org, {
-      origin: "READER_REPORT", documentId, publishedVersionId: versionId,
-      description: "VPN client restart instruction step 4 points to the retired portal URL.",
-      anchor: { page: 4, passage: "Open the retired portal URL." },
-    }, randomUUID());
+      ...report, anchor: { page: 1, passage: "Open the retired portal URL." },
+    }, requestKey);
     const sim2 = await service.createCase(reporter.userId, org, {
       origin: "READER_REPORT", documentId, publishedVersionId: versionId,
       description: "Step 4 VPN client restart instruction still links to the retired portal URL.",
-      anchor: { page: 4, passage: "Open the retired portal URL." },
+      anchor: { page: 1, passage: "Open the retired protal URL." },
     }, randomUUID());
     const autoLinked = await service.listRelated(reviewer.userId, org, sim2.caseId);
     expect(autoLinked).toContainEqual(expect.objectContaining({ caseId: sim1.caseId, linkOrigin: "SYSTEM_SUGGESTED" }));

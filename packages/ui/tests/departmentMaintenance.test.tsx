@@ -59,6 +59,7 @@ describe("ADR 0044 department maintenance & provenance UI", () => {
   it("replaces bare UUID linking in CaseDecision with a searchable publication-request picker and supports Owner Department handoff in CaseRail", async () => {
     const onLinkPublicationRequest = vi.fn();
     const onHandoff = vi.fn().mockResolvedValue(undefined);
+    const handoffAnchor = { versionId: "33333333-3333-4333-8333-333333333333", page: 3, passage: "Old escalation flow" };
     const baseCase = {
       kind: "assigned" as const,
       caseId: "case-1",
@@ -90,6 +91,7 @@ describe("ADR 0044 department maintenance & provenance UI", () => {
     ];
 
     const { rerender } = render(createElement(CaseDecision, {
+      action: "publication",
       item: baseCase,
       publicationRequests: requests,
       busy: false,
@@ -97,7 +99,7 @@ describe("ADR 0044 department maintenance & provenance UI", () => {
       onLinkPublicationRequest,
     }));
 
-    const search = screen.getByLabelText("Link replacement or withdrawal request");
+    const search = screen.getByLabelText("Find a request from Publishing");
     fireEvent.change(search, { target: { value: "Retire" } });
     expect(screen.queryByText("Eng Runbook fix")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Retire old runbook/i }));
@@ -116,14 +118,23 @@ describe("ADR 0044 department maintenance & provenance UI", () => {
       onMoreHistory: vi.fn(),
       onRetry: vi.fn(),
       onHandoffToOwnerDepartment: onHandoff,
+      handoffAnchor,
       onLinkPublicationRequest,
     }));
 
-    fireEvent.change(screen.getByLabelText("Request Owner Department update"), {
+    fireEvent.click(screen.getByRole("button", { name: "Request a correction" }));
+    fireEvent.change(screen.getByLabelText("What needs to change?"), {
       target: { value: "Please update step 3." },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Notify Owner Department" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send correction request" }));
     await waitFor(() => expect(onHandoff).toHaveBeenCalledWith("Please update step 3."));
+    const include = screen.getByRole("checkbox", { name: /Include selected passage on page 3/ });
+    fireEvent.click(include);
+    fireEvent.change(screen.getByLabelText("What needs to change?"), {
+      target: { value: "Correct the flagged passage." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send correction request" }));
+    await waitFor(() => expect(onHandoff).toHaveBeenLastCalledWith("Correct the flagged passage.", handoffAnchor));
   });
 
   it("opens Transfer owner department dialog from GovernanceDocumentsPanel and calls transferDocumentOwnerDepartment", async () => {

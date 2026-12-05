@@ -1,6 +1,13 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { MaintenanceError, canonicalIds, type IntakeInput } from "./contracts.js";
+import { MaintenanceError, canonicalIds, type CaseActivityFeed, type DiscussionAnchor, type DiscussionAudience, type DiscussionInput, type IntakeInput } from "./contracts.js";
 import type { MaintenanceCaseService } from "./case-service.js";
+
+const reportLocationErrors: Partial<Record<MaintenanceError["code"], string>> = {
+  REPORT_PAGE_OUT_OF_RANGE: "That page is outside this PDF. Enter a page shown in the PDF or leave it blank.",
+  REPORT_PAGE_UNVERIFIABLE: "Arden couldn’t verify that page. Check the PDF or leave Page blank.",
+  REPORT_PASSAGE_MISMATCH: "Use text from the reported version. If you entered a page, use text from that page.",
+  REPORT_PASSAGE_UNVERIFIABLE: "Arden couldn’t read the text to verify this passage. Leave Passage blank and include it in the issue description.",
+};
 
 export function registerMaintenanceRoutes(app: FastifyInstance, service: MaintenanceCaseService | undefined,
   actor: (request: FastifyRequest, reply: FastifyReply) => Promise<{ userId: string } | null>, uuid: string) {
@@ -24,6 +31,8 @@ export function registerMaintenanceRoutes(app: FastifyInstance, service: Mainten
       return await work(user.userId);
     } catch (error) {
       if (!(error instanceof MaintenanceError)) throw error;
+      const locationError = reportLocationErrors[error.code];
+      if (locationError) return reply.code(400).send({ error: { code: error.code, message: locationError } });
       const status = error.code === "INVALID" ? 400 : error.code === "DENIED" ? 404 : error.code === "UNAVAILABLE" ? 503 : 409;
       const code = error.code === "DENIED" ? "MAINTENANCE_UNAVAILABLE"
         : error.code === "STALE" ? "MAINTENANCE_STALE"
@@ -200,16 +209,20 @@ export function registerMaintenanceRoutes(app: FastifyInstance, service: Mainten
     (request, reply) => run(request, reply, (userId) => service!.listVersions(userId, request.params.organizationId, request.params.caseId)));
   app.get<{ Params: { organizationId: string; caseId: string } }>(`${base}/cases/:caseId/publication-requests`, { schema: { params: caseParams } },
     (request, reply) => run(request, reply, (userId) => service!.listPublicationRequests(userId, request.params.organizationId, request.params.caseId)));
-  app.post<{ Params: { organizationId: string; caseId: string }; Body: { expectedRevision: number; note: string } }>(`${base}/cases/:caseId/handoff`, {
+  app.post<{ Params: { organizationId: string; caseId: string }; Body: { expectedRevision: number; note: string; anchor?: DiscussionAnchor } }>(`${base}/cases/:caseId/handoff`, {
     schema: { params: caseParams, body: { type: "object", additionalProperties: false, required: ["expectedRevision", "note"], properties: {
       expectedRevision: { type: "integer", minimum: 1 },
       note: { type: "string", minLength: 1, maxLength: 2000 },
+      anchor: { type: "object", additionalProperties: false, required: ["versionId", "page"], properties: {
+        versionId: { type: "string", pattern: uuid }, page: { type: "integer", minimum: 1, maximum: 500 },
+        passage: { type: "string", minLength: 1, maxLength: 500 },
+      } },
     } } },
   }, (request, reply) => run(request, reply, (userId) => {
     const requestKey = command(request);
     if (!requestKey) return Promise.resolve(reply.code(400).send({ error: { code: "INVALID_REQUEST", message: "Check the report and try again." } }));
     return service!.handoffToOwnerDepartment(userId, request.params.organizationId, request.params.caseId,
-      request.body.expectedRevision, request.body.note, requestKey);
+      request.body.expectedRevision, request.body.note, requestKey, request.body.anchor);
   }));
   const versionParams = { type: "object", additionalProperties: false, required: ["organizationId", "caseId", "publishedVersionId"], properties: {
     organizationId: { type: "string", pattern: uuid }, caseId: { type: "string", pattern: uuid }, publishedVersionId: { type: "string", pattern: uuid },
@@ -229,4 +242,28 @@ export function registerMaintenanceRoutes(app: FastifyInstance, service: Mainten
       cursor: { type: "string", maxLength: 40 },
     } } },
   }, (request, reply) => run(request, reply, (userId) => service!.listHistory(userId, request.params.organizationId, request.params.caseId, request.query.cursor ?? null)));
+  app.get<{ Params: { organizationId: string; caseId: string }; Querystring: { feed: CaseActivityFeed; cursor?: string; channel?: DiscussionAudience } }>(`${base}/cases/:caseId/activity`, {
+    schema: { params: caseParams, querystring: { type: "object", additionalProperties: false, required: ["feed"], properties: {
+      feed: { type: "string", enum: ["discussion", "audit"] }, cursor: { type: "string", pattern: "^[0-9]{1,16}$" },
+      channel: { type: "string", enum: ["REPORTER", "REVIEWER"] },
+    } } },
+  }, (request, reply) => run(request, reply, (userId) => service!.listActivity(userId,
+    request.params.organizationId, request.params.caseId, request.query.feed, request.query.cursor ?? null, request.query.channel)));
+  app.post<{ Params: { organizationId: string; caseId: string }; Body: DiscussionInput }>(`${base}/cases/:caseId/discussion`, {
+    schema: { params: caseParams, body: { type: "object", additionalProperties: false,
+      required: ["expectedRevision", "audience", "message"], properties: {
+        expectedRevision: { type: "integer", minimum: 1 },
+        audience: { type: "string", enum: ["REVIEWER", "REPORTER"] },
+        message: { type: "string", minLength: 1, maxLength: 2000 },
+        anchor: { type: "object", additionalProperties: false, required: ["versionId"], properties: {
+          versionId: { type: "string", pattern: uuid }, page: { type: "integer", minimum: 1, maximum: 500 },
+          passage: { type: "string", minLength: 1, maxLength: 500 },
+        } },
+      } },
+    },
+  }, (request, reply) => run(request, reply, (userId) => {
+    const requestKey = command(request);
+    if (!requestKey) throw new MaintenanceError("INVALID");
+    return service!.postDiscussion(userId, request.params.organizationId, request.params.caseId, request.body, requestKey);
+  }));
 }

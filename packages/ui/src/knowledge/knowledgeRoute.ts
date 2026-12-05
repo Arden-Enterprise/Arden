@@ -1,3 +1,5 @@
+import type { MaintenanceCorrectionLocation } from "../shared/api-client";
+
 export type SharedWorkspaceGroup = "department" | "people";
 
 /** A full-page screen in the Knowledge view. */
@@ -35,6 +37,7 @@ export type KnowledgeRouteRequest = {
   navigationId: string;
   focusDocumentId?: string;
   draftSource?: string;
+  maintenanceCorrection?: { instruction: string; location?: MaintenanceCorrectionLocation };
   history?: "push";
 };
 

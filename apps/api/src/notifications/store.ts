@@ -1,5 +1,5 @@
 import type { PoolClient } from "pg";
-import { encodeNotificationCursor, type NotificationCursor,
+import { encodeNotificationCursor, type MaintenanceCorrectionLocation, type NotificationCursor,
   type NotificationPage, type NotificationRecord } from "./contracts.js";
 
 type ActorTransaction = <T>(userId: string, organizationId: string,
@@ -16,12 +16,23 @@ type NotificationRow = {
   request_reason: string | null;
   case_message: string | null;
   case_reporter: boolean;
+  event_key: string;
+  handoff_version_id: string | null;
+  handoff_content_hash: string | null;
   submission_title: string | null;
   submission_document_id: string | null;
   readers_narrowed: boolean;
   created_at: Date;
   read_at: Date | null;
 };
+
+function correctionLocation(row: NotificationRow): MaintenanceCorrectionLocation | undefined {
+  if (row.resource_type !== "DOCUMENT" || !row.case_message || !row.handoff_content_hash) return;
+  const match = /^maintenance:handoff:[\da-f-]{36}:r\d+:v([\da-f-]{36}):p(\d{1,3}):o(\d{1,6}):n(\d{1,3})$/i.exec(row.event_key);
+  if (!match || !row.handoff_version_id || match[1]?.toLowerCase() !== row.handoff_version_id) return;
+  const [, , page, offset, length] = match;
+  return { page: Number(page), offset: Number(offset), length: Number(length), contentHash: row.handoff_content_hash };
+}
 
 export interface NotificationStore {
   /** Resource candidates from this member's inbox; authorization is checked by Core for these IDs. */
@@ -60,12 +71,13 @@ export class PgNotificationStore implements NotificationStore {
           AND (n.event_type <> 'REVIEW_REQUESTED' OR n.resource_id = ANY($2::uuid[]))`,
       [organizationId, visibleReviewIds]);
       const rows = await client.query<NotificationRow>(`SELECT n.notification_id, n.event_type,
-          n.resource_type, n.resource_id, n.publication_title, n.shared_by_name,
+          n.resource_type, n.resource_id, n.publication_title, n.shared_by_name, n.event_key,
           to_char(n.expires_on, 'YYYY-MM-DD') AS expires_on, n.request_reason, n.created_at, n.read_at,
           CASE
-            WHEN n.resource_type = 'DOCUMENT' AND cd.id IS NOT NULL THEN n.message
+            WHEN cd.id IS NOT NULL AND actor_can_maintain_published_document(cd.id) THEN n.message
             WHEN c.id IS NOT NULL THEN n.message
           END AS case_message,
+          cp.published_version_id AS handoff_version_id, pv.content_hash AS handoff_content_hash,
           COALESCE(c.reporter_id = n.recipient_membership_id, false) AS case_reporter,
           s.title AS submission_title, s.document_id AS submission_document_id,
           (proposed.id IS NOT NULL AND approved.id IS NOT NULL AND (
@@ -79,7 +91,7 @@ export class PgNotificationStore implements NotificationStore {
         FROM (
           SELECT n.id AS notification_id, n.event_type, n.resource_type, n.resource_id, n.publication_title,
                  n.shared_by_name, n.expires_on, n.request_reason, n.created_at, n.read_at,
-                 n.organization_id, n.recipient_id AS recipient_membership_id, n.message
+                 n.organization_id, n.recipient_id AS recipient_membership_id, n.message, n.event_key
             FROM notification n
            WHERE n.organization_id = $1
              -- ADR 0044 lifecycle envelopes are delivered by email only and never listed in the inbox.
@@ -95,6 +107,8 @@ export class PgNotificationStore implements NotificationStore {
         LEFT JOIN company_document cd ON n.event_type = 'MAINTENANCE_CASE_UPDATED'
           AND n.resource_type = 'DOCUMENT'
           AND cd.id = n.resource_id AND cd.organization_id = n.organization_id AND cd.status = 'ACTIVE'
+        LEFT JOIN current_publication cp ON cp.document_id = cd.id AND cp.organization_id = cd.organization_id
+        LEFT JOIN published_version pv ON pv.id = cp.published_version_id AND pv.document_id = cp.document_id
         LEFT JOIN review_submission s ON n.event_type = 'REVIEW_APPROVED'
           AND s.id = n.resource_id AND s.organization_id = n.organization_id
         LEFT JOIN reader_policy proposed ON proposed.id = s.proposed_reader_policy_id
@@ -105,7 +119,9 @@ export class PgNotificationStore implements NotificationStore {
       const hasMore = rows.rows.length > input.limit;
       const pageRows = rows.rows.slice(0, input.limit);
       const last = pageRows.at(-1);
-      const items: NotificationRecord[] = pageRows.map(row => ({
+      const items: NotificationRecord[] = pageRows.map(row => {
+        const correction = correctionLocation(row);
+        return {
         id: row.notification_id, type: row.event_type, resourceType: row.resource_type,
         resourceId: row.resource_id, createdAt: row.created_at.toISOString(), readAt: row.read_at?.toISOString() ?? null,
         ...(row.event_type === "REVIEW_APPROVED" && row.submission_title && row.submission_document_id
@@ -133,10 +149,12 @@ export class PgNotificationStore implements NotificationStore {
               message: row.case_message,
               reporter: row.case_reporter,
               ...(row.resource_type === "DOCUMENT" ? { documentHandoff: true } : {}),
+              ...(correction ? { correction } : {}),
             },
           }
           : {}),
-      }));
+        };
+      });
       return { items, unreadCount: Number(count.rows[0]?.unread_count ?? 0),
         nextCursor: hasMore && last ? encodeNotificationCursor({ createdAt: last.created_at, id: last.notification_id }) : null };
     });

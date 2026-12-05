@@ -37,7 +37,7 @@ import { StatusIslandContext, type StatusIslandConfirm, type StatusIslandToast }
 import { WorkspaceTopbar, type ContextControlProps } from "../shared/WorkspaceTopbar";
 import type { Platform, WorkspaceView } from "../shared/types";
 import { IslandConfirm } from "../shared/IslandConfirm";
-import { createOrganization as apiCreateOrganization, currentSession, getSystemSetupStatus, restoreSession, restoreSystemSession, signOut as apiSignOut, systemSignOut as apiSystemSignOut, type CurrentSession, type OrganizationMembership, type NotificationTarget, type SystemAdminSession, type SystemSetupStatus } from "../shared/api-client";
+import { createOrganization as apiCreateOrganization, currentSession, getSystemSetupStatus, restoreSession, restoreSystemSession, signOut as apiSignOut, systemSignOut as apiSystemSignOut, type CurrentSession, type OrganizationMembership, type NotificationItem, type NotificationTarget, type SystemAdminSession, type SystemSetupStatus } from "../shared/api-client";
 import { membershipDepartmentLabel, membershipRoleLabel, needsDepartmentAssignment } from "../shared/membershipAssignment";
 import { emptyKnowledgeRoute, sameKnowledgeLocation, type KnowledgeRoute, type KnowledgeRouteRequest } from "../knowledge/knowledgeRoute";
 import { createGraphIntentBus, graphIntentToSearch, type GraphIntent, type GraphIntentBus } from "../graph/intent-bus";
@@ -303,11 +303,12 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
   }, [privateNotes.loading, routeSync]);
 
   /** Asks the screens of a route to show its location; the view itself is set by the caller. */
-  const requestRouteLocation = (route: WorkspaceRoute, history?: "push", focusDocumentId?: string, draftSource?: string) => {
+  const requestRouteLocation = (route: WorkspaceRoute, history?: "push", focusDocumentId?: string, draftSource?: string,
+    maintenanceCorrection?: KnowledgeRouteRequest["maintenanceCorrection"]) => {
     const navigationId = crypto.randomUUID();
-    if (route.view === "knowledge" && (focusDocumentId || draftSource || !sameKnowledgeLocation(route.at, knowledgeRoute.home))) {
+    if (route.view === "knowledge" && (focusDocumentId || draftSource || maintenanceCorrection || !sameKnowledgeLocation(route.at, knowledgeRoute.home))) {
       if (history === "push") historyTarget.current = workspacePath(route);
-      setKnowledgeRouteRequest({ location: route.at, navigationId, history, focusDocumentId, draftSource });
+      setKnowledgeRouteRequest({ location: route.at, navigationId, history, focusDocumentId, draftSource, maintenanceCorrection });
     } else if (route.view === "review-queue" && !sameKnowledgeLocation(route.at, knowledgeRoute.reviews)) {
       setKnowledgeRouteRequest({ location: route.at, navigationId });
     } else if (route.view === "ask-arden" && route.conversationId !== conversationId) {
@@ -941,7 +942,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
     showRoute(route);
   };
 
-  const openDraftRoute = (documentId: string) => {
+  const openDraftRoute = (documentId: string, correction?: KnowledgeRouteRequest["maintenanceCorrection"]) => {
     const route: WorkspaceRoute = { view: "knowledge", at: { kind: "draft", id: documentId } };
     if (invitationBatchSending && activeView === "organization-access") {
       setIslandToast({ message: "Wait for invitations to finish before leaving Administration.", onDismiss: () => setIslandToast(null) });
@@ -958,10 +959,10 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
     setKnowledgeCitationTarget(null);
     setOrganizationDirty(false);
     setActiveView("knowledge");
-    requestRouteLocation(route, "push");
+    requestRouteLocation(route, "push", undefined, undefined, correction);
   };
 
-  const openNotificationTarget = (target: NotificationTarget) => {
+  const openNotificationTarget = (target: NotificationTarget, notice?: NotificationItem) => {
     if (target.view === "review-queue") {
       setRequestedReviewId(target.id);
       navigate("review-queue");
@@ -972,7 +973,10 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
       navigate("knowledge");
     } else if (target.view === "contribution") {
       if (target.openDraft) {
-        openDraftRoute(target.documentId);
+        openDraftRoute(target.documentId, notice?.type === "MAINTENANCE_CASE_UPDATED" ? {
+          instruction: notice.message,
+          location: target.correction,
+        } : undefined);
       } else {
         setRequestedReviewId(null);
         navigate("knowledge", "submissions", target.documentId);

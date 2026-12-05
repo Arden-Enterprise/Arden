@@ -303,16 +303,17 @@ describe("connected Home composition", () => {
     expect(screen.queryByText("Unavailable in this workspace")).toBeNull();
     expect(lists.mock.calls.map(call => call[2])).toEqual(["ORGANIZATION"]);
   });
-  it("keeps the report deep link without putting My reports on Home", async () => {
+  it.each(["web", "desktop"] as const)("opens the member's reports from Home on %s", async platform => {
     setup();
     const listReports = vi.spyOn(maintenance, "listMaintenanceCasesPage").mockResolvedValue({ items: [], nextCursor: null });
-    const page = render(createElement(ServerKnowledgeFeaturePage, props));
-    await screen.findByRole("heading", { name: "Handbooks" });
-    expect(screen.queryByRole("tab", { name: "My reports" })).toBeNull();
+    const onRouteChange = vi.fn();
+    render(createElement(ServerKnowledgeFeaturePage, { ...props, platform, onRouteChange }));
+    const reportsButton = await screen.findByRole("button", { name: "My reports" });
     expect(listReports).not.toHaveBeenCalled();
-    navigate(page, { kind: "reports" }, "report-back");
-    expect(await screen.findByRole("heading", { name: "My reports" })).toBeTruthy();
-    await waitFor(() => expect(listReports).toHaveBeenCalledWith("web", "org", "mine", { limit: 50 }));
+    fireEvent.click(reportsButton);
+    expect(await screen.findByRole("heading", { name: "No reports yet" })).toBeTruthy();
+    expect(listReports).toHaveBeenCalledWith(platform, "org", "mine", { limit: 50 });
+    expect(onRouteChange).toHaveBeenLastCalledWith({ home: { kind: "reports" }, reviews: { kind: "reviews" } }, { replace: false });
     expect(api.listKnowledgeDrafts).not.toHaveBeenCalled();
   });
   it("keeps All usable when catalog fails and never reports Unassigned as empty", async () => {

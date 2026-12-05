@@ -62,6 +62,8 @@ function openReviews() {
 }
 
 async function writeNotes() {
+  fireEvent.click(await screen.findByRole("button", { name: "More actions" }));
+  fireEvent.click(screen.getByRole("button", { name: "Close without changes" }));
   fireEvent.change(await screen.findByLabelText("Reporter explanation"), { target: { value: "Step 3 now names the right menu." } });
   fireEvent.change(screen.getByLabelText("Reviewer rationale"), { target: { value: "Checked against the current screens." } });
 }
@@ -215,6 +217,8 @@ describe("maintenance case actions", () => {
     const send = vi.spyOn(maintenance, "postMaintenanceMessage").mockRejectedValueOnce(failure)
       .mockResolvedValueOnce(refreshed);
     await openCase();
+    fireEvent.click(await screen.findByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ask reporter" }));
     const question = await screen.findByLabelText("Question for the reporter");
     fireEvent.change(question, { target: { value: "Does this still happen?" } });
     getCase.mockResolvedValue(refreshed);
@@ -243,7 +247,8 @@ describe("maintenance case actions", () => {
   it("keeps a case opened in Reviews out of the existing My reports route", async () => {
     const { view, openCase } = openReviews();
     await openCase();
-    expect(await screen.findByLabelText("Reporter explanation")).toBeTruthy();
+    await writeNotes();
+    expect(screen.getByRole("textbox", { name: "Reporter explanation" })).toHaveProperty("value", "Step 3 now names the right menu.");
     view.rerender(createElement(ServerKnowledgeFeaturePage, { ...props, view: "knowledge",
       routeRequest: { location: { kind: "reports" }, navigationId: "show-reports" } }));
     expect(await screen.findByText("No reports yet")).toBeTruthy();
@@ -323,7 +328,7 @@ describe("maintenance case actions", () => {
     expect((await screen.findByRole("button", { name: "No change needed" })).hasAttribute("disabled")).toBe(true);
   });
 
-  it("renders verified quotes in Findings, scan-only NO_TEXT copy, public version labels, and side-by-side originals (T-20)", async () => {
+  it("opens one original at a time when a scanned PDF cannot be compared (T-20)", async () => {
     const { analysis, versions, openCase } = openReviews();
     versions.mockResolvedValue({
       currentPublishedVersionId: "v2",
@@ -350,9 +355,44 @@ describe("maintenance case actions", () => {
     expect(screen.queryByText(/Version 1/)).toBeNull();
     expect(await screen.findByText(/Open the legacy menu\./)).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Side-by-side originals" }));
+    expect(screen.queryByRole("button", { name: "Side-by-side originals" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open earlier original" }));
     expect(await screen.findByText("Earlier text body")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Open later original" }));
     expect(await screen.findByText("Later text body")).toBeTruthy();
+    expect(screen.queryByText("Earlier text body")).toBeNull();
+  });
+
+  it("shows genuine PDF changes and opens each changed line at its wording in the matching version", async () => {
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:version-pdf");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+    const { versions, openCase } = openReviews();
+    versions.mockResolvedValue({ currentPublishedVersionId: "v2", items: [
+      { publishedVersionId: "v1", versionNo: 1, publishedAt: "2026-10-02T00:00:00Z", current: false },
+      { publishedVersionId: "v2", versionNo: 2, publishedAt: "2026-11-18T00:00:00Z", current: true },
+    ] });
+    vi.spyOn(maintenance, "compareMaintenanceCase").mockResolvedValue({
+      unavailable: false, fromVersionId: "v1", toVersionId: "v2", rows: [
+        { kind: "context", text: "Page 1" },
+        { kind: "removed", text: "Travel policy " },
+        { kind: "added", text: "Travel policy" },
+        { kind: "removed", text: "Keep receipts for 10 days. " },
+        { kind: "added", text: "Keep receipts for 30 days." },
+      ],
+    });
+    const readOriginal = vi.spyOn(maintenance, "readMaintenanceOriginal").mockImplementation(async (_platform, _org, _case, version) => ({
+      unavailable: false, publishedVersionId: version, mimeType: "application/pdf", pdfBase64: btoa(`%PDF-1.4\n${version}\n%%EOF\n`),
+    }));
+
+    await openCase();
+    const earlier = await screen.findByRole("button", { name: "Open earlier version: Keep receipts for 10 days." });
+    expect(screen.queryByRole("button", { name: /Open .* version: Travel policy/ })).toBeNull();
+    fireEvent.click(earlier);
+    const reader = await screen.findByTestId("mock-pdf-reader");
+    expect(reader.getAttribute("data-focus-excerpt")).toBe("Keep receipts for 10 days.");
+    fireEvent.click(screen.getByRole("button", { name: "Open later version: Keep receipts for 30 days." }));
+    await waitFor(() => expect(screen.getByTestId("mock-pdf-reader").getAttribute("data-focus-excerpt")).toBe("Keep receipts for 30 days."));
+    expect(readOriginal.mock.calls.map(call => call[3])).toEqual(["v1", "v2"]);
   });
 
   it("shows System-suggested links with Confirm/Dismiss, on-demand similar suggestions, and searchable case picker (T-21)", async () => {
@@ -381,6 +421,7 @@ describe("maintenance case actions", () => {
     const linkSpy = vi.spyOn(maintenance, "linkMaintenanceCase").mockResolvedValue(assigned);
 
     await openCase();
+    fireEvent.click(await screen.findByRole("button", { name: "Related cases" }));
     expect(await screen.findByText("System-suggested")).toBeTruthy();
     expect(await screen.findByText("Same retired token portal reference.")).toBeTruthy();
 
@@ -451,17 +492,21 @@ describe("maintenance case actions", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Maintenance" }));
       await screen.findByRole("button", { name: "Open Synthetic policy, Submitted" });
       expect(isClipped()).toBe(true);
+      expect(featurePage().classList.contains("is-maintenance-case")).toBe(false);
 
       // Opening a maintenance case restores vertical scrolling on the feature page.
       fireEvent.click(screen.getByRole("button", { name: "Open Synthetic policy, Submitted" }));
       await screen.findByRole("heading", { name: "Synthetic policy" });
       expect(isClipped()).toBe(false);
       expect(getComputedStyle(featurePage()).overflowY).toBe("auto");
+      expect(getComputedStyle(featurePage()).maxWidth).toBe("none");
+      expect(getComputedStyle(featurePage()).getPropertyValue("scrollbar-width")).toBe("thin");
 
       // Returning to the maintenance queue restores the fixed review-board layout.
       fireEvent.click(screen.getByRole("button", { name: /Back/ }));
       await screen.findByRole("button", { name: "Open Synthetic policy, Submitted" });
       expect(isClipped()).toBe(true);
+      expect(featurePage().classList.contains("is-maintenance-case")).toBe(false);
 
       // Publication review detail still locks outer overflow so Approve/Reject stay pinned.
       fireEvent.click(screen.getByRole("button", { name: "Publications" }));
@@ -533,7 +578,7 @@ describe("maintenance case actions", () => {
   });
 });
 
-describe("start review from a document", () => {
+describe("report an issue from a document", () => {
   let restoreDialogs: () => void;
   beforeEach(() => { restoreDialogs = installTestDialogs(); });
   afterEach(() => { cleanup(); restoreDialogs(); });
@@ -543,26 +588,31 @@ describe("start review from a document", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Read Synthetic policy" }));
   };
 
-  it("explains a denied review instead of reporting an unavailable case", async () => {
+  it("explains when both intake paths deny access to the version", async () => {
     mockWorkspace();
-    vi.spyOn(maintenance, "createMaintenanceCase")
+    const createCase = vi.spyOn(maintenance, "createMaintenanceCase")
       .mockRejectedValue(new api.ApiError(404, "That case is unavailable.", "MAINTENANCE_UNAVAILABLE"));
     await openDocument();
     fireEvent.click(await screen.findByRole("button", { name: /Report an issue/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "Reviewer intake" }));
-    fireEvent.change(screen.getByLabelText("Review objective"), { target: { value: "Check the escalation steps." } });
-    fireEvent.click(screen.getByRole("button", { name: "Start review" }));
-    expect((await screen.findByRole("alert")).textContent)
-      .toBe("An assigned reviewer who didn’t author this document can start the review.");
+    fireEvent.change(screen.getByLabelText("What needs attention?"), { target: { value: "Check the escalation steps." } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit report" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("This version is unavailable.");
+    expect(createCase).toHaveBeenCalledTimes(2);
+    expect(createCase.mock.calls[0]?.[3]).toBe(createCase.mock.calls[1]?.[3]);
     expect(screen.queryByRole("button", { name: "Retry", exact: true })).toBeNull();
   });
 
-  it("does not offer reviewer intake on the reader's own document", async () => {
+  it("files an issue on the reader's own document when Core denies review", async () => {
     mockWorkspace([{ id: "doc", organizationId: "org", title: "Synthetic policy", classification: "INTERNAL",
       responsibleDepartmentId: "hr" } as unknown as api.KnowledgeDraftSummary]);
+    const createCase = vi.spyOn(maintenance, "createMaintenanceCase")
+      .mockRejectedValueOnce(new api.ApiError(404, "That case is unavailable.", "MAINTENANCE_UNAVAILABLE"))
+      .mockResolvedValueOnce({ caseId: "case-1", kind: "reporter", reporterStatus: "Submitted" });
     await openDocument();
     fireEvent.click(await screen.findByRole("button", { name: /Report an issue/ }));
-    expect(screen.queryByRole("button", { name: "Reviewer intake" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Start review" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("What needs attention?"), { target: { value: "Check the escalation steps." } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit report" }));
+    expect(await screen.findByRole("button", { name: "View in My reports" })).toBeTruthy();
+    expect(createCase.mock.calls.map(call => call[2].origin ?? "READER_REPORT")).toEqual(["REVIEWER_INTAKE", "READER_REPORT"]);
   });
 });

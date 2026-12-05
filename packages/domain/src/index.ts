@@ -9,3 +9,4 @@ export * from "./submission-review.js";
 export * from "./knowledge-graph.js";
 export * from "./ui-surface.js";
 export * from "./guided-forms.js";
+export * from "./line-comparison.js";

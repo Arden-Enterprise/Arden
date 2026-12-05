@@ -248,6 +248,7 @@ function PdfPage({ runtime, document, pageNumber, size, scale, root, highlight, 
   }, [rendered, highlight]);
 
   return <div ref={element} className="pdf-reader-page" data-page-number={pageNumber} data-rendered={rendered > 0}
+    data-page-focus={highlight !== null && !highlight.excerpt.trim() ? "true" : undefined}
     style={{ width: size.width * scale, height: size.height * scale, ["--total-scale-factor" as string]: scale }}>
     <canvas ref={canvas} aria-hidden="true" style={{ width: size.width * scale, height: size.height * scale }} />
     <div ref={text} className="textLayer" />

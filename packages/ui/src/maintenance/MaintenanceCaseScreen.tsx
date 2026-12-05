@@ -1,9 +1,12 @@
-import type { MaintenanceCase } from "./maintenance-client";
+import { useId, useRef, useState } from "react";
+import type { DiscussionAnchor, MaintenanceCase } from "./maintenance-client";
+import type { Platform } from "../shared/types";
+import { CaseActivity, type CaseActivityView, type DiscussionRequest } from "./CaseActivity";
 import { Icon } from "../shared/Icon";
 import { CaseJourney } from "./CaseJourney";
 import { CaseRail, type CaseRailProps } from "./CaseRail";
 import { Findings } from "./Findings";
-import { VersionChanges, type MaintenanceOriginalView, type VersionRow } from "./VersionChanges";
+import { VersionChanges, type MaintenanceOriginalView, type VersionOriginalOpener, type VersionRow } from "./VersionChanges";
 export type { MaintenanceOriginalView };
 import { MaintenanceStatus } from "./MaintenanceStatus";
 import type { VersionPair } from "./version-pair";
@@ -12,6 +15,10 @@ type AnalysisRun = { state: "queued" | "running" | "succeeded" | "failed" | "can
 
 export type MaintenanceCaseScreenProps = Omit<CaseRailProps, "item" | "reviewers" | "relatedCases"> & {
   item: MaintenanceCase | null;
+  platform?: Platform;
+  organizationId?: string;
+  onOpenDiscussionAnchor?: (anchor: DiscussionAnchor) => void;
+  onDiscussionStale?: () => void;
   loading: boolean;
   error: string;
   onBack: () => void;
@@ -19,9 +26,7 @@ export type MaintenanceCaseScreenProps = Omit<CaseRailProps, "item" | "reviewers
   versionPair?: VersionPair | null;
   onVersionPair?: (action: "previous" | "next" | "current") => void;
   original?: MaintenanceOriginalView;
-  secondaryOriginal?: MaintenanceOriginalView;
-  onOpenOriginal?: (which: "earlier" | "later") => void;
-  onOpenBothOriginals?: () => void;
+  onOpenOriginal?: VersionOriginalOpener;
   onOpenReported?: () => void;
   relatedCases?: CaseRailProps["relatedCases"];
   reviewers?: CaseRailProps["reviewers"];
@@ -47,8 +52,14 @@ function AnalysisAction({ run, busy, onStart, onCancel }: { run: AnalysisRun | n
     : <button type="button" className="secondary-button" disabled={busy} onClick={() => onStart?.()}>{run ? "Retry analysis" : "Start analysis"}</button>;
 }
 
-export function MaintenanceCaseScreen({ item, loading, error, onBack, comparison = null, versionPair = null, onVersionPair, original = null,
-  secondaryOriginal = null, onOpenOriginal, onOpenBothOriginals, onOpenReported, relatedCases = [], reviewers = [], onStartAnalysis, onCancelAnalysis, onOpenCitation, analysis = null, ...rail }: MaintenanceCaseScreenProps) {
+export function MaintenanceCaseScreen({ item, platform, organizationId, onOpenDiscussionAnchor, onDiscussionStale, loading, error, onBack, comparison = null, versionPair = null, onVersionPair, original = null,
+  onOpenOriginal, onOpenReported, relatedCases = [], reviewers = [], onStartAnalysis, onCancelAnalysis, onOpenCitation, analysis = null, ...rail }: MaintenanceCaseScreenProps) {
+  const [discussionRequest, setDiscussionRequest] = useState<DiscussionRequest | null>(null);
+  const [activityView, setActivityView] = useState<CaseActivityView>("discussion");
+  const [previewAnchor, setPreviewAnchor] = useState<DiscussionAnchor>();
+  const [handoffAnchor, setHandoffAnchor] = useState<DiscussionAnchor>();
+  const activityRef = useRef<HTMLElement>(null);
+  const activityId = useId();
   if (loading) return <div className="case-state" role="status" aria-busy="true"><span className="case-state-spinner" aria-hidden="true" />Loading case…</div>;
   if (error || !item) return <div className="case-state" role="alert">
     <h2>That case is unavailable</h2>
@@ -68,7 +79,15 @@ export function MaintenanceCaseScreen({ item, loading, error, onBack, comparison
   </div>;
   const open = item.reporterStatus !== "Resolved";
   const canAnalyze = Boolean(open && item.canDecide && item.analysisAvailable !== false && onStartAnalysis);
-  return <div className="case-view">
+  const activity = item.activityAvailable && platform && organizationId ? <CaseActivity
+    key={`${organizationId}:${item.caseId}:${item.kind}:${Boolean(item.discussionAvailable)}`} item={item} platform={platform} organizationId={organizationId}
+    request={discussionRequest} selected={activityView} onSelect={setActivityView} sectionRef={activityRef} sectionId={activityId}
+    onOpenAnchor={onOpenDiscussionAnchor ? (anchor) => {
+      setHandoffAnchor(anchor.page ? anchor : undefined);
+      onOpenDiscussionAnchor(anchor);
+    } : undefined} onPreviewAnchor={setPreviewAnchor} onStale={onDiscussionStale} /> : undefined;
+  const canAnnotate = Boolean(activity && item.discussionAvailable && item.canDecide && open);
+  return <div className="case-view" data-discussion={Boolean(activity && item.discussionAvailable)}>
     <article className="case-main" aria-labelledby="maintenance-case-title">
       <header className="case-header">
         <BackButton onBack={onBack} />
@@ -87,6 +106,10 @@ export function MaintenanceCaseScreen({ item, loading, error, onBack, comparison
         <div>
           <p className="case-outcome-title">Outcome</p>
           <p className="case-outcome-text">{item.reporterExplanation}</p>
+          {activity && item.reviewerRationale && <details className="maintenance-decision-rationale">
+            <summary>Reviewer rationale</summary>
+            <p>{item.reviewerRationale}</p>
+          </details>}
         </div>
       </section>}
       {item.description && <figure className="case-quote">
@@ -98,13 +121,28 @@ export function MaintenanceCaseScreen({ item, loading, error, onBack, comparison
         </p>}
         <figcaption>{item.kind === "reporter" ? "Your report" : "Reader report"}</figcaption>
       </figure>}
-      <VersionChanges comparison={comparison} original={original} secondaryOriginal={secondaryOriginal} documentTitle={item.title}
-        onOpenOriginal={onOpenOriginal} onOpenBothOriginals={onOpenBothOriginals} pair={versionPair} onVersionPair={onVersionPair}
-        onOpenReported={item.kind === "reporter" ? undefined : onOpenReported} />
+      <VersionChanges comparison={comparison} original={original} documentTitle={item.title}
+        onOpenOriginal={onOpenOriginal && ((which, quote) => {
+          setPreviewAnchor(undefined);
+          onOpenOriginal(which, quote);
+        })} pair={versionPair} onVersionPair={onVersionPair}
+        onOpenReported={item.kind === "reporter" ? undefined : onOpenReported} pinnedVersionId={item.publishedVersionId}
+        previewAnchor={previewAnchor} activityId={activity && item.discussionAvailable ? activityId : undefined}
+        onShowActivity={() => {
+          setActivityView("discussion");
+          const section = activityRef.current;
+          section?.scrollIntoView?.({ block: "nearest" });
+          section?.focus({ preventScroll: true });
+        }}
+        onComment={canAnnotate ? (anchor) => {
+          setHandoffAnchor(anchor.page ? anchor : undefined);
+          setDiscussionRequest({ audience: "REVIEWER", anchor });
+        } : undefined} />
       {item.kind === "assigned" && <Findings run={analysis} onOpenCitation={onOpenCitation}
         action={canAnalyze && <AnalysisAction run={analysis} busy={rail.busy} onStart={onStartAnalysis} onCancel={onCancelAnalysis} />}
         scope={canAnalyze ? analysisScope(versionPair) : undefined} />}
     </article>
-    <CaseRail item={item} reviewers={reviewers} relatedCases={relatedCases} {...rail} />
+    <CaseRail item={item} reviewers={reviewers} relatedCases={relatedCases} {...rail} activity={activity} handoffAnchor={handoffAnchor}
+      onAsk={activity ? undefined : rail.onAsk} />
   </div>;
 }
