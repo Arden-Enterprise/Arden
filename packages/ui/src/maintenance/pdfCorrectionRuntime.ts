@@ -12,7 +12,13 @@ export function resetPdfCorrectionProbeCache() {
 export function probeServedPdfCorrection(fetcher: typeof fetch = fetch): Promise<boolean> {
   if (cachedProbe) return cachedProbe;
   const attempt = fetcher(sdkLoaderPath, { method: "HEAD", cache: "no-store" })
-    .then(response => response.ok && /(?:^|\b)(?:text|application)\/javascript\b/i.test(response.headers.get("content-type") ?? ""))
+    .then(response => {
+      if (response.status >= 500) {
+        if (cachedProbe === attempt) cachedProbe = null;
+        return false;
+      }
+      return response.ok && /(?:^|\b)(?:text|application)\/javascript\b/i.test(response.headers.get("content-type") ?? "");
+    })
     .catch(() => {
       if (cachedProbe === attempt) cachedProbe = null;
       return false;
@@ -25,8 +31,10 @@ export async function loadPdfEditorLicenseKey(fetcher: typeof fetch = fetch): Pr
   try {
     const response = await fetcher(sdkConfigPath, { cache: "no-store" });
     if (!response.ok) return undefined;
-    const data = await response.json() as { licenseKey?: unknown };
-    return typeof data?.licenseKey === "string" && data.licenseKey.trim() ? data.licenseKey.trim() : undefined;
+    const data: unknown = await response.json();
+    if (!data || typeof data !== "object" || Array.isArray(data) || !("licenseKey" in data)) return undefined;
+    const key = (data as { licenseKey?: unknown }).licenseKey;
+    return typeof key === "string" && key.trim() ? key.trim() : undefined;
   } catch {
     return undefined;
   }

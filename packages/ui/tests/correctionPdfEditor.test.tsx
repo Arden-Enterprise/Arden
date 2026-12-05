@@ -265,9 +265,12 @@ describe("pdfCorrectionRuntime", () => {
     resetPdfCorrectionProbeCache();
   });
 
-  it("enables served PDF correction only when HEAD returns 200 JavaScript and retries after network errors", async () => {
+  it("enables served PDF correction only when HEAD returns 200 JavaScript and retries after network or 5xx errors", async () => {
     const networkFail = vi.fn(async () => { throw new Error("offline"); }) as unknown as typeof fetch;
     expect(await probeServedPdfCorrection(networkFail)).toBe(false);
+
+    const transient503 = vi.fn(async () => new Response(null, { status: 503 })) as unknown as typeof fetch;
+    expect(await probeServedPdfCorrection(transient503)).toBe(false);
 
     const htmlFallback = vi.fn(async () => new Response("<!doctype html>", {
       status: 200, headers: { "content-type": "text/html; charset=utf-8" },

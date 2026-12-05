@@ -30,4 +30,31 @@ describe("matchesReportPassage", () => {
     const document = `${"routine handbook text ".repeat(7_000)}${target}.`;
     expect(matchesReportPassage(document, typo)).toBe(true);
   });
+
+  it("reaches a valid match after more than 64 repeated seed occurrences in the prefix", () => {
+    const source = `${"abcd zzzz efgi ".repeat(64)}abcd efgh`;
+    expect(matchesReportPassage(source, "abcd efgi")).toBe(true);
+  });
+
+  it("uses banded verification so near-miss decoys do not exhaust the budget before a valid match", () => {
+    const excerpt = "abcdefghijklm".split("").map((ch) => ch.repeat(38)).join("");
+    const decoy = `${"z".repeat(13)}${excerpt.slice(13)}`;
+    const valid = `z${excerpt.slice(1)}`;
+    const source = `${`${decoy} `.repeat(8)}${valid}`;
+    const started = performance.now();
+    expect(matchesReportPassage(source, excerpt)).toBe(true);
+    expect(performance.now() - started).toBeLessThan(100);
+  });
+
+  it("handles leading and trailing character differences at word boundaries", () => {
+    expect(matchesReportPassage("xabcd efgh", "abcd efgh")).toBe(true);
+    expect(matchesReportPassage("abcd efghx", "abcd efgh")).toBe(true);
+  });
+
+  it("keeps verification fast on adversarial repeated seeds without a match", () => {
+    const source = "abcd zzzz ".repeat(18_000);
+    const started = performance.now();
+    expect(matchesReportPassage(source, "abcd efgi")).toBe(false);
+    expect(performance.now() - started).toBeLessThan(150);
+  });
 });

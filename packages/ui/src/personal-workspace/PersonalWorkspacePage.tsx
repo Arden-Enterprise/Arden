@@ -102,13 +102,14 @@ function ItemListing({ items, onOpen, folderPath, label, searchPlaceholder, acti
   const activeLabels = [workspaceFilterLabel(privateFormats, format), workspaceFilterLabel(folderOptions, folder),
     workspaceFilterLabel(privateFavorites, favorite), workspaceFilterLabel(workspaceDateOptions, days),
     workspaceFilterLabel(privateSort, sort)].filter(Boolean);
+  const hasScopeFilter = Boolean(format || folder || favorite || days);
   const needle = query.trim().toLocaleLowerCase();
   const cutoff = workspaceDateCutoff(days);
   const matching = items.filter(item => (!format || privateFormat(item) === format)
     && (!folder || (item.parentId ?? "root") === folder)
     && (!favorite || item.favoritedAt)
     && (cutoff === null || Date.parse(dateAdded(item) ?? "") >= cutoff)
-    && (needle || activeLabels.length || !folderPath || !item.parentId)
+    && (needle || hasScopeFilter || !folderPath || !item.parentId)
     && (!needle || [item.title, paths.get(item.parentId ?? "")]
       .some(value => value?.toLocaleLowerCase().includes(needle))));
   if (sort) matching.sort((a, b) => {

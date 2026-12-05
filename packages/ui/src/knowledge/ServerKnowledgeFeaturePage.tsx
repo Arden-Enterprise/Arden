@@ -192,6 +192,16 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const [correction, setCorrection] = useState<(NonNullable<KnowledgeRouteRequest["maintenanceCorrection"]> & { draftId: string }) | null>(null);
   const [correctionVersion, setCorrectionVersion] = useState<number | null>(null);
   const [correctionEditorDirty, setCorrectionEditorDirty] = useState(false);
+  const correctionSessionEpoch = useRef(0);
+  const closeCorrectionEditor = () => {
+    correctionSessionEpoch.current += 1;
+    setCorrectionVersion(null);
+    setCorrectionEditorDirty(false);
+  };
+  const openCorrectionEditor = (version: number) => {
+    correctionSessionEpoch.current += 1;
+    setCorrectionVersion(version);
+  };
   const lastDiscardEpoch = useRef(discardEpoch);
   const [replacementError, setReplacementError] = useState("");
   const [draftDetailsOpen, setDraftDetailsOpen] = useState(true);
@@ -1009,8 +1019,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     draftSessionEpoch.current += 1;
     const loaded = await loadKnowledgeDraft(platform, organizationId, id);
     setCorrection(draftOptions?.correction ? { ...draftOptions.correction, draftId: id } : null);
-    setCorrectionVersion(null);
-    setCorrectionEditorDirty(false);
+    closeCorrectionEditor();
     if (screen !== "editor") setEditorBack(backTo ?? (screen === "submissions" || embedded ? "submissions" : "drafts"));
     setReplacementPdf(null); setReplacementError(""); setSubmitAttempted(false); setSubmitError(null);
     setSummaryDraftError(""); setSummarizingDraft(false);
@@ -1247,7 +1256,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       const reloaded = await loadKnowledgeDraft(platform, organizationId, draft.id);
       savedValues.current = null;
       failedValues.current = null;
-      setCorrectionVersion(null); setCorrectionEditorDirty(false);
+      closeCorrectionEditor();
       setReplacementPdf(null); setReplacementError(""); setSubmitAttempted(false); setSubmitError(null);
       submitRequestKey.current = null;
       latestDraft.current = reloaded;
@@ -1423,7 +1432,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
           setReaderBack(source === "master-list" ? "master-list" : "library");
           setLibrarySection(source === "shared-list" ? "shared" : "organization");
         }
-        setCorrectionVersion(null); setCorrectionEditorDirty(false);
+        closeCorrectionEditor();
         setOpenedCitation(null); setDocument(loaded); setScreen("document");
       } catch (cause) {
         if (request !== publicationRequest.current) return;
@@ -1468,7 +1477,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             setReaderBack(loaded.isAuthor ? "submissions" : "library");
             setLibrarySection(isOrganizationPublication(loaded) ? "organization" : "shared");
           }
-          setCorrectionVersion(null); setCorrectionEditorDirty(false);
+          closeCorrectionEditor();
           setOpenedCitation(citation?.blockId || citation?.page || citation?.excerpt ? citation : null);
           setDocument(loaded); setScreen("document");
         })
@@ -1541,8 +1550,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   useEffect(() => {
     if (discardEpoch === lastDiscardEpoch.current) return;
     lastDiscardEpoch.current = discardEpoch;
-    setCorrectionVersion(null);
-    setCorrectionEditorDirty(false);
+    closeCorrectionEditor();
   }, [discardEpoch]);
   const guardDiscard = (changed: boolean, action: () => void) => {
     if (busy) return;
@@ -1564,8 +1572,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const cancelCreation = () => guardDiscard(creationDirty, embedded ? showSubmissions : showDrafts);
   const leaveEditor = () => {
     draftSessionEpoch.current += 1;
-    setCorrectionVersion(null);
-    setCorrectionEditorDirty(false);
+    closeCorrectionEditor();
     setSummarizingDraft(false);
     setSummaryDraftError("");
     if (draft) setEditor(valuesFromDraft(draft));
@@ -1687,7 +1694,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     decide(action);
   };
   const openCreate = (source?: string, navigationId?: string) => {
-    setCorrectionVersion(null); setCorrectionEditorDirty(false);
+    closeCorrectionEditor();
     setError(""); setDraftSource({ key: source, navigationId }); setScreen("create");
   };
   const readerPdfUrl = usePdfObjectUrl(screen === "document" && !document?.earlier && document?.mimeType === "application/pdf" ? document.pdfBase64 : null);
@@ -1767,8 +1774,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     setManagingCatalog(false);
     if (screen === "document" && document) readerReturnId.current = document.id;
     if (screen === "editor") {
-      setCorrectionVersion(null);
-      setCorrectionEditorDirty(false);
+      closeCorrectionEditor();
       if (draft) setEditor(valuesFromDraft(draft));
       setReplacementPdf(null);
     }
@@ -2380,7 +2386,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
               </button>}
               {pdfCorrectionAvailable && canUsePdfCorrection && <button type="button" className="primary-button"
                   disabled={busy || dirty || autosave.state === "saving"}
-                  onClick={() => setCorrectionVersion(draft.currentVersion.version)}>Edit PDF</button>}
+                  onClick={() => openCorrectionEditor(draft.currentVersion.version)}>Edit PDF</button>}
               {draft.currentVersion.mimeType === "application/pdf" && <label className="km-replace-pdf secondary-button">
                 {replacementPdf ? replacementPdf.name : "Replace PDF"}<input type="file" accept=".pdf,application/pdf" disabled={busy || lockedByOther}
                   aria-label="Replace PDF" aria-invalid={Boolean(replacementError) || undefined}
@@ -2423,12 +2429,13 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
               <CorrectionPdfEditor title={draft.title} base64={draft.pdfBase64} active={active}
                 location={correction.location?.contentHash === draft.currentVersion.contentHash ? correction.location : undefined}
                 onDirtyChange={setCorrectionEditorDirty}
-                onClose={() => { setCorrectionVersion(null); setCorrectionEditorDirty(false); }} onSave={async file => {
+                onClose={closeCorrectionEditor} onSave={async file => {
                   const current = latestDraft.current;
                   if (current?.id !== correction.draftId || current.currentVersion.version !== correctionVersion
                     || current.hasPendingSubmission || savingDraft.current || latestPdf.current) return false;
+                  const saveSession = correctionSessionEpoch.current;
                   const saved = await persistDraft(false, file);
-                  if (saved) setCorrectionVersion(saved.currentVersion.version);
+                  if (saved && correctionSessionEpoch.current === saveSession) setCorrectionVersion(saved.currentVersion.version);
                   return saved !== null;
                 }} />
             </Suspense>}

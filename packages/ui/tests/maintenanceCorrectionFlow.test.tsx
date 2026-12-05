@@ -280,4 +280,43 @@ describe("maintenance PDF correction navigation and discard guards", () => {
     await waitFor(() => expect(editorSpy.unmounts).toBe(1));
     expect(await screen.findByRole("heading", { name: "Mock Organization Admin" })).toBeTruthy();
   });
+
+  it("does not reopen the correction editor when a pending save resolves after discard", async () => {
+    let resolveSave!: (draft: api.KnowledgeDraftRecord) => void;
+    vi.spyOn(api, "replaceKnowledgePdf").mockImplementation(() => new Promise(resolve => { resolveSave = resolve; }));
+    const baseProps = {
+      platform: "web" as const,
+      organizationId: "org-1",
+      organizationName: "Test Org",
+      view: "knowledge" as const,
+      active: true,
+      contextOpen: false,
+      onToggleContext: vi.fn(),
+      discardEpoch: 0,
+    };
+    const page = render(createElement(ServerKnowledgeFeaturePage, {
+      ...baseProps,
+      routeRequest: {
+        location: { kind: "draft", id: pdfDraft.id },
+        navigationId: "open-corr-stale-save",
+        maintenanceCorrection: {
+          instruction: "Fix page 1",
+          location: { contentHash: "hash-pdf-1", page: 1, offset: 0, length: 8 },
+        },
+      },
+    }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Edit PDF" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Make PDF edit" }));
+    expect(editorSpy.onSave).not.toBeNull();
+
+    const savePromise = editorSpy.onSave!(new File([new Uint8Array([0x25, 0x50, 0x44, 0x46])], "safety.pdf", { type: "application/pdf" }));
+    page.rerender(createElement(ServerKnowledgeFeaturePage, { ...baseProps, discardEpoch: 1 }));
+    await waitFor(() => expect(editorSpy.unmounts).toBe(1));
+
+    resolveSave({ ...pdfDraft, currentVersion: { ...pdfDraft.currentVersion, version: 2 } });
+    await savePromise;
+    expect(editorSpy.mounts).toBe(1);
+    expect(screen.queryByRole("dialog", { name: /Stub PDF editor/ })).toBeNull();
+  });
 });

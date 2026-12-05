@@ -274,6 +274,22 @@ describe("Private tree in demo mode", () => {
     expect(suggestedKnowledgeType(controllerRef.draft.body)).toBe("Lessons Learned");
     expect(screen.queryByRole("button", { name: "Templates" })).toBeNull();
   });
+
+  it("sorts root items without pulling nested folder items into the root inventory", () => {
+    render(createElement(Workspace));
+    act(() => controllerRef.openNote("n1"));
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByRole("button", { name: "Workspace" }));
+    const table = within(screen.getByRole("table", { name: "Private items" }));
+    expect(table.getByRole("button", { name: "Capstone" })).toBeTruthy();
+    expect(table.getByRole("button", { name: "Loose idea Note" })).toBeTruthy();
+    expect(table.queryByRole("button", { name: "Dashboard Note" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Filters/ }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Sort by" }), { target: { value: "title" } });
+    expect(table.getByRole("button", { name: "Capstone" })).toBeTruthy();
+    expect(table.getByRole("button", { name: "Loose idea Note" })).toBeTruthy();
+    expect(table.queryByRole("button", { name: "Dashboard Note" })).toBeNull();
+  });
 });
 
 describe("top bar breadcrumb", () => {

@@ -1,6 +1,7 @@
 const unspacedScript = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
-const maxSeedHitsPerChunk = 64;
 const maxEditDistanceCells = 2_000_000;
+
+type Budget = { remainingCells: number };
 
 function normalize(value: string): string {
   return value.normalize("NFKC").toLowerCase().replace(/\u00ad/g, "")
@@ -32,34 +33,92 @@ function hasExactBoundedMatch(text: string, excerpt: string): boolean {
   return false;
 }
 
-function collectCandidateWindows(text: string, excerpt: string, maxEdits: number): Array<[number, number]> {
-  const chunkSize = Math.floor(excerpt.length / (maxEdits + 1));
-  const chunkHits: Array<{ offset: number; positions: number[] }> = [];
-  for (let chunkIndex = 0; chunkIndex <= maxEdits; chunkIndex++) {
-    const offset = chunkIndex * chunkSize;
-    const chunk = excerpt.slice(offset, offset + chunkSize);
-    const positions: number[] = [];
-    let from = 0;
-    while (positions.length < maxSeedHitsPerChunk) {
-      const hit = text.indexOf(chunk, from);
-      if (hit < 0) break;
-      positions.push(hit);
-      from = hit + 1;
-    }
-    if (positions.length > 0) chunkHits.push({ offset, positions });
+function countChunkHits(text: string, chunk: string): number {
+  let count = 0;
+  let from = 0;
+  while (true) {
+    const hit = text.indexOf(chunk, from);
+    if (hit < 0) return count;
+    count += 1;
+    from = hit + 1;
   }
-  // Order windows from rarest seed chunks first so common boilerplate phrases cannot exhaust the cell budget.
-  chunkHits.sort((left, right) => left.positions.length - right.positions.length);
-  const windows: Array<[number, number]> = [];
-  for (const { offset, positions } of chunkHits) {
-    for (const hit of positions) {
-      const start = Math.max(0, hit - offset - maxEdits);
-      const end = Math.min(text.length, hit - offset + excerpt.length + maxEdits);
-      if (windows.some(([seenStart, seenEnd]) => start >= seenStart && end <= seenEnd)) continue;
-      windows.push([start, end]);
+}
+
+/**
+ * Seed-aligned banded Levenshtein on one side of an exact chunk match.
+ * Evaluates only cells within |textConsumed - patternConsumed| <= maxEdits and exits early when a row cannot fit.
+ */
+function bandedSideEdits(
+  text: string,
+  textAnchor: number,
+  dir: -1 | 1,
+  excerpt: string,
+  excerptAnchor: number,
+  patternLen: number,
+  maxEdits: number,
+  checkBoundary: (boundaryIndex: number) => boolean,
+  budget: Budget,
+  prev: Uint16Array,
+  curr: Uint16Array,
+): number {
+  const inf = maxEdits + 1;
+  const maxTextAvailable = dir === -1 ? textAnchor : text.length - textAnchor;
+  const maxCols = Math.min(maxTextAvailable, patternLen + maxEdits);
+
+  if (patternLen === 0) {
+    const limit = Math.min(maxEdits, maxCols);
+    if (budget.remainingCells <= 0) return inf;
+    budget.remainingCells = Math.max(0, budget.remainingCells - (limit + 1));
+    for (let j = 0; j <= limit; j++) {
+      if (checkBoundary(textAnchor + dir * j)) return j;
     }
+    return inf;
   }
-  return windows;
+
+  const row0End = Math.min(maxEdits, maxCols);
+  for (let j = 0; j <= row0End; j++) prev[j] = j;
+  if (row0End + 1 <= maxCols) prev[row0End + 1] = inf;
+
+  for (let i = 1; i <= patternLen; i++) {
+    const jMin = Math.max(0, i - maxEdits);
+    const jMax = Math.min(maxCols, i + maxEdits);
+    const cells = jMax - jMin + 1;
+    if (cells > budget.remainingCells) {
+      budget.remainingCells = 0;
+      return inf;
+    }
+    budget.remainingCells -= cells;
+
+    const pChar = excerpt[dir === -1 ? excerptAnchor - i : excerptAnchor + i - 1]!;
+    if (jMin > 0) curr[jMin - 1] = inf;
+    let rowMin = inf;
+    for (let j = jMin; j <= jMax; j++) {
+      const del = j <= i - 1 + maxEdits ? prev[j]! + 1 : inf;
+      const ins = j > jMin ? curr[j - 1]! + 1 : inf;
+      const sub = j > 0
+        ? prev[j - 1]! + (text[dir === -1 ? textAnchor - j : textAnchor + j - 1] === pChar ? 0 : 1)
+        : inf;
+      let val = del < ins ? del : ins;
+      if (sub < val) val = sub;
+      if (val > inf) val = inf;
+      curr[j] = val;
+      if (val < rowMin) rowMin = val;
+    }
+    if (jMax + 1 <= maxCols) curr[jMax + 1] = inf;
+    if (rowMin > maxEdits) return inf;
+    const swap = prev;
+    prev = curr;
+    curr = swap;
+  }
+
+  const finalMin = Math.max(0, patternLen - maxEdits);
+  const finalMax = Math.min(maxCols, patternLen + maxEdits);
+  let best = inf;
+  for (let j = finalMin; j <= finalMax; j++) {
+    const cost = prev[j]!;
+    if (cost < best && checkBoundary(textAnchor + dir * j)) best = cost;
+  }
+  return best;
 }
 
 /** Match a contiguous excerpt, allowing minor typing differences in longer passages. */
@@ -72,52 +131,47 @@ export function matchesReportPassage(source: string, passage: string): boolean {
   const maxEdits = Math.min(12, Math.floor(excerpt.length / 8));
   if (!maxEdits || excerpt.length > 500 || text.length > 200_000 || text.length < excerpt.length - maxEdits) return false;
 
-  const windows = collectCandidateWindows(text, excerpt, maxEdits);
-  if (windows.length === 0) return false;
+  const length = excerpt.length;
+  const chunkSize = Math.floor(length / (maxEdits + 1));
+  const chunks: Array<{ offset: number; chunk: string; count: number }> = [];
+  for (let chunkIndex = 0; chunkIndex <= maxEdits; chunkIndex++) {
+    const offset = chunkIndex * chunkSize;
+    const chunk = excerpt.slice(offset, offset + chunkSize);
+    const count = countChunkHits(text, chunk);
+    if (count > 0) chunks.push({ offset, chunk, count });
+  }
+  if (chunks.length === 0) return false;
+
+  // Check rarest seed chunks first so common boilerplate cannot consume the shared cell budget first.
+  chunks.sort((left, right) => left.count - right.count);
 
   const first = excerpt[0]!;
-  const last = excerpt[excerpt.length - 1]!;
-  const length = excerpt.length;
-  const previous = new Uint16Array(length + 1);
-  const current = new Uint16Array(length + 1);
-  let remainingCells = maxEditDistanceCells;
+  const last = excerpt[length - 1]!;
+  const prev = new Uint16Array(length + maxEdits + 2);
+  const curr = new Uint16Array(length + maxEdits + 2);
+  const budget: Budget = { remainingCells: maxEditDistanceCells };
+  const checkStart = (index: number) => isStartBoundary(text, index, first);
+  const checkEnd = (index: number) => isEndBoundary(text, index, last);
 
-  for (const [start, end] of windows) {
-    const windowLength = end - start;
-    if (windowLength * length > remainingCells) {
-      const allowed = Math.floor(remainingCells / length);
-      if (allowed < length - maxEdits) break;
-      remainingCells = 0;
-      if (matchesWindow(text, start, start + allowed, excerpt, first, last, maxEdits, previous, current)) return true;
-      break;
+  for (const { offset, chunk } of chunks) {
+    const rightOffset = offset + chunkSize;
+    const rightLen = length - rightOffset;
+    let from = 0;
+    while (budget.remainingCells > 0) {
+      const hit = text.indexOf(chunk, from);
+      if (hit < 0) break;
+      from = hit + 1;
+      const leftEdits = bandedSideEdits(
+        text, hit, -1, excerpt, offset, offset, maxEdits, checkStart, budget, prev, curr,
+      );
+      if (leftEdits > maxEdits) continue;
+      const rightBudget = maxEdits - leftEdits;
+      const rightEdits = bandedSideEdits(
+        text, hit + chunkSize, 1, excerpt, rightOffset, rightLen, rightBudget, checkEnd, budget, prev, curr,
+      );
+      if (rightEdits <= rightBudget) return true;
     }
-    remainingCells -= windowLength * length;
-    if (matchesWindow(text, start, end, excerpt, first, last, maxEdits, previous, current)) return true;
-  }
-  return false;
-}
-
-function matchesWindow(
-  text: string, start: number, end: number, excerpt: string, first: string, last: string, maxEdits: number,
-  previous: Uint16Array, current: Uint16Array,
-): boolean {
-  const length = excerpt.length;
-  if (isStartBoundary(text, start, first)) {
-    for (let i = 0; i <= length; i++) previous[i] = i;
-  } else {
-    previous.fill(maxEdits + 1);
-  }
-  for (let position = start; position < end; position++) {
-    current[0] = isStartBoundary(text, position + 1, first) ? 0 : maxEdits + 1;
-    const ch = text[position]!;
-    for (let i = 1; i <= length; i++) {
-      const substitution = ch === excerpt[i - 1] ? 0 : 1;
-      current[i] = Math.min(previous[i]! + 1, current[i - 1]! + 1, previous[i - 1]! + substitution);
-    }
-    if (current[length]! <= maxEdits && isEndBoundary(text, position + 1, last)) return true;
-    const swap = previous;
-    previous = current;
-    current = swap;
+    if (budget.remainingCells <= 0) break;
   }
   return false;
 }
