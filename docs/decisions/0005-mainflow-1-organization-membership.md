@@ -1,7 +1,7 @@
 # 0005: Mainflow 1 organization, membership, and invitation rules
 
 Status: accepted  
-Superseded in part by: [0041](0041-root-and-iam-administration.md) — only Root creates organizations and the creator no longer becomes an admin; Org Admin management becomes IAM admin permissions toggled by Root.  
+Superseded in part by: [0041](0041-root-and-iam-administration.md) — only Root creates organizations and the creator no longer becomes an admin; Org Admin management becomes Organization admin permissions toggled by Root.  
 Date: 2026-10-05  
 Decision owner/approval: task owner confirmed the organization creation, invitation, department, and role direction  
 Implementation: partial; organization bootstrap, administration reads, department/custom-role creation and assignment, SMTP invitation lifecycle, and generic invitation acceptance are implemented in code; migration 0002 and live integration remain unverified  

@@ -14,14 +14,14 @@ type Props = {
   onLifecycleChanged?: () => Promise<void> | void;
 };
 
-/** RW-AC1, with "Needs Root" also covering organizations without an IAM admin (maintainer, 2026-12-01). */
+/** RW-AC1, with "Needs Root" also covering organizations without an Organization admin (maintainer, 2026-12-01). */
 function needsRoot(item: RootOrganization): boolean {
   return item.status === "ACTIVE" && (item.pendingReviewCount > 0 || item.unreadNoticeCount > 0 || item.iamAdminCount === 0);
 }
 const filters: Array<{ id: Filter; label: string; test: (item: RootOrganization) => boolean }> = [
   { id: "all", label: "All", test: (item) => item.status !== "ARCHIVED" },
   { id: "needs-root", label: "Needs Root", test: needsRoot },
-  { id: "no-iam-admin", label: "No IAM admin", test: (item) => item.status === "ACTIVE" && item.iamAdminCount === 0 },
+  { id: "no-iam-admin", label: "No Organization admin", test: (item) => item.status === "ACTIVE" && item.iamAdminCount === 0 },
   { id: "suspended", label: "Suspended", test: (item) => item.status === "SUSPENDED" },
   // G3: archived organizations are hidden until this filter is chosen.
   { id: "archived", label: "Archived", test: (item) => item.status === "ARCHIVED" },
@@ -45,7 +45,7 @@ function footnote(item: RootOrganization): string {
   if (item.status === "PURGING") return "Being erased; this can’t be cancelled";
   if (item.status === "SUSPENDED") return "Read-only while suspended";
   if (item.status === "ARCHIVED") return "Archived";
-  if (item.iamAdminCount === 0) return "No IAM admin — only you manage it";
+  if (item.iamAdminCount === 0) return "No Organization admin — only you manage it";
   if (item.pendingReviewCount > 0) return `${plural(item.pendingReviewCount, "review", "reviews")} waiting`;
   if (item.unreadNoticeCount > 0) return `${plural(item.unreadNoticeCount, "unread notice", "unread notices")}`;
   return "Nothing waiting for Root";
@@ -123,7 +123,7 @@ function OrganizationCard({ organization, onOpen, onDelete, onViewDeletion }: { 
     <dl className="root-org-stats">
       <div><dd className={organization.pendingReviewCount > 0 ? "is-warn" : ""}>{organization.pendingReviewCount}</dd><dt>Pending reviews</dt></div>
       <div><dd>{organization.unreadNoticeCount}</dd><dt>Unread notices</dt></div>
-      <div><dd className={organization.iamAdminCount === 0 && openable ? "is-warn" : ""}>{organization.iamAdminCount}</dd><dt>IAM admins</dt></div>
+      <div><dd className={organization.iamAdminCount === 0 && openable ? "is-warn" : ""}>{organization.iamAdminCount}</dd><dt>Organization admins</dt></div>
     </dl>
     <div className="root-org-foot"><span className="root-org-note" title={footnote(organization)}>{footnote(organization)}</span>
       <OrganizationActions organization={organization} onDelete={onDelete} onViewDeletion={onViewDeletion} />
@@ -180,7 +180,7 @@ function CreateOrganizationDialog({ platform, onClose, onCreated }: { platform: 
   return <div className="root-overlay" onKeyDown={(event) => { if (event.key === "Escape" && !saving) onClose(); }}>
     <form role="dialog" aria-modal="true" aria-labelledby={titleId} className="root-confirm root-create" onSubmit={submit}>
       <h2 id={titleId}>Create organization</h2>
-      <p>You won’t become a member admin. Invite people, then make IAM admins.</p>
+      <p>You won’t become a member admin. Invite people, then make Organization admins.</p>
       <label>Name<input autoFocus value={name} maxLength={120} onChange={(event) => setName(event.target.value)} /></label>
       <label>First department (optional)<input value={departmentName} maxLength={80}
         onChange={(event) => setDepartmentName(event.target.value)} /></label>

@@ -39,7 +39,7 @@ describe("Root workspace organizations (RW-AC1)", () => {
     expect(within(card).getByText("142 members · 6 departments")).toBeTruthy();
     expect(within(card).getByText("Pending reviews").previousElementSibling?.textContent).toBe("7");
     expect(within(card).getByText("Unread notices").previousElementSibling?.textContent).toBe("3");
-    expect(within(card).getByText("IAM admins").previousElementSibling?.textContent).toBe("2");
+    expect(within(card).getByText("Organization admins").previousElementSibling?.textContent).toBe("2");
     expect(within(card).getByText("Active")).toBeTruthy();
   });
 
@@ -68,7 +68,7 @@ describe("Root workspace organizations (RW-AC1)", () => {
     expect(cardNames()).toEqual(["NorthStar Corp", "Lumen Ventures", "Meridian Bio", "Old Atlas"]);
     fireEvent.click(screen.getByRole("button", { name: /^Needs Root/ }));
     expect(cardNames()).toEqual(["NorthStar Corp", "Lumen Ventures"]);
-    fireEvent.click(screen.getByRole("button", { name: /^No IAM admin/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^No Organization admin/ }));
     expect(cardNames()).toEqual(["Lumen Ventures"]);
     fireEvent.click(screen.getByRole("button", { name: /^Suspended/ }));
     expect(cardNames()).toEqual(["Old Atlas"]);

@@ -1,7 +1,7 @@
 # 0032: Expired documents, reviewed renewal and the Home document columns
 
 Status: accepted
-Superseded in part by: [0041](0041-root-and-iam-administration.md) — renewal decisions by admins: IAM admins need a matching grant, Root decides others' renewals without one, and no admin decides their own; and [0045](0045-department-maintained-documents-and-provenance.md) (accepted 2026-12-02; implemented in PR `#165` / migration `0114`, live on staging) — supersedes §D's transfer deferral via sticky `Owner Department`, explicit audited department transfer, and reader-authorized department updates while keeping §E reviewer-identity privacy intact.
+Superseded in part by: [0041](0041-root-and-iam-administration.md) — renewal decisions by admins: Organization admins need a matching grant, Root decides others' renewals without one, and no admin decides their own; and [0045](0045-department-maintained-documents-and-provenance.md) (accepted 2026-12-02; implemented in PR `#165` / migration `0114`, live on staging) — supersedes §D's transfer deferral via sticky `Owner Department`, explicit audited department transfer, and reader-authorized department updates while keeping §E reviewer-identity privacy intact.
 Date: 2026-11-24
 Decision owner/approval: project maintainer (repository user), approved in the project conversation on 2026-11-24 after the alternatives (automatic withdrawal at expiry, Admin direct renewal, keeping expired documents listed with an Expired status, and the existing Home column set) were discussed. Team consultation: not recorded.
 Brainstorm originator / record author: project maintainer; record written by Claude (coding agent) from the agreed rules.

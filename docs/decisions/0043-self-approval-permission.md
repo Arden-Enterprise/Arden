@@ -1,4 +1,4 @@
-# 0043: Root and permitted IAM admins decide their own submissions; reviewers never do
+# 0043: Root and permitted Organization admins decide their own submissions; reviewers never do
 
 Status: accepted
 Date: 2026-12-02
@@ -10,22 +10,22 @@ Supersedes / superseded by: supersedes [0041](0041-root-and-iam-administration.m
 
 ## Context and requirement
 
-Decision 0041 B1 forbade Root and every IAM admin from deciding their own submissions. Decision 0033 let an ordinary reviewer decide their own submission when their current grant matched. The maintainer wants the opposite split. Root acts with full rights, so it may approve its own work. Root may also trust a named IAM admin to approve their own work. Ordinary reviewers must never approve their own work.
+Decision 0041 B1 forbade Root and every Organization admin from deciding their own submissions. Decision 0033 let an ordinary reviewer decide their own submission when their current grant matched. The maintainer wants the opposite split. Root acts with full rights, so it may approve its own work. Root may also trust a named Organization admin to approve their own work. Ordinary reviewers must never approve their own work.
 
 ## Options and tradeoffs
 
 | Option | Effect | Cost |
 | --- | --- | --- |
 | Keep 0041 B1 and 0033 | Admins never self-approve; reviewers do with a matching grant | Root and trusted admins wait for a second person; any reviewer can publish their own work |
-| **Root always, IAM admins by a Root-toggled permission without a grant, reviewers never (accepted)** | One accountable owner decides who may publish alone; ordinary reviewers always need a second person | A permitted admin or Root publishes without a second person: a possible ISO/IEC 27001 control 5.3 finding, which the organization accepts as in 0033. Audit keeps the evidence |
+| **Root always, Organization admins by a Root-toggled permission without a grant, reviewers never (accepted)** | One accountable owner decides who may publish alone; ordinary reviewers always need a second person | A permitted admin or Root publishes without a second person: a possible ISO/IEC 27001 control 5.3 finding, which the organization accepts as in 0033. Audit keeps the evidence |
 | Same, but the permission also needs a matching grant | Narrower self-approval | Rejected by the maintainer ("Không cần grant") |
 
 ## Decision
 
 1. **Root** decides its own submissions of every request type (`CONTENT`, `READER_CHANGE`, `WITHDRAWAL`, `RENEWAL`), like any other submission and without a grant.
-2. **Self-approval** is a sixth IAM admin permission, toggled by Root like the others. An IAM admin holding it decides their own submissions of every request type, in every department, without a reviewer grant. It does not widen their authority over other people's submissions, which still need a matching grant.
-3. Self-approval is **off by default**. The migration grants it to nobody, a new IAM admin does not receive it, and the console's "Add with default permissions" leaves it out. Only Root can enable it.
-4. **Nobody else** decides their own submission. This includes an ordinary reviewer and an IAM admin without Self-approval, even with a matching current grant (0033 §1 removed). Core and PostgreSQL refuse it, and the reviewer queue and detail do not offer it.
+2. **Self-approval** is a sixth Organization admin permission, toggled by Root like the others. An Organization admin holding it decides their own submissions of every request type, in every department, without a reviewer grant. It does not widen their authority over other people's submissions, which still need a matching grant.
+3. Self-approval is **off by default**. The migration grants it to nobody, a new Organization admin does not receive it, and the console's "Add with default permissions" leaves it out. Only Root can enable it.
+4. **Nobody else** decides their own submission. This includes an ordinary reviewer and an Organization admin without Self-approval, even with a matching current grant (0033 §1 removed). Core and PostgreSQL refuse it, and the reviewer queue and detail do not offer it.
 5. The 0033 audit rule stands: every self-decision records `selfApproved: true`, and the UI shows no self-approval label.
 
 ### Interpretations for the maintainer to confirm
@@ -40,16 +40,16 @@ The conversation did not state these. The agent applied the readings below.
 ## Boundaries and consequences
 
 - **Database:** migration `0109_admin_self_approval_permission.sql` (operator-class) seeds the system role `IAM_SELF_APPROVAL` with one permission (`ORG_SELF_APPROVE_SUBMISSIONS`). No table is added. It replaces `validate_review_decision`: an own-submission decision is refused with `23514` ("A member cannot decide their own submission") unless the actor is Root or an `ORG_ADMIN` holder with `IAM_SELF_APPROVAL`, and such a self-decision needs no grant. It lets `publication_change_target_state` answer the submitter who may decide their own change request, so approving it is not reported as `PUBLICATION_CHANGED`. It lets `set_iam_admin_permissions` accept the new code and stops `list_root_organizations` excluding Root's own submissions from the pending count. Owners and grants are preserved; no SECURITY DEFINER routine is added. The `role_assignment` insert/update policies keep their explicit code list, so only Root's reviewed routine can assign the role.
-- **Core:** `canRespondToSubmission` checks own submissions first: Root or an IAM admin with `canSelfApprove` is allowed without a grant, and everyone else is refused. The queue, detail and decision paths try the grant-free rule before the grants.
+- **Core:** `canRespondToSubmission` checks own submissions first: Root or an Organization admin with `canSelfApprove` is allowed without a grant, and everyone else is refused. The queue, detail and decision paths try the grant-free rule before the grants.
 - **UI:** the Root workspace IAM matrix shows a sixth "Self-approval" column, and its lead text says that own submissions need Self-approval.
-- **Accepted consequence:** Root, or an IAM admin with Self-approval, can publish a document with no second person.
+- **Accepted consequence:** Root, or an Organization admin with Self-approval, can publish a document with no second person.
 
 ## Verification and rollout
 
-Unit tests cover Root self-decision, IAM admin self-decision with and without the permission, refusal of reviewer self-decision with matching grants, all four request types, and queue listing. Real PostgreSQL 17 tests, after the full ownership handoff, cover the following:
+Unit tests cover Root self-decision, Organization admin self-decision with and without the permission, refusal of reviewer self-decision with matching grants, all four request types, and queue listing. Real PostgreSQL 17 tests, after the full ownership handoff, cover the following:
 
 - Root deciding its own submission and seeing it in its queue and detail.
-- An IAM admin refused without Self-approval, both in Core and by direct SQL, then allowed with it and without a grant.
+- An Organization admin refused without Self-approval, both in Core and by direct SQL, then allowed with it and without a grant.
 - A reviewer refused in Core and by direct SQL.
 - A requester refused on their own on-behalf renewal while a second reviewer decides it.
 - Root toggling the permission through `set_iam_admin_permissions`.

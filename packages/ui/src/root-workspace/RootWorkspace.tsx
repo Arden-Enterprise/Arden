@@ -24,7 +24,7 @@ type OrganizationRoute = Extract<RootRoute, { organizationId: string }>;
 const sessionWarningMs = 5 * 60 * 1000;
 const titles: Record<RootRoute["view"], string> = {
   organizations: "Organizations", reports: "Overview & reports", health: "Service health", library: "Library",
-  reviews: "Reviews", contribute: "Contribute", ask: "Ask Arden", notices: "Notices", iam: "IAM admins",
+  reviews: "Reviews", contribute: "Contribute", ask: "Ask Arden", notices: "Notices", iam: "Organization admins",
   administration: "Administration",
 };
 const ownHeader = new Set<RootRoute["view"]>(["administration", "reports", "health"]);
@@ -284,7 +284,7 @@ function RootWorkspaceShell({ platform, sessionExpiresAt, onSignOut, rootName = 
           {!organization && <p className="root-nav-hint" id="root-nav-hint">
             <button type="button" disabled={sendingInvitations}
               onClick={(event) => openPalette(event.currentTarget)}>Choose an organization</button>
-            {" "}to use Library, Reviews, IAM admins and the other organization pages.</p>}
+            {" "}to use Library, Reviews, Organization admins and the other organization pages.</p>}
           {organizationNav.map(navButton)}
           <span className="meta-label navigation-label">GOVERN</span>
           {governNav.map(navButton)}
