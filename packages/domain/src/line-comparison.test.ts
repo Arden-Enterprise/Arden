@@ -74,4 +74,12 @@ describe("version comparison", () => {
       { kind: "added", text: "A real addition." },
     ]);
   });
+
+  it("strips PDF trailing padding in linear time on long whitespace runs", () => {
+    const line = `${" ".repeat(100_000)}a`;
+    const started = performance.now();
+    const rows = compareLines(`${line} \t\u00a0`, line, { ignoreTrailingPadding: true });
+    expect(performance.now() - started).toBeLessThan(250);
+    expect(rows).toEqual([{ kind: "context", text: line }]);
+  });
 });
