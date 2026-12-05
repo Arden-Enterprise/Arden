@@ -1119,7 +1119,7 @@ export const iamPermissionOptions: ReadonlyArray<{ id: IamPermission; label: str
   { id: "SELF_APPROVAL", label: "Self-approval", description: "Approve or reject their own submissions without a reviewer grant" },
   { id: "REVIEW_ALL", label: "Review all submissions", description: "Act as a reviewer for every department without a reviewer grant (never for their own submissions)" },
 ];
-/** Decisions 0043 and 0048: a new IAM admin receives every permission except Self-approval and Review all submissions. */
+/** Decisions 0043 and 0048: a new Organization admin receives every permission except Self-approval and Review all submissions. */
 export const defaultIamPermissions: readonly IamPermission[] = iamPermissionOptions
   .map((option) => option.id).filter((id) => id !== "SELF_APPROVAL" && id !== "REVIEW_ALL");
 export type RootOrganization = { id: string; name: string; status: string; createdAt: string; memberCount: number; departmentCount: number; pendingReviewCount: number;
@@ -1141,7 +1141,7 @@ export async function listIamAdmins(platform: Platform, organizationId: string):
   return (await request<{ items: IamAdmin[] }>(platform, `/api/v1/root/organizations/${organizationId}/iam-admins`)).items;
 }
 
-/** An empty list removes IAM admin status. */
+/** An empty list removes Organization admin status. */
 export async function setIamAdminPermissions(platform: Platform, organizationId: string, membershipId: string,
   permissions: readonly IamPermission[]): Promise<void> {
   await request<void>(platform, `/api/v1/root/organizations/${organizationId}/iam-admins/${membershipId}`, {

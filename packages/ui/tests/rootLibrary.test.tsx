@@ -103,7 +103,7 @@ describe("Root Library (RW-AC3)", () => {
     expect(within(vpn).getByRole("button", { name: "Request renewal" })).toBeTruthy();
     const badge = within(section).getByRole("listitem", { name: "Old Badge Policy" });
     expect(within(badge).queryByRole("button", { name: "Request renewal" })).toBeNull();
-    expect(within(badge).getByText("An IAM admin with Document governance renews this.")).toBeTruthy();
+    expect(within(badge).getByText("An Organization admin with Document governance renews this.")).toBeTruthy();
   });
 
   it("filters expired publications too, names departments from the directory, and warns when they fail to load", async () => {

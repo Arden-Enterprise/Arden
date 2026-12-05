@@ -68,7 +68,7 @@ describe("Root workspace shell", () => {
     const destinations = within(screen.getByRole("navigation", { name: "Root workspace" })).getAllByRole("button")
       .filter((button) => button.classList.contains("sidebar-nav-item"));
     expect(destinations.map((button) => button.getAttribute("aria-label"))).toEqual(["Library", "Reviews", "Contribute",
-      "Ask Arden", "Notices", "IAM admins", "Administration", "All organizations", "Overview & reports", "Service health"]);
+      "Ask Arden", "Notices", "Organization admins", "Administration", "All organizations", "Overview & reports", "Service health"]);
     expect(screen.queryByText(/System Console/)).toBeNull();
     expect(screen.getByRole("status").textContent).toContain("installation");
   });
@@ -77,8 +77,8 @@ describe("Root workspace shell", () => {
     renderWorkspace();
     await screen.findByRole("heading", { name: "Organizations" });
     const hint = document.getElementById("root-nav-hint")!;
-    expect(hint.textContent).toContain("to use Library, Reviews, IAM admins");
-    for (const name of ["Library", "IAM admins"]) {
+    expect(hint.textContent).toContain("to use Library, Reviews, Organization admins");
+    for (const name of ["Library", "Organization admins"]) {
       expect(screen.getByRole("button", { name }).getAttribute("aria-describedby")).toBe("root-nav-hint");
     }
     const choose = within(hint).getByRole("button", { name: "Choose an organization" });

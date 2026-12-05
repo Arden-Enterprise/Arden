@@ -162,7 +162,7 @@ function ExpiredRow({ item, department, onRenew }: { item: PublicationRenewalSta
     <span className="root-status-tag tone-danger">{expiredLabel(item.expirationDate!)}</span>
     {item.renewalPending ? <span className="root-expired-note">Renewal waiting for review.</span>
       : item.canRenew ? <button type="button" className="system-console-link" onClick={onRenew}>Request renewal</button>
-      : !item.isAuthor && <span className="root-expired-note">An IAM admin with Document governance renews this.</span>}
+      : !item.isAuthor && <span className="root-expired-note">An Organization admin with Document governance renews this.</span>}
   </li>;
 }
 
