@@ -9,7 +9,15 @@ function linesOf(value: string): string[] {
 /** Largest changed region compared exactly; beyond it the caller falls back to manual originals. */
 export const maximumDiffCells = 4_000_000;
 
-const stripLinePadding = (line: string): string => line.replace(/[\t \u00a0]+$/u, "");
+const stripLinePadding = (line: string): string => {
+  let end = line.length;
+  while (end > 0) {
+    const code = line.charCodeAt(end - 1);
+    if (code !== 32 && code !== 9 && code !== 160) break;
+    end -= 1;
+  }
+  return end === line.length ? line : line.slice(0, end);
+};
 
 /** Deterministic line diff. Null when the changed region exceeds the comparison limit. */
 export function compareLines(before: string, after: string, options?: { ignoreTrailingPadding?: boolean }): DiffRow[] | null {

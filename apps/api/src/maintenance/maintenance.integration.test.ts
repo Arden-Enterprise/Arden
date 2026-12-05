@@ -324,6 +324,41 @@ describe.skipIf(!adminUrl)("maintenance manual path on disposable PostgreSQL", (
     expect(notes.items).toMatchObject([{ mine: true, message: "Internal correction." }]);
     await expect(service.listActivity(reporter.userId, org, created.caseId, "discussion", null, "REVIEWER"))
       .rejects.toMatchObject({ code: "DENIED" });
+    // Direct runtime SQL checks for migration 0118: restrictive read/write RLS and ck_case_event_details.
+    const runtimeClient = await pool!.connect();
+    try {
+      await runtimeClient.query("BEGIN");
+      await runtimeClient.query("SET LOCAL ROLE arden_runtime");
+      await runtimeClient.query("SET LOCAL search_path TO arden, public");
+      await runtimeClient.query("SELECT set_config('arden.organization_id', $1, true), set_config('arden.actor_id', $2, true)",
+        [org, reporter.userId]);
+      const directReviewerComments = await runtimeClient.query(
+        `SELECT id FROM case_event WHERE case_id = $1 AND details->>'kind' = 'COMMENT' AND details->>'audience' = 'REVIEWER'`,
+        [created.caseId],
+      );
+      expect(directReviewerComments.rows).toEqual([]);
+      await expect(runtimeClient.query(
+        `INSERT INTO case_event (id, organization_id, case_id, sequence, actor_id, event_type, visibility, message, details, occurred_at)
+         VALUES (gen_random_uuid(), $1, $2, 9901, $3, 'MESSAGE', 'REVIEWER', 'Sneak note.',
+                 jsonb_build_object('kind', 'COMMENT', 'audience', 'REVIEWER', 'body', 'Should fail RLS'), now())`,
+        [org, created.caseId, reporter.membershipId],
+      )).rejects.toThrow(/row-level security/i);
+      await runtimeClient.query("ROLLBACK");
+    } finally {
+      runtimeClient.release();
+    }
+    await expect(adminPool!.query(
+      `INSERT INTO arden.case_event (id, organization_id, case_id, sequence, actor_id, event_type, visibility, message, details, occurred_at)
+       VALUES (gen_random_uuid(), $1, $2, 9902, $3, 'MESSAGE', 'PUBLIC', 'Invalid body.',
+               jsonb_build_object('kind', 'COMMENT', 'audience', 'REPORTER', 'body', '   '), now())`,
+      [org, created.caseId, reporter.membershipId],
+    )).rejects.toThrow(/ck_case_event_details/);
+    await expect(adminPool!.query(
+      `INSERT INTO arden.case_event (id, organization_id, case_id, sequence, actor_id, event_type, visibility, message, details, occurred_at)
+       VALUES (gen_random_uuid(), $1, $2, 9903, $3, 'MESSAGE', 'PUBLIC', 'Mismatched visibility.',
+               jsonb_build_object('kind', 'COMMENT', 'audience', 'REVIEWER', 'body', 'Private in public'), now())`,
+      [org, created.caseId, former.membershipId],
+    )).rejects.toThrow(/ck_case_event_details/);
     await adminPool!.query(`INSERT INTO arden.case_event
       (id, organization_id, case_id, sequence, actor_id, event_type, visibility, message, details, occurred_at)
       SELECT gen_random_uuid(), $1, $2, initial.sequence + n, $3, 'MESSAGE', 'PUBLIC', 'Reporter replied.',

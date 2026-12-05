@@ -1306,4 +1306,53 @@ describe("Flow 4 T-21 hybrid similar Maintenance case linking", () => {
     expect(handoffCalls[1]?.message).not.toContain(created.caseId);
     returnZero = false;
   });
+
+  it("records Root document view on anchored intake, lowercases anchor versionId, and avoids concurrent canDiscuss queries", async () => {
+    const memory = new MemoryMaintenance();
+    memory.anchors.set(`${documentId}:${versionId}`, {
+      organizationId: org, documentId, publishedVersionId: versionId, contentHash: "ab".repeat(32),
+      title: "IT Support Guide", classification: "INTERNAL", departmentId: "dept",
+      authorMembershipId: author.membershipId, isExpired: false,
+    });
+    memory.versions.set(versionId, { documentId, text: "Line 1. Open the retired portal URL." });
+    memory.grants.add(reviewer.membershipId);
+    const rootViews: string[] = [];
+    let inFlightCanDiscuss = 0;
+    let maxConcurrentCanDiscuss = 0;
+    const portFor = (actor: ActorRecord, isRoot: boolean): MaintenancePort => ({
+      transaction: (userId, organizationId, work) => memory.transaction(userId, organizationId, (tx) => work({
+        ...tx,
+        isRoot: async () => isRoot,
+        recordRootDocumentView: async (pvId) => { rootViews.push(pvId); },
+        supportsActivity: async () => true,
+        canDiscuss: async () => {
+          inFlightCanDiscuss += 1;
+          maxConcurrentCanDiscuss = Math.max(maxConcurrentCanDiscuss, inFlightCanDiscuss);
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          inFlightCanDiscuss -= 1;
+          return true;
+        },
+      }), actor),
+    });
+
+    const rootSvc = new MaintenanceCaseService(portFor(reviewer, true));
+    const created = await rootSvc.createCase(reviewer.userId, org, {
+      origin: "REVIEWER_INTAKE",
+      documentId,
+      publishedVersionId: versionId,
+      description: "Portal link is outdated.",
+      anchor: { passage: "Open the retired portal URL." },
+    }, randomUUID());
+    expect(rootViews).toEqual([versionId]);
+
+    await rootSvc.claimCase(reviewer.userId, org, created.caseId, 1, randomUUID());
+    await rootSvc.postDiscussion(reviewer.userId, org, created.caseId, {
+      expectedRevision: 2,
+      audience: "REVIEWER",
+      message: "Check uppercase anchor ID.",
+      anchor: { versionId: versionId.toUpperCase(), passage: "Open the retired portal URL." },
+    }, randomUUID());
+    await rootSvc.listActivity(reviewer.userId, org, created.caseId, "discussion", null, "REVIEWER");
+    expect(maxConcurrentCanDiscuss).toBe(1);
+  });
 });
