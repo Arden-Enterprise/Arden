@@ -223,6 +223,12 @@ operator-class. It replaces `check_reader_selection_size` with `CREATE OR REPLAC
 2–100. No table or data changes: every existing policy already has 2–100 readers. Apply it as the trusted superuser,
 like `0116`.
 
+#### Maintenance discussion migration 0118
+
+[Migration 0118](../../apps/api/migrations/0118_maintenance_case_discussion.sql) is operator-class. It adds nullable `case_event.details`, a check constraint and restrictive discussion policies. It preserves existing events and adds no table or `SECURITY DEFINER` function. The release receiver requires the migration to be applied to the target ledger before activating PR #210 or a later candidate containing it.
+
+Verify the target, its existing ledger through 0117, its backup and tested restore, and the exact SQL checksum before an authorized application. Rehearse recovery and restricted runtime access on a disposable database. After application, confirm the validated constraint, the two restrictive policies, and the recorded checksum. Then retry the signed staging workflow and compare the running `release.json` with the release commit and tree. Exercise the assigned reviewer, reporter, and excluded actor paths after rollout. The old app can continue reading existing events during the cutover. Preserve the expanded schema and case events if an application rollback is needed.
+
 #### Recovering a lost Root
 
 Members and Organization admins use the normal email password-reset flow. Root uses the isolated `arden_system` identity rather than Supabase Auth and has no email reset, so a forgotten Root password or lost Root account must be reset with the server recovery command on the API host, using the same `ARDEN_SYSTEM_AUTH_DATABASE_URL` the API uses; holding that secret is the proof of owning the installation. Pass the new password on standard input so it stays out of the process list and shell history:

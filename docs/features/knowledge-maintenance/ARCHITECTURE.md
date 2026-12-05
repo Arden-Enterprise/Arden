@@ -1,5 +1,16 @@
 # Flow 4 architecture
 
+## Discussion, audit, and correction handoff
+
+The dev-1 workflow integrated in [PR #210](https://github.com/Arden-Enterprise/Arden/pull/210) reuses the case ledger. Migration [0118](../../../apps/api/migrations/0118_maintenance_case_discussion.sql) adds nullable `case_event.details` for comments, publication links, and update handoffs. The migration preserves existing event rows, adds no tables, and uses caller-scoped row policies. Core checks the actor, active assignment and exact source independently on case operations.
+
+- `GET /cases/:caseId/activity` returns Discussion or Audit history. Discussion applies the requested reporter or reviewer channel, and a channel read starts with recent messages. Audit returns permitted event labels without the conversation body. The existing history endpoint remains available for older clients.
+- `POST /cases/:caseId/discussion` requires a request key, the case revision and an audience. Core checks any supplied passage against the pinned original. PDF comments can supply only a page. The intake form separately permits a close passage match to accommodate minor typing differences.
+- `POST /cases/:caseId/handoff` uses the existing Owner Department notification and Publishing flow. The notice can carry a verified PDF page and optional text offset. It carries the correction instruction and locator. The recipient reads any selected text from the authorized PDF. The notification projection and draft preview recheck the applicable publication, edit eligibility and matching content.
+- The loopback Vite preview loads the separately installed PDF editor only when configured. Saving uses the same draft replacement and revision checks as a PDF upload. Publication still requires the normal review and activation steps.
+
+See the [routes](../../../apps/api/src/maintenance/routes.ts), [case service](../../../apps/api/src/maintenance/case-service.ts), [notification projection](../../../apps/api/src/notifications/store.ts), and [release requirements](../../engineering/operations.md#maintenance-discussion-migration-0118).
+
 ## Current design baseline
 
 As of `origin/staging` `57b09d8` (2026-11-29, migrations `0001`–`0092`), Flow 4 runs on the 54-table schema (`maintenance_case`, `case_event`, `case_analysis`, `case_link`, `case_intake_key`, plus unified `notification` / `notification_outbox` for `MAINTENANCE_CASE_UPDATED` alerts). Legacy `publication_report`, `maintenance_report_import`, `maintenance_notification*`, and `team_tag`/`project_tag` are retired (`0087`–`0090`); PDF original preview (`PR #105`) and opt-in `services/ai` `/v1` & `/v2/maintenance-analyses` are integrated. See the derived [Flow 4 Mermaid ERD](../../product/flows/erd/flow-4-maintenance-notifications.mmd) (specs and migrations are the source of truth) and [observed runtime evidence](STATUS.md#combined-staging-rehearsal-2026-11-20). Historical pre-cutover notes below are retained for provenance.
