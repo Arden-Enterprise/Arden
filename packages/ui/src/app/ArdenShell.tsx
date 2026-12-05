@@ -162,6 +162,8 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
   });
   const [organizationDirty, setOrganizationDirty] = useState(false);
   const [knowledgeDirty, setKnowledgeDirty] = useState(false);
+  const [knowledgeBlockingDirty, setKnowledgeBlockingDirty] = useState(false);
+  const [knowledgeDiscardEpoch, setKnowledgeDiscardEpoch] = useState(0);
   const [invitationBatchSending, setInvitationBatchSending] = useState(false);
   const [activeView, setActiveView] = useState<WorkspaceView>("knowledge");
   const privateNotes = usePrivateNotes([], []);
@@ -235,8 +237,13 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
   const deferredRoute = useRef<WorkspaceRoute | null>(null);
   /** A Private location from the address that waits for the notes to load. */
   const waitingPrivateRoute = useRef<PrivateLocation | null>(null);
-  /** A Back/Forward held behind the Administration discard dialog. */
-  const routeAfterDiscard = useRef<{ route: WorkspaceRoute; history?: "push"; focusDocumentId?: string } | null>(null);
+  /** A Back/Forward held behind the Administration or PDF correction discard dialog. */
+  const routeAfterDiscard = useRef<{
+    route: WorkspaceRoute;
+    history?: "push";
+    focusDocumentId?: string;
+    maintenanceCorrection?: KnowledgeRouteRequest["maintenanceCorrection"];
+  } | null>(null);
   const handleHistoryNavigation = useRef<(() => void) | null>(null);
   handleHistoryNavigation.current = null;
   /** A feature reported a new location after this render: the address waits for the render that includes it. */
@@ -621,7 +628,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
   useLayoutEffect(() => {
     if (entryView !== "workspace" || window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return;
     const page = shellRef.current?.querySelector<HTMLElement>("#arden-main");
-    if (!page?.animate) return;
+    if (!page?.animate || page.classList.contains("workspace-inventory-page")) return;
     const motion = getComputedStyle(page);
     const duration = Number.parseFloat(motion.getPropertyValue("--arden-motion-quick"));
     const easing = motion.getPropertyValue("--arden-motion-ease").trim();
@@ -657,6 +664,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
     setOrganizationDirty(false);
     setActiveView("knowledge");
     setKnowledgeDirty(false);
+    setKnowledgeBlockingDirty(false);
     privateNotes.reset();
   };
 
@@ -889,13 +897,14 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
       setIslandToast({ message: "Wait for invitations to finish before leaving Administration.", onDismiss: () => setIslandToast(null) });
       return;
     }
-    if (view !== "knowledge" || section) setKnowledgeCitationTarget(null);
-    if (view === "ask-arden") setContextOpen(false);
-    if (organizationDirty && activeView === "organization-access" && view !== activeView) {
+    if ((organizationDirty && activeView === "organization-access" && view !== activeView)
+      || (knowledgeBlockingDirty && activeView === "knowledge" && view !== activeView)) {
       if (location) routeAfterDiscard.current = { route: { view: "knowledge", at: location }, history: "push", focusDocumentId };
       setPendingAction(view);
       return;
     }
+    if (view !== "knowledge" || section) setKnowledgeCitationTarget(null);
+    if (view === "ask-arden") setContextOpen(false);
     setOrganizationDirty(false);
     setActiveView(view);
     if (location) requestRouteLocation({ view: "knowledge", at: location }, "push", focusDocumentId, draftSource);
@@ -928,12 +937,13 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
     if (path !== browserPath) { try { window.history.replaceState(null, "", path); } catch {} }
     if (path === currentRoutePath) return;
     const leavingAdministration = activeView === "organization-access" && route.view !== activeView;
+    const leavingBlockingKnowledge = activeView === "knowledge" && route.view !== activeView;
     if (invitationBatchSending && leavingAdministration) {
       setIslandToast({ message: "Wait for invitations to finish before leaving Administration.", onDismiss: () => setIslandToast(null) });
       keepCurrentRoute();
       return;
     }
-    if (organizationDirty && leavingAdministration) {
+    if ((organizationDirty && leavingAdministration) || (knowledgeBlockingDirty && leavingBlockingKnowledge)) {
       routeAfterDiscard.current = { route };
       setPendingAction(route.view);
       keepCurrentRoute();
@@ -949,7 +959,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
       return;
     }
     if (organizationDirty && activeView === "organization-access") {
-      routeAfterDiscard.current = { route, history: "push" };
+      routeAfterDiscard.current = { route, history: "push", maintenanceCorrection: correction };
       setPendingAction("knowledge");
       return;
     }
@@ -982,9 +992,15 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
         navigate("knowledge", "submissions", target.documentId);
       }
     } else if (target.view === "reported-case" || target.view === "maintenance-case") {
-      showRoute(target.view === "reported-case"
+      const route: WorkspaceRoute = target.view === "reported-case"
         ? { view: "knowledge", at: { kind: "report", caseId: target.caseId } }
-        : { view: "review-queue", at: { kind: "maintenance-case", caseId: target.caseId } });
+        : { view: "review-queue", at: { kind: "maintenance-case", caseId: target.caseId } };
+      if (knowledgeBlockingDirty && activeView === "knowledge" && route.view !== activeView) {
+        routeAfterDiscard.current = { route };
+        setPendingAction(route.view);
+        return;
+      }
+      showRoute(route);
     } else {
       setRequestedReviewId(null);
       setKnowledgeCitationTarget(target.publicationId ? {
@@ -1023,6 +1039,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
     historyTarget.current = null;
     if (routing && currentBrowserPath(window.location) !== workspacesPath) { try { window.history.replaceState(null, "", workspacesPath); } catch {} }
     setKnowledgeDirty(false);
+    setKnowledgeBlockingDirty(false);
     setServerOrganizationId(null);
     setGraphSearch("");
     setReportIssueTarget(null);
@@ -1101,7 +1118,8 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
       setIslandToast({ message: "Wait for invitations to finish before leaving Administration.", onDismiss: () => setIslandToast(null) });
       return;
     }
-    if (organizationDirty && activeView === "organization-access") {
+    if ((organizationDirty && activeView === "organization-access")
+      || (knowledgeBlockingDirty && activeView === "knowledge")) {
       setPendingAction("graph");
       return;
     }
@@ -1367,6 +1385,8 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
           onAssignedReviewCount={setAssignedReviewCount} awaitingAssignment={isUnassignedMember}
           canReview={canUseReviews}
           onDirtyChange={setKnowledgeDirty}
+          onBlockingDirtyChange={setKnowledgeBlockingDirty}
+          discardEpoch={knowledgeDiscardEpoch}
           routeRequest={knowledgeRouteRequest} onRouteChange={onKnowledgeRouteChange} onRouteSettled={settleRoute}
           onNavigate={navigate} {...contextControl} />
       </div>
@@ -1453,15 +1473,19 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
             setPendingAction(null);
           }}
           onDiscard={() => {
+            if (knowledgeBlockingDirty) {
+              setKnowledgeDiscardEpoch((value) => value + 1);
+              setKnowledgeBlockingDirty(false);
+            }
             if (pendingAction === "exit") finishSignOut();
             else if (pendingAction === "workspace-select") {
               setOrganizationDirty(false);
               showWorkspaceSelector();
             }
             else if (routeAfterDiscard.current) {
-              const { route, history, focusDocumentId } = routeAfterDiscard.current;
+              const { route, history, focusDocumentId, maintenanceCorrection } = routeAfterDiscard.current;
               historyTarget.current = null;
-              requestRouteLocation(route, history, focusDocumentId);
+              requestRouteLocation(route, history, focusDocumentId, undefined, maintenanceCorrection);
               setOrganizationDirty(false);
               setActiveView(route.view);
             }

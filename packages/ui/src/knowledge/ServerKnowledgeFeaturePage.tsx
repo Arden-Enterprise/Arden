@@ -30,7 +30,7 @@ import { ownerDepartment, ownerPrimaryDepartment } from "./readerSelection";
 import { ResponsibleDepartmentPicker } from "./ResponsibleDepartmentPicker";
 import { KnowledgeCatalogEditor } from "./KnowledgeCatalogEditor";
 import { KnowledgeMasterList } from "./KnowledgeMasterList";
-import { DocumentRegister, emptyLibraryFilters, filterLibrary, todayIso } from "./KnowledgeLibraryBrowse";
+import { emptyLibraryFilters, todayIso } from "./KnowledgeLibraryBrowse";
 import { KnowledgeHomeBrowse } from "./KnowledgeHomeBrowse";
 import { SubmissionRegister } from "./SubmissionRegister";
 import { PublishingDraftPicker, type PublishingSource } from "./PublishingDraftPicker";
@@ -38,15 +38,16 @@ import { NewlyPublishedSection } from "./NewlyPublishedSection";
 import { useHomePublications } from "./useHomePublications";
 import { useKnowledgeScreenData } from "./useKnowledgeScreenData";
 import { SharedItemReader } from "./DirectShares";
-import { SharedWorkspaceList } from "../personal-workspace/SharedWorkspaceList";
-import { useSharedWorkspace, useSharedWorkspaceState, type SharedWorkspaceLocation } from "../personal-workspace/sharedWorkspace";
+import { emptySharedFilters, SharedWorkspaceList, useSharedWorkspaceBrowse } from "../personal-workspace/SharedWorkspaceList";
+import { WorkspaceFileViews } from "../personal-workspace/WorkspaceBrowseControls";
+import { sharedPublicationEntry, useSharedWorkspace, useSharedWorkspaceState } from "../personal-workspace/sharedWorkspace";
 import { DraftAuthorFields, DraftReviewer, KnowledgeMetadataFields, editableKnowledgeMetadata, effectiveVersion, minimumVersion } from "./KnowledgeMetadataFields";
 import { readerSelectionError } from "./TargetReadersField";
 import { RootPdfSubmissionForm } from "./RootPdfSubmissionForm";
 import { ActionToast } from "../shared/ActionToast";
 import { DiscardChangesDialog } from "../shared/DiscardChangesDialog";
 import { statusLabel, submissionStatus, validatePdfFile } from "./knowledgeStatus";
-import { localPdfCorrectionAvailable } from "../maintenance/localPdfCorrectionAvailability";
+import { usePdfCorrectionAvailable } from "../maintenance/pdfCorrectionRuntime";
 import { KnowledgeDocumentDetail } from "./KnowledgeDocumentDetail";
 import { KnowledgeDialog } from "./KnowledgeDialog";
 import { DeleteDraftDialog } from "./DeleteDraftDialog";
@@ -121,6 +122,8 @@ type Props = ContextControlProps & {
   onRouteSettled?: (history?: "push") => void;
   onAssignedReviewCount?: (count: number) => void;
   onDirtyChange?: (dirty: boolean) => void;
+  onBlockingDirtyChange?: (dirty: boolean) => void;
+  discardEpoch?: number;
   awaitingAssignment?: boolean;
   isAdmin?: boolean;
   canReview?: boolean;
@@ -173,7 +176,7 @@ export function ServerKnowledgeFeaturePage(props: Props) {
 function ConnectedKnowledgePage({ platform, organizationId, organizationName, authorName = "", authorEmail = "",
   view, active, workspaceNotes = [], workspaceNotesLoading = false, onOpenMyWorkspace, citationTarget, requestedReviewId, onReviewTargetHandled,
   routeRequest, onRouteChange, onRouteSettled,
-  onAssignedReviewCount, onDirtyChange, awaitingAssignment = false, canReview = true,
+  onAssignedReviewCount, onDirtyChange, onBlockingDirtyChange, discardEpoch = 0, awaitingAssignment = false, canReview = true,
   contextOpen, onToggleContext, onOpenReviews, groupReviewsByDepartment = false, chooseResponsibleDepartment = false,
   departmentMemberCounts, onOpenAdministration, embedded = false }: Props) {
   const shellBridge = useShellBridge();
@@ -188,6 +191,18 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const [replacementPdf, setReplacementPdf] = useState<File | null>(null);
   const [correction, setCorrection] = useState<(NonNullable<KnowledgeRouteRequest["maintenanceCorrection"]> & { draftId: string }) | null>(null);
   const [correctionVersion, setCorrectionVersion] = useState<number | null>(null);
+  const [correctionEditorDirty, setCorrectionEditorDirty] = useState(false);
+  const correctionSessionEpoch = useRef(0);
+  const closeCorrectionEditor = () => {
+    correctionSessionEpoch.current += 1;
+    setCorrectionVersion(null);
+    setCorrectionEditorDirty(false);
+  };
+  const openCorrectionEditor = (version: number) => {
+    correctionSessionEpoch.current += 1;
+    setCorrectionVersion(version);
+  };
+  const lastDiscardEpoch = useRef(discardEpoch);
   const [replacementError, setReplacementError] = useState("");
   const [draftDetailsOpen, setDraftDetailsOpen] = useState(true);
   const [submitAttempted, setSubmitAttempted] = useState(false);
@@ -214,6 +229,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   /** Decision 0034: the directly shared private item open in the read-only reader. */
   const [sharedItemId, setSharedItemId] = useState<string | null>(null);
   const [sharedGroup, setSharedGroup] = useState<SharedWorkspaceGroup>();
+  const [workspaceSharedFilters, setWorkspaceSharedFilters] = useState(emptySharedFilters);
   const [librarySection, setLibrarySection] = useState<"organization" | "shared" | "reports">("organization");
   const standaloneShared = useSharedWorkspaceState(platform, !sharedContext && librarySection === "shared" ? organizationId : null);
   const shared = sharedContext ?? standaloneShared;
@@ -289,9 +305,6 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const setQuery = (value: string) => {
     if (searchScope) setQueries(previous => ({ ...previous, [searchScope]: value }));
   };
-  const sharedQuery = queries.shared.trim().toLocaleLowerCase();
-  const sharedResults = useListPage(shared.entries.filter(entry => (!sharedGroup || entry.group === sharedGroup)
-    && entry.title.toLocaleLowerCase().includes(sharedQuery)), `${sharedGroup ?? "all"}:${sharedQuery}`);
   const viewInGraph = shellBridge
     ? (documentId: string) => shellBridge.dispatchGraphIntent({ type: "focus_nodes", documentIds: [documentId] }) : undefined;
   const [busy, setBusy] = useState(false);
@@ -1006,7 +1019,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     draftSessionEpoch.current += 1;
     const loaded = await loadKnowledgeDraft(platform, organizationId, id);
     setCorrection(draftOptions?.correction ? { ...draftOptions.correction, draftId: id } : null);
-    setCorrectionVersion(null);
+    closeCorrectionEditor();
     if (screen !== "editor") setEditorBack(backTo ?? (screen === "submissions" || embedded ? "submissions" : "drafts"));
     setReplacementPdf(null); setReplacementError(""); setSubmitAttempted(false); setSubmitError(null);
     setSummaryDraftError(""); setSummarizingDraft(false);
@@ -1098,17 +1111,17 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const savedValues = useRef<{ key: string; json: string } | null>(null);
   /** The values and file whose save failed: autosave waits for a new change (or Retry) instead of repeating it. */
   const failedValues = useRef<{ values: unknown; pdf: File | null } | null>(null);
-  const persistDraft = (force = false): Promise<KnowledgeDraftRecord | null> => {
-    if (savingDraft.current) return savingDraft.current.then(saved => saved ? persistDraft() : null);
+  const persistDraft = (force = false, pdfOverride?: File): Promise<KnowledgeDraftRecord | null> => {
+    if (savingDraft.current) return savingDraft.current.then(saved => saved ? persistDraft(false, pdfOverride) : null);
     const current = latestDraft.current;
     const values = latestEditor.current;
-    const pdf = latestPdf.current;
+    const pdf = pdfOverride ?? latestPdf.current;
     if (!current || !values) return Promise.resolve(null);
     if (current.hasPublishedVersion && current.activeEditor && !current.activeEditor.isSelf) {
       return Promise.resolve(null);
     }
     if (!values.title.trim()) {
-      failedValues.current = { values, pdf };
+      failedValues.current = { values, pdf: pdfOverride ? null : pdf };
       setAutosave({ state: "error" });
       return Promise.resolve(null);
     }
@@ -1135,7 +1148,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         savedValues.current = { key: `${saved.id}:${saved.currentVersion.version}`, json: sentJson };
         latestDraft.current = saved;
         setDraft(saved);
-        if (latestPdf.current === pdf) {
+        if (!pdfOverride && latestPdf.current === pdf) {
           latestPdf.current = null;
           setReplacementPdf(null);
         }
@@ -1144,7 +1157,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         return saved;
       }, (cause: unknown) => {
         if (draftSessionEpoch.current !== sessionEpoch) return null;
-        failedValues.current = { values, pdf };
+        failedValues.current = { values, pdf: pdfOverride ? null : pdf };
         setAutosave(cause instanceof ApiError && cause.code === "DRAFT_LOCKED"
           ? { state: "conflict", message: cause.message || "Another teammate is currently editing this document." }
           : cause instanceof ApiError && (cause.status === 412 || cause.status === 409)
@@ -1243,6 +1256,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       const reloaded = await loadKnowledgeDraft(platform, organizationId, draft.id);
       savedValues.current = null;
       failedValues.current = null;
+      closeCorrectionEditor();
       setReplacementPdf(null); setReplacementError(""); setSubmitAttempted(false); setSubmitError(null);
       submitRequestKey.current = null;
       latestDraft.current = reloaded;
@@ -1418,6 +1432,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
           setReaderBack(source === "master-list" ? "master-list" : "library");
           setLibrarySection(source === "shared-list" ? "shared" : "organization");
         }
+        closeCorrectionEditor();
         setOpenedCitation(null); setDocument(loaded); setScreen("document");
       } catch (cause) {
         if (request !== publicationRequest.current) return;
@@ -1462,6 +1477,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             setReaderBack(loaded.isAuthor ? "submissions" : "library");
             setLibrarySection(isOrganizationPublication(loaded) ? "organization" : "shared");
           }
+          closeCorrectionEditor();
           setOpenedCitation(citation?.blockId || citation?.page || citation?.excerpt ? citation : null);
           setDocument(loaded); setScreen("document");
         })
@@ -1525,9 +1541,17 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     && (savedVersion.trim() || (draft.management?.type && draft.targetReaders)));
   const readersOutOfSync = Boolean(draft?.targetReaders?.mode === "DEPARTMENT" && ownerDepartmentId
     && draft.targetReaders.departmentId !== ownerDepartmentId);
-  const unsaved = (screen === "create" && creationDirty) || (screen === "editor" && dirty) || Boolean(review && comment.trim());
+  const pdfCorrectionDirty = screen === "editor" && correctionVersion !== null && correctionEditorDirty;
+  const unsaved = (screen === "create" && creationDirty) || (screen === "editor" && (dirty || pdfCorrectionDirty)) || Boolean(review && comment.trim());
   useEffect(() => { onDirtyChange?.(unsaved); }, [unsaved, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+  useEffect(() => { onBlockingDirtyChange?.(pdfCorrectionDirty); }, [pdfCorrectionDirty, onBlockingDirtyChange]);
+  useEffect(() => () => onBlockingDirtyChange?.(false), [onBlockingDirtyChange]);
+  useEffect(() => {
+    if (discardEpoch === lastDiscardEpoch.current) return;
+    lastDiscardEpoch.current = discardEpoch;
+    closeCorrectionEditor();
+  }, [discardEpoch]);
   const guardDiscard = (changed: boolean, action: () => void) => {
     if (busy) return;
     if (changed) setDiscardAction(() => action); else action();
@@ -1548,6 +1572,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const cancelCreation = () => guardDiscard(creationDirty, embedded ? showSubmissions : showDrafts);
   const leaveEditor = () => {
     draftSessionEpoch.current += 1;
+    closeCorrectionEditor();
     setSummarizingDraft(false);
     setSummaryDraftError("");
     if (draft) setEditor(valuesFromDraft(draft));
@@ -1563,6 +1588,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   };
   const cancelEditing = () => {
     if (busy) return;
+    if (pdfCorrectionDirty) { setDiscardAction(() => leaveEditor); return; }
     if (lockedByOther || (!dirty && !savingDraft.current)) { leaveEditor(); return; }
     void run(async () => {
       const saved = await persistDraft();
@@ -1597,6 +1623,15 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const departmentName = (id: string | null) => options?.departments.find((item) => item.id === id)?.name ?? "Unassigned";
   const publicationDepartmentName = (item: PublishedKnowledge) =>
     item.responsibleDepartmentName?.trim() || departmentName(item.responsibleDepartmentId);
+  // Keep the current page while the reader replaces the list.
+  const sharedBrowse = useSharedWorkspaceBrowse(
+    librarySection === "shared"
+      ? [...shared.entries, ...home.views.other.items.filter(item => !item.earlier).map(item => sharedPublicationEntry(item))]
+        .map(entry => entry.ownerDepartment && !entry.ownerDepartment.name
+          ? { ...entry, ownerDepartment: { ...entry.ownerDepartment, name: departmentName(entry.ownerDepartment.id) } } : entry)
+      : [],
+    queries.shared, workspaceSharedFilters, sharedGroup,
+  );
   /** Plain-language readers; member identities are never sent to the reader. */
   const publishedReadersLabel = (item: PublishedKnowledge): string | undefined => {
     const readers = item.targetReaders;
@@ -1659,6 +1694,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     decide(action);
   };
   const openCreate = (source?: string, navigationId?: string) => {
+    closeCorrectionEditor();
     setError(""); setDraftSource({ key: source, navigationId }); setScreen("create");
   };
   const readerPdfUrl = usePdfObjectUrl(screen === "document" && !document?.earlier && document?.mimeType === "application/pdf" ? document.pdfBase64 : null);
@@ -1738,6 +1774,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     setManagingCatalog(false);
     if (screen === "document" && document) readerReturnId.current = document.id;
     if (screen === "editor") {
+      closeCorrectionEditor();
       if (draft) setEditor(valuesFromDraft(draft));
       setReplacementPdf(null);
     }
@@ -1747,11 +1784,16 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const closeReview = () => { reviewAccess.current.epoch++; setReview(null); setComment(""); setCommentSubmitted(false); decisionRequest.current = null; };
   const showLocation = ({ location, focusDocumentId, navigationId, history, draftSource, maintenanceCorrection }: KnowledgeRouteRequest) => {
     const settle = () => onRouteSettled?.(history);
-    const homeDirty = screen === "create" && creationDirty;
+    const homeDirty = (screen === "create" && creationDirty) || pdfCorrectionDirty;
     const reviewDirty = Boolean(review && comment.trim());
     // Unsaved work keeps its screen behind the discard dialog; the shell restores the address meanwhile.
     const show = (changed: boolean, action: () => void | Promise<void>, leavingEditor = false) => {
       if (busy) { settle(); return; }
+      if (leavingEditor && pdfCorrectionDirty) {
+        setDiscardAction(() => () => { void action(); });
+        settle();
+        return;
+      }
       if (leavingEditor && screen === "editor" && (dirty || savingDraft.current)) {
         void run(async () => {
           const saved = await persistDraft();
@@ -1769,6 +1811,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         closeHomeScreen();
         setLibrarySection("shared");
         setSharedGroup(location.group);
+        if (location.group && location.group !== sharedGroup) setWorkspaceSharedFilters(emptySharedFilters);
       }, true);
       case "shared-publication": return show(homeDirty, () => openPublished(location.id, "shared-list"), true);
       case "reports": return show(homeDirty, () => { closeHomeScreen(); setLibrarySection("reports"); }, true);
@@ -1847,14 +1890,20 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     && caseSurface === "reviews" && showingMaintenanceCase;
   const showingReportedCase = view === "knowledge" && screen === "library" && librarySection === "reports"
     && !managingCatalog && caseSurface === "reports" && showingMaintenanceCase;
+  const showingSharedInventory = view === "knowledge" && screen === "library" && librarySection === "shared";
+  const canUsePdfCorrection = Boolean(active && platform === "web" && screen === "editor" && draft
+    && correction?.draftId === draft.id && draft.hasPublishedVersion && draft.currentVersion.mimeType === "application/pdf"
+    && draft.pdfBase64 && !draft.hasPendingSubmission && !lockedByOther);
+  const pdfCorrectionAvailable = usePdfCorrectionAvailable(canUsePdfCorrection);
   const Wrapper: "div" | "main" = embedded ? "div" : "main";
   return <Wrapper id={active && !embedded ? "arden-main" : undefined}
-    className={draftList || submissionHistory ? "workspace-page release-document-register-page" : "workspace-page"} tabIndex={-1}>
+    className={showingSharedInventory ? "workspace-page workspace-inventory-page"
+      : draftList || submissionHistory ? "workspace-page release-document-register-page" : "workspace-page"} tabIndex={-1}>
     {!embedded && <WorkspaceTopbar breadcrumb={breadcrumb} contextOpen={contextOpen} onToggleContext={onToggleContext}
       search={librarySearch} searchActive={Boolean(librarySearch && query && !draftList && !submissionHistory)}
       chrome={screen === "document" && document ? "reader" : "full"} />}
     {embedded && librarySearch && <div className="knowledge-embedded-search">{librarySearch}</div>}
-    <div className={`knowledge-feature-page knowledge-live-page${screen === "editor" || screen === "create" ? " is-draft-workspace" : ""}${view === "review-queue" && !showingReviewMaintenanceCase ? " is-review" : ""}${publicationReviews && !review ? " is-publication-review-list" : ""}${showingReviewMaintenanceCase || showingReportedCase ? " is-maintenance-case" : ""}`}>
+    <div className={showingSharedInventory ? "workspace-inventory-scroll" : `knowledge-feature-page knowledge-live-page${screen === "editor" || screen === "create" ? " is-draft-workspace" : ""}${view === "review-queue" && !showingReviewMaintenanceCase ? " is-review" : ""}${publicationReviews && !review ? " is-publication-review-list" : ""}${showingReviewMaintenanceCase || showingReportedCase ? " is-maintenance-case" : ""}`}>
       {!embedded && (draftList || submissionHistory) && <header className="publishing-header">
         <h1>Publishing</h1>
         <div className="publishing-toolbar">
@@ -2335,11 +2384,9 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
                 className="secondary-button" onClick={() => downloadPdf(draft.pdfBase64!, draft.title)}>
                 <Icon name="download" size={14} />Download PDF
               </button>}
-              {localPdfCorrectionAvailable && active && platform === "web" && correction?.draftId === draft.id
-                && draft.hasPublishedVersion && draft.currentVersion.mimeType === "application/pdf" && draft.pdfBase64
-                && !draft.hasPendingSubmission && !lockedByOther && <button type="button" className="primary-button"
+              {pdfCorrectionAvailable && canUsePdfCorrection && <button type="button" className="primary-button"
                   disabled={busy || dirty || autosave.state === "saving"}
-                  onClick={() => setCorrectionVersion(draft.currentVersion.version)}>Edit PDF</button>}
+                  onClick={() => openCorrectionEditor(draft.currentVersion.version)}>Edit PDF</button>}
               {draft.currentVersion.mimeType === "application/pdf" && <label className="km-replace-pdf secondary-button">
                 {replacementPdf ? replacementPdf.name : "Replace PDF"}<input type="file" accept=".pdf,application/pdf" disabled={busy || lockedByOther}
                   aria-label="Replace PDF" aria-invalid={Boolean(replacementError) || undefined}
@@ -2377,17 +2424,18 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
                   onChange={(body) => setEditor({ ...editor, body })} /></Suspense>
               </div>}
             </div>
-            {active && correctionVersion !== null && correction?.draftId === draft.id && draft.pdfBase64
+            {correctionVersion !== null && correction?.draftId === draft.id && draft.pdfBase64
               && !draft.hasPendingSubmission && !lockedByOther && <Suspense fallback={<DocumentSurfaceLoading />}>
-              <CorrectionPdfEditor title={draft.title} base64={draft.pdfBase64}
+              <CorrectionPdfEditor title={draft.title} base64={draft.pdfBase64} active={active}
                 location={correction.location?.contentHash === draft.currentVersion.contentHash ? correction.location : undefined}
-                onClose={() => setCorrectionVersion(null)} onSave={async file => {
+                onDirtyChange={setCorrectionEditorDirty}
+                onClose={closeCorrectionEditor} onSave={async file => {
                   const current = latestDraft.current;
                   if (current?.id !== correction.draftId || current.currentVersion.version !== correctionVersion
                     || current.hasPendingSubmission || savingDraft.current || latestPdf.current) return false;
-                  latestPdf.current = file;
-                  const saved = await persistDraft();
-                  if (latestPdf.current === file) latestPdf.current = null;
+                  const saveSession = correctionSessionEpoch.current;
+                  const saved = await persistDraft(false, file);
+                  if (saved && correctionSessionEpoch.current === saveSession) setCorrectionVersion(saved.currentVersion.version);
                   return saved !== null;
                 }} />
             </Suspense>}
@@ -2574,37 +2622,36 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       : <>
         {awaitingAssignment && <p className="island-note knowledge-awaiting-assignment" role="status">
           Waiting for an admin to assign your department. You can read documents shared with the whole organization.</p>}
-        <KnowledgeHeading eyebrow={librarySection === "shared" ? "WORKSPACE" : "KNOWLEDGE"} title={browseTitle}
+        {librarySection !== "shared" && <KnowledgeHeading eyebrow="KNOWLEDGE" title={browseTitle}
           action={!managingCatalog && <div className="knowledge-live-actions">
-          {librarySection === "shared" && onOpenMyWorkspace && <button type="button" className="secondary-button workspace-compact-route"
-            onClick={onOpenMyWorkspace}>Private</button>}
           {librarySection === "organization" && <button type="button" className="secondary-button" onClick={showMyReports}>My reports</button>}
           <button type="button" className="island-icon-button" aria-label="Refresh" data-tooltip="Refresh" disabled={busy} onClick={() => {
             setError("");
             if (librarySection === "reports") void loadReports();
-            else if (librarySection === "shared") void refreshShared();
             else void refreshHome();
           }}><Icon name="refresh" size={16} /></button>
             {catalog?.canManage && librarySection === "organization" && home.views.organization.status !== "ready"
               && <button type="button" className="secondary-button" onClick={() => setManagingCatalog(true)}>Manage handbooks</button>}
-          </div>} />
+          </div>} />}
         {managingCatalog && catalog?.canManage ? <KnowledgeCatalogEditor platform={platform} organizationId={organizationId}
           catalog={catalog} publications={home.views.organization.items} publicationsUnavailable={home.views.organization.status === "error"}
           onSaved={refreshHome} onClose={() => setManagingCatalog(false)} />
-          : librarySection === "shared" ? <div className="workspace-shared-content">
-            <SharedWorkspaceList group={sharedGroup} onGroupChange={setSharedGroup} query={queries.shared}
-              onSearch={value => setQueries(previous => ({ ...previous, shared: value }))} results={sharedResults}
-              loading={shared.loading} partial={shared.partial} onRetry={shared.refresh}
-              onOpen={(location: SharedWorkspaceLocation) => {
+          : librarySection === "shared" ? <div className="workspace-overview">
+            <header className="workspace-overview-toolbar">
+              <div className="pn-page-heading"><h1>Shared</h1></div>
+              <button type="button" className="island-icon-button" aria-label="Refresh" data-tooltip="Refresh" disabled={busy}
+                onClick={() => { setError(""); void refreshShared(); }}><Icon name="refresh" size={16} /></button>
+            </header>
+            <WorkspaceFileViews current="Shared" onSwitch={onOpenMyWorkspace} />
+            <SharedWorkspaceList browse={sharedBrowse} onClearGroup={() => setSharedGroup(undefined)} query={queries.shared}
+              onSearch={value => setQueries(previous => ({ ...previous, shared: value }))}
+              filters={workspaceSharedFilters} onFilters={setWorkspaceSharedFilters}
+              loading={shared.loading || (!sharedGroup && home.views.other.status === "loading")}
+              partial={shared.partial || (!sharedGroup && home.views.other.status === "error")} onRetry={refreshShared}
+              onOpen={location => {
                 if (location.kind === "shared-publication") void openPublished(location.id, "shared-list");
                 else { setSharedItemId(location.id); setScreen("shared"); }
               }} />
-            {!sharedGroup && home.views.other.items.length > 0 && <section aria-labelledby="workspace-other-heading">
-              <header className="km-section-heading"><h2 id="workspace-other-heading">Other readable documents</h2></header>
-              <DocumentRegister label="Other readable documents" items={filterLibrary(home.views.other.items.map(item =>
-                ({ ...item, responsibleDepartmentName: publicationDepartmentName(item) })), null, query, emptyLibraryFilters())}
-                onOpen={id => void openPublished(id, "shared-list")} />
-            </section>}
           </div> : librarySection === "organization" && <KnowledgeHomeBrowse source="organization" state={{ ...home.views.organization,
               items: home.views.organization.items.map(item => ({ ...item, responsibleDepartmentName: publicationDepartmentName(item) })) }}
             catalog={catalog} catalogError={catalogError} catalogLoading={catalogRequest.loading}

@@ -9,10 +9,14 @@ import { SharePeoplePanel } from "./SharePeoplePanel";
 import { KnowledgeDialog } from "../knowledge/KnowledgeDialog";
 import { workspaceDraftSourceKey } from "../knowledge/PublishingDraftPicker";
 import { libraryDateLabel } from "../knowledge/libraryDisplay";
-import { IslandFilterMenu } from "../shared/IslandFilterMenu";
 import { IslandPagination } from "../shared/IslandPagination";
-import { SearchField } from "../shared/SearchField";
+import { IslandCell, IslandRow } from "../shared/IslandTable";
 import { useListPage } from "../shared/useListPage";
+import {
+  WorkspaceBrowseControls, WorkspaceFileViews, WorkspaceFilterField, workspaceDateCutoff, workspaceDateOptions,
+  workspaceFilterLabel, workspaceFormatOptions,
+} from "./WorkspaceBrowseControls";
+import { WorkspaceFilesTable } from "./WorkspaceFilesTable";
 import { WorkspacePdfUpload } from "./WorkspacePdfUpload";
 import type { PrivateNotesController } from "./usePrivateNotes";
 import type { Platform } from "../shared/types";
@@ -58,47 +62,103 @@ export function CollectionTitleInput({ title, onDone, emptyMessage = "A collecti
   </span>;
 }
 
-/** Lists a collection's (or the root's) children, collections first. */
-function ItemListing({ items, onOpen, noteLocation, label, searchPlaceholder, actions, pdfOnly = false, hidden = false }: {
-  items: TreeItem[]; onOpen: (item: TreeItem) => void; noteLocation?: (item: TreeItem) => string;
+const privateFormats = [...workspaceFormatOptions, { value: "Folder", label: "Folder" }];
+const privateFavorites = [{ value: "", label: "All items" }, { value: "yes", label: "Favorites only" }];
+const privateSort = [
+  { value: "", label: "Folder order" },
+  { value: "title", label: "Name A to Z" },
+  { value: "newest", label: "Newest first" },
+  { value: "oldest", label: "Oldest first" },
+];
+const privateFormat = (item: TreeItem) => item.kind === "collection" ? "Folder" : item.note.kind === "pdf" ? "PDF" : "Note";
+const dateAdded = (item: TreeItem) => item.kind === "collection" ? item.collection.createdAt : item.note.createdAt;
+
+/** Keeps direct children as the default view; searches and filters can surface nested items. */
+function ItemListing({ items, onOpen, folderPath, label, searchPlaceholder, actions, pdfOnly = false, hidden = false, loading = false, error }: {
+  items: TreeItem[]; onOpen: (item: TreeItem) => void;
+  folderPath?: (id: string) => string;
   label: string; searchPlaceholder: string;
   actions: (item: TreeItem) => ReactNode;
   pdfOnly?: boolean;
   hidden?: boolean;
+  loading?: boolean;
+  error?: string | null;
 }) {
   const [query, setQuery] = useState("");
   const [chosenFormat, setFormat] = useState<string | null>(null);
-  const format = chosenFormat ?? (pdfOnly ? "pdf" : "all");
+  const [folder, setFolder] = useState("");
+  const [favorite, setFavorite] = useState("");
+  const [days, setDays] = useState("");
+  const [sort, setSort] = useState("");
+  const format = chosenFormat ?? (pdfOnly ? "PDF" : "");
+  const paths = new Map<string, string>();
+  for (const { parentId } of items) {
+    if (parentId && folderPath && !paths.has(parentId)) paths.set(parentId, folderPath(parentId));
+  }
+  const folderOptions = [
+    { value: "", label: "All folders" }, { value: "root", label: "Private root" },
+    ...Array.from(paths, ([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label)),
+  ];
+  const activeLabels = [workspaceFilterLabel(privateFormats, format), workspaceFilterLabel(folderOptions, folder),
+    workspaceFilterLabel(privateFavorites, favorite), workspaceFilterLabel(workspaceDateOptions, days),
+    workspaceFilterLabel(privateSort, sort)].filter(Boolean);
+  const hasScopeFilter = Boolean(format || folder || favorite || days);
   const needle = query.trim().toLocaleLowerCase();
-  const matching = items.filter(item =>
-    (format === "all" || (item.kind === "note" && (item.note.kind === "pdf" ? "pdf" : "note") === format))
-    && (needle || !noteLocation?.(item) || format !== "all")
-    && [item.title, noteLocation?.(item) ?? ""].some(value => value.toLocaleLowerCase().includes(needle)));
-  const { visible, transitionKey, pager } = useListPage(matching, `${needle}:${format}`);
+  const cutoff = workspaceDateCutoff(days);
+  const matching = items.filter(item => (!format || privateFormat(item) === format)
+    && (!folder || (item.parentId ?? "root") === folder)
+    && (!favorite || item.favoritedAt)
+    && (cutoff === null || Date.parse(dateAdded(item) ?? "") >= cutoff)
+    && (needle || hasScopeFilter || !folderPath || !item.parentId)
+    && (!needle || [item.title, paths.get(item.parentId ?? "")]
+      .some(value => value?.toLocaleLowerCase().includes(needle))));
+  if (sort) matching.sort((a, b) => {
+    if (sort !== "title") {
+      const left = dateAdded(a);
+      const right = dateAdded(b);
+      if (left && right && left !== right) return sort === "newest" ? right.localeCompare(left) : left.localeCompare(right);
+      if (Boolean(left) !== Boolean(right)) return left ? -1 : 1;
+    }
+    return a.title.localeCompare(b.title);
+  });
+  const { visible, pager } = useListPage(matching, JSON.stringify([needle, format, folder, favorite, days, sort]));
   return <div className="workspace-item-list" hidden={hidden}>
-    <div className="workspace-list-controls">
-      <SearchField value={query} onChange={setQuery} placeholder={searchPlaceholder} shortcutHint="" />
-      <IslandFilterMenu label="Format" value={format} onChange={setFormat}
-        options={[{ value: "all", label: "All formats" }, { value: "note", label: "Note" }, { value: "pdf", label: "PDF" }]} />
-    </div>
-    {visible.length ? <ul className="pn-card-list list-results-enter" key={transitionKey} aria-label={label}>
-      {visible.map((item) => <li className="workspace-item-row" key={`${item.kind}:${item.id}`}>
-        <button type="button" className="pn-card" onClick={() => onOpen(item)}
-          aria-label={item.kind === "note" ? `${item.title} ${item.note.kind === "pdf" ? "PDF" : "Note"}` : undefined}>
-          <Icon name={itemIcon(item)} size={17} />
-          <span className="pn-card-copy"><strong>{item.title}</strong>
-            <span className="workspace-item-meta">
-              {item.kind === "note" && <span className="workspace-format-tag">{item.note.kind === "pdf" ? "PDF" : "Note"}</span>}
-              {noteLocation?.(item) && <span>{noteLocation(item)}</span>}
-            </span>
-          </span>
-        </button>
-        {item.kind === "note" && item.note.kind === "pdf" && item.note.createdAt && <time className="workspace-list-date"
-          dateTime={item.note.createdAt}><span className="sr-only">Uploaded </span>{libraryDateLabel(item.note.createdAt)}</time>}
-        {actions(item)}
-      </li>)}
-    </ul> : <p className="pn-empty-page" role="status">{query || format !== "all" ? "No matching items." : "No items yet."}</p>}
-    {pager.total > pager.pageSize && <IslandPagination label={label} noun="items" {...pager} />}
+    <WorkspaceBrowseControls query={query} onSearch={setQuery} placeholder={searchPlaceholder} activeLabels={activeLabels}
+      onClear={() => { setFormat(""); setFolder(""); setFavorite(""); setDays(""); setSort(""); }}>
+      <WorkspaceFilterField label="Format" value={format} onChange={setFormat} options={privateFormats} />
+      {folderPath && <WorkspaceFilterField label="Folder" value={folder} onChange={setFolder} options={folderOptions} />}
+      <WorkspaceFilterField label="Favorites" value={favorite} onChange={setFavorite} options={privateFavorites} />
+      <WorkspaceFilterField label="Date added" value={days} onChange={setDays} options={workspaceDateOptions} />
+      <WorkspaceFilterField label="Sort by" value={sort} onChange={setSort} options={privateSort} />
+    </WorkspaceBrowseControls>
+    <WorkspaceFilesTable label={label} dateLabel="Date added" footer={pager.total > pager.pageSize
+      ? <IslandPagination label={label} noun="items" {...pager} />
+      : !visible.length && <p className="workspace-table-status" role={error ? "alert" : "status"}>{error || (loading ? "Loading Workspace…"
+        : needle || activeLabels.length ? "No matching files." : "No private items yet.")}</p>}>
+      {visible.map(item => {
+        const added = dateAdded(item);
+        return <IslandRow className="library-row" key={`${item.kind}:${item.id}`}>
+          <IslandCell className="island-row-cell is-name">
+            <button type="button" className="island-row-name library-row-name" onClick={() => onOpen(item)}
+              aria-label={item.kind === "note" ? `${item.title} ${privateFormat(item)}` : item.title}>
+              <span className="library-row-icon"><Icon name={itemIcon(item)} size={16} /></span>
+              <span className="library-row-copy"><strong>{item.title}</strong>
+                <span className="workspace-item-meta">
+                  <span className="workspace-format-tag">{privateFormat(item)}</span>
+                  {item.parentId && paths.has(item.parentId) && <span>{paths.get(item.parentId)}</span>}
+                </span>
+              </span>
+            </button>
+          </IslandCell>
+          <IslandCell className="island-row-cell library-row-date">
+            {added && <time dateTime={added}>{libraryDateLabel(added)}</time>}
+          </IslandCell>
+          <IslandCell className="island-row-cell release-document-actions">{actions(item)}</IslandCell>
+        </IslandRow>;
+      })}
+    </WorkspaceFilesTable>
+    {visible.length > 0 && (needle || activeLabels.length > 0) &&
+      <p className="sr-only" role="status">{pager.total} matching {pager.total === 1 ? "item" : "items"}</p>}
   </div>;
 }
 
@@ -145,6 +205,12 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, au
   ];
   const pending = selectedNote ? controller.isPending(selectedNote) : false;
   const notice = controller.notice && controller.notice.id !== dismissedNotice ? controller.notice : null;
+  const statusClass = overview ? "" : " pn-page-status";
+  const actionStatus = <>
+    {busyAction === "import-pdf" && <p className={`island-meta${statusClass}`} role="status">Reading the PDF…</p>}
+    {actionError && <p className={`admin-feedback is-error personal-feedback${statusClass}`} role="alert">{actionError}
+      {" "}<button type="button" className="pn-link-button" onClick={controller.dismissActionError}>Dismiss</button></p>}
+  </>;
 
   const open = (item: TreeItem) => { if (item.kind === "note") controller.openNote(item.id); else controller.openCollection(item.id); };
   const listingActions = (item: TreeItem) => <ItemActionsMenu placement="below"
@@ -201,25 +267,27 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, au
   const rootItems = overview ? childrenOf(collections, state.notes, null, titleOf) : [];
   if (overview) {
     const rootItemIds = new Set(rootItems.filter(item => item.kind === "note").map(item => item.id));
+    for (const folder of collections) {
+      if (folder.parentId) rootItems.push(collectionItem(folder));
+    }
     for (const note of state.notes) {
       if (!rootItemIds.has(note.id)) rootItems.push(noteItem(note, collections, titleOf(note)));
     }
   }
 
   return (
-    <main id="arden-main" className="workspace-page" aria-labelledby="personal-workspace-title" tabIndex={-1}>
+    <main id="arden-main" className={`workspace-page${overview ? " workspace-inventory-page" : ""}`} aria-labelledby="personal-workspace-title" tabIndex={-1}>
       <WorkspaceTopbar breadcrumb={breadcrumb} crumbs={crumbs} contextOpen={contextOpen} onToggleContext={onToggleContext} />
-      <WorkspacePageContent className="personal-content is-single is-editing-note" header={!overview && <WorkspacePageHeader className="personal-title-row"
+      <WorkspacePageContent className={overview ? "workspace-inventory-content" : "personal-content is-single is-editing-note"}
+        scrollClassName={overview ? "workspace-inventory-scroll" : ""} header={!overview && <WorkspacePageHeader className="personal-title-row"
         title={ROOT_LABEL}
         titleId="personal-workspace-title"
       />}>
-        {loading && <p className="island-meta pn-page-status" role="status">Loading Workspace…</p>}
-        {busyAction === "import-pdf" && <p className="island-meta pn-page-status" role="status">Reading the PDF…</p>}
-        {error && <p className="admin-feedback is-error personal-feedback pn-page-status" role="alert">{error}</p>}
-        {actionError && <p className="admin-feedback is-error personal-feedback pn-page-status" role="alert">{actionError}
-          {" "}<button type="button" className="pn-link-button" onClick={controller.dismissActionError}>Dismiss</button></p>}
+        {!overview && loading && <p className="island-meta pn-page-status" role="status">Loading Workspace…</p>}
+        {!overview && error && <p className="admin-feedback is-error personal-feedback pn-page-status" role="alert">{error}</p>}
+        {!overview && actionStatus}
         {notice && <ActionToast key={notice.id} message={notice.message} onDismiss={() => setDismissedNotice(notice.id)} />}
-        <div className="personal-grid">
+        <div className={overview ? undefined : "personal-grid"}>
           {view === "note" && current && selectedNote?.kind === "pdf" && <PrivatePdfView key={current.id} itemId={current.id}
             title={current.title} revision={controller.pdfRevision} loadPdf={controller.loadPdf} platform={platform}
             heading={<>
@@ -296,19 +364,21 @@ export function PersonalWorkspacePage({ controller, platform, organizationId, au
             </div>
           </section>}
 
-          <div className="pn-page" hidden={!overview}>
-            <div className="pn-page-body workspace-overview">
+          <div hidden={!overview}>
+            <div className="workspace-overview">
               <div className="workspace-overview-toolbar">
                 <div className="pn-page-heading"><h1 id={overview ? "personal-workspace-title" : undefined}>Private</h1></div>
                 <div className="workspace-overview-actions">
-                  {onOpenShared && <button type="button" className="secondary-button workspace-compact-route" onClick={onOpenShared}>Shared</button>}
                   {newMenu(null)}
                 </div>
               </div>
+              <WorkspaceFileViews current="Private" onSwitch={onOpenShared} />
               <ItemListing key={view === "pdfs" ? "pdfs" : "inventory"} items={rootItems} onOpen={open}
                 label="Private items" searchPlaceholder="Search Private…" actions={listingActions}
-                pdfOnly={view === "pdfs"} hidden={!overview || (loading && !rootItems.length)}
-                noteLocation={item => ancestorsOf(collections, item.parentId).map(folder => folder.title).join(" / ")} />
+                pdfOnly={view === "pdfs"} hidden={!overview} loading={loading} error={!rootItems.length ? error : undefined}
+                folderPath={id => ancestorsOf(collections, id).map(folder => folder.title).join(" / ")} />
+              {overview && error && rootItems.length > 0 && <p className="admin-feedback is-error personal-feedback" role="alert">{error}</p>}
+              {overview && actionStatus}
             </div>
           </div>
 

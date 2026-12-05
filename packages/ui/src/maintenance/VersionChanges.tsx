@@ -131,10 +131,11 @@ function OriginalPanel({ view, documentTitle, onComment, previewAnchor }: {
   const [pageNumber, setPageNumber] = useState("1");
   const [selectionError, setSelectionError] = useState("");
   const pdf = !view.unavailable && view.pdfBase64 !== undefined;
+  const hasSource = !view.unavailable && (view.pdfBase64 === undefined || Boolean(view.pdfBase64));
   const versionId = view.versionId;
   const draft = previewAnchor?.versionId === versionId ? previewAnchor : undefined;
   const pdfDraftFocus = useMemo(() => draft?.page ? { page: draft.page, excerpt: draft.passage ?? "", samePage: true } : undefined, [draft]);
-  const canComment = Boolean(onComment && versionId && !view.unavailable);
+  const canComment = Boolean(onComment && versionId && hasSource);
   const anchor = selected?.view === view ? selected.anchor : null;
 
   function captureSelection() {
@@ -151,7 +152,8 @@ function OriginalPanel({ view, documentTitle, onComment, previewAnchor }: {
       setSelectionError("Select up to 500 characters.");
       return;
     }
-    const pageOf = (node: Node | null) => node?.parentElement?.closest<HTMLElement>("[data-page-number]")?.dataset.pageNumber;
+    const pageOf = (node: Node | null) =>
+      (node instanceof Element ? node : node?.parentElement)?.closest<HTMLElement>("[data-page-number]")?.dataset.pageNumber;
     const firstPage = pageOf(selection.anchorNode);
     if (pdf && (!firstPage || firstPage !== pageOf(selection.focusNode))) {
       setSelected(null);
@@ -214,7 +216,7 @@ function unavailableComparisonMessage(reason?: "NO_TEXT" | "TOO_LARGE") {
 
 export function VersionChanges({ comparison, original = null, documentTitle = null,
   onOpenOriginal, pair = null, onVersionPair, onOpenReported, pinnedVersionId, onComment,
-  previewAnchor, activityId, onShowActivity }: {
+  previewAnchor, activityId, activityLabel = "View discussion", onShowActivity }: {
   comparison: Comparison;
   original?: MaintenanceOriginalView;
   documentTitle?: string | null;
@@ -227,6 +229,7 @@ export function VersionChanges({ comparison, original = null, documentTitle = nu
   onComment?: (anchor: DiscussionAnchor) => void;
   previewAnchor?: DiscussionAnchor;
   activityId?: string;
+  activityLabel?: string;
   onShowActivity?: () => void;
 }) {
   const single = !comparison && !pair && Boolean(onOpenReported);
@@ -244,7 +247,7 @@ export function VersionChanges({ comparison, original = null, documentTitle = nu
         <button type="button" className="maintenance-text-button" onClick={onOpenReported}>Open reported version</button>
       </div>}
       {activityId && <button type="button" className="maintenance-text-button" aria-controls={activityId} onClick={onShowActivity}>
-        View discussion
+        {activityLabel}
       </button>}
     </header>
     {single && !original && <p className="maintenance-card-note">This document has one published version, so there is nothing to compare yet.</p>}

@@ -234,11 +234,13 @@ describe("connected Home composition", () => {
     expect(read(department.title)).toBeNull(); expect(read(selected.title)).toBeNull(); expect(read(legacy.title)).toBeNull();
     navigate(page, { kind: "shared-list" }, "show-shared");
     expect(await screen.findByRole("button", { name: "Read " + department.title })).toBeTruthy(); expect(read(selected.title)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Department" }));
+    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    const shareType = screen.getByRole("combobox", { name: "Share type" });
+    fireEvent.change(shareType, { target: { value: "department" } });
     expect(read(department.title)).toBeTruthy(); expect(read(selected.title)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Shared with you" }));
+    fireEvent.change(shareType, { target: { value: "selected" } });
     expect(read(department.title)).toBeNull(); expect(read(selected.title)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(screen.queryByText("synthetic-member")).toBeNull();
     expect(read(common.title)).toBeNull(); expect(screen.queryByRole("combobox", { name: "Handbook" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Company handbook|Manage handbooks/ })).toBeNull();
@@ -258,7 +260,7 @@ describe("connected Home composition", () => {
     navigate(page, { kind: "shared-list" }, crypto.randomUUID());
     await screen.findByRole("heading", { name: "Shared" });
     expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("");
-    expect(screen.getByRole("button", { name: "All" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Filters" }).getAttribute("aria-expanded")).toBe("false");
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Selected" } }); expect(read(department.title)).toBeNull();
     navigate(page, { kind: "master-list" }, "show-master");
     await screen.findByRole("button", { name: `Read ${common.title}` });
@@ -275,13 +277,13 @@ describe("connected Home composition", () => {
     await screen.findByRole("heading", { name: "Shared" });
     expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("Selected");
   });
-  it("preserves legacy readability/owner labels separately when scoped results are empty", async () => {
+  it("preserves legacy readability and owner labels when typed shares are empty", async () => {
     setup().mockImplementation(async (_platform, _org, scope) => scope === "ALL_READABLE" ? [legacy] : []);
     const page = render(createElement(ServerKnowledgeFeaturePage, props));
     await screen.findByText("No handbooks available."); expect(read(legacy.title)).toBeNull();
     navigate(page, { kind: "shared-list" }, "show-legacy");
     expect(await screen.findByRole("button", { name: "Read " + legacy.title })).toBeTruthy();
-    expect(screen.getByRole("cell", { name: "Finance" })).toBeTruthy();
+    expect(screen.getByText("Finance", { exact: true })).toBeTruthy();
   });
   it("shows outage, not empty or cached content; a deliberate retry can recover", async () => {
     const lists = setup().mockImplementation(async (_platform, _org, scope) => { if (scope === "ORGANIZATION") throw new Error("internal detail"); return scope === "SHARED" ? [department] : []; });

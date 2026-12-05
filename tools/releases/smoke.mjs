@@ -139,6 +139,11 @@ try {
   const missingWorker = await fetch(`${origin}/assets/pdf.worker.missing.mjs`);
   if (missingWorker.status !== 404) throw new Error("Missing module workers must not return the application shell");
   await missingWorker.body?.cancel();
+  const missingPdfEditor = await fetch(`${origin}/_arden-pdf-editor/webviewer.esm.js`);
+  if (missingPdfEditor.status !== 404 || missingPdfEditor.headers.get("x-content-type-options") !== "nosniff") {
+    throw new Error("Unmounted PDF editor SDK path must return 404 with nosniff");
+  }
+  await missingPdfEditor.body?.cancel();
   const version = await (await fetch(`${origin}/release.json`)).json();
   if (version.commit !== source.commit || version.tree !== source.tree) throw new Error("Image source identity mismatch");
   const ready = await (await fetch(`${origin}/api/health/ready`)).json();

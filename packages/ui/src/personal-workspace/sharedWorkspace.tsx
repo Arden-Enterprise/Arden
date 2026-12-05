@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { homeSourceItems } from "../knowledge/useHomePublications";
 import type { SharedWorkspaceGroup } from "../knowledge/knowledgeRoute";
 import { useNotifications } from "../notifications/NotificationProvider";
-import { listPublishedKnowledge } from "../shared/api-client";
+import { listPublishedKnowledge, type PublishedKnowledge } from "../shared/api-client";
 import { listSharedWithMe } from "../shared/direct-share-api";
 import type { Platform } from "../shared/types";
 
@@ -12,6 +12,9 @@ export type SharedWorkspaceEntry = {
   title: string;
   format: "PDF" | "Note";
   group: SharedWorkspaceGroup;
+  source: "department" | "selected" | "direct" | "legacy";
+  ownerDepartment?: { id: string; name?: string };
+  person?: string;
   tooltip?: string;
   sharedAt: string;
 };
@@ -19,6 +22,21 @@ export const sharedWorkspaceGroups = [
   { id: "department", label: "Department" },
   { id: "people", label: "Shared with you" },
 ] as const;
+
+export function sharedPublicationEntry(item: PublishedKnowledge, departmentId?: string | null): SharedWorkspaceEntry {
+  const department = item.targetReaders?.mode === "DEPARTMENT";
+  const name = item.responsibleDepartmentName?.trim();
+  return {
+    location: { kind: "shared-publication", id: item.id }, title: item.title,
+    format: item.mimeType === "application/pdf" ? "PDF" : "Note",
+    group: department ? "department" : "people",
+    source: department ? "department" : item.targetReaders ? "selected" : "legacy",
+    sharedAt: item.publishedAt, person: item.authorName?.trim() || undefined,
+    ownerDepartment: { id: item.responsibleDepartmentId, name: name || undefined },
+    tooltip: department && departmentId && item.targetReaders?.departmentId === departmentId
+      ? "Shared in your department" : undefined,
+  };
+}
 
 type SharedState = { entries: SharedWorkspaceEntry[]; loading: boolean; partial: boolean };
 const initial: SharedState = { entries: [], loading: true, partial: false };
@@ -41,20 +59,13 @@ export function useSharedWorkspaceState(platform: Platform, organizationId: stri
       if (publications.status === "fulfilled") {
         for (const item of publications.value) {
           if (item.earlier) continue;
-          const department = item.targetReaders?.mode === "DEPARTMENT";
-          entries.push({
-            location: { kind: "shared-publication", id: item.id }, title: item.title,
-            format: item.mimeType === "application/pdf" ? "PDF" : "Note",
-            group: department ? "department" : "people", sharedAt: item.publishedAt,
-            tooltip: department && departmentId && item.targetReaders?.departmentId === departmentId
-              ? "Shared in your department" : undefined,
-          });
+          entries.push(sharedPublicationEntry(item, departmentId));
         }
       }
       if (shares.status === "fulfilled") {
         for (const item of shares.value) entries.push({
           location: { kind: "shared", id: item.id }, title: item.title, format: item.kind === "pdf" ? "PDF" : "Note",
-          group: "people", tooltip: `Shared by ${item.ownerName}`, sharedAt: item.sharedAt,
+          group: "people", source: "direct", person: item.ownerName, tooltip: `Shared by ${item.ownerName}`, sharedAt: item.sharedAt,
         });
       }
       entries.sort((a, b) => b.sharedAt.localeCompare(a.sharedAt) || a.title.localeCompare(b.title));

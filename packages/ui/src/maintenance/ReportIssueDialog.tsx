@@ -29,9 +29,6 @@ export function ReportIssueDialog({ title, versionLabel, busy, onClose, onSubmit
   const pageId = useId();
   const passageId = useId();
   const errorId = useId();
-  const descriptionErrorId = useId();
-  const pageErrorId = useId();
-  const passageErrorId = useId();
   const descriptionInput = useRef<HTMLTextAreaElement>(null);
   const pageInput = useRef<HTMLInputElement>(null);
   const passageInput = useRef<HTMLInputElement>(null);
@@ -45,6 +42,7 @@ export function ReportIssueDialog({ title, versionLabel, busy, onClose, onSubmit
   const descriptionInvalid = validation?.field === "description";
   const pageInvalid = validation?.field === "page";
   const passageInvalid = validation?.field === "passage";
+  const alertMessage = validation?.message ?? failure?.message ?? null;
   useEffect(() => {
     if (!busy && validation) {
       const inputs = { description: descriptionInput, page: pageInput, passage: passageInput };
@@ -125,40 +123,35 @@ export function ReportIssueDialog({ title, versionLabel, busy, onClose, onSubmit
         <label className="island-field" htmlFor={descriptionId}>
           <span>What needs attention?</span>
           <textarea id={descriptionId} ref={descriptionInput} required aria-invalid={descriptionInvalid || undefined}
-            aria-describedby={descriptionInvalid ? descriptionErrorId : undefined}
+            aria-describedby={descriptionInvalid ? errorId : undefined}
             maxLength={4000} value={description} disabled={busy}
             onChange={(event) => { setDescription(event.target.value); editField("description"); }} />
         </label>
-        {descriptionInvalid && <small id={descriptionErrorId} className="field-error" role="alert">
-          {validation.message}
-        </small>}
       </div>
       <fieldset className="maintenance-location">
         <legend>Location <span>(optional)</span></legend>
-        <div className="maintenance-location-page">
-          <label className="island-field" htmlFor={pageId}>
-            <span>Page</span>
-            <input id={pageId} ref={pageInput} inputMode="numeric" value={page} disabled={busy} maxLength={5}
-              aria-invalid={pageInvalid || undefined} aria-describedby={pageInvalid ? pageErrorId : undefined}
-              onChange={(event) => { setPage(event.target.value); editField("page"); }} />
-          </label>
-          {pageInvalid && <small id={pageErrorId} className="field-error" role="alert">{validation.message}</small>}
-        </div>
+        <label className="island-field" htmlFor={pageId}>
+          <span>Page</span>
+          <input id={pageId} ref={pageInput} inputMode="numeric" value={page} disabled={busy} maxLength={5}
+            aria-invalid={pageInvalid || undefined} aria-describedby={pageInvalid ? errorId : undefined}
+            onChange={(event) => { setPage(event.target.value); editField("page"); }} />
+        </label>
         <label className="island-field" htmlFor={passageId}>
           <span>Passage</span>
           <input id={passageId} ref={passageInput} value={passage} disabled={busy} maxLength={500}
-            aria-invalid={passageInvalid || undefined} aria-describedby={passageInvalid ? passageErrorId : undefined}
+            aria-invalid={passageInvalid || undefined} aria-describedby={passageInvalid ? errorId : undefined}
             onChange={(event) => { setPassage(event.target.value); editField("passage"); }} />
-          {passageInvalid && <small id={passageErrorId} className="field-error" role="alert">{validation.message}</small>}
         </label>
       </fieldset>
-      {failure && <p id={errorId} className="field-error" role="alert">{failure.message}</p>}
-      <div className="dialog-actions">
-        <button type="button" className="secondary-button" disabled={busy} onClick={onClose}>Cancel</button>
-        <button type="button" className="primary-button" disabled={busy || failure?.recovery === "blocked"} aria-busy={busy || undefined}
-          aria-describedby={failure ? errorId : undefined} onClick={() => void submit()}>
-          {busy ? "Submitting…" : failure?.recovery === "retry" ? "Retry" : "Submit report"}
-        </button>
+      <div className="maintenance-dialog-footer">
+        {alertMessage && <p id={errorId} className="field-error" role="alert">{alertMessage}</p>}
+        <div className="dialog-actions">
+          <button type="button" className="secondary-button" disabled={busy} onClick={onClose}>Cancel</button>
+          <button type="button" className="primary-button" disabled={busy || failure?.recovery === "blocked"} aria-busy={busy || undefined}
+            aria-describedby={failure ? errorId : undefined} onClick={() => void submit()}>
+            {busy ? "Submitting…" : failure?.recovery === "retry" ? "Retry" : "Submit report"}
+          </button>
+        </div>
       </div>
     </div>}
   </KnowledgeDialog>;
