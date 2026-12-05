@@ -14,6 +14,7 @@ function useScreenRequest<T>(enabled: boolean, load: () => Promise<T>, scope?: s
   const [refreshing, setRefreshing] = useState(false);
   const latest = useRef(0);
   const active = useRef(false);
+  const clear = useCallback(() => { latest.current++; setResult(undefined); setRefreshing(false); }, []);
   const refresh = useCallback(async () => {
     if (!enabled || !active.current) return;
     const request = ++latest.current;
@@ -39,6 +40,7 @@ function useScreenRequest<T>(enabled: boolean, load: () => Promise<T>, scope?: s
     loading: !state,
     refreshing: enabled && refreshing,
     refresh,
+    clear,
   };
 }
 

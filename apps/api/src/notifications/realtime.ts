@@ -102,6 +102,12 @@ export async function broadcastNotification(configuration: NotificationRealtimeC
   return broadcastMemberEvent(configuration, input, "notification", { notificationId: input.notificationId }, fetcher);
 }
 
+/** Contains no identity/permission data; the recipient must read its session from Core. */
+export async function broadcastSessionChange(configuration: NotificationRealtimeConfiguration,
+  input: { organizationId: string; membershipId: string }, fetcher: typeof fetch = fetch): Promise<void> {
+  return broadcastMemberEvent(configuration, input, "session-changed", { kind: "session" }, fetcher);
+}
+
 /** An invalidation hint only. Core still authorizes every subsequent content read. */
 export async function broadcastSharedItemChange(configuration: NotificationRealtimeConfiguration,
   input: { organizationId: string; membershipId: string; itemId: string },

@@ -185,6 +185,12 @@ function startNotificationStream(parent: BrowserWindow, organizationId: string, 
       return;
     }
     const channel = client.channel(credential.topic, { config: { private: true } });
+    channel.on("broadcast", { event: "session-changed" }, message => {
+      const payload: unknown = message.payload;
+      if (typeof payload === "object" && payload !== null && "kind" in payload && payload.kind === "session" && canNotify()) {
+        parent.webContents.send("arden:session-event");
+      }
+    });
     channel.on("broadcast", { event: "shared-item-changed" }, message => {
       const payload: unknown = message.payload;
       if (typeof payload === "object" && payload !== null && "itemId" in payload

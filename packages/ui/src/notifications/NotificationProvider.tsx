@@ -6,6 +6,7 @@ import type { Platform } from "../shared/types";
 
 type NotificationFilter = "all" | "unread";
 type NotificationContextValue = {
+  subscribeChanges: (listener: () => void) => () => void;
   /** A null id requests reconciliation after connection or session changes. */
   subscribeSharedItems: (listener: (itemId: string | null) => void) => () => void;
   enabled: boolean;
@@ -47,15 +48,17 @@ export function NotificationProvider(props: {
   platform: Platform;
   organizationId: string | null;
   onOpenTarget: (target: NonNullable<NotificationItem["target"]>) => void;
+  onDataChanged?: () => void;
   children: ReactNode;
 }) {
   return <ScopedNotificationProvider key={`${props.platform}:${props.organizationId ?? "signed-out"}`} {...props} />;
 }
 
-function ScopedNotificationProvider({ platform, organizationId, onOpenTarget, children }: {
+function ScopedNotificationProvider({ platform, organizationId, onOpenTarget, onDataChanged, children }: {
   platform: Platform;
   organizationId: string | null;
   onOpenTarget: (target: NonNullable<NotificationItem["target"]>) => void;
+  onDataChanged?: () => void;
   children: ReactNode;
 }) {
   const [inbox, setInbox] = useState<NotificationPage>({ items: [], unreadCount: 0, nextCursor: null });
@@ -65,6 +68,17 @@ function ScopedNotificationProvider({ platform, organizationId, onOpenTarget, ch
   const [realtimeAvailable, setRealtimeAvailable] = useState<boolean | null>(null);
   const [filter, setFilterState] = useState<NotificationFilter>("all");
   const orgRef = useRef(organizationId);
+  const onDataChangedRef = useRef(onDataChanged);
+  onDataChangedRef.current = onDataChanged;
+  const changeListeners = useRef(new Set<() => void>());
+  const subscribeChanges = useCallback((listener: () => void) => {
+    changeListeners.current.add(listener);
+    return () => { changeListeners.current.delete(listener); };
+  }, []);
+  const emitChange = useCallback(() => {
+    onDataChangedRef.current?.();
+    for (const listener of changeListeners.current) listener();
+  }, []);
   const sharedItemListeners = useRef(new Set<(itemId: string | null) => void>());
   const subscribeSharedItems = useCallback((listener: (itemId: string | null) => void) => {
     sharedItemListeners.current.add(listener);
@@ -194,6 +208,7 @@ function ScopedNotificationProvider({ platform, organizationId, onOpenTarget, ch
       phase = "live"; retryAttempt = 0;
       clearTimers();
       setRealtimeAvailable(true);
+      emitChange();
       emitSharedItem(null);
       // Signals sent while this client was not subscribed are lost; reconcile from Core.
       if (reconnected) void refreshRef.current();
@@ -220,6 +235,7 @@ function ScopedNotificationProvider({ platform, organizationId, onOpenTarget, ch
       setRealtimeAvailable(false);
       emitSharedItem(null);
       closeConnection();
+      emitChange();
     };
     const isSessionEnded = (cause: unknown) => cause instanceof ApiError && (cause.status === 401 || cause.status === 404);
 
@@ -231,18 +247,19 @@ function ScopedNotificationProvider({ platform, organizationId, onOpenTarget, ch
         throw new DesktopChannelUnavailable();
       }
       const unsubscribeEvent = bridge.subscribeNotificationEvents(id => {
-        if (notificationIdPattern.test(id)) void refreshRef.current();
+        if (isCurrent(attempt) && notificationIdPattern.test(id)) { void refreshRef.current(); emitChange(); }
       });
       const unsubscribeSharedItem = bridge.subscribeSharedItemEvents?.(id => {
         if (isCurrent(attempt) && notificationIdPattern.test(id)) emitSharedItem(id);
       });
+      const unsubscribeSession = bridge.subscribeSessionEvents?.(() => { if (isCurrent(attempt)) emitChange(); });
       const unsubscribeStatus = bridge.subscribeNotificationStatus(status => {
         if (status === "connected" || status === "reconnected") markLive(attempt, status === "reconnected" || attempt > 1);
         else if (status === "session-ended") { if (isCurrent(attempt)) endSession(); }
         else markDown(attempt);
       });
       const stop = () => {
-        unsubscribeEvent(); unsubscribeStatus(); unsubscribeSharedItem?.();
+        unsubscribeEvent(); unsubscribeStatus(); unsubscribeSharedItem?.(); unsubscribeSession?.();
         // Issued synchronously so the main process handles it before a replacement start request.
         void Promise.resolve(stopStream(organizationId)).catch(() => undefined);
       };
@@ -287,6 +304,10 @@ function ScopedNotificationProvider({ platform, organizationId, onOpenTarget, ch
       await client.setAuth();
       if (!isCurrent(attempt)) { client.disconnect(); return null; }
       channel = client.channel(credential.topic, { config: { private: true } });
+      channel.on("broadcast", { event: "session-changed" }, message => {
+        const payload: unknown = message.payload;
+        if (isCurrent(attempt) && typeof payload === "object" && payload !== null && "kind" in payload && payload.kind === "session") emitChange();
+      });
       channel.on("broadcast", { event: "shared-item-changed" }, message => {
         const payload: unknown = message.payload;
         if (isCurrent(attempt) && typeof payload === "object" && payload !== null && "itemId" in payload
@@ -295,7 +316,9 @@ function ScopedNotificationProvider({ platform, organizationId, onOpenTarget, ch
       channel.on("broadcast", { event: "notification" }, message => {
         const payload = message.payload as { notificationId?: unknown } | null;
         if (payload && typeof payload.notificationId === "string" && notificationIdPattern.test(payload.notificationId)) {
+          if (!isCurrent(attempt)) return;
           void refreshRef.current();
+          emitChange();
         }
       });
       let subscribedBefore = false;
@@ -356,12 +379,12 @@ function ScopedNotificationProvider({ platform, organizationId, onOpenTarget, ch
   }, [organizationId, platform]);
 
   const value = useMemo<NotificationContextValue>(() => ({
-    subscribeSharedItems,
+    subscribeSharedItems, subscribeChanges,
     enabled: Boolean(organizationId), organizationId, items, unreadCount, nextCursor, loading, error,
     realtimeAvailable, filter, setFilter, refresh, loadMore, markRead, markAllRead,
     openTarget: onOpenTarget,
   }), [organizationId, items, unreadCount, nextCursor, loading, error, realtimeAvailable, filter,
-    refresh, loadMore, markRead, markAllRead, onOpenTarget, subscribeSharedItems]);
+    refresh, loadMore, markRead, markAllRead, onOpenTarget, subscribeSharedItems, subscribeChanges]);
 
   return <NotificationContext.Provider value={value}>{children}</NotificationContext.Provider>;
 }

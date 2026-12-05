@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createElement } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "../src/shared/api-client";
 import * as maintenance from "../src/maintenance/maintenance-client";
@@ -15,7 +15,11 @@ vi.mock("../src/knowledge/PdfReader", () => ({
     <div data-testid="mock-pdf-reader" data-title={title} data-base64={base64} data-focus-excerpt={focus?.excerpt ?? ""}>PDF viewer</div>,
 }));
 vi.mock("../src/shared/WorkspaceTopbar", () => ({ WorkspaceTopbar: () => null }));
+const liveChanges = vi.hoisted(() => ({ listeners: new Set<() => void>(),
+  subscribe: (listener: () => void) => { liveChanges.listeners.add(listener); return () => { liveChanges.listeners.delete(listener); }; } }));
+vi.mock("../src/notifications/NotificationProvider", () => ({ useNotifications: () => ({ subscribeChanges: liveChanges.subscribe }) }));
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+beforeEach(() => { vi.spyOn(document, "hidden", "get").mockReturnValue(false); });
 
 const caseId = "11111111-1111-4111-8111-111111111111";
 const assigned: maintenance.MaintenanceCase = { kind: "assigned", caseId, reporterStatus: "In Progress", title: "Synthetic policy",
@@ -63,6 +67,78 @@ async function writeNotes() {
 }
 
 describe("maintenance case actions", () => {
+  it("reconciles history beyond the first page and keeps earlier messages", async () => {
+    const { openCase } = openReviews();
+    await openCase(); await writeNotes();
+    const event = (sequence: number) => ({ sequence, eventType: "MESSAGE", message: `History event ${sequence}`, occurredAt: "2026-12-05T01:00:00Z" });
+    vi.mocked(maintenance.listMaintenanceHistory).mockImplementation(async (_platform, _org, _case, cursor) => cursor
+      ? { items: [event(21)], nextCursor: null }
+      : { items: Array.from({ length: 20 }, (_, i) => event(i + 1)), nextCursor: "after-20" });
+    await act(async () => { for (const listener of liveChanges.listeners) listener(); });
+    expect(await screen.findByText("History event 21")).toBeTruthy();
+    expect(screen.getByText("History event 1")).toBeTruthy();
+    expect(screen.getByLabelText("Reporter explanation")).toHaveProperty("value", "Step 3 now names the right menu.");
+  });
+
+  it("stops fast analysis reads while hidden and reconciles when visible again", async () => {
+    const { analysis, openCase } = openReviews();
+    analysis.mockResolvedValue({ runId: "run", state: "running", findings: [], attempt: 1 });
+    await openCase(); await writeNotes();
+    const calls = analysis.mock.calls.length;
+    vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 1650)); });
+    expect(analysis).toHaveBeenCalledTimes(calls);
+    vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    analysis.mockResolvedValue({ runId: "run", state: "completed", findings: [], attempt: 1 });
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(analysis.mock.calls.length).toBeGreaterThan(calls);
+  });
+
+  it("does not overwrite a page loaded while background reconciliation was pending", async () => {
+    const { view } = openReviews();
+    const first: maintenance.MaintenanceCase = { kind: "queue", caseId, reporterStatus: "Submitted", title: "Synthetic policy", revision: 1 };
+    const second = { ...first, caseId: "second", title: "Another policy" };
+    const load = vi.mocked(maintenance.listMaintenanceCasesPage);
+    load.mockResolvedValue({ items: [first], nextCursor: "page-2" });
+    fireEvent.click(await screen.findByRole("button", { name: "Maintenance" }));
+    await screen.findByRole("button", { name: "Open Synthetic policy, Submitted" });
+    let finish!: (page: maintenance.MaintenanceCasePage) => void;
+    load.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    await act(async () => { for (const listener of liveChanges.listeners) listener(); });
+    load.mockResolvedValueOnce({ items: [second], nextCursor: null });
+    fireEvent.click(screen.getByRole("button", { name: /Load more/ }));
+    await screen.findByRole("button", { name: "Open Another policy, Submitted" });
+    await act(async () => { finish({ items: [first], nextCursor: "page-2" }); });
+    expect(screen.getByRole("button", { name: "Open Another policy, Submitted" })).toBeTruthy();
+    view.rerender(createElement(ServerKnowledgeFeaturePage, { ...props, view: "review-queue", canReview: false }));
+    expect(screen.queryByText("Another policy")).toBeNull();
+    expect(screen.queryByText("Synthetic policy")).toBeNull();
+  });
+
+  it("receives external case/history updates without losing typed notes", async () => {
+    const { getCase, openCase, view } = openReviews();
+    await openCase(); await writeNotes();
+    const explanation = screen.getByLabelText("Reporter explanation");
+    getCase.mockResolvedValue({ ...assigned, revision: 3 });
+    vi.mocked(maintenance.listMaintenanceHistory).mockResolvedValue({ items: [
+      { sequence: 1, message: "Reporter replied from another session", occurredAt: "2026-12-05T01:00:00Z" },
+    ], nextCursor: null });
+    await act(async () => { for (const listener of liveChanges.listeners) listener(); });
+    expect(await screen.findByText("Reporter replied from another session")).toBeTruthy();
+    expect(screen.getByLabelText("Reporter explanation")).toBe(explanation);
+    expect(explanation).toHaveProperty("value", "Step 3 now names the right menu.");
+    view.unmount(); expect(liveChanges.listeners.size).toBe(0);
+  });
+
+  it("drops loaded case content when realtime reconciliation reports revoked access", async () => {
+    const { getCase, openCase } = openReviews();
+    await openCase(); await writeNotes();
+    getCase.mockRejectedValue(new api.ApiError(404, "Case unavailable"));
+    await act(async () => { for (const listener of liveChanges.listeners) listener(); });
+    expect(await screen.findByText("That case is unavailable")).toBeTruthy();
+    expect(screen.queryByLabelText("Reporter explanation")).toBeNull();
+    expect(screen.queryByText("Step 3 is wrong.")).toBeNull();
+  });
   it("keeps the case and the reviewer's notes when a decision fails, then shows the latest case", async () => {
     const { getCase, openCase } = openReviews();
     const resolve = vi.spyOn(maintenance, "resolveMaintenanceCase")
