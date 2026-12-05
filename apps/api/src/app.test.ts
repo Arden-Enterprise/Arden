@@ -1970,7 +1970,8 @@ describe("API auth and private draft routes", () => {
       headers: { cookie: session, origin: "http://localhost:5180" },
       payload: { reviewerMembershipId: ownerId, scope: "ORGANIZATION" } });
     expect(self.statusCode).toBe(403);
-    expect(self.json().error.code).toBe("REVIEWER_GRANT_SELF");
+    expect(self.json().error).toMatchObject({ code: "REVIEWER_GRANT_SELF",
+      message: "Ask another administrator to grant you review permission." });
     expect(repository.reviewerGrant).toBeNull();
   });
 

@@ -897,7 +897,6 @@ const userErrorMessages: Record<string, string> = {
   COLLECTION_CYCLE: "A collection can’t move into itself or a collection inside it.",
   RELATIONSHIP_CYCLE: "This supersedes link would create a cycle between documents.",
   RELATIONSHIP_EXISTS: "This relationship already exists between these documents.",
-  REVIEWER_GRANT_SELF: "You can't grant review permission to yourself. Ask another administrator to grant it to you.",
   REVIEWER_GRANT_EXISTS: "This member already has review permission for this scope.",
 };
 
