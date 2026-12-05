@@ -224,8 +224,8 @@ export function SignInPage({
       setNotice({ text: accountPasswordMaximumLengthMessage });
       return;
     }
-    if (password.length < 8) {
-      setNotice({ text: "Password must be at least 8 characters long." });
+    if (!meetsAccountPasswordRequirements(password)) {
+      setNotice({ text: accountPasswordRequirementMessage });
       return;
     }
     if (password !== confirmPassword) {
@@ -447,8 +447,8 @@ export function SignInPage({
                 </>
               ) : (
                 <form noValidate onSubmit={handleResetPassword}>
-                  <VisiblePasswordField label="New password" value={password} onChange={setPassword}
-                    autoComplete="new-password" placeholder="Enter new password (min. 8 characters)" minLength={8} />
+                  <NewPasswordField label="New password" placeholder="Enter new password (min. 8 characters)"
+                    value={password} onChange={setPassword} />
                   <VisiblePasswordField label="Confirm new password" value={confirmPassword} onChange={setConfirmPassword}
                     autoComplete="new-password" placeholder="Confirm new password" minLength={8} />
                   <button type="submit" className="auth-primary" disabled={busy !== null}>

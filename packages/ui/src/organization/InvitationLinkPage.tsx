@@ -10,6 +10,7 @@ import {
   createInvitationAccount,
   currentSession,
   getInvitationPreview,
+  requestPasswordReset,
   signIn,
   signOut as apiSignOut,
   signUp,
@@ -128,6 +129,22 @@ export function InvitationLinkPage({ platform, token, authenticated = false, ses
       } else {
         setError("Invitation unavailable for this account.");
       }
+    } finally { setBusy(false); }
+  };
+
+  const handleForgotPassword = async () => {
+    const target = (invitation?.email ?? email).trim();
+    setError(""); setMessage("");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(target)) {
+      setError("Enter a valid email address.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await requestPasswordReset(platform, target);
+      setMessage("If an account with this email exists, check your inbox for a password reset link. After resetting, reopen this invitation link to accept.");
+    } catch (cause) {
+      setError(cause instanceof ApiError ? cause.message : "Password reset could not be requested. Try again later.");
     } finally { setBusy(false); }
   };
 
@@ -433,6 +450,11 @@ export function InvitationLinkPage({ platform, token, authenticated = false, ses
                   <button type="submit" className="auth-primary" disabled={busy}>
                     {busy ? "Signing in and accepting…" : "Sign in and accept invitation"}
                   </button>
+                  <div className="auth-footer-links">
+                    <button type="button" className="auth-text-link" disabled={busy} onClick={() => void handleForgotPassword()}>
+                      Forgot password?
+                    </button>
+                  </div>
                 </form>
               ) : (
                 <form noValidate onSubmit={(event) => void handleSignUp(event)}>

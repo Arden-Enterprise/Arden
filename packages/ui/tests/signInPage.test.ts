@@ -133,7 +133,7 @@ describe("SignInPage password reset flow", () => {
     expect(password.type).toBe("password");
   });
 
-  it("shows reset password entries independently without registration checklist", () => {
+  it("shows the password requirements checklist beside the new reset password", () => {
     render(createElement(SignInPage, {
       platform: "web", initialMode: "reset-password",
       recoveryTokens: { accessToken: "access-recovery", refreshToken: "refresh-recovery" },
@@ -141,10 +141,10 @@ describe("SignInPage password reset flow", () => {
     }));
     const password = screen.getByPlaceholderText("Enter new password (min. 8 characters)") as HTMLInputElement;
     const confirmation = screen.getByPlaceholderText("Confirm new password") as HTMLInputElement;
-    fireEvent.click(screen.getByRole("button", { name: "Show new password" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show password" }));
     expect(password.type).toBe("text");
     expect(confirmation.type).toBe("password");
-    expect(screen.queryByText("Password requirements")).toBeNull();
+    expect(screen.getByText("Password requirements")).toBeTruthy();
   });
 
   it("does not claim a link was sent for an invalid email or failed request", async () => {
@@ -191,8 +191,8 @@ describe("SignInPage password reset flow", () => {
 
     expect(screen.queryByText(/verification code/i)).toBeNull();
     expect(screen.queryByText(/email address/i)).toBeNull();
-    fireEvent.change(passwordInput, { target: { value: "new-valid-password" } });
-    fireEvent.change(confirmPasswordInput, { target: { value: "new-valid-password" } });
+    fireEvent.change(passwordInput, { target: { value: "New-valid-password1!" } });
+    fireEvent.change(confirmPasswordInput, { target: { value: "New-valid-password1!" } });
 
     const submitBtn = screen.getByRole("button", { name: /update password/i });
     fireEvent.click(submitBtn);
@@ -201,7 +201,7 @@ describe("SignInPage password reset flow", () => {
       expect(apiClient.resetPasswordFromLink).toHaveBeenCalledWith("web", {
         accessToken: "access-recovery",
         refreshToken: "refresh-recovery",
-        newPassword: "new-valid-password",
+        newPassword: "New-valid-password1!",
       });
     });
 
@@ -222,8 +222,8 @@ describe("SignInPage password reset flow", () => {
       onAuthenticated: vi.fn(),
     }));
 
-    fireEvent.change(screen.getByPlaceholderText(/enter new password/i), { target: { value: "new-valid-password" } });
-    fireEvent.change(screen.getByPlaceholderText(/confirm new password/i), { target: { value: "new-valid-password" } });
+    fireEvent.change(screen.getByPlaceholderText(/enter new password/i), { target: { value: "New-valid-password1!" } });
+    fireEvent.change(screen.getByPlaceholderText(/confirm new password/i), { target: { value: "New-valid-password1!" } });
     fireEvent.click(screen.getByRole("button", { name: /update password/i }));
 
     await waitFor(() => {
@@ -477,7 +477,7 @@ describe("SignInPage password reset flow", () => {
     fireEvent.click(submitBtn);
 
     expect(apiClient.resetPasswordFromLink).not.toHaveBeenCalled();
-    expect(screen.getByRole("alert").textContent).toContain("Password must be at least 8 characters long.");
+    expect(screen.getByRole("alert").textContent).toContain("Password needs at least 8 characters");
     } finally {
       restoreUrl();
     }
