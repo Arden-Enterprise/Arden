@@ -1,9 +1,17 @@
 # Flow 4 implementation status
 
-- Last updated — 2026-12-03
-- Integration baseline — Arden `origin/staging` `21629260` (54-table schema, migrations `0001`–`0115`), Arden-AI live on staging at `4e8d1e7`.
-- Delivered PRs — [PR #163](https://github.com/Arden-Enterprise/Arden/pull/163) (`d11aa99`, Batch 1 `T-19`–`T-21`, migration `0112`), [PR #165](https://github.com/Arden-Enterprise/Arden/pull/165) (`1c9d407`, Batch 2 `T-22`–`T-23`, migration `0114`), [PR #171](https://github.com/Arden-Enterprise/Arden/pull/171) (`4e8d1e7`, Batch 3 `T-24`–`T-25`, 0 migrations).
-- Current checkpoint — **All 2026-12-02 revision batches (`T-19`–`T-25`, ADRs `0045`–`0047`) merged to `staging` and live on staging.** Remaining gates: signed-in Web + Electron interactive walkthrough, optional `ARDEN_DRAFT_SUMMARY_AI_ORGANIZATIONS` per-org opt-in on staging, and production (`main`) operator cutover & promotion. Earlier 2026-11-22 and 2026-11-20 checkpoints below remain preserved as historical snapshots.
+## Dev-1 Maintenance review integration, 2026-12-05
+
+[PR #210](https://github.com/Arden-Enterprise/Arden/pull/210) was squash-merged into `staging` at `58c63cba`. It includes report entry and validation, the simpler review actions, Discussion and Audit history, one-at-a-time originals with passage highlights, and the Publishing correction handoff. [Acceptance cases](SPEC.md#maintenance-review-refinements-from-dev-1) · [Architecture](ARCHITECTURE.md#discussion-audit-and-correction-handoff)
+
+GitHub checks passed on Ubuntu, Windows, and disposable PostgreSQL. The recovery rehearsal upgraded through 0118, restored the prior schema and ledger, and checked that the external schema was preserved. The authorization suite ran after the schema ownership handoff. CodeRabbit skipped automatic review on the non-default `staging` target, declined manual review after merge because PR #210 was closed, and had no signed-in local CLI session; post-merge manual audit identified follow-up hardening/UI fixes tracked outside this documentation PR. [PR CI](https://github.com/Arden-Enterprise/Arden/actions/runs/47505991288) · [CodeRabbit status](https://github.com/Arden-Enterprise/Arden/pull/210#issuecomment-7435702700)
+
+The first staging release attempt stopped at `REQUIRES_OPERATOR` for 0118. The approved staging operator run verified all 117 prior ledger checksums, restored a fresh Arden backup and rehearsed the migration on isolated PostgreSQL. Staging then committed 0118 and verified the ledger, constraint and restrictive policies. The retried signed release succeeded and is live on staging (`https://staging.ardenai.tech/release.json` matches commit `58c63cba814729179004b1135d3eb0ee2d15fe14` and tree `a07ec36fe8280240a517b9bb0c2feb0eadb6948f`; `/api/health/ready` 200; anonymous `/api/v1/me` 401). A signed-in staging walkthrough remains open. Inline PDF editing remains a loopback development preview. [Staging release run](https://github.com/Arden-Enterprise/Arden/actions/runs/47506285705) · [Operator procedure](../../engineering/operations.md#maintenance-discussion-migration-0118)
+
+- Last updated — 2026-12-05
+- Integration baseline — Arden `origin/staging` `58c63cba` (54-table schema, migrations `0001`–`0118`), Arden-AI live on staging at `4e8d1e7`.
+- Delivered PRs — [PR #163](https://github.com/Arden-Enterprise/Arden/pull/163) (`d11aa99`, Batch 1 `T-19`–`T-21`, migration `0112`), [PR #165](https://github.com/Arden-Enterprise/Arden/pull/165) (`1c9d407`, Batch 2 `T-22`–`T-23`, migration `0114`), [PR #171](https://github.com/Arden-Enterprise/Arden/pull/171) (`4e8d1e7`, Batch 3 `T-24`–`T-25`, 0 migrations), [PR #210](https://github.com/Arden-Enterprise/Arden/pull/210) (`58c63cba`, dev-1 Maintenance review & correction workflow, migration `0118`).
+- Current checkpoint — **All 2026-12-02 revision batches (`T-19`–`T-25`, ADRs `0045`–`0047`) and the 2026-12-05 dev-1 Maintenance refinements (`PR #210`, migration `0118`) are merged to `staging` and live on staging.** Remaining gates: signed-in Web + Electron interactive walkthrough, optional `ARDEN_DRAFT_SUMMARY_AI_ORGANIZATIONS` per-org opt-in on staging, follow-up PR #210 audit hardening fixes, and production (`main`) operator cutover & promotion. Earlier 2026-11-22 and 2026-11-20 checkpoints below remain preserved as historical snapshots.
 
 ## Batches 1–3 delivery & staging rollout, 2026-12-03
 
@@ -19,7 +27,7 @@ All three batches of [PLAN.md](PLAN.md) (`T-19`–`T-25`) implementing [ADR 0045
 - **Remaining before production promotion:**
   1. Signed-in Web + Electron interactive walkthrough on live staging across all 5 revision branches.
   2. Optional staging per-org opt-in for `ARDEN_DRAFT_SUMMARY_AI_ORGANIZATIONS` (currently unset / fail-closed on staging).
-  3. Production (`main`) operator migration cutover (`0112`, `0114`, and any other pending operator migrations) and staging-to-main promotion.
+  3. Production (`main`) operator migration cutover (`0112`, `0114`, `0118`, and any other pending operator migrations) and staging-to-main promotion.
 
 ---
 
