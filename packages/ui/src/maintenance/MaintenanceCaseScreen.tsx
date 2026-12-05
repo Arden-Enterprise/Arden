@@ -79,6 +79,7 @@ export function MaintenanceCaseScreen({ item, platform, organizationId, onOpenDi
   </div>;
   const open = item.reporterStatus !== "Resolved";
   const canAnalyze = Boolean(open && item.canDecide && item.analysisAvailable !== false && onStartAnalysis);
+  const hasReporterChat = item.kind === "reporter" || item.hasReporter === true;
   const activity = item.activityAvailable && platform && organizationId ? <CaseActivity
     key={`${organizationId}:${item.caseId}:${item.kind}:${Boolean(item.discussionAvailable)}`} item={item} platform={platform} organizationId={organizationId}
     request={discussionRequest} selected={activityView} onSelect={setActivityView} sectionRef={activityRef} sectionId={activityId}
@@ -119,7 +120,7 @@ export function MaintenanceCaseScreen({ item, platform, organizationId, onOpenDi
           {item.anchorPage !== null && item.anchorPage !== undefined && item.anchorPassage && <span> · </span>}
           {item.anchorPassage && <span>“{item.anchorPassage}”</span>}
         </p>}
-        <figcaption>{item.kind === "reporter" ? "Your report" : "Reader report"}</figcaption>
+        <figcaption>{item.kind === "reporter" ? "Your report" : item.hasReporter === false ? "Maintenance review" : "Reader report"}</figcaption>
       </figure>}
       <VersionChanges comparison={comparison} original={original} documentTitle={item.title}
         onOpenOriginal={onOpenOriginal && ((which, quote) => {
@@ -128,6 +129,7 @@ export function MaintenanceCaseScreen({ item, platform, organizationId, onOpenDi
         })} pair={versionPair} onVersionPair={onVersionPair}
         onOpenReported={item.kind === "reporter" ? undefined : onOpenReported} pinnedVersionId={item.publishedVersionId}
         previewAnchor={previewAnchor} activityId={activity && item.discussionAvailable ? activityId : undefined}
+        activityLabel={hasReporterChat ? "View discussion" : "View review notes"}
         onShowActivity={() => {
           setActivityView("discussion");
           const section = activityRef.current;

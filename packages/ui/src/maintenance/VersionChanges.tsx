@@ -216,7 +216,7 @@ function unavailableComparisonMessage(reason?: "NO_TEXT" | "TOO_LARGE") {
 
 export function VersionChanges({ comparison, original = null, documentTitle = null,
   onOpenOriginal, pair = null, onVersionPair, onOpenReported, pinnedVersionId, onComment,
-  previewAnchor, activityId, onShowActivity }: {
+  previewAnchor, activityId, activityLabel = "View discussion", onShowActivity }: {
   comparison: Comparison;
   original?: MaintenanceOriginalView;
   documentTitle?: string | null;
@@ -229,6 +229,7 @@ export function VersionChanges({ comparison, original = null, documentTitle = nu
   onComment?: (anchor: DiscussionAnchor) => void;
   previewAnchor?: DiscussionAnchor;
   activityId?: string;
+  activityLabel?: string;
   onShowActivity?: () => void;
 }) {
   const single = !comparison && !pair && Boolean(onOpenReported);
@@ -246,7 +247,7 @@ export function VersionChanges({ comparison, original = null, documentTitle = nu
         <button type="button" className="maintenance-text-button" onClick={onOpenReported}>Open reported version</button>
       </div>}
       {activityId && <button type="button" className="maintenance-text-button" aria-controls={activityId} onClick={onShowActivity}>
-        View discussion
+        {activityLabel}
       </button>}
     </header>
     {single && !original && <p className="maintenance-card-note">This document has one published version, so there is nothing to compare yet.</p>}

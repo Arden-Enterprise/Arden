@@ -79,9 +79,9 @@ function DiscussionMessages({ messages, active, animateAfter, recipientName, tra
           <strong>{handoff ? "Update request to Owner Department" : entry.mine ? "You" : name}</strong>
           <time dateTime={entry.occurredAt}>{time.format(date)}</time>
         </div>}
-        {!entry.mine && !handoff && last && <span className="maintenance-chat-peer" aria-hidden="true">{initials(name)}</span>}
+        {!entry.mine && !handoff && entry.audience !== "REVIEWER" && last && <span className="maintenance-chat-peer" aria-hidden="true">{initials(name)}</span>}
         <article className="maintenance-chat-bubble" data-active={chosen} data-fresh={fresh}
-          aria-label={entry.mine ? "Your message" : "Message from " + name}>
+          aria-label={entry.audience === "REVIEWER" ? (entry.mine ? "Your review note" : "Review note from " + name) : entry.mine ? "Your message" : "Message from " + name}>
           <p>{entry.message}</p>
           {selection && <div className="maintenance-comment-anchor">
             {selection.passage && <blockquote>{selection.passage}</blockquote>}
@@ -342,7 +342,9 @@ export function CaseActivity({ platform, organizationId, item, request, selected
       }
       setPostError(error instanceof ApiError && error.status === 400
         ? "The selection couldn’t be verified. Update or remove it and try again."
-        : "Couldn’t send your message. Your draft is ready to retry.");
+        : audience === "REVIEWER"
+          ? "Couldn’t save your review note. Your draft is ready to retry."
+          : "Couldn’t send your message. Your draft is ready to retry.");
       if (needsCaseReload(error)) stale.current?.();
     } finally { setSending(false); }
   }
@@ -352,11 +354,11 @@ export function CaseActivity({ platform, organizationId, item, request, selected
     <div className="maintenance-activity-toolbar">
       <div className="island-seg" role="group" aria-label="Case activity views">
         {item.discussionAvailable && <button type="button" aria-pressed={feed === "discussion"}
-          onClick={() => onSelect("discussion")}>Discussion</button>}
+          onClick={() => onSelect("discussion")}>{canAskReporter ? "Discussion" : "Review notes"}</button>}
         <button type="button" aria-pressed={feed === "audit"} onClick={() => onSelect("audit")}>Audit history</button>
       </div>
       <button type="button" className="maintenance-text-button maintenance-activity-refresh" onClick={() => setRefresh(current => current + 1)}
-        aria-label={channel ? "Refresh messages" : "Refresh audit history"}><Icon name="refresh" size={14} /></button>
+        aria-label={channel === "REVIEWER" ? "Refresh review notes" : channel ? "Refresh messages" : "Refresh audit history"}><Icon name="refresh" size={14} /></button>
     </div>
     {channel ? <>
       {item.kind === "assigned" && canAskReporter && <div className="maintenance-chat-channels" data-channel={channel} role="group" aria-label="Discussion audience">
@@ -365,7 +367,7 @@ export function CaseActivity({ platform, organizationId, item, request, selected
         <button type="button" className="maintenance-text-button" aria-pressed={channel === "REVIEWER"} disabled={sending}
           onClick={() => { setAudience("REVIEWER"); setPostError(""); }}><Icon name="lock" size={13} />Reviewer notes</button>
       </div>}
-      <div className="maintenance-chat">
+      <div className="maintenance-chat" data-channel={channel}>
         <header className="maintenance-chat-recipient" id={sectionId + "-recipient"}>
           <span className="maintenance-chat-recipient-icon" aria-hidden="true">{recipient?.displayName
             ? initials(recipient.displayName)
@@ -393,8 +395,8 @@ export function CaseActivity({ platform, organizationId, item, request, selected
             }
           }}>
           {visible?.nextCursor && <button type="button" className="maintenance-text-button maintenance-chat-older" disabled={loadingMore}
-            onClick={() => void loadMore()}>{loadingMore ? "Loading…" : "Older messages"}</button>}
-          {!visible && !loadError && <p className="maintenance-chat-empty" role="status">Loading messages…</p>}
+            onClick={() => void loadMore()}>{loadingMore ? "Loading…" : channel === "REVIEWER" ? "Older notes" : "Older messages"}</button>}
+          {!visible && !loadError && <p className="maintenance-chat-empty" role="status">{channel === "REVIEWER" ? "Loading notes…" : "Loading messages…"}</p>}
           {visible && chatMessages.length === 0 && <p className="maintenance-chat-empty">
             <Icon name={channel === "REPORTER" ? "chat" : "edit"} size={19} />
             {channel === "REPORTER" ? "No messages yet." : "No review notes yet."}

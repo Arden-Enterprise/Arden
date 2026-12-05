@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MaintenanceCaseScreen } from "../src/maintenance/MaintenanceCaseScreen";
@@ -107,9 +109,71 @@ describe("maintenance case screen", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Audit history" }));
     await waitFor(() => expect(read).toHaveBeenCalledWith("web", "org", item.caseId, "audit", undefined, undefined));
-    fireEvent.click(screen.getByRole("button", { name: "View discussion" }));
+    fireEvent.click(screen.getByRole("button", { name: "View review notes" }));
     expect(document.activeElement?.getAttribute("aria-label")).toBe("Case activity");
     expect((await screen.findByRole("button", { name: "Jump to passage" })).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("labels reviewer-started cases as Maintenance review with Review notes instead of Discussion", async () => {
+    const versionId = "10000000-0000-4000-8000-000000000001";
+    const internalCase: MaintenanceCase = {
+      ...item,
+      activityAvailable: true,
+      discussionAvailable: true,
+      hasReporter: false,
+      publishedVersionId: versionId,
+      revision: 2,
+    };
+    vi.spyOn(maintenance, "listCaseActivity").mockResolvedValue({
+      nextCursor: null,
+      items: [{
+        sequence: 2, occurredAt: "2026-12-05T00:00:00Z", author: "Reviewer", audience: "REVIEWER", mine: true,
+        message: "Double-check section 2 against the updated handbook.",
+      }],
+    });
+    render(<MaintenanceCaseScreen item={internalCase} platform="web" organizationId="org" history={null}
+      loading={false} error="" busy={false} onOpenReported={vi.fn()}
+      onBack={vi.fn()} onClaim={vi.fn()} onResolve={vi.fn()} onReassign={vi.fn()} onMoreHistory={vi.fn()} onRetry={vi.fn()} />);
+
+    expect(screen.getByText("Maintenance review")).toBeTruthy();
+    expect(screen.queryByText("Reader report")).toBeNull();
+    expect(screen.getByRole("button", { name: "Review notes" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByRole("button", { name: "Discussion" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reporter chat" })).toBeNull();
+    expect(screen.getByRole("button", { name: "View review notes" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "View discussion" })).toBeNull();
+    const note = await screen.findByRole("article", { name: "Your review note" });
+    expect(note.closest(".maintenance-chat")?.getAttribute("data-channel")).toBe("REVIEWER");
+  });
+
+  it("keeps Reader report and Discussion labels on reader-reported cases and avoids a nested rail scrollbar", async () => {
+    const versionId = "10000000-0000-4000-8000-000000000001";
+    const readerCase: MaintenanceCase = {
+      ...item,
+      activityAvailable: true,
+      discussionAvailable: true,
+      hasReporter: true,
+      publishedVersionId: versionId,
+      revision: 2,
+    };
+    vi.spyOn(maintenance, "listCaseActivity").mockResolvedValue({
+      nextCursor: null,
+      recipient: { role: "Reporter", displayName: "Synthetic Reporter", assigned: true },
+      items: [],
+    });
+    render(<MaintenanceCaseScreen item={readerCase} platform="web" organizationId="org" history={null}
+      loading={false} error="" busy={false} onOpenReported={vi.fn()}
+      onBack={vi.fn()} onClaim={vi.fn()} onResolve={vi.fn()} onReassign={vi.fn()} onMoreHistory={vi.fn()} onRetry={vi.fn()} />);
+
+    expect(screen.getByText("Reader report")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Discussion" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "View discussion" })).toBeTruthy();
+    expect(await screen.findByText("To Synthetic Reporter")).toBeTruthy();
+    expect(document.querySelector(".maintenance-chat")?.getAttribute("data-channel")).toBe("REPORTER");
+
+    const css = readFileSync(resolve(process.cwd(), "src/styles/maintenance.css"), "utf8");
+    expect(css).not.toMatch(/\.case-aside:has\(\.maintenance-activity\)\s*\{[^}]*overflow-y:\s*auto/);
+    expect(css).not.toMatch(/\.case-aside\s*\{[^}]*position:\s*sticky/);
   });
 
   it("keeps the reporter explanation and reviewer rationale as separate labeled notes", () => {
