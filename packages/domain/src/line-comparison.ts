@@ -9,10 +9,39 @@ function linesOf(value: string): string[] {
 /** Largest changed region compared exactly; beyond it the caller falls back to manual originals. */
 export const maximumDiffCells = 4_000_000;
 
-/** Deterministic line diff. Layout-only line endings are normalized. Case and punctuation stay. Null when too large. */
-export function compareLines(before: string, after: string): DiffRow[] | null {
+const stripLinePadding = (line: string): string => line.replace(/[\t \u00a0]+$/u, "");
+
+/** Deterministic line diff. Null when the changed region exceeds the comparison limit. */
+export function compareLines(before: string, after: string, options?: { ignoreTrailingPadding?: boolean }): DiffRow[] | null {
   const left = linesOf(before);
   const right = linesOf(after);
+  if (options?.ignoreTrailingPadding) return compareLineSequences(left.map(stripLinePadding), right.map(stripLinePadding));
+  return compareLineSequences(left, right);
+}
+
+/** Rebuild a displayed comparison from Core rows to account for older responses with PDF line padding. */
+export function reconcileLinePadding(rows: readonly DiffRow[]): readonly DiffRow[] {
+  if (!rows.some(row => (row.kind === "added" || row.kind === "removed") && stripLinePadding(row.text) !== row.text)) return rows;
+  const left: string[] = [];
+  const right: string[] = [];
+  for (const row of rows) {
+    if (row.kind === "collapsed") {
+      if (!row.hidden) return rows;
+      for (const line of row.hidden) {
+        const text = stripLinePadding(line);
+        left.push(text);
+        right.push(text);
+      }
+      continue;
+    }
+    const text = stripLinePadding(row.text);
+    if (row.kind !== "added") left.push(text);
+    if (row.kind !== "removed") right.push(text);
+  }
+  return compareLineSequences(left, right) ?? rows;
+}
+
+function compareLineSequences(left: string[], right: string[]): DiffRow[] | null {
   let start = 0;
   while (start < left.length && start < right.length && left[start] === right[start]) start += 1;
   let leftEnd = left.length;

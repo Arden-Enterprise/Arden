@@ -127,6 +127,7 @@ describe("PDF reader failure and teardown", () => {
 
     // Expected scrollTop delta: page3.top (1716) - scroller.top (100) - pagePadding (16) = 1600.
     await waitFor(() => expect(scroller.scrollTop).toBe(1600));
+    expect(view.container.querySelector('[data-page-focus="true"]')).toBe(page3);
     expect(view.container.querySelectorAll("mark.pdf-citation-mark")).toHaveLength(0);
   });
 

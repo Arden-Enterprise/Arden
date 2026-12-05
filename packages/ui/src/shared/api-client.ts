@@ -20,9 +20,10 @@ import type {
 
 export type TargetReaders = { mode: "ORGANIZATION" | "DEPARTMENT" | "SELECTED_MEMBERS";
   departmentId: string | null; memberIds: string[] };
+export type MaintenanceCorrectionLocation = { page: number; offset: number; length: number; contentHash: string };
 export type NotificationTarget = { view: "review-queue"; id: string } | { view: "knowledge"; publicationId?: string }
   /** Decision 0032/0044: Submissions or direct draft editor when `openDraft` is set (Owner Dept handoff). */
-  | { view: "contribution"; documentId: string; openDraft?: boolean }
+  | { view: "contribution"; documentId: string; openDraft?: boolean; correction?: MaintenanceCorrectionLocation }
   /** Decision 0034: a private item shared directly with this member. */
   | { view: "shared-item"; itemId: string }
   | { view: "reported-case"; caseId: string }

@@ -67,6 +67,7 @@ const knowledgeDocumentRelationshipRemovePath = new RegExp(`^/api/v1/organizatio
 const maintenanceCollection = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases$`);
 const maintenanceCase = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}$`);
 const maintenanceHistory = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/history$`);
+const maintenanceActivity = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/activity$`);
 const maintenanceReviewers = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/reviewers$`);
 const maintenanceVersions = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/versions(?:/${uuid})?$`);
 const maintenancePublicationRequests = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/publication-requests$`);
@@ -76,7 +77,7 @@ const maintenanceLinkSuggestions = new RegExp(`^/api/v1/organizations/${uuid}/kn
 const maintenanceLinkAction = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/links/${uuid}/(confirm|dismiss)$`);
 const maintenanceAnalysis = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/analysis$`);
 const maintenanceCompare = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/compare$`);
-const maintenanceCommand = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/(claim|reassign|decisions|compare|messages|handoff|publication-confirmation|publication-link|links|analysis|analysis-cancellation)$`);
+const maintenanceCommand = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/(claim|reassign|decisions|compare|messages|discussion|handoff|publication-confirmation|publication-link|links|analysis|analysis-cancellation)$`);
 const closedReportQuery = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/reports$`);
 const aiAnswerPath = new RegExp(`^/api/v1/organizations/${uuid}/ai/answers$`);
 const writingActionPath = new RegExp(`^/api/v1/organizations/${uuid}/ai/writing-actions$`);
@@ -560,9 +561,16 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
     && maintenanceListQuery(url);
   const maintenanceCreate = maintenanceCollection.test(url.pathname) && request.method === "POST"
     && Boolean(request.body) && Boolean(request.idempotencyKey) && !request.ifMatch && !url.search;
-  const maintenanceRead = (maintenanceCase.test(url.pathname) || maintenanceHistory.test(url.pathname) || maintenanceReviewers.test(url.pathname) || maintenanceVersions.test(url.pathname) || maintenancePublicationRequests.test(url.pathname) || maintenanceLinks.test(url.pathname) || maintenanceLinkSuggestions.test(url.pathname) || maintenanceAnalysis.test(url.pathname))
+  const activityQuery = maintenanceActivity.test(url.pathname)
+    && url.searchParams.getAll("feed").length === 1 && ["discussion", "audit"].includes(url.searchParams.get("feed") ?? "")
+    && url.searchParams.getAll("cursor").length <= 1 && /^[0-9]{1,16}$/.test(url.searchParams.get("cursor") ?? "0")
+    && url.searchParams.getAll("channel").length <= 1
+    && (!url.searchParams.has("channel") || (url.searchParams.get("feed") === "discussion"
+      && ["REPORTER", "REVIEWER"].includes(url.searchParams.get("channel") ?? "")))
+    && [...url.searchParams.keys()].every((key) => key === "feed" || key === "cursor" || key === "channel");
+  const maintenanceRead = (activityQuery || maintenanceCase.test(url.pathname) || maintenanceHistory.test(url.pathname) || maintenanceReviewers.test(url.pathname) || maintenanceVersions.test(url.pathname) || maintenancePublicationRequests.test(url.pathname) || maintenanceLinks.test(url.pathname) || maintenanceLinkSuggestions.test(url.pathname) || maintenanceAnalysis.test(url.pathname))
     && request.method === "GET" && !request.body && !request.ifMatch && !request.idempotencyKey
-    && (!url.search || (maintenanceHistory.test(url.pathname) && [...url.searchParams.keys()].every((key) => key === "cursor")));
+    && (!url.search || activityQuery || (maintenanceHistory.test(url.pathname) && [...url.searchParams.keys()].every((key) => key === "cursor")));
   const knowledgeGraphGet = knowledgeGraphPath.test(url.pathname) && request.method === "GET"
     && request.body === undefined && !request.ifMatch && !request.idempotencyKey && graphQuery(url);
   const knowledgeDocumentRelationshipCreate = knowledgeDocumentRelationshipsPath.test(url.pathname)

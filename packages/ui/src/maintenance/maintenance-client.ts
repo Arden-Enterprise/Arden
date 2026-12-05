@@ -1,5 +1,6 @@
 import { apiRequest } from "../shared/api-client";
 import type { Platform } from "../shared/types";
+import type { DiffRow } from "@arden/domain";
 
 export type ReporterStatus = "Submitted" | "In Progress" | "Resolved";
 export type MaintenanceCase = {
@@ -35,7 +36,42 @@ export type MaintenanceCase = {
   analysisAvailable?: boolean;
   /** The linked evidence names the applicable outcome; the confirmation write uses the same rule. */
   publicationReady?: boolean;
+  activityAvailable?: true;
+  discussionAvailable?: true;
+  hasReporter?: boolean;
 };
+
+export type DiscussionAudience = "REVIEWER" | "REPORTER";
+export type DiscussionAnchor = { versionId: string; page?: number; passage?: string };
+export type DiscussionRecipient = { role: "Reporter" | "Assigned reviewer"; displayName: string | null; assigned: boolean };
+export type CaseActivityItem = {
+  sequence: number;
+  message: string;
+  occurredAt: string;
+} & ({ actor: "Reviewer" | "Reporter" | "System" } | {
+  author: "Reviewer" | "Reporter";
+  audience: DiscussionAudience | "OWNER_DEPARTMENT";
+  mine: boolean;
+  anchor?: DiscussionAnchor;
+});
+
+export type CaseActivityPage = { items: CaseActivityItem[]; nextCursor: string | null; recipient?: DiscussionRecipient };
+
+export function listCaseActivity(platform: Platform, organizationId: string, caseId: string,
+  feed: "discussion" | "audit", cursor?: string, channel?: DiscussionAudience): Promise<CaseActivityPage> {
+  const query = new URLSearchParams({ feed });
+  if (cursor) query.set("cursor", cursor);
+  if (channel) query.set("channel", channel);
+  return apiRequest(platform, `${base(organizationId)}/cases/${caseId}/activity?${query}`);
+}
+
+export function postCaseDiscussion(platform: Platform, organizationId: string, caseId: string,
+  input: { expectedRevision: number; audience: DiscussionAudience; message: string; anchor?: DiscussionAnchor },
+  idempotencyKey: string): Promise<MaintenanceCase> {
+  return apiRequest(platform, `${base(organizationId)}/cases/${caseId}/discussion`, {
+    method: "POST", headers: { "Idempotency-Key": idempotencyKey }, body: JSON.stringify(input),
+  });
+}
 export type MaintenanceCasePage = {
   items: MaintenanceCase[];
   nextCursor: string | null;
@@ -199,7 +235,7 @@ export type MaintenanceComparison =
   | { unavailable: true; reason?: "NO_TEXT" | "TOO_LARGE" }
   | {
     unavailable: false; fromVersionId: string; toVersionId: string;
-    rows: Array<{ kind: "added" | "removed" | "context" | "collapsed"; text: string }>;
+    rows: DiffRow[];
   };
 
 export function listMaintenanceVersions(platform: Platform, organizationId: string, caseId: string): Promise<{
@@ -258,7 +294,7 @@ export function listMaintenancePublicationRequests(platform: Platform, organizat
 }
 
 export function handoffMaintenanceToOwnerDepartment(platform: Platform, organizationId: string, caseId: string,
-  input: { expectedRevision: number; note: string }, idempotencyKey: string): Promise<MaintenanceCase & { handoffNotifiedCount?: number }> {
+  input: { expectedRevision: number; note: string; anchor?: DiscussionAnchor }, idempotencyKey: string): Promise<MaintenanceCase & { handoffNotifiedCount?: number }> {
   return apiRequest(platform, `${base(organizationId)}/cases/${caseId}/handoff`, {
     method: "POST", headers: { "Idempotency-Key": idempotencyKey }, body: JSON.stringify(input),
   });

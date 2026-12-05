@@ -50,7 +50,7 @@ const reply = value => process.stdout.write(JSON.stringify(value) + "\n");
     const doc = await task.promise;
     const targetPage = workerData.page;
     if (targetPage !== undefined && (targetPage < 1 || targetPage > doc.numPages)) {
-      reply({ reason: "PAGE_OUT_OF_RANGE" }); return;
+      reply({ reason: workerData.report ? "PAGE_OUT_OF_RANGE" : "NO_TEXT" }); return;
     }
     if (workerData.report === "page") { reply({ text: "" }); return; }
     if (doc.numPages > 500) { reply({ reason: "TOO_LARGE" }); return; }
@@ -80,7 +80,16 @@ const reply = value => process.stdout.write(JSON.stringify(value) + "\n");
 
 /** Local preparation only: no URLs, AI service or persistent extracted text. */
 export async function extractPdfComparisonText(bytes: Uint8Array): Promise<ComparableText> {
-  const result = await extract(bytes);
+  return extractComparable(bytes);
+}
+
+/** Validate a page locator and read text from that page under the same extraction limits. */
+export async function extractPdfCasePage(bytes: Uint8Array, page: number): Promise<ComparableText> {
+  return extractComparable(bytes, page);
+}
+
+async function extractComparable(bytes: Uint8Array, page?: number): Promise<ComparableText> {
+  const result = await extract(bytes, page);
   return "reason" in result && result.reason === "PAGE_OUT_OF_RANGE" ? { reason: "NO_TEXT" } : result;
 }
 

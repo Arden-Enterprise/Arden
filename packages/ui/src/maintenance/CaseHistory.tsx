@@ -7,15 +7,16 @@ function historyTime(value: string) {
   return Number.isNaN(date.getTime()) ? value : timeFormat.format(date);
 }
 
-export function CaseHistory({ history, loading, error, onMore, onRetry }: {
+export function CaseHistory({ history, loading, error, onMore, onRetry, showHeading = true }: {
   history: MaintenanceHistory | null;
   loading: boolean;
   error: string;
   onMore: () => void;
   onRetry: () => void;
+  showHeading?: boolean;
 }) {
-  return <section className="maintenance-rail-section" aria-labelledby="case-history-title">
-    <h3 id="case-history-title">Audit history</h3>
+  return <section className="maintenance-rail-section" aria-labelledby={showHeading ? "case-history-title" : undefined}>
+    {showHeading && <h3 id="case-history-title">Audit history</h3>}
     {loading && <p className="maintenance-rail-copy" role="status" aria-busy="true">Loading history…</p>}
     {error && <div className="maintenance-inline-error" role="alert">
       <p className="field-error">{error}</p>

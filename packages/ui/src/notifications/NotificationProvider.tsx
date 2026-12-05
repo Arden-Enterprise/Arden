@@ -23,7 +23,7 @@ type NotificationContextValue = {
   loadMore: () => Promise<void>;
   markRead: (id: string) => Promise<void>;
   markAllRead: () => Promise<void>;
-  openTarget: (target: NonNullable<NotificationItem["target"]>) => void;
+  openTarget: (target: NonNullable<NotificationItem["target"]>, notice?: NotificationItem) => void;
 };
 
 const NotificationContext = createContext<NotificationContextValue | null>(null);
@@ -47,7 +47,7 @@ function realtimeWebSocketEndpoint(endpoint: string): string {
 export function NotificationProvider(props: {
   platform: Platform;
   organizationId: string | null;
-  onOpenTarget: (target: NonNullable<NotificationItem["target"]>) => void;
+  onOpenTarget: (target: NonNullable<NotificationItem["target"]>, notice?: NotificationItem) => void;
   onDataChanged?: () => void;
   children: ReactNode;
 }) {
@@ -57,7 +57,7 @@ export function NotificationProvider(props: {
 function ScopedNotificationProvider({ platform, organizationId, onOpenTarget, onDataChanged, children }: {
   platform: Platform;
   organizationId: string | null;
-  onOpenTarget: (target: NonNullable<NotificationItem["target"]>) => void;
+  onOpenTarget: (target: NonNullable<NotificationItem["target"]>, notice?: NotificationItem) => void;
   onDataChanged?: () => void;
   children: ReactNode;
 }) {

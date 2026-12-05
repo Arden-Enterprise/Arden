@@ -290,8 +290,63 @@ describe.skipIf(!adminUrl)("maintenance manual path on disposable PostgreSQL", (
     expect(choices).toContainEqual({ membershipId: next.membershipId, displayName: "Synthetic Next" });
     expect(choices.some((item) => item.membershipId === author.membershipId)).toBe(false);
     const former = winner.assigneeMembershipId === reviewer.membershipId ? reviewer : rival;
+    const privateNote = {
+      expectedRevision: winner.revision, audience: "REVIEWER" as const, message: "Internal correction.",
+      anchor: { versionId, page: 1, passage: "Line 2" },
+    };
+    const command = randomUUID();
+    await expect(service.postDiscussion(former.userId, org, created.caseId, {
+      ...privateNote, anchor: { versionId, page: 1, passage: "Text absent from the pinned version." },
+    }, randomUUID())).rejects.toMatchObject({ code: "INVALID" });
+    await service.postDiscussion(former.userId, org, created.caseId, privateNote, command);
+    await service.postDiscussion(former.userId, org, created.caseId, privateNote, command);
+    await service.postDiscussion(former.userId, org, created.caseId, {
+      ...privateNote, audience: "REPORTER", message: "Which line needs changing?",
+    }, randomUUID());
+    await expect(service.postDiscussion(reporter.userId, org, created.caseId, privateNote, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
+    await service.postDiscussion(reporter.userId, org, created.caseId, {
+      expectedRevision: winner.revision, audience: "REPORTER", message: "Line 2 needs the correction.",
+    }, randomUUID());
+    const reporterDiscussion = await service.listActivity(reporter.userId, org, created.caseId, "discussion", null);
+    expect(reporterDiscussion.items).toMatchObject([
+      { message: "Which line needs changing?", anchor: { versionId, page: 1, passage: "Line 2" } },
+      { message: "Line 2 needs the correction.", author: "Reporter" },
+    ]);
+    const reviewerDiscussion = await service.listActivity(former.userId, org, created.caseId, "discussion", null);
+    expect(reviewerDiscussion.items.filter(item => item.message === "Internal correction.")).toHaveLength(1);
+    const reporterChat = await service.listActivity(reporter.userId, org, created.caseId, "discussion", null, "REPORTER");
+    expect(reporterChat.recipient).toMatchObject({ role: "Assigned reviewer", assigned: true, displayName: expect.stringMatching(/^Synthetic /) });
+    expect(reporterChat.items).toMatchObject([{ mine: false }, { mine: true }]);
+    const reviewerChat = await service.listActivity(former.userId, org, created.caseId, "discussion", null, "REPORTER");
+    expect(reviewerChat.recipient).toEqual({ role: "Reporter", assigned: true, displayName: "Synthetic Reporter" });
+    expect(reviewerChat.items).toMatchObject([{ mine: true }, { mine: false }]);
+    const notes = await service.listActivity(former.userId, org, created.caseId, "discussion", null, "REVIEWER");
+    expect(notes.items).toMatchObject([{ mine: true, message: "Internal correction." }]);
+    await expect(service.listActivity(reporter.userId, org, created.caseId, "discussion", null, "REVIEWER"))
+      .rejects.toMatchObject({ code: "DENIED" });
+    await adminPool!.query(`INSERT INTO arden.case_event
+      (id, organization_id, case_id, sequence, actor_id, event_type, visibility, message, details, occurred_at)
+      SELECT gen_random_uuid(), $1, $2, initial.sequence + n, $3, 'MESSAGE', 'PUBLIC', 'Reporter replied.',
+        jsonb_build_object('kind', 'COMMENT', 'audience', 'REPORTER', 'body', 'Follow-up ' || n), now()
+      FROM (SELECT max(sequence) AS sequence FROM arden.case_event WHERE case_id=$2) initial
+      CROSS JOIN generate_series(1, 21) n`, [org, created.caseId, reporter.membershipId]);
+    const latest = await service.listActivity(reporter.userId, org, created.caseId, "discussion", null, "REPORTER");
+    expect(latest.items).toHaveLength(20);
+    expect(latest.items[0]?.message).toBe("Follow-up 2");
+    expect(latest.items.at(-1)?.message).toBe("Follow-up 21");
+    expect(latest.nextCursor).toBe(String(latest.items[0]?.sequence));
+    const earlier = await service.listActivity(reporter.userId, org, created.caseId, "discussion", latest.nextCursor, "REPORTER");
+    expect(earlier.items.map(entry => entry.message)).toEqual(["Which line needs changing?", "Line 2 needs the correction.", "Follow-up 1"]);
+    await expect(service.listActivity(admin.userId, org, created.caseId, "discussion", null)).rejects.toMatchObject({ code: "DENIED" });
+    const timeline = await service.listActivity(former.userId, org, created.caseId, "audit", null);
+    expect(timeline.items.map(item => item.message)).toEqual(["Case submitted.", "Review claimed."]);
     const moved = await service.reassignCase(admin.userId, org, created.caseId, winner.revision, next.membershipId, "Coverage changed.", randomUUID());
     if (moved.kind !== "assigned") throw new Error("expected the admin to see the reassigned case");
+    await expect(service.listActivity(former.userId, org, created.caseId, "discussion", null)).rejects.toMatchObject({ code: "DENIED" });
+    await expect(service.listActivity(next.userId, org, created.caseId, "discussion", null))
+      .resolves.toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ message: "Internal correction." })]) });
+    await expect(service.listActivity(next.userId, org, created.caseId, "discussion", null, "REVIEWER"))
+      .resolves.toMatchObject({ items: [{ mine: false, message: "Internal correction." }] });
     await expect(service.decideNoChange(former.userId, org, created.caseId, winner.revision,
       "Nothing to change.", "Former reviewer note.", randomUUID())).rejects.toMatchObject({ code: "DENIED" });
     await expect(service.decideNoChange(next.userId, org, created.caseId, winner.revision,
@@ -300,8 +355,11 @@ describe.skipIf(!adminUrl)("maintenance manual path on disposable PostgreSQL", (
       "The published step is still correct.", "Checked the source note.", randomUUID());
     expect(resolved).toMatchObject({ reporterStatus: "Resolved" });
     const reporterHistory = await service.listHistory(reporter.userId, org, created.caseId, null);
-    expect(reporterHistory.items.map((item) => item.message)).toContain("The published step is still correct.");
-    expect(reporterHistory.items.map((item) => item.message)).not.toContain("Checked the source note.");
+    expect(reporterHistory.nextCursor).not.toBeNull();
+    const reporterHistoryTail = await service.listHistory(reporter.userId, org, created.caseId, reporterHistory.nextCursor);
+    const reporterHistoryMessages = [...reporterHistory.items, ...reporterHistoryTail.items].map(item => item.message);
+    expect(reporterHistoryMessages).toContain("The published step is still correct.");
+    expect(reporterHistoryMessages).not.toContain("Checked the source note.");
     const firstPage = await service.listHistory(next.userId, org, created.caseId, null);
     expect(firstPage.items.length).toBeGreaterThan(0);
 
@@ -309,6 +367,7 @@ describe.skipIf(!adminUrl)("maintenance manual path on disposable PostgreSQL", (
     const hidden = await service.getCase(reporter.userId, org, created.caseId);
     expect(hidden).toEqual({ kind: "minimal", caseId: created.caseId, reporterStatus: "Resolved", unread: false });
     await expect(service.listHistory(reporter.userId, org, created.caseId, null)).resolves.toEqual({ items: [], nextCursor: null });
+    await expect(service.listActivity(reporter.userId, org, created.caseId, "discussion", null)).resolves.toEqual({ items: [], nextCursor: null });
   }, 30_000);
 
   it("enforces ADR 0045 Root/IAM governance, expiry, RLS hardening, and batched pagination (T-19)", async () => {
@@ -328,7 +387,8 @@ describe.skipIf(!adminUrl)("maintenance manual path on disposable PostgreSQL", (
       await setupClient.query(`DELETE FROM role_assignment WHERE membership_id = $1`, [rootActor.membershipId]);
       await setupClient.query(`DELETE FROM membership WHERE id = $1`, [rootActor.membershipId]);
       await setupClient.query(`DELETE FROM account WHERE id = $1`, [rootActor.userId]);
-      await setupClient.query(`INSERT INTO account (id, email, full_name) VALUES ($1, 'flow4-root@example.test', 'Synthetic Root')`, [rootActor.userId]);
+      await setupClient.query(`INSERT INTO account (id, email, full_name) VALUES ($1, $2, 'Synthetic Root')`,
+        [rootActor.userId, `root+${rootActor.userId}@root.arden.invalid`]);
       await setupClient.query(`INSERT INTO membership (id, organization_id, account_id) VALUES ($1, $2, $3)`, [rootActor.membershipId, org, rootActor.userId]);
       const scopeRow = await setupClient.query<{ id: string }>(`SELECT id FROM access_scope WHERE organization_id = $1 AND scope = 'ORGANIZATION' LIMIT 1`, [org]);
       const scopeId = scopeRow.rows[0]!.id;
@@ -386,6 +446,8 @@ describe.skipIf(!adminUrl)("maintenance manual path on disposable PostgreSQL", (
        WHERE organization_id = $1 AND event_type = 'DOCUMENT_INSPECTED' AND resource_id = $2`, [org, documentId]);
     expect(b4Notice.rows.map((r) => r.recipient_id)).toContain(author.membershipId);
     const rootClaimed = await service.claimCase(rootActor.userId, org, c1.caseId, 1, randomUUID());
+    await expect(service.listActivity(reporter.userId, org, c1.caseId, "discussion", null, "REPORTER"))
+      .resolves.toMatchObject({ recipient: { role: "Assigned reviewer", assigned: true, displayName: null } });
     if (rootClaimed.kind !== "assigned") throw new Error("expected assigned for Root");
     await service.decideNoChange(rootActor.userId, org, c1.caseId, rootClaimed.revision,
       "Verified accurate.", "Root verified directly.", randomUUID());

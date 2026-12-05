@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MaintenanceCaseScreen } from "../src/maintenance/MaintenanceCaseScreen";
 import type { MaintenanceCase } from "../src/maintenance/maintenance-client";
+import * as maintenance from "../src/maintenance/maintenance-client";
 
 vi.mock("../src/knowledge/PdfReader", () => ({
   PdfReader: ({ title, base64 }: { title: string; base64: string }) => <div data-testid="mock-pdf-reader" data-title={title} data-base64={base64}>PDF viewer</div>,
@@ -20,12 +21,103 @@ const item: MaintenanceCase = {
   canReassign: false,
 };
 
+function chooseAction(label: string) {
+  if (!screen.queryByRole("button", { name: label })) fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+  fireEvent.click(screen.getByRole("button", { name: label }));
+}
+
 describe("maintenance case screen", () => {
+  it("sends a selected passage to the explicit audience and opens the audit separately", async () => {
+    const versionId = "10000000-0000-4000-8000-000000000001";
+    const activeCase = { ...item, activityAvailable: true as const, discussionAvailable: true as const,
+      hasReporter: true, publishedVersionId: versionId, revision: 2 };
+    const write = vi.spyOn(maintenance, "postCaseDiscussion").mockResolvedValue(activeCase);
+    const read = vi.spyOn(maintenance, "listCaseActivity").mockImplementation(async (_platform, _org, _case, feed) => ({
+      items: feed === "audit" ? [{ sequence: 1, occurredAt: "2026-12-05T00:00:00Z", message: "Review claimed.", actor: "Reviewer" }] : [],
+      nextCursor: null,
+    }));
+    render(<MaintenanceCaseScreen item={activeCase} platform="web" organizationId="org" history={null}
+      loading={false} error="" busy={false} original={{ unavailable: false, label: "1.0", versionId, text: "Check the old step." }}
+      onBack={vi.fn()} onClaim={vi.fn()} onResolve={vi.fn()} onReassign={vi.fn()} onMoreHistory={vi.fn()} onRetry={vi.fn()} />);
+    const source = screen.getByText("Check the old step.");
+    const range = document.createRange();
+    range.selectNodeContents(source);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+    fireEvent.pointerUp(source);
+    fireEvent.click(screen.getByRole("button", { name: "Comment on selection" }));
+    expect(document.querySelector("mark.maintenance-citation-mark")?.textContent).toBe("Check the old step.");
+    expect(screen.getByRole("button", { name: "Reviewer notes" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText("Visible to the assigned reviewer")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Reporter chat" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Message" }), { target: { value: "Is this the step you meant?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send to reporter" }));
+    await waitFor(() => expect(write).toHaveBeenCalledWith("web", "org", item.caseId, {
+      expectedRevision: 2, audience: "REPORTER", message: "Is this the step you meant?",
+      anchor: { versionId, passage: "Check the old step." },
+    }, expect.any(String)));
+    fireEvent.click(screen.getByRole("button", { name: "Audit history" }));
+    expect(await screen.findByText("Review claimed.")).toBeTruthy();
+    expect(read).toHaveBeenCalledWith("web", "org", item.caseId, "audit", undefined, undefined);
+    window.getSelection()?.removeAllRanges();
+  });
+
+  it("shows the named recipient and uses message ownership for the two sides", async () => {
+    const activeCase = { ...item, kind: "reporter" as const, activityAvailable: true as const, discussionAvailable: true as const, revision: 2 };
+    vi.spyOn(maintenance, "listCaseActivity").mockResolvedValue({ nextCursor: null,
+      recipient: { role: "Assigned reviewer", displayName: "Sam Patel", assigned: true },
+      items: [
+        { sequence: 2, occurredAt: "2026-12-05T00:00:00Z", author: "Reviewer", audience: "REPORTER", mine: false, message: "Which page?" },
+        { sequence: 3, occurredAt: "2026-12-05T00:01:00Z", author: "Reporter", audience: "REPORTER", mine: true, message: "Page seven." },
+      ] });
+    render(<MaintenanceCaseScreen item={activeCase} platform="web" organizationId="org" history={null}
+      loading={false} error="" busy={false} onBack={vi.fn()} onClaim={vi.fn()} onResolve={vi.fn()} onReassign={vi.fn()}
+      onMoreHistory={vi.fn()} onRetry={vi.fn()} />);
+    expect(await screen.findByText("To Sam Patel")).toBeTruthy();
+    expect(screen.getByText("Which page?").closest("li")?.dataset.mine).toBe("false");
+    expect(screen.getByText("Page seven.").closest("li")?.dataset.mine).toBe("true");
+    expect(screen.getByRole("textbox", { name: "Message" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Reviewer notes" })).toBeNull();
+  });
+
+  it("selects a side comment and highlights its saved passage across source line breaks", async () => {
+    const versionId = "10000000-0000-4000-8000-000000000001";
+    const anchor = { versionId, passage: "Travel must be authorized." };
+    const activeCase = { ...item, activityAvailable: true as const, discussionAvailable: true as const,
+      publishedVersionId: versionId, revision: 2 };
+    const read = vi.spyOn(maintenance, "listCaseActivity").mockResolvedValue({ nextCursor: null, items: [{
+      sequence: 3, occurredAt: "2026-12-05T00:00:00Z", author: "Reviewer", audience: "REVIEWER", mine: true,
+      message: "Name the person who approves the request.", anchor,
+    }] });
+    const source = { unavailable: false as const, label: "1.0", versionId, text: "Policy\n\nTravel must be\n authorized." };
+    const open = vi.fn();
+    const actions = { onBack: vi.fn(), onClaim: vi.fn(), onResolve: vi.fn(), onReassign: vi.fn(), onMoreHistory: vi.fn(), onRetry: vi.fn() };
+    const view = (original: typeof source & { focusQuote?: string; focusId?: number }) => <MaintenanceCaseScreen
+      item={activeCase} platform="web" organizationId="org" history={null} loading={false} error="" busy={false}
+      original={original} onOpenDiscussionAnchor={open} {...actions} />;
+    const rendered = render(view(source));
+    const jump = await screen.findByRole("button", { name: "Jump to passage" });
+    fireEvent.click(jump);
+    expect(open).toHaveBeenCalledWith(anchor);
+    expect(jump.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText("Name the person who approves the request.").closest("article")?.dataset.active).toBe("true");
+    rendered.rerender(view({ ...source, focusQuote: anchor.passage, focusId: 1 }));
+    expect(document.querySelector("mark.maintenance-citation-mark")?.textContent).toBe("Travel must be\n authorized.");
+
+    fireEvent.click(screen.getByRole("button", { name: "Audit history" }));
+    await waitFor(() => expect(read).toHaveBeenCalledWith("web", "org", item.caseId, "audit", undefined, undefined));
+    fireEvent.click(screen.getByRole("button", { name: "View discussion" }));
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Case activity");
+    expect((await screen.findByRole("button", { name: "Jump to passage" })).getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("keeps the reporter explanation and reviewer rationale as separate labeled notes", () => {
     render(<MaintenanceCaseScreen item={item} history={{ items: [], nextCursor: null }} loading={false} error="" busy={false}
       onBack={() => undefined} onClaim={() => undefined} onResolve={() => undefined} onReassign={() => undefined}
       onMoreHistory={() => undefined} onRetry={() => undefined} />);
     expect(screen.getByRole("heading", { name: "IT Support Guide" })).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    chooseAction("Close without changes");
     expect(screen.getByLabelText("Reporter explanation").getAttribute("aria-describedby")).toBeTruthy();
     expect(screen.getByLabelText("Reviewer rationale").getAttribute("aria-describedby")).toBeTruthy();
     expect(screen.getByRole("button", { name: "No change needed" }).hasAttribute("disabled")).toBe(true);
@@ -38,6 +130,8 @@ describe("maintenance case screen", () => {
       loading={false} error="" busy={false} reviewers={[{ membershipId: "member-next", displayName: "Synthetic Next" }]}
       onBack={() => undefined} onClaim={() => undefined} onResolve={() => undefined} onReassign={() => undefined}
       onMoreHistory={() => undefined} onRetry={() => undefined} />);
+    expect(screen.queryByRole("combobox", { name: "Reviewer" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Reassign reviewer" }));
     const picker = screen.getByRole("combobox", { name: "Reviewer" });
     expect(picker.querySelector("option[value='member-next']")?.textContent).toBe("Synthetic Next");
     expect(screen.getByRole("button", { name: "Reassign" }).hasAttribute("disabled")).toBe(true);
@@ -50,7 +144,8 @@ describe("maintenance case screen", () => {
       onBack={() => undefined} onClaim={() => undefined} onResolve={() => undefined} onReassign={() => undefined}
       onAsk={async (message) => { sent.push(message); if (message === "Again") throw new Error("stale"); }}
       onMoreHistory={() => undefined} onRetry={() => undefined} />);
-    fireEvent.change(screen.getByLabelText("Question for the reporter"), { target: { value: "Which page?" } });
+    chooseAction("Ask reporter");
+    fireEvent.change(screen.getByRole("textbox", { name: "Question for the reporter" }), { target: { value: "Which page?" } });
     fireEvent.click(screen.getByRole("button", { name: "Ask" }));
     expect(sent).toEqual(["Which page?"]);
     expect(await screen.findByLabelText("Question for the reporter")).toHaveProperty("value", "");
@@ -58,6 +153,43 @@ describe("maintenance case screen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Ask" }));
     expect(sent).toEqual(["Which page?", "Again"]);
     expect(view.getByLabelText("Question for the reporter")).toHaveProperty("value", "Again");
+  });
+
+  it("shows one review action at a time and keeps typed notes when switching actions", () => {
+    render(<MaintenanceCaseScreen item={item} history={{ items: [], nextCursor: null }} loading={false} error="" busy={false}
+      onBack={vi.fn()} onClaim={vi.fn()} onResolve={vi.fn()} onReassign={vi.fn()}
+      onAsk={vi.fn()} onHandoffToOwnerDepartment={vi.fn()} onMoreHistory={vi.fn()} onRetry={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Request a correction" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Close without changes" })).toBeNull();
+    chooseAction("Ask reporter");
+    expect(document.activeElement).toBe(screen.getByRole("region", { name: "Selected case action" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Question for the reporter" }), { target: { value: "Which page?" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Request a correction" }));
+    expect(screen.getByRole("textbox", { name: "What needs to change?" })).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: "Question for the reporter" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Reviewer rationale" })).toBeNull();
+
+    chooseAction("Ask reporter");
+    expect(screen.getByRole("textbox", { name: "Question for the reporter" })).toHaveProperty("value", "Which page?");
+    fireEvent.click(screen.getByRole("button", { name: "Close action" }));
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "More actions" }));
+  });
+
+  it.each([
+    { status: "PENDING_REVIEW", publicationState: "NONE", message: "Replacement in review" },
+    { status: "APPROVED", publicationState: "PREPARING", message: "Waiting for the update to go live" },
+  ])("shows $message for a linked replacement and keeps a new correction request in More actions", ({ status, publicationState, message }) => {
+    render(<MaintenanceCaseScreen item={{ ...item, publicationLinkSubmissionId: "request-1" }}
+      publicationRequests={[{ submissionId: "request-1", title: item.title!, requestType: "CONTENT", status,
+        publicationState, versionLabel: "2.0", submittedAt: "2026-12-05T00:00:00Z" }]}
+      history={null} loading={false} error="" busy={false} onBack={vi.fn()} onClaim={vi.fn()} onResolve={vi.fn()}
+      onReassign={vi.fn()} onHandoffToOwnerDepartment={vi.fn()} onMoreHistory={vi.fn()} onRetry={vi.fn()} />);
+    expect(screen.getByText(message).getAttribute("role")).toBe("status");
+    expect(screen.queryByRole("button", { name: "Request a correction" })).toBeNull();
+    chooseAction("Request a correction");
+    expect(screen.getByRole("textbox", { name: "What needs to change?" })).toBeTruthy();
   });
 
   it("lets the reporter send a reply", async () => {
@@ -81,37 +213,66 @@ describe("maintenance case screen", () => {
       onOpenRelated={(caseId) => opened.push(caseId)}
       onBack={() => undefined} onClaim={() => undefined} onResolve={() => undefined} onReassign={() => undefined}
       onMoreHistory={() => undefined} onRetry={() => undefined} />);
+    expect(screen.queryByRole("button", { name: "Open IT Support Guide, Resolved" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Related cases" }));
     fireEvent.click(screen.getByRole("button", { name: "Open IT Support Guide, Resolved" }));
     expect(opened).toEqual(["44444444-4444-4444-8444-444444444444"]);
     expect(screen.getByText("Step 3 is wrong.")).toBeTruthy();
   });
 
-  it("keeps a published outcome closed until the proof applies and the publication is linked", () => {
-    const screenFor = (publicationProof: MaintenanceCase["publicationProof"], publicationLinkVersionId: string | null = null) =>
-      render(<MaintenanceCaseScreen item={{ ...item, publicationProof, publicationLinkVersionId, publicationReady: publicationLinkVersionId !== null }}
+  it("collapses audit history for reviewers and keeps its events and pagination", () => {
+    const onMoreHistory = vi.fn();
+    render(<MaintenanceCaseScreen item={item} history={{
+      items: [{ sequence: 1, eventType: "SUBMITTED", message: "Report submitted.", occurredAt: "2026-11-19T00:00:00Z" }],
+      nextCursor: "1",
+    }} loading={false} error="" busy={false} onBack={vi.fn()} onClaim={vi.fn()} onResolve={vi.fn()}
+      onReassign={vi.fn()} onRetry={vi.fn()} onMoreHistory={onMoreHistory} />);
+    const toggle = screen.getByRole("button", { name: "Audit history" });
+    const panel = document.getElementById(toggle.getAttribute("aria-controls") ?? "");
+    expect(panel?.getAttribute("aria-hidden")).toBe("true");
+    expect(screen.queryByRole("button", { name: "Load more history" })).toBeNull();
+    fireEvent.click(toggle);
+    expect(panel?.hasAttribute("inert")).toBe(false);
+    expect(screen.getByText("Report submitted.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Load more history" }));
+    expect(onMoreHistory).toHaveBeenCalledOnce();
+    fireEvent.click(toggle);
+    expect(panel?.hasAttribute("inert")).toBe(true);
+    expect(screen.queryByRole("button", { name: "Load more history" })).toBeNull();
+  });
+
+  it("offers confirmation only for linked, applicable proof and rechecks it before recording", () => {
+    const onConfirmPublication = vi.fn();
+    const caseFor = (publicationProof: MaintenanceCase["publicationProof"], publicationLinkVersionId: string | null = null) =>
+      <MaintenanceCaseScreen item={{ ...item, publicationProof, publicationLinkVersionId, publicationReady: publicationLinkVersionId !== null }}
         history={{ items: [], nextCursor: null }}
-        loading={false} error="" busy={false} onBack={() => undefined} onClaim={() => undefined} onResolve={() => undefined}
-        onReassign={() => undefined} onMoreHistory={() => undefined} onRetry={() => undefined} />);
-    const view = screenFor({ state: "rejected", outcome: null, publishedVersionId: "v3" });
-    expect(screen.queryByRole("button", { name: "Record published outcome" })).toBeNull();
+        loading={false} error="" busy={false} onBack={vi.fn()} onClaim={vi.fn()} onResolve={vi.fn()}
+        onReassign={vi.fn()} onMoreHistory={vi.fn()} onRetry={vi.fn()} onConfirmPublication={onConfirmPublication}
+        onLinkPublication={vi.fn()} />;
+    const view = render(caseFor({ state: "rejected", outcome: null, publishedVersionId: "v3" }));
+    expect(screen.queryByRole("button", { name: "Confirm resolution" })).toBeNull();
+    chooseAction("Link a replacement or withdrawal");
     expect(screen.getByText("The latest publication request was rejected. It can't close this case.")).toBeTruthy();
-    view.unmount();
-    const upcoming = screenFor({ state: "upcoming", outcome: null, publishedVersionId: "v4" });
-    expect(screen.queryByRole("button", { name: "Record published outcome" })).toBeNull();
+    view.rerender(caseFor({ state: "upcoming", outcome: null, publishedVersionId: "v4" }));
+    expect(screen.queryByRole("button", { name: "Confirm resolution" })).toBeNull();
     expect(screen.getByText(/not in effect yet/)).toBeTruthy();
-    upcoming.unmount();
-    const unlinked = screenFor({ state: "applicable", outcome: "UPDATED", publishedVersionId: "v4" });
+    const applicable = { state: "applicable", outcome: "UPDATED", publishedVersionId: "v4" } as const;
+    view.rerender(caseFor(applicable));
+    expect(screen.queryByRole("button", { name: "Confirm resolution" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Link the published update" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Use the published update" })).toBeTruthy();
+    view.rerender(caseFor(applicable, "v4"));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm resolution" }));
     fireEvent.change(screen.getByLabelText("Reporter explanation"), { target: { value: "Fixed in version 4." } });
     fireEvent.change(screen.getByLabelText("Reviewer rationale"), { target: { value: "Checked version 4." } });
+    expect(screen.queryByRole("button", { name: "Use the published update" })).toBeNull();
+
+    view.rerender(caseFor(applicable));
     expect(screen.getByRole("button", { name: "Record published outcome" }).hasAttribute("disabled")).toBe(true);
     expect(screen.getByText(/Link the applicable publication, or an approved request that produced it/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Link current publication" })).toBeTruthy();
-    unlinked.unmount();
-    screenFor({ state: "applicable", outcome: "UPDATED", publishedVersionId: "v4" }, "v4");
-    fireEvent.change(screen.getByLabelText("Reporter explanation"), { target: { value: "Fixed in version 4." } });
-    fireEvent.change(screen.getByLabelText("Reviewer rationale"), { target: { value: "Checked version 4." } });
-    expect(screen.getByRole("button", { name: "Record published outcome" }).hasAttribute("disabled")).toBe(false);
-    expect(screen.queryByRole("button", { name: "Link current publication" })).toBeNull();
+    view.rerender(caseFor(applicable, "v4"));
+    fireEvent.click(screen.getByRole("button", { name: "Record published outcome" }));
+    expect(onConfirmPublication).toHaveBeenCalledWith("Fixed in version 4.", "Checked version 4.");
   });
 
   it("moves between exact version pairs and jumps to the current pair", () => {
@@ -135,6 +296,7 @@ describe("maintenance case screen", () => {
       onBack: () => undefined, onClaim: () => undefined, onResolve: () => undefined, onReassign: () => undefined,
       onMoreHistory: () => undefined, onRetry: () => undefined };
     const view = render(<MaintenanceCaseScreen {...props} />);
+    chooseAction("Close without changes");
     fireEvent.change(screen.getByLabelText("Reporter explanation"), { target: { value: "Step 3 now names the right menu." } });
     fireEvent.change(screen.getByLabelText("Reviewer rationale"), { target: { value: "Checked against the current screens." } });
     view.rerender(<MaintenanceCaseScreen {...props} actionError="This case changed while you were working." />);

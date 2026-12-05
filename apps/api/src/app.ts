@@ -1,6 +1,6 @@
 import Fastify, { LogController, type FastifyError, type FastifyReply, type FastifyRequest } from "fastify";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { accountPasswordMaximumLength, accountPasswordMaximumLengthMessage, accountPasswordRequirementsMessage, meetsAccountPasswordRequirements, parseSemanticDocument, plainTextToSemanticDocument, serializeSemanticDocument, validateSemanticDocument, semanticDocumentHasText, matchesPublicationScope, publicationScopes, suggestedKnowledgeType, type PublicationScope } from "@arden/domain";
+import { accountPasswordMaximumLength, accountPasswordMaximumLengthMessage, accountPasswordRequirementsMessage, compareLines, meetsAccountPasswordRequirements, parseSemanticDocument, plainTextToSemanticDocument, serializeSemanticDocument, validateSemanticDocument, semanticDocumentHasText, matchesPublicationScope, publicationScopes, suggestedKnowledgeType, type PublicationScope } from "@arden/domain";
 import type { AuthProvider, AuthSessionTokens } from "./auth/provider.js";
 import type { InvitationAccountAdmin, InvitationAccountStatus } from "./auth/invitation-account-admin.js";
 import { SignInThrottle } from "./auth/sign-in-throttle.js";
@@ -24,7 +24,6 @@ import { registerReaderQuestionRoutes } from "./reader-ai/question-routes.js";
 import { registerPrivateNoteQuestion } from "./private-notes/question.js";
 import { privateFeedbackTickets, registerPrivateFeedbackRoute } from "./private-notes/feedback.js";
 import { registerWritingRoutes } from "./writing/routes.js";
-import { compareLines } from "./maintenance/diff.js";
 import { visibleVersionText } from "./maintenance/version-text.js";
 import { extractPdfComparisonText, type ComparableText } from "./knowledge/pdf-text.js";
 import { registerDraftSummaryRoutes } from "./knowledge/draft-summary-routes.js";

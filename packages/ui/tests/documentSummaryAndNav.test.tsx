@@ -147,8 +147,8 @@ describe("T-24 document summary authoring & reader presentation", () => {
   });
 });
 
-describe("T-25 unified Report an issue / Reviewer intake dialog", () => {
-  it("switches cleanly between Reader report and Reviewer intake inside one dialog", async () => {
+describe("T-25 unified Report an issue dialog", () => {
+  it("opens the issue in Maintenance when Core accepts reviewer intake without asking for a mode", async () => {
     const restoreDialogs = installTestDialogs();
     try {
       const onSubmit = vi.fn().mockResolvedValue("case-report");
@@ -159,7 +159,6 @@ describe("T-25 unified Report an issue / Reviewer intake dialog", () => {
         title: "Travel Policy",
         versionLabel: "2.0",
         busy: false,
-        canStartReview: true,
         onClose: vi.fn(),
         onSubmit,
         onSubmitReview,
@@ -168,12 +167,10 @@ describe("T-25 unified Report an issue / Reviewer intake dialog", () => {
       }));
 
       expect(screen.getByRole("heading", { name: "Report an issue", hidden: true })).toBeTruthy();
-      expect(screen.getByRole("button", { name: "Reader report", hidden: true }).getAttribute("aria-pressed")).toBe("true");
-
-      fireEvent.click(screen.getByRole("button", { name: "Reviewer intake", hidden: true }));
-      expect(screen.getByRole("button", { name: "Reviewer intake", hidden: true }).getAttribute("aria-pressed")).toBe("true");
-      fireEvent.change(screen.getByLabelText("Review objective"), { target: { value: "Annual compliance check." } });
-      fireEvent.click(screen.getByRole("button", { name: "Start review", hidden: true }));
+      expect(screen.queryByRole("button", { name: "Reader report", hidden: true })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Reviewer intake", hidden: true })).toBeNull();
+      fireEvent.change(screen.getByLabelText("What needs attention?"), { target: { value: "Annual compliance check." } });
+      fireEvent.click(screen.getByRole("button", { name: "Submit report", hidden: true }));
 
       await waitFor(() => expect(onSubmitReview).toHaveBeenCalledWith(
         "Annual compliance check.",

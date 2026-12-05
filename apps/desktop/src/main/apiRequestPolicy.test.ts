@@ -808,6 +808,24 @@ describe("desktop API request allowlist", () => {
     assert.equal(validateDesktopApiRequest({ path: `/api/v1/organizations/${organizationId}/knowledge/maintenance/imports`, method: "POST", body: "{}" }), false);
   });
 
+  it("allows Maintenance discussion and audit through the member and Root bridges", () => {
+    for (const prefix of ["/api/v1/organizations", "/api/v1/root/organizations"]) {
+      const route = `${prefix}/${organizationId}/knowledge/maintenance/cases/${sourcePrivateVersionId}`;
+      assert.equal(validateDesktopApiRequest({ path: `${route}/activity?feed=audit`, method: "GET" }), true);
+      assert.equal(validateDesktopApiRequest({ path: `${route}/activity?feed=discussion&cursor=42`, method: "GET" }), true);
+      assert.equal(validateDesktopApiRequest({ path: `${route}/activity?feed=discussion&channel=REPORTER&cursor=42`, method: "GET" }), true);
+      assert.equal(validateDesktopApiRequest({ path: `${route}/activity?feed=audit&channel=REVIEWER`, method: "GET" }), false);
+      assert.equal(validateDesktopApiRequest({ path: `${route}/activity?feed=discussion&channel=REPORTER&channel=REVIEWER`, method: "GET" }), false);
+      for (const query of ["", "?feed=all", "?feed=audit&feed=discussion", "?feed=discussion&cursor=foo", "?feed=audit&scope=all"]) {
+        assert.equal(validateDesktopApiRequest({ path: `${route}/activity${query}`, method: "GET" }), false);
+      }
+      const post = { path: `${route}/discussion`, method: "POST" as const,
+        body: JSON.stringify({ expectedRevision: 1, audience: "REVIEWER", message: "Review note" }), idempotencyKey };
+      assert.equal(validateDesktopApiRequest(post), true);
+      assert.equal(validateDesktopApiRequest({ ...post, idempotencyKey: undefined }), false);
+    }
+  });
+
   it("allows GET /knowledge/graph only with strictly validated query parameters and 1 MiB response budget", () => {
     const graph = `/api/v1/organizations/${organizationId}/knowledge/graph`;
     const deptId = "44444444-4444-4444-8444-444444444444";

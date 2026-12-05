@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
-  type ActorRecord, type AnchorRecord, type CaseEventRecord, type CaseLinkRecord, type CaseProjection, type CaseRecord,
+  type ActorRecord, type AnchorRecord, type AuditItem, type CaseActivityFeed, type CaseEventDetails, type CaseEventRecord,
+  type CaseLinkRecord, type CaseProjection, type CaseRecord, type DiscussionAnchor, type DiscussionAudience, type DiscussionInput, type DiscussionItem, type DiscussionRecipient,
   type HistoryPage, type IntakeInput, type LinkableCaseItem, type MaintenanceCasePage, type MaintenanceVersionItem,
   type NotificationRecord, type PublicationSubmission, type RelatedCaseItem, type SuggestedCaseItem,
   MaintenanceError, assertUuid, commandHash, intakeHash, legacyRequestKey,
@@ -8,11 +9,10 @@ import {
 import { AnalysisRejectedError, maintenanceSourceTextLimit, type AnalysisAdapter, type AnalysisFinding, type AnalysisRun } from "./analysis.js";
 import { scoreDeterministicSimilarity, type SimilarityAdapter, type SimilarityCaseInput } from "./similarity.js";
 import { incompleteUsageMarker, type ProviderUsageEvent } from "../answers/usage-contracts.js";
-import { compareLines, type DiffRow } from "./diff.js";
+import { compareLines, type DiffRow } from "@arden/domain";
 import { type PublicationProof } from "./publication-proof.js";
 import { actorCanReviewCase, projectCase, type CaseAccess } from "./policy.js";
-
-import { extractPdfReportText } from "../knowledge/pdf-text.js";
+import { extractPdfCasePage, extractPdfReportText } from "../knowledge/pdf-text.js";
 import { matchesReportPassage } from "./report-passage.js";
 
 export interface MaintenanceTx {
@@ -61,7 +61,10 @@ export interface MaintenanceTx {
   }>;
   nextSequence(caseId: string): Promise<number>;
   insertEvent(event: CaseEventRecord): Promise<void>;
-  listEvents(caseId: string, afterSequence: number, limit: number): Promise<CaseEventRecord[]>;
+  listEvents(caseId: string, sequence: number, limit: number, withDetails?: boolean, newestFirst?: boolean): Promise<CaseEventRecord[]>;
+  supportsActivity?(): Promise<boolean>;
+  canDiscuss?(caseId: string, audience: DiscussionAudience): Promise<boolean>;
+  discussionRecipientName?(membershipId: string): Promise<string | null>;
   saveCase(row: CaseRecord): Promise<void>;
   insertNotification(notice: NotificationRecord): Promise<void>;
   eligibleReviewers(row: CaseRecord): Promise<Array<{ membershipId: string; displayName: string }>>;
@@ -503,6 +506,53 @@ export class MaintenanceCaseService {
     }, undefined, { lockForUpdate: false });
   }
 
+  postDiscussion(userId: string, organizationId: string, caseId: string, input: DiscussionInput, commandKey: string): Promise<CaseProjection> {
+    const body = input.message.trim();
+    if (body.length < 1 || body.length > 2000 || !["REPORTER", "REVIEWER"].includes(input.audience)) {
+      throw new MaintenanceError("INVALID");
+    }
+    const anchor = cleanDiscussionAnchor(input.anchor);
+    return this.withCommand(userId, organizationId, caseId, commandKey,
+      ["discussion", String(input.expectedRevision), input.audience, body, JSON.stringify(anchor ?? null)], async (tx, actor, row) => {
+        if (!(await tx.supportsActivity?.()) || !(await tx.canDiscuss?.(caseId, input.audience))) throw new MaintenanceError("DENIED");
+        if (row.reporterStatus === "Resolved") throw new MaintenanceError("CONFLICT");
+        if (row.revision !== input.expectedRevision) throw new MaintenanceError("STALE");
+        const reporter = row.reporterMembershipId === actor.membershipId;
+        if (reporter && (input.audience !== "REPORTER" || anchor)) throw new MaintenanceError("DENIED");
+        if (input.audience === "REPORTER" && !row.reporterMembershipId) throw new MaintenanceError("INVALID");
+        if (anchor) await this.verifyDiscussionAnchor(tx, row, anchor);
+        const label = input.audience === "REVIEWER" ? "Review note added." : reporter ? "Reporter replied." : "Message sent to reporter.";
+        const sequence = await this.append(tx, row, actor.membershipId, "MESSAGE",
+          input.audience === "REPORTER" ? "PUBLIC" : "REVIEWER", label, new Date().toISOString(),
+          { kind: "COMMENT", audience: input.audience, body, ...(anchor ? { anchor } : {}) });
+        const recipient = reporter ? row.assigneeMembershipId : row.reporterMembershipId;
+        if (input.audience === "REPORTER" && recipient) {
+          await this.notify(tx, row, recipient, `discussion:${row.caseId}:${sequence}`,
+            reporter ? "A reply is waiting." : "A reviewer sent you a message.");
+        }
+      }, undefined, { lockForUpdate: false });
+  }
+
+  private async verifyDiscussionAnchor(tx: MaintenanceTx, row: CaseRecord, anchor: DiscussionAnchor): Promise<number | null> {
+    if (anchor.versionId !== row.publishedVersionId) throw new MaintenanceError("INVALID");
+    let text: string | null;
+    if (anchor.page === undefined) {
+      const source = await tx.readVersionText(anchor.versionId);
+      text = source?.documentId === row.documentId ? source.text : null;
+    } else {
+      const source = await tx.readVersionOriginal?.(anchor.versionId);
+      if (!source?.pdfBase64 || source.documentId !== row.documentId) throw new MaintenanceError("INVALID");
+      const page = await extractPdfCasePage(Buffer.from(source.pdfBase64, "base64"), anchor.page);
+      text = "text" in page ? page.text : null;
+    }
+    if (text === null) throw new MaintenanceError("INVALID");
+    const normalized = normalizeDiscussionText(text);
+    const offset = anchor.passage ? normalized.indexOf(anchor.passage) : -1;
+    if (anchor.passage && offset < 0) throw new MaintenanceError("INVALID");
+    if (await tx.isRoot?.()) await tx.recordRootDocumentView?.(anchor.versionId);
+    return anchor.passage && normalized.indexOf(anchor.passage, offset + 1) === -1 ? offset : null;
+  }
+
   linkPublication(userId: string, organizationId: string, caseId: string, expectedRevision: number,
     reference: { publishedVersionId?: string | null; submissionId?: string | null }, reason: string, commandKey: string): Promise<CaseProjection> {
     const cleanReason = reason.trim();
@@ -534,7 +584,8 @@ export class MaintenanceCaseService {
         row.revision += 1;
         await tx.saveCase(row);
         await this.append(tx, row, actor.membershipId, "MESSAGE", "REVIEWER",
-          publishedVersionId ? `Linked publication ${publishedVersionId}.` : `Linked publication request ${submissionId}.`, new Date().toISOString());
+          publishedVersionId ? `Linked publication ${publishedVersionId}.` : `Linked publication request ${submissionId}.`, new Date().toISOString(),
+          await tx.supportsActivity?.() ? { kind: "PUBLICATION_LINK" } : undefined);
       });
   }
 
@@ -567,26 +618,32 @@ export class MaintenanceCaseService {
   }
 
   handoffToOwnerDepartment(userId: string, organizationId: string, caseId: string, expectedRevision: number,
-    note: string, commandKey: string): Promise<CaseProjection & { handoffNotifiedCount?: number }> {
+    note: string, commandKey: string, selection?: DiscussionAnchor): Promise<CaseProjection & { handoffNotifiedCount?: number }> {
     const cleanNote = note.trim();
     if (cleanNote.length < 1 || cleanNote.length > 2000) throw new MaintenanceError("INVALID");
+    const anchor = cleanDiscussionAnchor(selection);
+    if (anchor && !anchor.page) throw new MaintenanceError("INVALID");
     let notifiedCount: number | undefined;
     return this.withCommand(userId, organizationId, caseId, commandKey,
-      ["handoff", String(expectedRevision), cleanNote], async (tx, actor, row) => {
+      ["handoff", String(expectedRevision), cleanNote, ...(anchor ? [JSON.stringify(anchor)] : [])], async (tx, actor, row) => {
         if (row.assigneeMembershipId !== actor.membershipId || !(await this.canActorReview(tx, actor, row))) {
           throw new MaintenanceError("DENIED");
         }
         if (row.revision !== expectedRevision || row.reporterStatus === "Resolved") {
           throw new MaintenanceError("CONFLICT");
         }
+        const offset = anchor ? await this.verifyDiscussionAnchor(tx, row, anchor) : null;
+        // The notice carries a locator. The recipient can read the passage from the authorized PDF.
+        const locator = anchor ? `:v${anchor.versionId}:p${anchor.page}:o${offset ?? 0}:n${offset === null ? 0 : anchor.passage?.length ?? 0}` : "";
         row.revision += 1;
         await tx.saveCase(row);
         await this.append(tx, row, actor.membershipId, "MESSAGE", "REVIEWER",
-          `Requested Owner Department update: ${cleanNote}`, new Date().toISOString());
+          `Requested Owner Department update: ${cleanNote}`, new Date().toISOString(),
+          await tx.supportsActivity?.() ? { kind: "OWNER_HANDOFF", body: cleanNote, ...(anchor ? { anchor } : {}) } : undefined);
         if (tx.notifyOwnerDepartmentHandoff) {
           notifiedCount = await tx.notifyOwnerDepartmentHandoff(
             row.caseId,
-            `${row.caseId}:r${row.revision}`,
+            `${row.caseId}:r${row.revision}${locator}`,
             formatOwnerDepartmentHandoffMessage(cleanNote),
           );
         }
@@ -698,6 +755,66 @@ export class MaintenanceCaseService {
         items: page.map((event) => ({ sequence: event.sequence, eventType: event.eventType, message: event.message, occurredAt: event.occurredAt })),
         nextCursor: visible.length > 20 ? String(page[page.length - 1]?.sequence ?? after) : null,
       };
+    });
+  }
+
+  listActivity(userId: string, organizationId: string, caseId: string, feed: CaseActivityFeed, cursor: string | null,
+    channel?: DiscussionAudience): Promise<{ items: Array<DiscussionItem | AuditItem>; nextCursor: string | null; recipient?: DiscussionRecipient }> {
+    assertUuid(organizationId);
+    assertUuid(caseId);
+    if (channel && feed !== "discussion") throw new MaintenanceError("INVALID");
+    const boundary = cursor === null ? (channel ? Number.MAX_SAFE_INTEGER : 0) : Number(cursor);
+    if (!Number.isSafeInteger(boundary) || boundary < 0) throw new MaintenanceError("INVALID");
+    return this.port.transaction(userId, organizationId, async (tx) => {
+      const actor = await this.requireActor(tx, organizationId);
+      const row = await this.readCaseRow(tx, caseId);
+      const view = row ? await this.safeView(tx, actor, row) : null;
+      if (!row || !view || !(await tx.supportsActivity?.())) throw new MaintenanceError("DENIED");
+      if (view.kind === "minimal") return { items: [], nextCursor: null };
+      const [canReadReporter, canReadReviewer] = await Promise.all([
+        tx.canDiscuss?.(caseId, "REPORTER"), tx.canDiscuss?.(caseId, "REVIEWER"),
+      ]);
+      if (feed === "discussion" && !canReadReporter && !canReadReviewer) throw new MaintenanceError("DENIED");
+      if ((channel === "REVIEWER" && !canReadReviewer) || (channel === "REPORTER" && !canReadReporter)) {
+        throw new MaintenanceError("DENIED");
+      }
+      let recipient: DiscussionRecipient | undefined;
+      if (channel === "REPORTER") {
+        const reporting = view.kind === "reporter";
+        const member = reporting ? row.assigneeMembershipId : row.reporterMembershipId;
+        recipient = { role: reporting ? "Assigned reviewer" : "Reporter", assigned: member !== null,
+          displayName: member ? await tx.discussionRecipientName?.(member) ?? null : null };
+      }
+
+      const items: Array<DiscussionItem | AuditItem> = [];
+      for (let from = boundary; items.length < 21;) {
+        const events = await tx.listEvents(caseId, from, 50, true, Boolean(channel));
+        for (const event of events) {
+          if (event.audience !== "PUBLIC" && view.kind !== "assigned") continue;
+          const author = event.actorMembershipId === row.reporterMembershipId && event.actorMembershipId ? "Reporter" : "Reviewer";
+          const base = { sequence: event.sequence, occurredAt: event.occurredAt };
+          if (feed === "discussion") {
+            const details = event.details;
+            const message = { ...base, author, mine: event.actorMembershipId === actor.membershipId } as const;
+            if (details?.kind === "COMMENT" && (!channel || channel === details.audience)
+              && (details.audience === "REPORTER" ? canReadReporter : canReadReviewer)) {
+              items.push({ ...message, audience: details.audience, message: details.body, ...(details.anchor ? { anchor: details.anchor } : {}) });
+            } else if (details?.kind === "OWNER_HANDOFF" && canReadReviewer && channel !== "REPORTER") {
+              items.push({ ...message, audience: "OWNER_DEPARTMENT", message: details.body, ...(details.anchor ? { anchor: details.anchor } : {}) });
+            } else if (!details && event.eventType === "MESSAGE" && event.audience === "PUBLIC" && canReadReporter && channel !== "REVIEWER") {
+              items.push({ ...message, audience: "REPORTER", message: event.message });
+            }
+          } else {
+            const message = auditLabel(event);
+            if (message) items.push({ ...base, message, actor: event.actorMembershipId ? author : "System" });
+          }
+        }
+        if (events.length < 50) break;
+        from = events[events.length - 1]!.sequence;
+      }
+      const page = items.slice(0, 20);
+      const nextCursor = items.length > 20 ? String(page.at(-1)!.sequence) : null;
+      return { items: channel ? page.reverse() : page, nextCursor, ...(recipient ? { recipient } : {}) };
     });
   }
 
@@ -1279,7 +1396,7 @@ export class MaintenanceCaseService {
       if (from.text.length > fromLimit || to.text.length > toLimit) {
         return { unavailable: true as const, fromVersionId, toVersionId, reason: "TOO_LARGE" as const };
       }
-      const rows = compareLines(from.text, to.text);
+      const rows = compareLines(from.text, to.text, { ignoreTrailingPadding: Boolean(from.isPdf && to.isPdf) });
       if (!rows) {
         return { unavailable: true as const, fromVersionId, toVersionId, reason: "TOO_LARGE" as const };
       }
@@ -1435,11 +1552,11 @@ export class MaintenanceCaseService {
   }
 
   private async append(tx: MaintenanceTx, row: CaseRecord, actorMembershipId: string, eventType: CaseEventRecord["eventType"],
-    audience: CaseEventRecord["audience"], message: string, occurredAt: string): Promise<number> {
+    audience: CaseEventRecord["audience"], message: string, occurredAt: string, details?: CaseEventDetails): Promise<number> {
     const sequence = await tx.nextSequence(row.caseId);
     await tx.insertEvent({
       eventId: randomUUID(), organizationId: row.organizationId, caseId: row.caseId,
-      sequence, actorMembershipId, eventType, audience, message, occurredAt,
+      sequence, actorMembershipId, eventType, audience, message, occurredAt, ...(details ? { details } : {}),
     });
     return sequence;
   }
@@ -1468,15 +1585,21 @@ export class MaintenanceCaseService {
     const access = await this.accessFor(tx, row);
     const view = projectCase(row, actor, access);
     if (!view) throw new MaintenanceError("DENIED");
+    const activity = view.kind !== "minimal" && await tx.supportsActivity?.()
+      ? {
+        activityAvailable: true as const,
+        ...(await tx.canDiscuss?.(row.caseId, "REPORTER") ? { discussionAvailable: true as const } : {}),
+        ...(view.kind === "assigned" ? { hasReporter: Boolean(row.reporterMembershipId) } : {}),
+      } : {};
     if (view.kind === "reporter") {
       const pinnedVersionExpired = await tx.isVersionExpired?.(row.publishedVersionId) ?? false;
-      return pinnedVersionExpired ? { ...view, pinnedVersionExpired: true } : view;
+      return { ...view, ...activity, ...(pinnedVersionExpired ? { pinnedVersionExpired: true } : {}) };
     }
-    if (view.kind !== "assigned") return view;
+    if (view.kind !== "assigned") return { ...view, ...activity };
     const proof = await tx.readPublicationProof(row.documentId, row.publishedVersionId);
     const submission = row.publicationLinkSubmissionId ? await tx.readPublicationSubmission(row.publicationLinkSubmissionId) : null;
     return {
-      ...view,
+      ...view, ...activity,
       ...(proof.pinnedExpired ? { pinnedVersionExpired: true } : {}),
       publicationProof: proof,
       analysisAvailable: this.isAnalysisAvailable(row.organizationId),
@@ -1494,6 +1617,38 @@ export class MaintenanceCaseService {
       notificationId: randomUUID(), organizationId: row.organizationId, caseId: row.caseId,
       recipientMembershipId: recipient, logicalKey, message,
     });
+  }
+}
+
+function normalizeDiscussionText(value: string): string {
+  return value.normalize("NFKC").replace(/\s+/g, " ").trim();
+}
+
+function cleanDiscussionAnchor(anchor: DiscussionAnchor | undefined): DiscussionAnchor | undefined {
+  if (!anchor) return undefined;
+  assertUuid(anchor.versionId);
+  const passage = anchor.passage === undefined ? undefined : normalizeDiscussionText(anchor.passage);
+  if ((passage?.length ?? 0) > 500 || (!passage && anchor.page === undefined)
+      || (anchor.page !== undefined && (!Number.isInteger(anchor.page) || anchor.page < 1 || anchor.page > 500))) {
+    throw new MaintenanceError("INVALID");
+  }
+  return { versionId: anchor.versionId, ...(anchor.page === undefined ? {} : { page: anchor.page }), ...(passage ? { passage } : {}) };
+}
+
+function auditLabel(event: CaseEventRecord): string | null {
+  switch (event.eventType) {
+    case "SUBMITTED": return "Case submitted.";
+    case "IMPORTED": return "Report imported.";
+    case "CLAIMED": return "Review claimed.";
+    case "REASSIGNED": return event.audience === "PUBLIC" ? "Review reassigned." : null;
+    case "RESOLVED": return event.audience === "PUBLIC" ? "Case resolved." : null;
+    case "LINK_UPDATED": return "Related case link updated.";
+    case "MESSAGE": {
+      if (event.details?.kind === "COMMENT") return null;
+      if (event.details?.kind === "PUBLICATION_LINK") return "Publication evidence linked.";
+      if (event.details?.kind === "OWNER_HANDOFF") return "Owner Department update requested.";
+      return event.audience === "REVIEWER" ? "Earlier review activity recorded." : null;
+    }
   }
 }
 

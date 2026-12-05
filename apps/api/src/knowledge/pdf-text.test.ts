@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extractPdfComparisonText, extractPdfReportText } from "./pdf-text.js";
+import { extractPdfCasePage, extractPdfComparisonText, extractPdfReportText } from "./pdf-text.js";
 import { comparisonPdf } from "./pdf-text.test-support.js";
 
 // The first parse loads pdfjs, which can take longer than the default 5 s on a busy Windows CI runner. A parse that
@@ -9,6 +9,11 @@ const parserTimeout = 20_000;
 describe("Core PDF comparison preparation", () => {
   it("extracts real PDF text with deterministic page boundaries", async () => {
     expect(await extractPdfComparisonText(comparisonPdf("Approved readers only"))).toEqual({ text: "Page 1\nApproved readers only" });
+  }, parserTimeout);
+  it("verifies an exact PDF page and accepts a page marker on an original without text", async () => {
+    expect(await extractPdfCasePage(comparisonPdf("Approved readers only"), 1)).toEqual({ text: "Approved readers only" });
+    expect(await extractPdfCasePage(comparisonPdf(""), 1)).toEqual({ text: "" });
+    expect(await extractPdfCasePage(comparisonPdf("One page"), 2)).toEqual({ reason: "NO_TEXT" });
   }, parserTimeout);
   it("can verify a scanned report's page even when there is no passage text to check", async () => {
     const scan = comparisonPdf("");

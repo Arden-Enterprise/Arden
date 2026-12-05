@@ -702,6 +702,12 @@
       "filename": "0117_single_selected_reader.sql",
       "sha256": "43e1a99b9926d8d13f75ccec0cd9f0e8acd42f87a65ec42d9f4759079e857990",
       "rollout": "operator"
+    },
+    {
+      "id": "0118",
+      "filename": "0118_maintenance_case_discussion.sql",
+      "sha256": "1c73de762632591dd6869a2117a305eae96721aec5aab3dbe1a8cb81515f6882",
+      "rollout": "operator"
     }
   ]
 }

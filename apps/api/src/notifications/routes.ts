@@ -148,7 +148,8 @@ export function registerNotificationRoutes(app: FastifyInstance, input: {
               message: item.maintenance?.message ?? unavailableItem,
               ...(item.maintenance ? {
                 target: item.maintenance.documentHandoff
-                  ? { view: "contribution", documentId: item.resourceId, openDraft: true }
+                  ? { view: "contribution", documentId: item.resourceId, openDraft: true,
+                    ...(item.maintenance.correction ? { correction: item.maintenance.correction } : {}) }
                   : { view: item.maintenance.reporter ? "reported-case" : "maintenance-case", caseId: item.resourceId },
               } : {}) };
           }
