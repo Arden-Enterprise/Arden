@@ -25,7 +25,7 @@ import { planReviewDecision, type ReviewAction, type ReviewDecisionPlan } from "
 import { canRead, maxSelectedReaders, validateSelection, type ReaderActor, type ReaderMode, type ReaderSelection,
   type SelectionFacts, type TargetReadersField, type TargetReadersInput } from "../target-readers/policy.js";
 import { sameReaders, type ApprovedReadersField } from "../target-readers/narrowing.js";
-import { defaultIamPermissionRoleCodes, iamPermissionHeldSql, iamPermissionRoleCodes, type IamPermission } from "../iam/permissions.js";
+import { defaultIamPermissionRoleCodes, iamPermissionHeldSql, iamPermissionRoleCodes, iamPermissions, type IamPermission } from "../iam/permissions.js";
 
 export type MembershipStatus = "INVITED" | "ACTIVE" | "SUSPENDED" | "LEFT";
 export type MembershipSummary = {
@@ -795,6 +795,8 @@ export type OrganizationAdminData = {
   roles: Array<{ id: string; name: string; code: string; isDefault: boolean }>;
   members: Array<{ id: string; email: string; name: string; status: MembershipStatus; departmentId: string | null; departmentIds?: string[]; isOrganizationAdmin: boolean; roleIds: string[]; roleNames: string[] }>;
   invitations: Array<{ id: string; email: string; departmentId: string | null; status: string; expiresAt: Date }>;
+  /** IAM permissions the signed-in Organization admin holds, so the client shows only the sections Root turned on. */
+  permissions: IamPermission[];
 };
 export type KnowledgeOptions = {
   departments: Array<{ id: string; name: string }>;
@@ -1328,7 +1330,11 @@ export class ArdenRepository implements ArdenDataRepository {
   }
 
   async getOrganizationAdministration(userId: string, organizationId: string): Promise<OrganizationAdminData | null> {
-    return this.withOrganizationAdmin(userId, organizationId, null, async (client) => {
+    return this.withOrganizationAdmin(userId, organizationId, null, async (client, actorMembershipId) => {
+      const held = await client.query<{ code: string }>(`SELECT c.code FROM unnest($1::text[]) AS c(code)
+        WHERE ${iamPermissionHeldSql("$2::uuid", "$3::uuid", "c.code")}`,
+      [iamPermissions.map((permission) => iamPermissionRoleCodes[permission]), actorMembershipId, organizationId]);
+      const heldCodes = new Set(held.rows.map((row) => row.code));
       const departments = await client.query<{ id: string; name: string; code: string; is_base: boolean; default_role_id: string; default_role_name: string }>(`
         SELECT d.id AS id, d.name, d.code, false AS is_base,
                r.id AS default_role_id, r.name AS default_role_name
@@ -1388,6 +1394,7 @@ export class ArdenRepository implements ArdenDataRepository {
           roleIds: row.role_ids ?? [], roleNames: row.role_names ?? [],
         })),
         invitations: invitations.rows.map((row) => ({ id: row.id, email: row.email, departmentId: row.department_id, status: row.status, expiresAt: row.expires_at })),
+        permissions: iamPermissions.filter((permission) => heldCodes.has(iamPermissionRoleCodes[permission])),
       };
     });
   }

@@ -8,7 +8,7 @@ import {
   deleteDepartment,
   inviteOrganizationMember, listReviewerGrants, loadOrganizationAdministration,
   resendOrganizationInvitation, revokeOrganizationInvitation,
-  type OrganizationAdministration, type ReviewerGrant,
+  type IamPermission, type OrganizationAdministration, type ReviewerGrant,
 } from "../shared/api-client";
 import type { Platform } from "../shared/types";
 import { libraryDateLabel } from "../knowledge/libraryDisplay";
@@ -32,6 +32,11 @@ type Props = { platform: Platform; organizationId: string; organizationName: str
 // Decision 0039: Org Admins no longer manage reader groups, so there is no Readers tab.
 type AdminTab = "members" | "departments" | "invitations" | "reviewers" | "documents" | "sharing";
 type Confirmation = { title: string; description: string; action: string; run: () => Promise<void> };
+// Each section needs the IAM permission Root turned on for this admin; the server enforces the same rule per action.
+const tabPermissions: Record<AdminTab, IamPermission> = {
+  members: "MEMBERS", departments: "DEPARTMENTS", invitations: "MEMBERS", reviewers: "REVIEWER_GRANTS",
+  documents: "DOCUMENT_GOVERNANCE", sharing: "SHARING",
+};
 const tabNames: Record<AdminTab, string> = {
   members: "Members", departments: "Departments", invitations: "Invitations", reviewers: "Review permissions",
   documents: "Documents", sharing: "Sharing",
@@ -49,6 +54,16 @@ function invitationResultLabel(result: InvitationSendResult): string {
     case "blocked": return `Not sent · ${result.message ?? "Invitations unavailable"}`;
     case "unconfirmed": return "Could not confirm · check the list before retrying";
     case "not-sent": return "Not sent · batch stopped";
+  }
+}
+
+// An admin without the Reviewer grants permission gets 404 here; that must not block the Members, Departments
+// and Invitations tabs they are allowed to use.
+async function loadGrantsIfPermitted(platform: Platform, organizationId: string): Promise<ReviewerGrant[]> {
+  try { return await listReviewerGrants(platform, organizationId); }
+  catch (cause) {
+    if (cause instanceof ApiError && cause.status === 404) return [];
+    throw cause;
   }
 }
 
@@ -91,18 +106,18 @@ export function OrganizationAdminPage({ platform, organizationId, organizationNa
   }, [departmentError, busy, confirmation, tab]);
   const reload = useCallback(async () => {
     const [administration, grants] = await Promise.all([
-      loadOrganizationAdministration(platform, organizationId), listReviewerGrants(platform, organizationId),
+      loadOrganizationAdministration(platform, organizationId), loadGrantsIfPermitted(platform, organizationId),
     ]);
     setData(administration); setReviewerGrants(grants);
   }, [platform, organizationId]);
 
   useEffect(() => {
     let active = true;
-    void Promise.all([loadOrganizationAdministration(platform, organizationId), listReviewerGrants(platform, organizationId)])
+    void Promise.all([loadOrganizationAdministration(platform, organizationId), loadGrantsIfPermitted(platform, organizationId)])
       .then(([administration, grants]) => {
         if (!active) return;
         setData(administration); setReviewerGrants(grants);
-      }).catch(() => { if (active) setError("Organization administration is unavailable for this account."); })
+      }).catch(() => { if (active) setError("Couldn't load administration. Your account may not have an Organization admin permission needed for this page, or the connection failed. Try again, or ask a Root user to check your permissions."); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [platform, organizationId]);
@@ -128,7 +143,11 @@ export function OrganizationAdminPage({ platform, organizationId, organizationNa
       setMessage(actionMessage ?? successMessage);
       return true;
     } catch (cause) {
-      const message = cause instanceof ApiError ? cause.message : "The change could not be saved. Refresh and try again.";
+      const message = cause instanceof ApiError
+        ? cause.status === 404
+          ? "You don't have permission for this action, or the item no longer exists. Refresh, or ask a Root user to check your Organization admin permissions."
+          : cause.message
+        : "The change could not be saved. Refresh and try again.";
       if (onError) onError(message); else setError(message);
       return false;
     }
@@ -214,6 +233,11 @@ export function OrganizationAdminPage({ platform, organizationId, organizationNa
     if (!confirmation) return;
     void perform(confirmation.run, `${confirmation.action} completed.`).then((succeeded) => { if (succeeded) setConfirmation(null); });
   };
+  const allowedTabs = (Object.keys(tabNames) as AdminTab[])
+    .filter((name) => !data?.permissions || data.permissions.includes(tabPermissions[name]));
+  useEffect(() => {
+    if (data && allowedTabs.length > 0 && !allowedTabs.includes(tab)) setTab(allowedTabs[0]);
+  });
   const tabCount: Record<AdminTab, number> = {
     members: members.length, departments: data?.departments.length ?? 0,
     invitations: data?.invitations.filter((item) => item.status === "PENDING" && new Date(item.expiresAt).getTime() > Date.now()).length ?? 0,
@@ -252,12 +276,13 @@ export function OrganizationAdminPage({ platform, organizationId, organizationNa
     <WorkspacePageContent className="organization-access-content" header={<div className="admin-page-header">
       <WorkspacePageHeader className="organization-access-heading" title={tabNames[tab]}
         titleId="organization-live-admin-title" action={headerAction} />
-      <div className="island-seg admin-tabs" role="tablist" aria-label="Administration sections">{(Object.keys(tabNames) as AdminTab[]).map((name) => <button key={name}
+      <div className="island-seg admin-tabs" role="tablist" aria-label="Administration sections">{allowedTabs.map((name) => <button key={name}
         type="button" role="tab" aria-selected={tab === name} disabled={Boolean(inviteProgress)} onClick={() => selectTab(name)}>{tabNames[name]}
         {name !== "documents" && name !== "sharing" && <span className="island-badge">{tabCount[name]}</span>}</button>)}</div>
     </div>}>
       {loading ? <div role="status" className="admin-loading island"><span className="sr-only">Loading organization data…</span>{[0, 1, 2].map((index) => <div key={index} className="admin-skeleton-row" aria-hidden="true"><span /><div><span /><span /></div></div>)}</div> : error && !data ? <div className="organization-notice is-danger" role="alert"><strong>Couldn’t load administration.</strong><button type="button" className="secondary-button" onClick={() => { setLoading(true); setError(""); void reload().catch(() => setError("Organization data could not be refreshed.")).finally(() => setLoading(false)); }}>Try again</button></div> : data && <>
         {error && !selectedMember && <p className="admin-feedback is-error" role="alert">{error}</p>}
+        {allowedTabs.length === 0 && <div className="organization-notice" role="status"><strong>No administration permissions yet.</strong> Ask a Root user to turn on the permissions you need.</div>}
         {tab === "members" && <div role="tabpanel" aria-label="Members" className="admin-tabpanel">
           <div className="admin-filters">
             <label className="workspace-search admin-search"><Icon name="search" size={15} /><span className="sr-only">Search members</span><input type="search" placeholder="Filter by name or email" value={memberQuery} onChange={(event) => setMemberQuery(event.target.value)} /></label>

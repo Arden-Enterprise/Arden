@@ -78,6 +78,8 @@ export type OrganizationAdministration = {
   roles: Array<{ id: string; name: string; code: string; isDefault: boolean }>;
   members: Array<{ id: string; email: string; name: string; status: string; departmentId: string | null; departmentIds?: string[]; isOrganizationAdmin: boolean; roleIds: string[]; roleNames: string[] }>;
   invitations: Array<{ id: string; email: string; departmentId: string | null; status: string; expiresAt: string }>;
+  /** Permissions Root turned on for the signed-in admin; absent from older servers, which means show everything. */
+  permissions?: IamPermission[];
 };
 
 export type CreatedKnowledgeDraft = {
@@ -895,6 +897,8 @@ const userErrorMessages: Record<string, string> = {
   COLLECTION_CYCLE: "A collection can’t move into itself or a collection inside it.",
   RELATIONSHIP_CYCLE: "This supersedes link would create a cycle between documents.",
   RELATIONSHIP_EXISTS: "This relationship already exists between these documents.",
+  REVIEWER_GRANT_SELF: "You can't grant review permission to yourself. Ask another administrator to grant it to you.",
+  REVIEWER_GRANT_EXISTS: "This member already has review permission for this scope.",
 };
 
 export class ApiError extends Error {
