@@ -277,7 +277,25 @@ describe.skipIf(!databaseUrl)("ArdenRepository with real PostgreSQL RLS", () => 
     await expect(repository.requireActiveMembership(ids.manager, ids.organization)).resolves.toEqual({
       membershipId: ids.managerMembership, organizationId: ids.organization, userId: ids.manager,
     });
-    await expect(repository.listMemberships(ids.owner)).resolves.toHaveLength(1);
+    await expect(repository.listMemberships(ids.owner)).resolves.toMatchObject([{
+      organizationId: ids.organization,
+      departmentId: ids.department,
+      departmentName: "Synthetic department",
+      roleNames: ["Organization Admin", "Synthetic private-note owner"],
+    }]);
+    await expect(repository.listMemberships(ids.manager)).resolves.toMatchObject([{
+      departmentId: ids.department, departmentName: "Synthetic department",
+      roleNames: ["Department Administrator"],
+    }]);
+    await expect(repository.listMemberships(randomUUID())).resolves.toEqual([]);
+    try {
+      await pool.query("UPDATE arden.department SET name = '' WHERE id = $1", [ids.department]);
+      await expect(repository.listMemberships(ids.manager)).resolves.toMatchObject([{
+        departmentId: ids.department, departmentName: "",
+      }]);
+    } finally {
+      await pool.query("UPDATE arden.department SET name = 'Synthetic department' WHERE id = $1", [ids.department]);
+    }
     const created = await repository.createDraft(ids.owner, ids.organization, { title: "Private", body: "Sensitive text" }, {
       sourceUri: `arden-private-object://${randomUUID()}`, mimeType: "text/plain", contentHash: "a".repeat(64),
     }, "integration-create");

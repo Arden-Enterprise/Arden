@@ -767,6 +767,7 @@ export function buildApp(dependencies: AppDependencies) {
           departmentId: membership.departmentId ?? null,
           departmentName: membership.departmentName ?? null,
           roleCodes: membership.roleCodes,
+          roleNames: membership.roleNames ?? [],
           canUsePrivateWorkspace: membership.canUsePrivateWorkspace,
           canReview: membership.canReview ?? false,
         })),

@@ -87,8 +87,8 @@ unregister();
 | `platform` | `"web" \| "desktop"` | Current platform environment |
 | `session` | `CurrentSession \| null` | Authenticated user session or null if in preview |
 | `memberName` | `string \| undefined` | User display name or email |
-| `memberRole` | `string \| undefined` | User role (e.g. "Organization Admin", "Member") |
-| `memberDepartment` | `string \| undefined` | Assigned primary department |
+| `memberRole` | `string \| undefined` | Assigned role display names from the active organization membership; internal IAM permission roles are excluded |
+| `memberDepartment` | `string \| undefined` | Active primary department name; `Not assigned` when absent, `Department unavailable` when its ID exists but its name is missing. Never use a role as a department fallback |
 | `onClose` | `() => void` | Function to close the Settings dialog |
 | `onRefreshSession` | `(() => Promise<void>) \| undefined` | Re-fetch session from server after mutations |
 | `onSignOut` | `(() => void) \| undefined` | Trigger sign out |

@@ -58,6 +58,8 @@ export type OrganizationMembership = {
   departmentId?: string | null;
   departmentName?: string | null;
   roleCodes: string[];
+  /** Active role display names; older servers omit this field. Internal IAM permissions are excluded. */
+  roleNames?: string[];
   canUsePrivateWorkspace: boolean;
   /** Organization Admin or an active reviewer grant. Older servers omit it; the UI then keeps Reviews visible. */
   canReview?: boolean;

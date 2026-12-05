@@ -243,10 +243,26 @@ describe("API auth and private draft routes", () => {
       sessionExpiresAt: expect.any(String),
       memberships: [{
         organization: { id: organizationId, name: "Arden Test Org" },
-        status: "active", departmentId: null, departmentName: null, roleCodes: ["MEMBER"], canUsePrivateWorkspace: true,
+        status: "active", departmentId: null, departmentName: null, roleCodes: ["MEMBER"], roleNames: [], canUsePrivateWorkspace: true,
         canReview: false,
       }],
     });
+  });
+
+  it("returns the active membership's department and assigned role display names", async () => {
+    vi.spyOn(repository, "listMemberships").mockResolvedValue([{
+      organizationId, organizationName: "Arden Test Org", status: "ACTIVE",
+      departmentId: engineeringDepartmentId, departmentName: "Engineering",
+      roleCodes: ["ENGINEER"], roleNames: ["Software Engineer"], canUsePrivateWorkspace: true,
+    }]);
+    const cookie = await desktopSession(app, "owner@example.test");
+    const response = await app.inject({ method: "GET", url: "/api/v1/me", headers: { cookie } });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().memberships).toEqual([{
+      organization: { id: organizationId, name: "Arden Test Org" }, status: "active",
+      departmentId: engineeringDepartmentId, departmentName: "Engineering",
+      roleCodes: ["ENGINEER"], roleNames: ["Software Engineer"], canUsePrivateWorkspace: true, canReview: false,
+    }]);
   });
 
   it.each(["password", "google"])("expires a %s session exactly 24 hours after sign-in", async (method) => {

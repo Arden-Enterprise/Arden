@@ -37,7 +37,7 @@ import { WorkspaceTopbar, type ContextControlProps } from "../shared/WorkspaceTo
 import type { Platform, WorkspaceView } from "../shared/types";
 import { IslandConfirm } from "../shared/IslandConfirm";
 import { createOrganization as apiCreateOrganization, currentSession, getSystemSetupStatus, restoreSession, restoreSystemSession, signOut as apiSignOut, systemSignOut as apiSystemSignOut, type CurrentSession, type OrganizationMembership, type NotificationTarget, type SystemAdminSession, type SystemSetupStatus } from "../shared/api-client";
-import { needsDepartmentAssignment } from "../shared/membershipAssignment";
+import { membershipDepartmentLabel, membershipRoleLabel, needsDepartmentAssignment } from "../shared/membershipAssignment";
 import { emptyKnowledgeRoute, sameKnowledgeLocation, type KnowledgeRoute, type KnowledgeRouteRequest } from "../knowledge/knowledgeRoute";
 import { createGraphIntentBus, graphIntentToSearch, type GraphIntent, type GraphIntentBus } from "../graph/intent-bus";
 import { canPinGraphDocument, useContextBasket, type ContextDocument } from "../graph/context-basket";
@@ -1057,8 +1057,8 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
   };
   // Older servers omit the field and still enforce reviewer access at the API.
   const canUseReviews = !isUnassignedMember && Boolean(activeMembership && (activeMembership.canReview ?? true));
-  const memberRole = liveAdmin ? "Organization Admin" : "Member";
-  const memberDepartment = activeMembership?.departmentName ?? (isUnassignedMember ? "Awaiting assignment" : liveAdmin ? "All organization" : "Member");
+  const memberRole = membershipRoleLabel(activeMembership);
+  const memberDepartment = membershipDepartmentLabel(activeMembership);
   const privateNote = privateNotes.focus.kind === "note" ? privateNotes.selectedNote : null;
   const privateVersion = privateNotes.selectedVersion;
   const chatSource: ChatSource = activeView !== "personal-workspace" ? { kind: "company" }

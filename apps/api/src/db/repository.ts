@@ -35,6 +35,8 @@ export type MembershipSummary = {
   departmentId?: string | null;
   departmentName?: string | null;
   roleCodes: string[];
+  /** Display names of active roles, excluding internal IAM permission roles. */
+  roleNames?: string[];
   canUsePrivateWorkspace: boolean;
   /** Organization Admin or an active reviewer grant: the member can use Reviews. Absent means false. */
   canReview?: boolean;
@@ -1082,20 +1084,23 @@ export class ArdenRepository implements ArdenDataRepository {
       department_id: string | null;
       department_name: string | null;
       role_codes: string[] | null;
+      role_names: string[] | null;
       can_use_private_workspace: boolean;
     }>(`
       SELECT o.id AS organization_id,
              o.name AS organization_name,
              om.status,
              max(dm.department_id::text) FILTER (WHERE dm.is_primary AND dm.status = 'ACTIVE')::uuid AS department_id,
-             max(d.name) FILTER (WHERE dm.is_primary AND dm.status = 'ACTIVE') AS department_name,
+             NULL::text AS department_name,
              COALESCE(array_agg(DISTINCT r.code) FILTER (WHERE r.code IS NOT NULL), '{}') AS role_codes,
+             COALESCE(array_agg(DISTINCT CASE r.code
+               WHEN 'ORG_ADMIN' THEN 'Organization Admin' WHEN 'ROOT' THEN 'Root' ELSE r.name END)
+               FILTER (WHERE r.code IS NOT NULL AND left(r.code, 4) <> 'IAM_'), '{}') AS role_names,
              (${membershipPermissionSql("$2")}) AS can_use_private_workspace
         FROM membership om
         JOIN organization o ON o.id = om.organization_id
         JOIN account ua ON ua.id = om.account_id AND ua.status = 'ACTIVE'
         LEFT JOIN department_membership dm ON dm.membership_id = om.id AND dm.is_primary AND dm.status = 'ACTIVE'
-        LEFT JOIN department d ON d.id = dm.department_id AND d.status = 'ACTIVE'
         LEFT JOIN role_assignment ra
           ON ra.membership_id = om.id
          AND ra.status = 'ACTIVE'
@@ -1110,6 +1115,14 @@ export class ArdenRepository implements ArdenDataRepository {
     // with an active reviewer grant (ADR 0041, 0043, 0045, 0048). Grants are readable only inside their organization's context.
     const reviewers = new Set<string>();
     for (const row of result.rows) {
+      // Department RLS requires an organization context; the initial workspace list has none.
+      await client.query("SELECT set_config('arden.organization_id', $1, true)", [row.organization_id]);
+      if (row.department_id) {
+        const department = await client.query<{ name: string }>(`
+          SELECT name FROM department WHERE id = $1 AND organization_id = $2 AND status = 'ACTIVE'`,
+        [row.department_id, row.organization_id]);
+        row.department_name = department.rows[0]?.name ?? null;
+      }
       if (row.status !== "ACTIVE") continue;
       const roles = row.role_codes ?? [];
       if (roles.includes("ROOT") || (roles.includes("ORG_ADMIN")
@@ -1118,7 +1131,6 @@ export class ArdenRepository implements ArdenDataRepository {
         reviewers.add(row.organization_id);
         continue;
       }
-      await client.query("SELECT set_config('arden.organization_id', $1, true)", [row.organization_id]);
       const grant = await client.query(`SELECT 1 FROM reviewer_grant g
         JOIN membership om ON om.id = g.reviewer_id
        WHERE g.organization_id = $1 AND om.account_id = $2 AND om.status = 'ACTIVE' AND g.status = 'ACTIVE'
@@ -1135,6 +1147,7 @@ export class ArdenRepository implements ArdenDataRepository {
       departmentId: row.department_id,
       departmentName: row.department_name,
       roleCodes: row.role_codes ?? [],
+      roleNames: [...(row.role_names ?? [])].sort(),
       canUsePrivateWorkspace: row.can_use_private_workspace,
       canReview: reviewers.has(row.organization_id),
     }));
