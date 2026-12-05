@@ -173,7 +173,7 @@ describe("agent panel", () => {
     expect(company).not.toHaveBeenCalled();
   });
 
-  it("replaces Open Ask Arden with a History dropdown that searches and opens saved Company chats", async () => {
+  it("searches and opens saved Company chats from the History dropdown", async () => {
     const summaries: api.AiConversationSummary[] = [
       { id: "conv-mfa", title: "MFA policy discussion", revision: 2, updatedAt: new Date().toISOString() },
       { id: "conv-travel", title: "Travel reimbursement rules", revision: 1, updatedAt: "2026-10-01T09:00:00Z" },
@@ -196,7 +196,6 @@ describe("agent panel", () => {
     render(<AgentPanel open {...panelProps} />);
     const panel = screen.getByRole("complementary", { name: "Ask Arden" });
 
-    expect(within(panel).queryByRole("button", { name: "Open Ask Arden" })).toBeNull();
     const trigger = within(panel).getByRole("button", { name: "History" });
     expect(trigger.getAttribute("aria-haspopup")).toBe("dialog");
     expect(trigger.getAttribute("aria-expanded")).toBe("false");

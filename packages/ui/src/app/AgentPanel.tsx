@@ -26,6 +26,7 @@ type AgentPanelProps = {
   companyChat?: ArdenChat;
   basket?: ContextBasket;
   onClose: () => void;
+  onOpenFullScreen?: () => void;
   onOpenCitation?: (citation: KnowledgeCitationReference) => void;
   /** Optional seam for dispatching UiSurface actions (e.g., SurfaceActionDispatcher). */
   onSurfaceAction?: SurfaceActionHandler;
@@ -48,7 +49,7 @@ function LocalAgentPanel(props: AgentPanelProps) {
   return <AgentPanelView {...props} chat={chat} />;
 }
 
-function AgentPanelView({ open, source, chat, basket, onClose, onOpenCitation, onSurfaceAction, resize }: AgentPanelProps & { chat: ArdenChat }) {
+function AgentPanelView({ open, source, chat, basket, onClose, onOpenFullScreen, onOpenCitation, onSurfaceAction, resize }: AgentPanelProps & { chat: ArdenChat }) {
   const noteTitle = source.kind === "private-note" ? source.title : undefined;
   const prompts = chat.privateNote ? privateNoteStarterPrompts : companyStarterPrompts;
   const [resetting, setResetting] = useState(false);
@@ -143,6 +144,11 @@ function AgentPanelView({ open, source, chat, basket, onClose, onOpenCitation, o
             onOpen={(id) => { void chat.openConversation(id, true).then((opened) => { if (opened) focusComposer(); }); }}
             onRetry={() => void chat.loadHistory()} onClose={chat.closeHistory} />}
         </span>}
+        {source.kind === "company" && onOpenFullScreen && (
+          <button type="button" className="agent-panel-action" aria-label="Open full screen" data-tooltip="Open full screen" onClick={onOpenFullScreen}>
+            <Icon name="open-external" size={15} />
+          </button>
+        )}
         <button type="button" className="agent-panel-action" aria-label="Close Ask Arden" data-tooltip="Close" onClick={close}>
           <Icon name="close" size={15} /></button>
       </header>
