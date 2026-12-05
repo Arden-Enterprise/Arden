@@ -201,7 +201,7 @@ export function registerPrivateNoteQuestion(app: FastifyInstance, repository: Pi
           if (after !== "current") return after === "missing" ? unavailable() : changed();
           const noteCoverage = partial ? "PARTIAL" : "FULL";
           if (result.status === "INSUFFICIENT_EVIDENCE") {
-            const answer = route.resolved ? { ...insufficient, answer: noMatchAnswer(route.query, "PRIVATE_NOTE").answer } : insufficient;
+            const answer = route.resolved ? { ...insufficient, answer: noMatchAnswer("PRIVATE_NOTE").answer } : insufficient;
             return finish({ ...answerWithFeedback(answer), noteCoverage });
           }
           return finish({ ...answerWithFeedback({ status: result.status, answer: result.answer, citations: result.citations.map(({ chunkId, quote }) => {

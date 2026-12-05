@@ -33,7 +33,7 @@ def test_draft_summary_v1_validates_fixture_auth_bounds_and_usage() -> None:
     returned_summary = fixture["response"]["summary"]
 
     async def fake_summarizer(request: DraftSummaryRequest) -> tuple[object, UsageEvent]:
-        assert request.title == "Incident Response Runbook"
+        assert request.title
         return {"summary": returned_summary}, usage_event
 
     enabled = TestClient(
@@ -45,6 +45,17 @@ def test_draft_summary_v1_validates_fixture_auth_bounds_and_usage() -> None:
     ok = enabled.post(path, json=fixture["request"], headers=headers)
     assert ok.status_code == 200
     assert ok.json() == fixture["response"]
+
+    multilingual = {**fixture["request"], "title": "Procédure de réponse",
+                    "text": "Les employés doivent signaler immédiatement tout incident."}
+    english = enabled.post(path, json=multilingual, headers=headers)
+    assert english.status_code == 200
+    assert english.json()["summary"] == returned_summary
+    returned_summary = "Les employés doivent signaler immédiatement tout incident."
+    foreign = enabled.post(path, json=multilingual, headers=headers)
+    assert foreign.status_code == 502
+    assert foreign.json()["detail"]["code"] == "INVALID_OUTPUT"
+    assert foreign.json()["usageEvents"] == fixture["response"]["usageEvents"]
 
     # Rejects blank text with sanitized 422 (no echo of private title/text).
     blank = enabled.post(

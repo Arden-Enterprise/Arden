@@ -11,6 +11,7 @@ from arden_ai.contracts.governed import (
     RetrievalResponse,
 )
 from arden_ai.domain.quotations import recover_source_quote
+from arden_ai.domain.response_language import require_english
 
 
 class GovernedRetriever(Protocol):
@@ -103,6 +104,11 @@ class GovernedAnswerer:
                     }
                     for citation in response.citations
                 ]
+                require_english(
+                    response.answer,
+                    source_literals=[chunk.label for chunk in request.evidence]
+                    + [citation["quote"] for citation in citations],
+                )
                 # Revalidate the original schema/bounds after raw-span recovery.
                 # Core still receives a literal source quote, not normalized text.
                 return GenerationResponse.model_validate(

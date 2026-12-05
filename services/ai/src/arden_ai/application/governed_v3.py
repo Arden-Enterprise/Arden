@@ -17,9 +17,34 @@ from arden_ai.contracts.governed_v3 import (
     UiSurfaceStatus,
 )
 from arden_ai.domain.quotations import recover_source_quote
+from arden_ai.domain.response_language import require_english
 from arden_ai.domain.ui_surface import SurfaceValidationError, validate_ai_surface_draft
 
 logger = logging.getLogger(__name__)
+
+_SURFACE_TEXT_FIELDS = {
+    "title", "subtitle", "label", "left_title", "right_title", "markdown",
+    "highlight_note", "text", "caption", "body", "prompt",
+}
+
+
+def _validate_surface_language(value: object, source_literals: list[str]) -> None:
+    if isinstance(value, dict):
+        for key, child in value.items():
+            if key in _SURFACE_TEXT_FIELDS and isinstance(child, str):
+                require_english(
+                    child, source_literals=source_literals,
+                    allow_source_only=key in {"title", "subtitle", "label", "caption"},
+                )
+            elif key == "columns" and isinstance(child, list):
+                for column in child:
+                    if isinstance(column, str):
+                        require_english(column, source_literals=source_literals)
+            else:
+                _validate_surface_language(child, source_literals)
+    elif isinstance(value, list):
+        for child in value:
+            _validate_surface_language(child, source_literals)
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,7 +74,12 @@ class GovernedV3Answerer:
         expected = {chunk.chunk_id for chunk in request.evidence}
         by_id = {chunk.chunk_id: chunk for chunk in request.evidence}
 
-        # One bounded repair attempt for core answer/citation grounding errors only.
+        names = [chunk.label for chunk in request.evidence] + [
+            name
+            for entry in request.source_catalog
+            for name in (entry.title, entry.owner_department)
+        ]
+        # One bounded repair attempt for the core answer and its citations.
         for attempt in range(2):
             try:
                 raw = await self._generator.generate_grounded_v3(request)
@@ -70,6 +100,8 @@ class GovernedV3Answerer:
                 ]
                 if (raw.status == "ANSWERED") != bool(citations):
                     raise ValueError("answer status and citations disagree")
+                source_literals = names + [citation["quote"] for citation in citations]
+                require_english(raw.answer, source_literals=source_literals)
                 break
             except (ValueError, KeyError):
                 if attempt:
@@ -94,6 +126,7 @@ class GovernedV3Answerer:
                     catalog=request.source_catalog,
                     citation_count=len(citations),
                 )
+                _validate_surface_language(draft.model_dump(), source_literals)
                 ui_surface = draft
                 ui_surface_status = "GENERATED"
             except (ValidationError, SurfaceValidationError, ValueError) as error:

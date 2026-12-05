@@ -73,7 +73,7 @@ export class ReaderQuestion {
           throw new ReaderSourceError("INVALID_SOURCE");
         }
       };
-      const noMatch = noMatchAnswer(route.query, "READER");
+      const noMatch = noMatchAnswer("READER");
       let result: Pick<PublicReaderAnswer, "status" | "answer" | "citations"> = noMatch;
       for (const [index, searchQuery] of [route.query, route.alternateQuery].entries()) {
         if (!searchQuery) break;

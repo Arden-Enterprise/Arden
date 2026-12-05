@@ -51,7 +51,7 @@ function harness() {
   const ai = { retrieve, generate, routeQuestion, answer: vi.fn() };
   const engine = new ReaderQuestion(gate, ai);
   const organization = record.source.organizationId, publication = record.publishedVersionId;
-  const run = () => engine.answer(id(12), organization, publication, id(7), "Who can read?");
+  const run = (query = "Who can read?") => engine.answer(id(12), organization, publication, id(7), query);
   return { record, metadata, repo, storage, gate, evidence, ai, engine, run };
 }
 
@@ -133,7 +133,7 @@ describe("stateless exact-document questions", () => {
     expect(result.citations).toEqual([]);
     if (mode === "empty") {
       expect(result.status).toBe("NO_MATCH");
-      expect(result.answer).toContain("Who can read?");
+      expect(result.answer).toBe("I couldn’t find information in this document that answers your question.");
       expect(h.ai.generate).not.toHaveBeenCalled();
     } else {
       expect(result.status).toBe("INSUFFICIENT_EVIDENCE");
@@ -218,11 +218,12 @@ describe("stateless exact-document questions", () => {
   it("returns a bounded no-match after one empty alternate search", async () => {
     const h = harness();
     h.ai.routeQuestion.mockResolvedValueOnce({ contractVersion: 2, requestId: id(7), kind: "SEARCH",
-      query: "Can contractors read?", alternateQuery: "contractor readership", message: null });
+      query: "請負業者も閲覧できますか？", alternateQuery: "contractor readership", message: null });
     h.ai.retrieve.mockImplementation(async input => ({ contractVersion: 2, ...usageContract, requestId: input.requestId,
       standaloneQuery: input.query, retrievalMode: "HYBRID", evidence: [] }));
-    const result = await h.run();
-    expect(result).toMatchObject({ status: "NO_MATCH", citations: [], answer: expect.stringContaining("Can contractors read?") });
+    const result = await h.run("請負業者も閲覧できますか？");
+    expect(result).toMatchObject({ status: "NO_MATCH", citations: [],
+      answer: "I couldn’t find information in this document that answers your question." });
     expect(h.ai.retrieve).toHaveBeenCalledTimes(2);
     expect(h.ai.generate).not.toHaveBeenCalled();
   });

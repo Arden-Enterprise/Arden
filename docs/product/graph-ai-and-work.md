@@ -240,6 +240,21 @@ their return destination.
 
 Use the same bounded decision flow on the three included surfaces. Company queries use currently authorized eligible Company publications and any user-selected narrowing. Private Note uses the exact saved Note. Reader Q&A uses the exact readable published version. Existing Summary, action item and citation behavior follows the relevant surface. Core owns authorization, permitted scope and turn progression. Arden-AI can resolve language or propose a reformulated query within those bounds.
 
+### Response language
+
+The requesting maintainer approved English output on 5 December 2026 after reviewing
+the prompts and Core fallbacks. Arden writes new answers, clarifications, structured
+answer text, case findings, review assistance, document summaries and status messages
+in English. Input and retrieval can use other languages. Document titles, approved
+form labels and values, and citation spans keep their original text. Writing actions
+preserve the edited content's language unless the user explicitly requests translation.
+
+Arden-AI checks generated prose locally. Clearly non-English output uses the existing
+bounded retry where one exists or the route's safe failure response. A language
+failure in an optional structured block falls back to the validated answer. The
+question router keeps the intent and uses an English fallback message. Core uses
+English for no-match responses. Previously saved turns retain their recorded text.
+
 At Company scope the router distinguishes document lookup, knowledge questions, form lookup, explicit form completion and a form request with an independent knowledge question. Document lookups prioritize an exact authorized title and show up to three results. Knowledge questions produce a cited answer even when the message starts with “Find out”. A combined request searches for form and policy evidence independently within the same authorized scope, with one answer generation for the policy part. Open, prepare, review and generate are dispatched through the existing Core actions. Creating the PDF still requires the form review and an explicit user click.
 
 | Input or result | Observable behavior |

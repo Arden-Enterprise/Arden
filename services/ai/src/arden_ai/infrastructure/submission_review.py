@@ -8,6 +8,7 @@ from langchain_openai import ChatOpenAI
 
 from arden_ai.application.submission_review import InvalidSubmissionReview, ModelReview
 from arden_ai.contracts.submission_review import ReviewCitation
+from arden_ai.domain.response_language import ENGLISH_RESPONSE
 from arden_ai.infrastructure.settings import Settings
 
 SYSTEM_PROMPT = """You are Arden's reviewer assistant for one immutable submission.
@@ -28,7 +29,7 @@ SENSITIVE_CONTENT when the text itself suggests a confidentiality concern. Descr
 material by type, without repeating its values in your text. Frame uncertain issues as
 questions to verify. If no concrete issue is grounded in the passages, return an empty array.
 
-Write in the document's main language. Use plain text. For each point, provide source_ids in
+Use plain text. For each point, provide source_ids in
 reading order from the supplied passages. Respect max_sources_per_point. Support every material
 claim, including each step of a procedure, every example, and both sides of an apparent conflict.
 Include adjacent passages when the evidence crosses a passage boundary, and include evidence from
@@ -36,7 +37,7 @@ other pages when needed. Use the smallest set that covers the point. If the full
 supported within the limit, narrow the summary or omit the check. Do not write quotes, URLs,
 citations or new source IDs in the text. Do not recommend an
 approval, rejection, edit, publication or readership change. The human makes those decisions.
-"""
+""" + ENGLISH_RESPONSE
 
 
 class OpenAISubmissionReviewProvider:

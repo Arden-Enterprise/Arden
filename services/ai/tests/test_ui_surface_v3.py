@@ -1184,6 +1184,25 @@ def test_orchestrator_strips_invalid_surface_to_omitted_invalid_without_retry_or
     assert len(gen.calls) == 1
 
 
+def test_foreign_ui_surface_keeps_the_validated_english_answer() -> None:
+    surface = valid_minimal_surface()
+    surface["nodes"][1]["markdown"] = "Vous devez activer la double authentification."
+    provider = FakeV3Generator(raw_surface=surface)
+    client = TestClient(create_api(
+        service_token=SecretStr("test-only"), governed_v3=GovernedV3Answerer(provider)
+    ))
+    body = v3_request(query="Dois-je activer la double authentification ?")
+    reply = client.post(
+        "/v3/generations", headers={"Authorization": "Bearer test-only"},
+        json=body.model_dump(mode="json", by_alias=True),
+    )
+    assert reply.status_code == 200
+    assert reply.json()["answer"] == "MFA is required [1]."
+    assert reply.json()["uiSurfaceStatus"] == "OMITTED_INVALID"
+    assert reply.json()["uiSurface"] is None
+    assert len(provider.calls) == 1
+
+
 def test_orchestrator_always_omits_surface_on_insufficient_evidence() -> None:
     gen = FakeV3Generator(insufficient=True, raw_surface=valid_minimal_surface())
     result = asyncio.run(GovernedV3Answerer(gen).generate_v3(v3_request()))

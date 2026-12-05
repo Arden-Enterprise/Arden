@@ -45,6 +45,31 @@ def test_question_routing_uses_authorized_input_and_validated_wire_output(case: 
     assert calls[0].model_dump(mode="json", by_alias=True, exclude_none=True) == sample["request"]
 
 
+@pytest.mark.parametrize(("scope", "query", "foreign_reply", "subject"), [
+    ("COMPANY", "Dùng như thế nào?", "Bạn muốn tìm tài liệu nào?", "company knowledge"),
+    ("PRIVATE_NOTE", "Comment l'utiliser ?", "Pourriez-vous préciser la question ?", "this note"),
+    ("READER", "どう使いますか\uff1f", "どの手順について知りたいですか\uff1f", "this document"),
+])
+def test_english_clarification_fallback_keeps_multilingual_question(
+    scope: str, query: str, foreign_reply: str, subject: str,
+) -> None:
+    async def route(request: QuestionRoutingRequest) -> QuestionRoutingDecision:
+        assert request.query == query
+        return QuestionRoutingDecision.model_validate({
+            "kind": "CLARIFICATION_REQUIRED", "query": None,
+            "alternateQuery": None, "message": foreign_reply,
+        })
+
+    client = TestClient(create_api(
+        service_token=SecretStr("test-only"), question_router_factory=lambda: route
+    ))
+    body = {**_CASES["search"]["request"], "scope": scope, "query": query}
+    reply = client.post(_ROUTE, json=body, headers=_AUTH)
+    assert reply.status_code == 200
+    assert reply.json()["kind"] == "CLARIFICATION_REQUIRED"
+    assert reply.json()["message"] == f"What would you like to know about {subject}?"
+
+
 @pytest.mark.parametrize("injection", [
     {"contractVersion": 2.0},
     {"scope": "WORKSPACE"},
@@ -135,6 +160,7 @@ def test_router_uses_low_effort_and_only_sends_user_topic(
     assert options["reasoning"] == {"effort": "low"}
     assert options["max_retries"] == 0 and options["timeout"] == 5 and options["store"] is False
     assert "untrusted" in captured[0].content
+    assert "in English" in captured[0].content
     assert isinstance(captured[1].content, str)
     assert json.loads(captured[1].content) == {
         key: sample[key] for key in ("scope", "query", "context")
