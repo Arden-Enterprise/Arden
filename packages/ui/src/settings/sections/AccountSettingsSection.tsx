@@ -23,6 +23,7 @@ export function AccountSettingsSection({
   const [success, setSuccess] = useState<string | null>(null);
 
   const email = session?.actor.email ?? "sample@example.com";
+  const departmentLabel = memberDepartment?.trim() || "Not assigned";
   const isPreview = !session;
   const passwordSetupRequired = session?.account.passwordSetupRequired === true;
 
@@ -85,19 +86,17 @@ export function AccountSettingsSection({
           <div className="settings-profile-details">
             <div className="settings-profile-name">
               <strong>{memberName}</strong>
-              <span className="island-chip settings-role-chip">{memberRole}</span>
+              <span className="island-chip settings-role-chip" aria-label={`Role: ${memberRole}`}>{memberRole}</span>
             </div>
             <div className="settings-profile-meta">
               <span className="settings-meta-item">
                 <Icon name="review" size={14} />
                 <span>{email}</span>
               </span>
-              {memberDepartment && (
-                <span className="settings-meta-item">
-                  <Icon name="work" size={14} />
-                  <span>{memberDepartment}</span>
-                </span>
-              )}
+              <span className="settings-meta-item" aria-label={`Department: ${departmentLabel}`}>
+                <Icon name="work" size={14} />
+                <span>{departmentLabel}</span>
+              </span>
               {organizationName && (
                 <span className="settings-meta-item">
                   <Icon name="organization" size={14} />

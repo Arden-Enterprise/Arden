@@ -119,6 +119,28 @@ afterEach(() => {
 });
 
 describe("ArdenShell invitation batch navigation", () => {
+  it.each([
+    { departmentId: "dept-1", departmentName: "Engineering", expected: "Engineering" },
+    { departmentId: "dept-1", departmentName: null, expected: "Department unavailable" },
+    { departmentId: "dept-1", departmentName: "  ", expected: "Department unavailable" },
+    { departmentId: null, departmentName: null, expected: "Not assigned" },
+  ])("shows the actual role and department state in Settings: $expected", async ({ departmentId, departmentName, expected }) => {
+    vi.mocked(apiClient.restoreSession).mockResolvedValue({
+      actor: { id: "user-1", email: "member@example.test", fullName: "Synthetic Member" },
+      account: { passwordSetupRequired: false },
+      memberships: [{ organization: { id: "org-1", name: "Test Org" }, status: "active",
+        departmentId, departmentName, roleCodes: ["ENGINEER"], roleNames: ["Software Engineer"],
+        canUsePrivateWorkspace: false, canReview: false }],
+    });
+    render(createElement(ArdenShell, { platform: "web" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Account menu" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Settings" }));
+    const settings = within(screen.getByRole("dialog", { name: "Settings" }));
+    expect(settings.getByText("Software Engineer")).toBeTruthy();
+    expect(settings.getByText(expected)).toBeTruthy();
+    expect(settings.queryByText("Member", { exact: true })).toBeNull();
+  });
+
   it("preserves an unsaved shared draft until workspace switching is confirmed", async () => {
     vi.spyOn(apiClient, "loadKnowledgeDraft").mockResolvedValue({
       id: "draft", organizationId: "org-1", title: "Draft", body: "Saved content", classification: "INTERNAL", status: "ACTIVE",
