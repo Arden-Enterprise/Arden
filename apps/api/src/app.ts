@@ -34,6 +34,7 @@ import { canRead, readerModes, type ReaderSelection, type TargetReadersInput } f
 import { managementSchema, registerKnowledgeCatalogRoutes } from "./knowledge/catalog-routes.js";
 import { registerNotificationRoutes } from "./notifications/routes.js";
 import type { NotificationRealtimeConfiguration } from "./notifications/realtime.js";
+import { sessionLiveUpdates } from "./notifications/session-live-updates.js";
 import { controlledAnalysisAdapter, httpAnalysisAdapter } from "./maintenance/analysis.js";
 import { httpSimilarityAdapter } from "./maintenance/similarity.js";
 import { MaintenanceCaseService } from "./maintenance/case-service.js";
@@ -192,7 +193,10 @@ export function buildApp(dependencies: AppDependencies) {
   registerOrganizationDeletionRoutes(app, { store: systemServices?.organizationDeletion, systemActor,
     confirmPassword: createSystemPasswordConfirmer(systemServices?.auth, passwordWork),
     capability: dependencies.organizationDeletion ?? { schedulingEnabled: false, lifecycleMailAvailable: false } });
+  const sessionLive = sessionLiveUpdates(dependencies.notificationRealtime ?? null, app.log);
+  app.addHook("onClose", () => sessionLive.close());
   registerRootRoutes(app, { store: systemServices?.root, systemActor, gateway: rootGateway,
+    onMembershipChanged: sessionLive.changed,
     createOrganization: (userId, email, fullName, setup, requestId, options) =>
       dependencies.repository.createOrganization(userId, email, fullName, setup, requestId, options),
     // The same limits as the organization upload routes registered below.

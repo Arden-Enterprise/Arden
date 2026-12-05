@@ -1,5 +1,15 @@
 # Knowledge lifecycle coverage
 
+## F09-LIVE Reviews freshness — accepted 5 December 2026
+
+Approval/provenance: [F01-LIVE](identity-and-access.md#f01-live-session-identity-freshness--accepted-5-december-2026), main `fdaba40c` / staging `a947f6d`. This adds freshness without changing review eligibility, immutable snapshots or the meaning of the pending-publication count.
+
+- **F09-LIVE-AC1:** An eligible member's pending-publication count loads and refreshes even while Reviews is closed. The board/count reconcile on validated notification/session hints, reconnect, focus, online/visibility and every 15 visible seconds. Reconciliation recovers missed hints and changes without an inbox event.
+- **F09-LIVE-AC2:** Keep the board, filters and typed decision reason mounted during refresh. Refresh an open review's server detail without resetting the reason; discard old screen/selection and concurrent-action responses. Removed review access clears the detail/count. Transient errors do not invent a zero pending count.
+- **F09-LIVE-AC3:** Web/desktop share refresh logic. Stop background tracking for a revoked reviewer or replaced workspace. Every read/decision retains existing API authorization and exact-version checks.
+
+Delivery: implemented on `feat/workspace-live-updates`; PR evidence records actual verification. No staging integration/deployment claim.
+
 Read the [feature index](README.md), especially G1/G3. Sources: current main [Flow 2](../engineering/mainflow-2-workflow.md), [automatic-publication decision](../decisions/0007-automatic-publication-after-final-approval.md), [classification decision](../decisions/0008-three-level-knowledge-classification.md), [audience decision](../decisions/0010-audiences-and-system-administration.md) and the index's pinned branch Flow 3/ADR 0011/0013 references.
 
 Provenance: the public records identify project lead/task-owner decisions; exact original individuals are not established here. Product/engineering decision owners must reconcile conflicting contracts; delivery ownership remains in ARD-27 and its existing child work. Acceptance rows below expose coverage to establish, not observed passing behavior or new approval of a branch contract.

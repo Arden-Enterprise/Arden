@@ -27,6 +27,7 @@ export type KnowledgeFeaturePageProps = ContextControlProps & {
   /** Signed-in member who is waiting for a department: Home explains the limited reading scope. */
   awaitingAssignment?: boolean;
   isAdmin?: boolean;
+  canReview?: boolean;
   /** Signed-in member, shown as the author of the drafts they edit. */
   authorName?: string;
   authorEmail?: string;
@@ -37,6 +38,7 @@ export function KnowledgeFeaturePage(props: KnowledgeFeaturePageProps) {
     return <ServerKnowledgeFeaturePage platform={props.platform} organizationId={props.organizationId}
       organizationName={props.organizationName ?? "Organization"} view={props.view} active={props.active ?? true}
       onAssignedReviewCount={props.onAssignedReviewCount}
+      canReview={props.canReview}
       workspaceNotes={props.workspaceNotes} workspaceNotesLoading={props.workspaceNotesLoading}
       onOpenMyWorkspace={props.onOpenMyWorkspace}
       onDirtyChange={props.onDirtyChange}

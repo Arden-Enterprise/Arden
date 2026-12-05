@@ -1,5 +1,15 @@
 # Flow 4 specification — Knowledge Maintenance
 
+## KM-LIVE Visible case freshness — accepted 5 December 2026
+
+Approval/provenance: the requesting maintainer's ordered realtime request, recorded in [F01-LIVE](../../product/identity-and-access.md#f01-live-session-identity-freshness--accepted-5-december-2026); main `fdaba40c`, staging `a947f6d`. No change to eligibility, pinned evidence or human decision authority.
+
+- **KM-LIVE-AC1:** Visible Maintenance queues/My reports and open cases reconcile on notification/session hints, reconnect, focus, online/visibility and every 15 visible seconds. Refresh loaded list pages without discarding filters or additional loaded pages. Writes not represented by a recipient inbox event are recovered by reconciliation.
+- **KM-LIVE-AC2:** Case status, assignee/capabilities, history/messages (including events after the first history page), links, publication requests, eligible reassignees and analysis state update from authorized API reads. Keep the same case/form mounted while its access shape stays unchanged so typed explanations survive. Removed access or a minimal result drops previously loaded detail and reviewer lists. Old case/workspace, pagination and concurrent-write results must not overwrite current state.
+- **KM-LIVE-AC3:** Analysis reconciliation continues after the initial bounded fast-poll loop, allowing a long queued/running analysis to finish visibly without reopening. Hidden/inactive screens stop periodic work, and leaving/replacing a workspace cancels subscriptions and ignores pending results. Transient failures show an inline error and retry.
+
+Delivery: implemented on `feat/workspace-live-updates`; verification evidence accompanies the PR. No schema/entity/key/relationship change, so the existing Flow 4 ERD is unchanged. Provider, real multi-session Realtime deployment and native runtime coverage remain separately reported.
+
 ## Problem and intended users
 
 Readers need a way to flag outdated or incorrect official guidance and learn what happened. Reviewers need to see the exact reported evidence, establish responsibility and close cases with a traceable explanation. Authors and eligible Owner Department contributors handle corrections through **Publishing** (Flow 2). Organization admins holding Document governance (triage and reassignment) and Root handle routing exceptions and authorized escalation.

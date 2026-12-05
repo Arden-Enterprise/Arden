@@ -6,6 +6,16 @@ Provenance: main [private-note decision](../decisions/0002-first-slice-private-n
 
 ## F01 Accounts and sessions
 
+### F01-LIVE Session identity freshness — accepted 5 December 2026
+
+Originator and decision owner: requesting maintainer (individual attribution not independently verified); recorded by the implementation agent. Approval evidence: the maintainer requested session department/role realtime after the staging audit, followed by Reviews and Maintenance, with a PR into staging. Baselines: main `fdaba40c`, staging `a947f6d`. Existing authorization and private ownership rules remain authoritative.
+
+- **F01-LIVE-AC1:** An open signed-in web/desktop workspace re-reads its session on notification hints, connection/reconnection, focus, online/visibility, and every 15 visible seconds. Department/role labels and review eligibility update in place without re-entering the workspace or resetting a draft. The waiting room exits when department assignment arrives.
+- **F01-LIVE-AC2:** Root IAM permission changes emit a best-effort `session-changed` hint only to the affected membership channel. Payload is `{ kind: "session" }`; Core authorizes the subsequent read. Older clients ignore this additive event. No schema, JWT permission or channel-policy changes.
+- **F01-LIVE-AC3:** Ignore old actor/organization/disposed-screen reads. Transient failures retain the last session and retry; expiry signs out, and removed organization access leaves that workspace. Newly granted private access connects once; revoked private access clears the private view.
+
+Delivery: implemented on `feat/workspace-live-updates`; PR evidence records actual verification. Integration/deployment remain separate. The 15-second reconciliation interval is an online scheduling target, not an offline revocation or delivery guarantee.
+
 Scope: the implemented Supabase-authenticated web/desktop boundary, account setup and recovery. Flow: account setup/verification or sign-in → session → current-user/organization discovery → sign-out/expiry/recovery. See ARD-13 and the technology guide; older sample-only sign-in descriptions are historical.
 
 | Acceptance ID | Complete path to verify | Evidence / remaining |
