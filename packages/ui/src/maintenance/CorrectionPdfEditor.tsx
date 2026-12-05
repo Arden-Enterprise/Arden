@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { pdfFileName } from "../knowledge/PdfDocument";
 import { validatePdfFile } from "../knowledge/knowledgeStatus";
 import type { MaintenanceCorrectionLocation } from "../shared/api-client";
+import { loadPdfEditorLicenseKey } from "./pdfCorrectionRuntime";
 
 const contentEditIdleMs = 300;
 
@@ -35,7 +36,7 @@ type Viewer = {
 
 type PdfEditorSdk = {
   default: {
-    Iframe: (options: { path: string; fullAPI: boolean }, element: HTMLElement) => Promise<Viewer>;
+    Iframe: (options: { path: string; fullAPI: boolean; licenseKey?: string }, element: HTMLElement) => Promise<Viewer>;
   };
 };
 
@@ -51,7 +52,7 @@ async function enterContentEditMode({ Core, UI }: Viewer) {
   UI.setToolMode(Core.Tools.ToolNames.CONTENT_EDIT);
 }
 
-export default function CorrectionPdfEditor({ title, base64, location, active = true, onDirtyChange, onSave, onClose, loadSdk = defaultLoadSdk }: {
+export default function CorrectionPdfEditor({ title, base64, location, active = true, onDirtyChange, onSave, onClose, loadSdk = defaultLoadSdk, loadLicenseKey }: {
   title: string;
   base64: string;
   location?: MaintenanceCorrectionLocation;
@@ -60,6 +61,7 @@ export default function CorrectionPdfEditor({ title, base64, location, active = 
   onSave: (file: File) => Promise<boolean>;
   onClose: () => void;
   loadSdk?: () => Promise<PdfEditorSdk>;
+  loadLicenseKey?: () => Promise<string | undefined>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const host = useRef<HTMLDivElement>(null);
@@ -67,7 +69,7 @@ export default function CorrectionPdfEditor({ title, base64, location, active = 
   const pending = useRef(false);
   const lastEditActivity = useRef(0);
   const editRevision = useRef(0);
-  const initialDocument = useRef({ base64, title, location, loadSdk });
+  const initialDocument = useRef({ base64, title, location, loadSdk, loadLicenseKey });
   const latestTitle = useRef(title);
   latestTitle.current = title;
   const [ready, setReady] = useState(false);
@@ -144,9 +146,16 @@ export default function CorrectionPdfEditor({ title, base64, location, active = 
     }, 30_000);
 
     void (async () => {
-      const { default: sdkModule } = await snapshot.loadSdk();
+      const resolveLicenseKey = snapshot.loadLicenseKey ?? (snapshot.loadSdk === defaultLoadSdk ? loadPdfEditorLicenseKey : undefined);
+      const [{ default: sdkModule }, licenseKey] = await Promise.all([
+        snapshot.loadSdk(),
+        resolveLicenseKey ? resolveLicenseKey().catch(() => undefined) : Promise.resolve(undefined),
+      ]);
       if (cancelled) return;
-      const opened = await sdkModule.Iframe({ path: "/_arden-pdf-editor", fullAPI: true }, mount);
+      const iframeOptions = licenseKey
+        ? { path: "/_arden-pdf-editor", fullAPI: true, licenseKey }
+        : { path: "/_arden-pdf-editor", fullAPI: true };
+      const opened = await sdkModule.Iframe(iframeOptions, mount);
       if (cancelled) { await opened.UI.dispose({ shouldClearConsole: false }); return; }
       instance = opened;
       const { UI, Core } = instance;

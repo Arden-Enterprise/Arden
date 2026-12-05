@@ -47,7 +47,7 @@ import { RootPdfSubmissionForm } from "./RootPdfSubmissionForm";
 import { ActionToast } from "../shared/ActionToast";
 import { DiscardChangesDialog } from "../shared/DiscardChangesDialog";
 import { statusLabel, submissionStatus, validatePdfFile } from "./knowledgeStatus";
-import { localPdfCorrectionAvailable } from "../maintenance/localPdfCorrectionAvailability";
+import { usePdfCorrectionAvailable } from "../maintenance/pdfCorrectionRuntime";
 import { KnowledgeDocumentDetail } from "./KnowledgeDocumentDetail";
 import { KnowledgeDialog } from "./KnowledgeDialog";
 import { DeleteDraftDialog } from "./DeleteDraftDialog";
@@ -1885,6 +1885,10 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const showingReportedCase = view === "knowledge" && screen === "library" && librarySection === "reports"
     && !managingCatalog && caseSurface === "reports" && showingMaintenanceCase;
   const showingSharedInventory = view === "knowledge" && screen === "library" && librarySection === "shared";
+  const canUsePdfCorrection = Boolean(active && platform === "web" && screen === "editor" && draft
+    && correction?.draftId === draft.id && draft.hasPublishedVersion && draft.currentVersion.mimeType === "application/pdf"
+    && draft.pdfBase64 && !draft.hasPendingSubmission && !lockedByOther);
+  const pdfCorrectionAvailable = usePdfCorrectionAvailable(canUsePdfCorrection);
   const Wrapper: "div" | "main" = embedded ? "div" : "main";
   return <Wrapper id={active && !embedded ? "arden-main" : undefined}
     className={showingSharedInventory ? "workspace-page workspace-inventory-page"
@@ -2374,9 +2378,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
                 className="secondary-button" onClick={() => downloadPdf(draft.pdfBase64!, draft.title)}>
                 <Icon name="download" size={14} />Download PDF
               </button>}
-              {localPdfCorrectionAvailable && active && platform === "web" && correction?.draftId === draft.id
-                && draft.hasPublishedVersion && draft.currentVersion.mimeType === "application/pdf" && draft.pdfBase64
-                && !draft.hasPendingSubmission && !lockedByOther && <button type="button" className="primary-button"
+              {pdfCorrectionAvailable && canUsePdfCorrection && <button type="button" className="primary-button"
                   disabled={busy || dirty || autosave.state === "saving"}
                   onClick={() => setCorrectionVersion(draft.currentVersion.version)}>Edit PDF</button>}
               {draft.currentVersion.mimeType === "application/pdf" && <label className="km-replace-pdf secondary-button">

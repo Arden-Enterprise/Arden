@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CorrectionPdfEditor from "../src/maintenance/CorrectionPdfEditor";
+import { loadPdfEditorLicenseKey, probeServedPdfCorrection, resetPdfCorrectionProbeCache } from "../src/maintenance/pdfCorrectionRuntime";
 import { installTestDialogs } from "./dialogTestSupport";
 
 function createFakeViewer(options: { initialCanUndo?: boolean } = {}) {
@@ -234,5 +235,66 @@ describe("CorrectionPdfEditor", () => {
     />);
     expect(dialog.hasAttribute("open")).toBe(true);
     expect(fake.dispose).not.toHaveBeenCalled();
+  });
+
+  it("passes an optional runtime licenseKey to WebViewer when provided", async () => {
+    const fake = createFakeViewer();
+    cleanups.push(fake.cleanup);
+    const iframeSpy = vi.fn(async () => fake.viewer);
+    const loadSdk = vi.fn(async () => ({ default: { Iframe: iframeSpy } }));
+
+    render(<CorrectionPdfEditor
+      title="Safety Handbook"
+      base64={btoa("%PDF-1.4\n%%EOF\n")}
+      onSave={vi.fn(async () => true)}
+      onClose={vi.fn()}
+      loadSdk={loadSdk}
+      loadLicenseKey={async () => "demo-key-value"}
+    />);
+
+    await screen.findByText(/Double-click an outlined text block/);
+    expect(iframeSpy).toHaveBeenCalledWith(
+      { path: "/_arden-pdf-editor", fullAPI: true, licenseKey: "demo-key-value" },
+      expect.any(HTMLElement),
+    );
+  });
+});
+
+describe("pdfCorrectionRuntime", () => {
+  afterEach(() => {
+    resetPdfCorrectionProbeCache();
+  });
+
+  it("enables served PDF correction only when HEAD returns 200 JavaScript and retries after network errors", async () => {
+    const networkFail = vi.fn(async () => { throw new Error("offline"); }) as unknown as typeof fetch;
+    expect(await probeServedPdfCorrection(networkFail)).toBe(false);
+
+    const htmlFallback = vi.fn(async () => new Response("<!doctype html>", {
+      status: 200, headers: { "content-type": "text/html; charset=utf-8" },
+    })) as unknown as typeof fetch;
+    expect(await probeServedPdfCorrection(htmlFallback)).toBe(false);
+
+    resetPdfCorrectionProbeCache();
+    const missing = vi.fn(async () => new Response(null, { status: 404 })) as unknown as typeof fetch;
+    expect(await probeServedPdfCorrection(missing)).toBe(false);
+
+    resetPdfCorrectionProbeCache();
+    const jsOk = vi.fn(async () => new Response(null, {
+      status: 200, headers: { "content-type": "text/javascript; charset=utf-8" },
+    })) as unknown as typeof fetch;
+    expect(await probeServedPdfCorrection(jsOk)).toBe(true);
+    expect(await probeServedPdfCorrection(jsOk)).toBe(true);
+    expect(jsOk).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads an optional licenseKey from config.json and ignores missing or blank config", async () => {
+    const missing = vi.fn(async () => new Response(null, { status: 404 })) as unknown as typeof fetch;
+    expect(await loadPdfEditorLicenseKey(missing)).toBeUndefined();
+
+    const blank = vi.fn(async () => new Response(JSON.stringify({ licenseKey: "   " }), { status: 200 })) as unknown as typeof fetch;
+    expect(await loadPdfEditorLicenseKey(blank)).toBeUndefined();
+
+    const configured = vi.fn(async () => new Response(JSON.stringify({ licenseKey: " trial-key " }), { status: 200 })) as unknown as typeof fetch;
+    expect(await loadPdfEditorLicenseKey(configured)).toBe("trial-key");
   });
 });
