@@ -1348,6 +1348,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
       <AgentPanel key={`${serverSession?.actor.id ?? "preview"}:${serverOrganizationId ?? "none"}`} open={contextOpen}
         platform={platform} organizationId={serverOrganizationId} onClose={closeContext} source={chatSource}
         companyChat={companyChat} basket={basket} onSurfaceAction={handleSurfaceAction}
+        onOpenFullScreen={() => navigate("ask-arden")}
         onOpenCitation={(citation) => { if (contextOverlay) setContextOpen(false); openKnowledgeCitation(citation); }}
         resize={contextOverlay ? undefined : {
           width: clampAskPanelWidth(askPanelWidth ?? defaultAskPanelWidth(window.innerWidth), askPanelMax),

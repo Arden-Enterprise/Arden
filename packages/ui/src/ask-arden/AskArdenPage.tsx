@@ -119,6 +119,11 @@ function AskArdenPageContent({ chat, basket, onOpenCitation, onSurfaceAction, ac
   // The first send swaps the centered composer for the docked one; move focus with it.
   const composerFocused = useRef(false);
   const wasEmpty = useRef(chat.empty);
+  const wasActive = useRef(active);
+  useEffect(() => {
+    if (active && !wasActive.current) composerRef.current?.focus();
+    wasActive.current = active;
+  }, [active]);
   useEffect(() => {
     if (wasEmpty.current && !chat.empty && composerFocused.current) composerRef.current?.focus();
     wasEmpty.current = chat.empty;

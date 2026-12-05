@@ -646,7 +646,7 @@ describe("ArdenShell GraphIntentBus desktop parity and shell ReportIssueDialog h
 
     fireEvent.click(screen.getAllByRole("button", { name: "Ask Arden" })[0]!);
     const panel = await screen.findByRole("complementary", { name: "Ask Arden" });
-    expect(within(panel).queryByRole("button", { name: "Open Ask Arden" })).toBeNull();
+    expect(within(panel).getByRole("button", { name: "Open full screen" })).toBeTruthy();
 
     const historyButton = within(panel).getByRole("button", { name: "History" });
     fireEvent.click(historyButton);
@@ -692,5 +692,31 @@ describe("ArdenShell GraphIntentBus desktop parity and shell ReportIssueDialog h
     fireEvent.click(within(askMain).getByRole("button", { name: "History" }));
     const dialog = await within(askMain).findByRole("dialog", { name: "Chat history" });
     expect(await within(dialog).findByRole("button", { name: /^Onboarding checklist/ })).toBeTruthy();
+  });
+
+  it.each(["web", "desktop"] as const)("expands the right-side Company chat with its answer and draft on %s", async (platform) => {
+    const ask = vi.spyOn(apiClient, "askArden").mockResolvedValue({
+      status: "ANSWERED", answer: "Submit the request three days ahead.", citations: [],
+      conversationId: "conv-expand", revision: 1, turnId: "turn-expand",
+    });
+    render(createElement(ArdenShell, { platform }));
+    await screen.findByRole("button", { name: /Workspace: Test Org/i });
+    const panel = await openAskArdenPanel();
+    const sidebar = within(panel);
+    const input = sidebar.getByRole("textbox", { name: "Ask Arden" });
+    fireEvent.change(input, { target: { value: "When is the request due?" } });
+    fireEvent.click(sidebar.getByRole("button", { name: "Send message" }));
+    expect(await sidebar.findByText("Submit the request three days ahead.")).toBeTruthy();
+    fireEvent.change(input, { target: { value: "Who approves it?" } });
+    fireEvent.click(sidebar.getByRole("button", { name: "Open full screen" }));
+
+    const page = within(await screen.findByRole("main", { name: "Ask Arden" }));
+    expect(panel.getAttribute("data-state")).toBe("closed");
+    expect(page.getByText("Submit the request three days ahead.")).toBeTruthy();
+    const composer = page.getByRole<HTMLTextAreaElement>("textbox", { name: "Ask Arden" });
+    expect(composer.value).toBe("Who approves it?");
+    expect(document.activeElement).toBe(composer);
+    expect(window.location.pathname).toBe(platform === "web" ? "/ask/conv-expand" : "/");
+    expect(ask).toHaveBeenCalledTimes(1);
   });
 });
