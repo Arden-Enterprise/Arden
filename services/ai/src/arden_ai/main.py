@@ -14,11 +14,13 @@ from arden_ai.infrastructure import (
     Settings,
     get_settings,
 )
+from arden_ai.infrastructure.chroma import erase_organization_vectors
 from arden_ai.infrastructure.draft_summary import OpenAIDraftSummarizer
 from arden_ai.infrastructure.hybrid import HybridRetriever
 from arden_ai.infrastructure.jev_reranker import JevReranker
 from arden_ai.infrastructure.maintenance_analysis import OpenAIMaintenanceAnalyzer
 from arden_ai.infrastructure.maintenance_similarity import OpenAIMaintenanceSimilarityMatcher
+from arden_ai.infrastructure.organization_fence import OrganizationFence
 from arden_ai.infrastructure.question_routing import OpenAIQuestionRouter
 from arden_ai.infrastructure.reader_summary import OpenAISummaryGenerator
 from arden_ai.infrastructure.submission_review import OpenAISubmissionReviewProvider
@@ -41,16 +43,38 @@ def create_app(
     """Compose infrastructure with the HTTP presentation layer."""
     service_settings = settings or get_settings()
     openrouter_key = service_settings.openrouter_api_key
+    fence = (
+        OrganizationFence(
+            service_settings.organization_fence_path,
+            f"{service_settings.environment}:{service_settings.chroma_url}:{service_settings.chroma_collection}",
+        )
+        if service_settings.organization_fence_path is not None
+        else None
+    )
+
+    async def erase_vectors(organization_id: str) -> None:
+        await erase_organization_vectors(service_settings, organization_id)
 
     def passage_reranker(client: httpx.AsyncClient) -> ScorePassages:
         assert openrouter_key is not None
         return JevReranker(client, openrouter_key, service_settings.jev_model).score
 
+    async def purge_ready() -> None:
+        heartbeat = service_settings.chroma_url.rstrip("/") + "/api/v2/heartbeat"
+        async with httpx.AsyncClient(timeout=1.5, trust_env=False) as client:
+            (await client.get(heartbeat)).raise_for_status()
+
     return create_api(
         passage_reranker_factory=passage_reranker if openrouter_key else None,
         service_token=service_settings.service_token,
         indexer=indexer,
-        indexer_factory=lambda: GenerationIndexer(ChromaCandidateGenerationStore(service_settings)),
+        indexer_factory=lambda: GenerationIndexer(
+            ChromaCandidateGenerationStore(service_settings, fence)
+        ),
+        organization_fence=fence,
+        erase_organization_vectors=erase_vectors if fence is not None else None,
+        organization_purge_health=purge_ready if fence is not None else None,
+        environment=service_settings.environment,
         answerer=answerer,
         governed=governed,
         governed_v3=governed_v3,

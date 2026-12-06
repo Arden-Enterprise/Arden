@@ -3,6 +3,12 @@
   "chromaServerVersion": "1.5.9",
   "fixturePairs": [
     {
+      "name": "organization-purge-v1",
+      "core": "apps/api/src/root/fixtures/organization-purge-v1.json",
+      "ai": "services/ai/tests/fixtures/organization-purge-v1.json",
+      "ignoreKeys": []
+    },
+    {
       "name": "organize-note-v1",
       "core": "apps/api/src/writing/fixtures/organize-note-v1.json",
       "ai": "services/ai/tests/fixtures/organize-note-v1.json",

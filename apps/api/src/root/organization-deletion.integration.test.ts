@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Pool, type PoolClient } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ArdenRepository } from "../db/repository.js";
@@ -6,6 +9,10 @@ import { IndexOrganizationUnavailableError } from "../indexing/contracts.js";
 import { PgIndexGenerationStore } from "../indexing/store.js";
 import { SystemAuthDatabase } from "../system-auth/database.js";
 import { PgOrganizationDeletionStore } from "./organization-deletion.js";
+import { LocalPrivateContentStorage } from "../private-notes/content-storage.js";
+import { OrganizationDeletionLedger } from "./organization-deletion-ledger.js";
+import { OrganizationPurgeWorker, PgOrganizationPurgeStore } from "./organization-purge-worker.js";
+import { reconcileOrganizationDeletionRestore } from "./reconcile-organization-deletion.js";
 import { PgRootAccessStore, rootAccountEmail } from "./store.js";
 
 /**
@@ -204,6 +211,9 @@ describe.skipIf(!databaseUrl)("Organization deletion slice 1 with real PostgreSQ
           await client.query(`DELETE FROM ${table} WHERE membership_id IN (SELECT id FROM membership WHERE organization_id = $1)`, [organization]);
         }
         await client.query("DELETE FROM role_permission WHERE role_id IN (SELECT id FROM role WHERE organization_id = $1)", [organization]);
+        await client.query(`DELETE FROM private_version WHERE document_id IN (
+          SELECT d.id FROM private_document d JOIN private_workspace w ON w.id=d.workspace_id
+          JOIN membership m ON m.id=w.membership_id WHERE m.organization_id=$1)`, [organization]);
         await client.query("DELETE FROM private_workspace WHERE membership_id IN (SELECT id FROM membership WHERE organization_id = $1)", [organization]);
         for (const table of ["membership", "department", "role", "access_scope"]) {
           await client.query(`DELETE FROM ${table} WHERE organization_id = $1`, [organization]);
@@ -373,6 +383,220 @@ describe.skipIf(!databaseUrl)("Organization deletion slice 1 with real PostgreSQ
         WHERE details ->> 'operationId' = $1 ORDER BY occurred_at`, [operationId]);
     expect(events.rows.map((row) => row.event_type)).toEqual(["ORGANIZATION_DELETION_SCHEDULED", "ORGANIZATION_DELETION_CANCELLED"]);
     expect(JSON.stringify(events.rows)).not.toContain("Retired client workspace");
+  });
+
+  it("purges only the due organization, resumes on failure, and preserves shared files and the other membership", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "arden-orgdel-"));
+    const storage = new LocalPrivateContentStorage(join(directory, "files"));
+    const ledgerDirectory = join(directory, "ledger");
+    await mkdir(ledgerDirectory);
+    const installationId = randomUUID();
+    await writeFile(join(ledgerDirectory, "installation-id"), installationId);
+    const ledger = new OrganizationDeletionLedger(ledgerDirectory, installationId);
+    const targetName = `Disposable purge ${suffix}`;
+    const target = await createOrganization(targetName);
+    const survivor = await createOrganization(targetName);
+    const targetMember = randomUUID();
+    const survivorMember = randomUUID();
+    const purgeLogin = `arden_test_purge_${suffix}`;
+    await admin!.query(`CREATE ROLE ${purgeLogin} LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`);
+    await admin!.query(`GRANT arden_organization_purge_worker TO ${purgeLogin}`);
+    const purgePool = new Pool({ connectionString: loginUrl(purgeLogin), max: 2 });
+    try {
+      await admin!.query("INSERT INTO arden.membership (id, organization_id, account_id) VALUES ($1, $2, $5), ($3, $4, $5)",
+        [targetMember, target.id, survivorMember, survivor.id, author.account]);
+      await admin!.query("INSERT INTO arden.department_membership (membership_id, department_id, is_primary) VALUES ($1,$2,true),($3,$4,true)",
+        [targetMember, target.departmentId, survivorMember, survivor.departmentId]);
+
+      const targetFile = await storage.write("erasable private text");
+      const sharedFile = await storage.writePdf(Buffer.from("%PDF-1.4 synthetic shared payload"));
+      const scratch = await storage.write("erasable text variant");
+      for (const member of [targetMember, survivorMember]) {
+        const workspace = (await admin!.query<{ id: string }>(
+          "INSERT INTO arden.private_workspace (membership_id, name) VALUES ($1,'Private') RETURNING id", [member])).rows[0].id;
+        const draft = (await admin!.query<{ id: string }>(
+          "INSERT INTO arden.private_document (workspace_id, title, status) VALUES ($1,'Synthetic PDF','ACTIVE') RETURNING id",
+          [workspace])).rows[0].id;
+        await admin!.query(`INSERT INTO arden.private_version (document_id, version_no, file_uri, mime_type, content_hash,
+          size_bytes, created_by_id, sealed_at, text_uri, text_content_hash)
+          VALUES ($1,1,$2,$3,$4,$5,$6,now(),$7,$8)`,
+        [draft, sharedFile.sourceUri, sharedFile.mimeType, sharedFile.contentHash, sharedFile.contentSizeBytes, member,
+          member === targetMember ? scratch.sourceUri : null, member === targetMember ? scratch.contentHash : null]);
+      }
+      const draft = await repository!.createNewKnowledgeDraft(author.account, target.id, {
+        actorMembershipId: targetMember, title: "Disposable draft", classification: "INTERNAL",
+        idempotencyKey: randomUUID(), content: targetFile, requestId: "purge-draft",
+      });
+      expect(draft.kind).toBe("created");
+      if (draft.kind !== "created") throw new Error("Purge draft fixture failed");
+      const edited = await repository!.updateKnowledgeDraft(author.account, target.id, draft.draft.id, 1, {
+        management: { type: "Guide", version: "1.0", expirationDate: null, changeNote: "" },
+        targetReaders: { mode: "ORGANIZATION" },
+      }, null, "purge-update");
+      if (edited.kind !== "updated") throw new Error("Could not prepare purge submission");
+      const submitted = await repository!.submitKnowledgeDraft(author.account, target.id, draft.draft.id,
+        edited.draft.currentVersion, randomUUID(), "purge-submit");
+      if (submitted.kind !== "submitted") throw new Error("Could not submit purge snapshot");
+      expect((await repository!.decideReview(rootId, target.id, submitted.submission.id, "APPROVE",
+        submitted.submission.snapshotVersionId, submitted.submission.contentHash, null, randomUUID(),
+        "purge-approve")).kind).toBe("decided");
+      const indexer = new PgIndexGenerationStore(admin!);
+      const indexWorker = randomUUID();
+      const job = await indexer.claim(indexWorker, 90);
+      expect(job?.organizationId).toBe(target.id);
+      await indexer.complete(job!, indexWorker, manifestFor(job!));
+      const token = key();
+      const scheduled = await scheduleDeletion(target.id, targetName, token);
+      expect((await deletion!.state(rootId, survivor.id)).organization.status).toBe("ACTIVE");
+      const store = new PgOrganizationPurgeStore(purgePool);
+      await store.check();
+      await expect(store.claim()).resolves.toBeNull();
+      await expect(asRole("arden_runtime", author.account, target.id, client => client.query(
+        "SELECT arden_system.claim_organization_purge()"))).rejects.toMatchObject({ code: "42501" });
+      await expect(asRole("arden_organization_purge_worker", "", "", client => client.query(
+        "DELETE FROM arden.organization WHERE id=$1", [survivor.id]))).rejects.toMatchObject({ code: "42501" });
+      await shiftDeletionIntoPast(target.id, 720);
+
+      const leases = (await Promise.all([store.claim(), store.claim()])).filter(lease => lease !== null);
+      expect(leases).toHaveLength(1);
+      await admin!.query(`UPDATE arden.organization
+        SET deletion_progress = deletion_progress || '{"leaseUntil":"2000-01-01T00:00:00Z"}' WHERE id=$1`, [target.id]);
+      await expect(store.advance(leases[0], null)).rejects.toMatchObject({ code: "AD410" });
+
+      let failFile = true;
+      const failures: string[] = [];
+      const ai: string[] = [];
+      const worker = new OrganizationPurgeWorker(store, ledger, {
+        async erase(claim) { ai.push(claim.organizationId); },
+      }, { async remove(uri) {
+        await storage.removeForPurge(uri);
+        if (failFile) { failFile = false; throw new Error("Synthetic crash after unlink"); }
+      } }, failure => failures.push(failure));
+      await expect(worker.runOnce()).resolves.toBe(true);
+      await expect(worker.runOnce()).resolves.toBe(true);
+      expect(failures).toEqual(["FILE_CLEANUP"]);
+      expect((await deletion!.state(rootId, target.id)).operation?.stage).toBe("RETRYING");
+      await expect(worker.runOnce()).resolves.toBe(false);
+      expect(await ledger.outstanding()).toMatchObject([{ organizationId: target.id, operationId: scheduled.operationId }]);
+      expect((await repository!.listMemberships(author.account)).map(item => item.organizationId)).toContain(survivor.id);
+      expect(await repository!.listKnowledgeDrafts(author.account, survivor.id)).toEqual([]);
+      await expect(storage.readPdf(sharedFile.sourceUri, sharedFile.contentHash)).resolves.toBeInstanceOf(Buffer);
+
+      const controlFile = await storage.write("a new publication in the control organization");
+      const controlDraft = await repository!.createNewKnowledgeDraft(author.account, survivor.id, {
+        actorMembershipId: survivorMember, title: "Control publication", classification: "INTERNAL",
+        idempotencyKey: randomUUID(), content: controlFile, requestId: "purge-control-draft",
+      });
+      if (controlDraft.kind !== "created") throw new Error("Control workspace is unavailable");
+      const controlEdit = await repository!.updateKnowledgeDraft(author.account, survivor.id, controlDraft.draft.id, 1, {
+        management: { type: "Guide", version: "1.0", expirationDate: null, changeNote: "" },
+        targetReaders: { mode: "ORGANIZATION" },
+      }, null, "purge-control-update");
+      if (controlEdit.kind !== "updated") throw new Error("Control draft stayed locked");
+      const controlSubmission = await repository!.submitKnowledgeDraft(author.account, survivor.id, controlDraft.draft.id,
+        controlEdit.draft.currentVersion, randomUUID(), "purge-control-submit");
+      if (controlSubmission.kind !== "submitted") throw new Error("Control publishing could not submit");
+      expect((await repository!.decideReview(rootId, survivor.id, controlSubmission.submission.id, "APPROVE",
+        controlSubmission.submission.snapshotVersionId, controlSubmission.submission.contentHash, null, randomUUID(),
+        "purge-control-approve")).kind).toBe("decided");
+      const controlJob = await indexer.claim(indexWorker, 90);
+      expect(controlJob?.organizationId).toBe(survivor.id);
+      await indexer.complete(controlJob!, indexWorker, manifestFor(controlJob!));
+      expect(await repository!.listPublishedKnowledge(author.account, survivor.id))
+        .toContainEqual(expect.objectContaining({ title: "Control publication" }));
+
+      await admin!.query(`UPDATE arden.organization
+        SET deletion_progress = deletion_progress || '{"failures":5}' WHERE id=$1`, [target.id]);
+      expect((await deletion!.state(rootId, target.id)).operation?.stage).toBe("FAILED");
+      await expect(deletion!.retry(root, target.id, randomUUID(), "wrong-purge-retry"))
+        .rejects.toMatchObject({ code: "DELETION_CONFLICT" });
+      await deletion!.retry(root, target.id, scheduled.operationId, "orgdel-purge-retry");
+      expect((await deletion!.state(rootId, target.id)).operation?.stage).toBe("FILES");
+      for (let step = 0; step < 4 && await worker.runOnce(); step++) { /* drain bounded test batches */ }
+      if (failures.length > 1) {
+        const claim = (await admin!.query("SELECT deletion_progress FROM arden.organization WHERE id=$1",[target.id])).rows[0];
+        throw new Error(`Unexpected cleanup failure: ${JSON.stringify(claim?.deletion_progress)}`);
+      }
+      expect(ai).toEqual([target.id]);
+      await expect(deletion!.state(rootId, target.id)).rejects.toMatchObject({ code: "ORGANIZATION_UNAVAILABLE" });
+      const receipts = await deletion!.receipts(rootId, scheduled.operationId);
+      expect(receipts).toMatchObject([{ organizationId: target.id, operationId: scheduled.operationId }]);
+      await expect(deletion!.schedule(root, target.id, { confirmationName: targetName, reason: "Replay",
+        expectedRevision: "unused", idempotencyKey: token }, "purge-replay"))
+        .resolves.toMatchObject({ replayed: true, status: "DELETED", operationId: scheduled.operationId });
+      expect((await admin!.query("SELECT 1 FROM arden.audit_event WHERE organization_id=$1", [target.id])).rowCount).toBe(0);
+      await expect(storage.read(targetFile.sourceUri, targetFile.contentHash)).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(storage.read(scratch.sourceUri, scratch.contentHash)).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(storage.readPdf(sharedFile.sourceUri, sharedFile.contentHash)).resolves.toBeInstanceOf(Buffer);
+      // Remove the survivor test fixture using the verified workflow too, so no immutable private rows are left by CI.
+      await scheduleDeletion(survivor.id, targetName);
+      await shiftDeletionIntoPast(survivor.id, 720);
+      for (let step = 0; step < 5 && await worker.runOnce(); step++) { /* drain bounded test batches */ }
+      await expect(storage.readPdf(sharedFile.sourceUri, sharedFile.contentHash)).rejects.toMatchObject({ code: "ENOENT" });
+      expect((await admin!.query("SELECT 1 FROM arden.account WHERE id=$1", [author.account])).rowCount).toBe(1);
+      await admin!.query(`UPDATE arden_system.administration_event SET details = details ||
+        '{"backupExpiresAt":"2000-01-01T00:00:00Z"}' WHERE details->>'operationId' = $1`, [scheduled.operationId]);
+      await store.expireReceipts();
+      expect((await admin!.query("SELECT 1 FROM arden_system.administration_event WHERE details->>'operationId'=$1",
+        [scheduled.operationId])).rowCount).toBe(0);
+    } finally {
+      await purgePool.end();
+      await admin!.query(`DROP ROLE ${purgeLogin}`);
+      await rm(directory, { recursive: true, force: true });
+    }
+  }, 20_000);
+
+  it("reconciles newer deletion and cancellation evidence before a restored tenant can reopen", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "arden-orgdel-restore-"));
+    const installation = randomUUID();
+    await writeFile(join(dir, "installation-id"), installation);
+    const restoreLedger = new OrganizationDeletionLedger(dir, installation);
+    const target = await createOrganization(`Restore target ${suffix}`);
+    const reopenedName = `Restore cancelled ${suffix}`;
+    const reopened = await createOrganization(reopenedName);
+    const cancelled = await scheduleDeletion(reopened.id, reopenedName);
+    const existingRecord = { organizationId: reopened.id, operationId: cancelled.operationId, rootId,
+      requestedAt: cancelled.requestedAt.toISOString(), deleteAfter: cancelled.deleteAfter.toISOString() };
+    await restoreLedger.record("SCHEDULED", existingRecord);
+    await restoreLedger.record("CANCELLING", existingRecord);
+    await restoreLedger.record("CANCELLED", existingRecord);
+
+    // This old database contains the still-active target and the old pending copy of the cancelled org.
+    const request = Date.now() - 720 * 3600_000 - 60_000;
+    const newerRecord = { organizationId: target.id, operationId: randomUUID(), rootId,
+      requestedAt: new Date(request).toISOString(), deleteAfter: new Date(request + 720 * 3600_000).toISOString() };
+    await restoreLedger.record("SCHEDULED", newerRecord);
+    const client = await admin!.connect();
+    try {
+      const database = (await client.query<{ name: string }>("SELECT current_database() AS name")).rows[0].name;
+      await expect(reconcileOrganizationDeletionRestore(client, restoreLedger, database)).rejects.toThrow(/needs reconciliation/);
+      expect((await deletion!.state(rootId, target.id)).organization.status).toBe("ACTIVE");
+      expect((await deletion!.state(rootId, reopened.id)).organization.status).toBe("PENDING_DELETION");
+      await restoreLedger.record("CONFIRMED", newerRecord);
+      const gate = new PgOrganizationPurgeStore(admin!);
+      await expect(gate.checkRestore(await restoreLedger.outstanding())).rejects.toThrow(/before opening Core/);
+      await expect(reconcileOrganizationDeletionRestore(client, restoreLedger, database)).resolves.toBe(2);
+      await expect(gate.checkRestore(await restoreLedger.outstanding())).resolves.toBeUndefined();
+      expect((await deletion!.state(rootId, target.id)).operation).toMatchObject({
+        id: newerRecord.operationId, canCancel: false, deleteAfter: new Date(newerRecord.deleteAfter),
+      });
+      expect(await repository!.isOrganizationResponseClosed(target.id)).toBe(true);
+      expect((await deletion!.state(rootId, reopened.id)).organization.status).toBe("ACTIVE");
+      expect(await repository!.isOrganizationResponseClosed(reopened.id)).toBe(false);
+    } finally {
+      client.release();
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 10_000);
+
+  it("restores a suspended organization without reopening member workflows", async () => {
+    const name = `Suspended QA ${suffix}`;
+    const target = await createOrganization(name);
+    await admin!.query("UPDATE arden.organization SET status='SUSPENDED' WHERE id=$1", [target.id]);
+    const planned = await scheduleDeletion(target.id, name);
+    await expect(deletion!.cancel(root, target.id, planned.operationId, "orgdel-suspended"))
+      .resolves.toMatchObject({ status: "SUSPENDED" });
+    await expect(repository!.requireActiveMembership(rootId, target.id)).resolves.toBeNull();
   });
 
   it("restores an archived organization and refuses cancellation at the deadline (AC7, AC8)", async () => {

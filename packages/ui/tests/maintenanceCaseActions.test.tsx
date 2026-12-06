@@ -82,6 +82,25 @@ describe("maintenance case actions", () => {
     expect(screen.getByLabelText("Reporter explanation")).toHaveProperty("value", "Step 3 now names the right menu.");
   });
 
+  it("keeps the no-analysis state quiet during live refresh and warns when case data fails", async () => {
+    const { analysis, openCase } = openReviews();
+    const warning = "Some case updates could not be loaded. Updates will retry automatically.";
+    analysis.mockRejectedValue(new api.ApiError(404, "That case is unavailable.", "MAINTENANCE_UNAVAILABLE"));
+    vi.spyOn(maintenance, "listMaintenanceLinkSuggestions").mockResolvedValue({ suggestions: [], linkableCases: [] });
+    const publications = vi.spyOn(maintenance, "listMaintenancePublicationRequests").mockResolvedValue({ items: [] });
+    await openCase();
+    expect(await screen.findByText("No analysis has been started.")).toBeTruthy();
+
+    const initialReads = analysis.mock.calls.length;
+    await act(async () => { for (const listener of liveChanges.listeners) listener(); });
+    expect(analysis.mock.calls.length).toBeGreaterThan(initialReads);
+    expect(screen.queryByText(warning)).toBeNull();
+
+    publications.mockRejectedValue(new api.ApiError(503, "Service unavailable."));
+    await act(async () => { for (const listener of liveChanges.listeners) listener(); });
+    expect(screen.getByText(warning)).toBeTruthy();
+  });
+
   it("stops fast analysis reads while hidden and reconciles when visible again", async () => {
     const { analysis, openCase } = openReviews();
     analysis.mockResolvedValue({ runId: "run", state: "running", findings: [], attempt: 1 });

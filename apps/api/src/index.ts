@@ -23,6 +23,8 @@ import { OrganizationLifecycleNoticeWorker } from "./notifications/lifecycle-not
 import { notificationRealtimeConfiguration } from "./notifications/realtime.js";
 import { PrivateTrashRetention, startPrivateTrashRetentionLoop } from "./private-notes/trash-retention.js";
 import { createSystemAdministrationServices, type SystemAdministrationServices } from "./system-auth/services.js";
+import { OrganizationDeletionLedger } from "./root/organization-deletion-ledger.js";
+import { OrganizationAiPurgeClient, OrganizationPurgeWorker, PgOrganizationPurgeStore } from "./root/organization-purge-worker.js";
 import { createSystemHealthProbe } from "./system-console/routes.js";
 
 const publicationExpiryReminderIntervalMs = 60 * 60 * 1000;
@@ -173,8 +175,28 @@ const systemAuthPool = systemAuthDatabaseUrl
   ? new Pool({ connectionString: systemAuthDatabaseUrl, max: 4, connectionTimeoutMillis: 10_000 })
   // Local development only: the disposable superuser login can switch to the role itself.
   : production ? null : pool;
+const purgeDatabaseUrl = process.env.ARDEN_ORGANIZATION_PURGE_DATABASE_URL?.trim();
+const purgeEnvironment = process.env.ARDEN_ORGANIZATION_PURGE_ENVIRONMENT;
+const ledgerDirectory = process.env.ARDEN_ORGANIZATION_DELETION_LEDGER_DIRECTORY;
+const ledgerInstallation = process.env.ARDEN_ORGANIZATION_DELETION_INSTALLATION_ID;
+const ledger = ledgerDirectory && ledgerInstallation ? new OrganizationDeletionLedger(ledgerDirectory, ledgerInstallation) : undefined;
+const aiPurge = aiUrl && aiServiceToken && (purgeEnvironment === "test" || purgeEnvironment === "development"
+  || purgeEnvironment === "staging" || purgeEnvironment === "production")
+  ? new OrganizationAiPurgeClient(aiUrl, aiServiceToken, purgeEnvironment) : null;
+const purgePool = purgeDatabaseUrl && ledger && aiPurge
+  ? new Pool({ connectionString: purgeDatabaseUrl, max: 1, connectionTimeoutMillis: 2_000 }) : null;
+const purgeStore = purgePool ? new PgOrganizationPurgeStore(purgePool) : null;
+const purgeWorker = purgeStore && ledger && aiPurge
+  ? new OrganizationPurgeWorker(purgeStore, ledger, aiPurge,
+    { remove: uri => contentStorage.removeForPurge(uri) },
+    failure => app.log.warn({ failure }, "Organization purge will be retried")) : null;
+if (ledger) {
+  // Opted-in installations must have the protected volume and a reconciled database before serving.
+  if (!purgeStore) throw new Error("The configured deletion ledger requires a purge worker and AI service");
+  await purgeStore.checkRestore(await ledger.outstanding());
+}
 let systemAdministration: SystemAdministrationServices | null = systemAuthPool
-  ? createSystemAdministrationServices(systemAuthPool) : null;
+  ? createSystemAdministrationServices(systemAuthPool, ledger) : null;
 let systemSetupStatus: Awaited<ReturnType<SystemAdministrationServices["auth"]["setupStatus"]>> | null = null;
 if (systemAdministration) {
   try {
@@ -251,8 +273,18 @@ const app = buildApp({
   notificationRealtime,
   invitationDeliveryMode: smtpConfiguration ? "email" : "local-test-no-email",
   publicWebOrigin,
-  // ADR 0044: scheduling stays off until purge and the AI fence exist; lifecycle mail is also required.
-  organizationDeletion: { schedulingEnabled: false, lifecycleMailAvailable: Boolean(lifecycleNoticeWorker) },
+  organizationDeletion: {
+    schedulingEnabled: Boolean(purgeWorker && systemAdministration
+      && process.env.ARDEN_ORGANIZATION_DELETION_PAUSE_PURGE !== "true"
+      && process.env.ARDEN_ORGANIZATION_DELETION_RETENTION_VERIFIED === "true"
+      && process.env.ARDEN_ORGANIZATION_DELETION_ENABLE_SCHEDULING === "true"),
+    lifecycleMailAvailable: Boolean(lifecycleNoticeWorker),
+    checkCleanup: async () => {
+      if (!purgeStore || !ledger || !aiPurge) return false;
+      await Promise.all([ledger.check(), purgeStore.check(), aiPurge.check()]);
+      return true;
+    },
+  },
   publicApiOrigin: (() => {
     if (flow1TestMode) return localFlow1Origin("ARDEN_PUBLIC_API_ORIGIN", "http://127.0.0.1:3001");
     const configured = process.env.ARDEN_PUBLIC_API_ORIGIN ?? (process.env.NODE_ENV === "production" ? null : "http://127.0.0.1:3001");
@@ -304,6 +336,9 @@ let privateTrashRetentionLoop: { stop(): void } | undefined;
 let indexWorkerTimer: NodeJS.Timeout | undefined;
 let notificationWorkerTimer: NodeJS.Timeout | undefined;
 let lifecycleNoticeTimer: NodeJS.Timeout | undefined;
+let organizationPurgeTimer: NodeJS.Timeout | undefined;
+let organizationPurgeRun: Promise<void> | undefined;
+let nextReceiptExpiry = 0;
 let expiryReminderTimer: NodeJS.Timeout | undefined;
 let stopping = false;
 
@@ -360,9 +395,31 @@ function scheduleLifecycleNoticeWorker(delayMs: number): void {
   lifecycleNoticeTimer.unref();
 }
 
+function scheduleOrganizationPurge(delayMs: number): void {
+  if (!purgeWorker || !purgeStore || stopping) return;
+  organizationPurgeTimer = setTimeout(() => {
+    organizationPurgeRun = (async () => {
+      try {
+        if (Date.now() >= nextReceiptExpiry) {
+          await purgeStore.expireReceipts();
+          nextReceiptExpiry = Date.now() + 60 * 60_000;
+        }
+        const worked = await purgeWorker.runOnce();
+        scheduleOrganizationPurge(worked ? 750 : 15_000);
+      } catch {
+        app.log.warn("Organization purge poll failed");
+        scheduleOrganizationPurge(30_000);
+      }
+    })();
+  }, delayMs);
+  organizationPurgeTimer.unref();
+}
+
 async function shutdown() {
   stopping = true;
   if (lifecycleNoticeTimer) clearTimeout(lifecycleNoticeTimer);
+  if (organizationPurgeTimer) clearTimeout(organizationPurgeTimer);
+  await organizationPurgeRun;
   if (indexWorkerTimer) clearTimeout(indexWorkerTimer);
   if (notificationWorkerTimer) clearTimeout(notificationWorkerTimer);
   if (expiryReminderTimer) clearTimeout(expiryReminderTimer);
@@ -372,6 +429,7 @@ async function shutdown() {
   await pool.end();
   await indexPool?.end();
   await notificationPool?.end();
+  await purgePool?.end();
   if (systemAuthPool && systemAuthPool !== pool) await systemAuthPool.end();
 }
 
@@ -396,6 +454,8 @@ if (systemSetupStatus?.needsInitialSetup) {
 scheduleIndexWorker(250);
 scheduleNotificationWorker(250);
 scheduleLifecycleNoticeWorker(1_000);
+purgePool?.on("error", () => app.log.warn("Organization purge database connection interrupted"));
+if (process.env.ARDEN_ORGANIZATION_DELETION_PAUSE_PURGE !== "true") scheduleOrganizationPurge(1_500);
 scheduleExpiryReminders(30_000);
 privateTrashRetentionLoop = startPrivateTrashRetentionLoop(privateTrashRetention, {
   error: (fields, message) => app.log.error(fields, message),

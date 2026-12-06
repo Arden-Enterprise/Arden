@@ -764,8 +764,8 @@ export async function listPublishedKnowledge(platform: Platform, organizationId:
   return result.items;
 }
 
-export function loadPublishedKnowledge(platform: Platform, organizationId: string, publishedVersionId: string): Promise<PublishedKnowledge> {
-  return request(platform, `${knowledgePath(organizationId)}/published/${publishedVersionId}`);
+export function loadPublishedKnowledge(platform: Platform, organizationId: string, publishedVersionId: string, signal?: AbortSignal): Promise<PublishedKnowledge> {
+  return request(platform, `${knowledgePath(organizationId)}/published/${publishedVersionId}`, { signal });
 }
 
 /** Fetches the authorized Knowledge Graph projection for the active organization. */
@@ -1231,6 +1231,29 @@ export async function cancelOrganizationDeletion(platform: Platform, organizatio
       method: "POST", body: JSON.stringify({ operationId, password }) });
   if (result?.organization?.id !== organizationId) throw new ApiError(0, "Couldn’t confirm this action.");
   return { status: result.organization.status };
+}
+
+export type OrganizationDeletionReceipt = {
+  organizationId: string; operationId: string; completedAt: string; backupExpiresAt: string;
+};
+
+export async function listOrganizationDeletionReceipts(platform: Platform): Promise<OrganizationDeletionReceipt[]> {
+  const result = await request<{ receipts: OrganizationDeletionReceipt[] }>(platform,
+    "/api/v1/root/organization-deletion-receipts");
+  if (!Array.isArray(result?.receipts) || result.receipts.some(receipt =>
+    !receipt || typeof receipt.organizationId !== "string" || typeof receipt.operationId !== "string"
+    || !validInstant(receipt.completedAt) || !validInstant(receipt.backupExpiresAt))) {
+    throw new ApiError(0, "Could not load deletion receipts.");
+  }
+  return result.receipts;
+}
+
+export async function retryOrganizationDeletion(platform: Platform, organizationId: string, operationId: string,
+  password: string): Promise<void> {
+  const result = await request<{ operationId: string }>(platform, organizationDeletionPath(organizationId, "deletion/retry"), {
+    method: "POST", body: JSON.stringify({ operationId, password }),
+  });
+  if (result?.operationId !== operationId) throw new ApiError(0, "Could not confirm the retry.");
 }
 
 export async function listNotifications(platform: Platform, organizationId: string, input: {

@@ -49,42 +49,58 @@ def _escape_text(value: str) -> str:
     return _MARKDOWN_SPECIAL.sub(r"\\\1", escaped).replace("\n", "<br>")
 
 
-def _render_text(run: TextRun) -> str:
-    value = _escape_text(run.text)
+def _backtick_fence(text: str, minimum: int) -> str:
+    longest = max((len(match.group()) for match in re.finditer(r"`+", text)), default=0)
+    return "`" * max(minimum, longest + 1)
+
+
+def _text_affixes(run: TextRun) -> tuple[str, str]:
+    before, after = "", ""
     if run.styles.code:
-        longest = max((len(match.group()) for match in re.finditer(r"`+", run.text)), default=0)
-        fence = "`" * max(1, longest + 1)
-        value = f"{fence} {run.text} {fence}"
+        fence = _backtick_fence(run.text, 1)
+        before, after = f"{fence} ", f" {fence}"
     if run.styles.strike:
-        value = f"~~{value}~~"
+        before, after = "~~" + before, after + "~~"
     if run.styles.underline:
-        value = f"<u>{value}</u>"
+        before, after = "<u>" + before, after + "</u>"
     if run.styles.italic:
-        value = f"_{value}_"
+        before, after = "_" + before, after + "_"
     if run.styles.bold:
-        value = f"**{value}**"
-    return value
+        before, after = "**" + before, after + "**"
+    return before, after
+
+
+def _render_text(run: TextRun) -> str:
+    before, after = _text_affixes(run)
+    return before + (run.text if run.styles.code else _escape_text(run.text)) + after
+
+
+def _link_suffix(link: Link) -> str:
+    href = quote(link.href, safe=":/?#[]@!$&'*+,;=%")
+    return f"](<{href}>)"
 
 
 def _render_inline(inline: Inline) -> str:
     if isinstance(inline, TextRun):
         return _render_text(inline)
     label = "".join(_render_text(run) for run in inline.content)
-    href = quote(inline.href, safe=":/?#[]@!$&'*+,;=%")
-    return f"[{label}](<{href}>)"
+    return f"[{label}{_link_suffix(inline)}"
 
 
 def _render_inlines(inlines: list[Inline]) -> str:
     return "".join(_render_inline(inline) for inline in inlines)
 
 
-def _render_code(block: CodeBlock) -> str:
+def _code_parts(block: CodeBlock) -> tuple[str, str, str]:
     code = "".join(run.text for run in block.content).replace("\r\n", "\n").replace("\r", "\n")
-    longest = max((len(match.group()) for match in re.finditer(r"`+", code)), default=0)
-    fence = "`" * max(3, longest + 1)
+    fence = _backtick_fence(code, 3)
     language = block.props.language or ""
     info = language if _LANGUAGE.fullmatch(language) else ""
-    return f"{fence}{info}\n{code}\n{fence}"
+    return f"{fence}{info}\n", code, f"\n{fence}"
+
+
+def _render_code(block: CodeBlock) -> str:
+    return "".join(_code_parts(block))
 
 
 def _render_table(block: TableBlock) -> str:

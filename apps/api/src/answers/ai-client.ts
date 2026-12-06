@@ -1,5 +1,6 @@
 import type { ServerResponse } from "node:http";
 import type { ReaderSourceRequest, ReaderSourceResponse } from "../reader-ai/contracts.js";
+import type { ReaderCitationRequest } from "../reader-ai/citation-routes.js";
 import { parseGenerationResponse, parseGenerationV3Response, parseRetrievalResponse, type GenerationRequest,
   type GenerationResponse, type GenerationV3Request, type GenerationV3Response, type RetrievalRequest,
   type RetrievalResponse } from "./governed-contracts.js";
@@ -31,6 +32,7 @@ export interface AskArdenClient extends QuestionRouter {
   writing?(request: unknown, signal?: AbortSignal): Promise<unknown>;
   reviewSubmission?(request: unknown): Promise<unknown>;
   summarizeDraft?(request: unknown): Promise<unknown>;
+  resolveReaderCitation?(request: ReaderCitationRequest, signal?: AbortSignal): Promise<unknown>;
 }
 
 export class ArdenAiAnswerError extends Error {
@@ -75,6 +77,10 @@ export class HttpAskArdenClient implements AskArdenClient {
 
   async prepareReaderSource(request: ReaderSourceRequest): Promise<unknown> {
     return this.post("/v1/reader-sources", request, 8 * 1024 * 1024);
+  }
+
+  async resolveReaderCitation(request: ReaderCitationRequest, signal?: AbortSignal): Promise<unknown> {
+    return this.post("/v1/reader-citation-anchors", request, 256 * 1024, 8_000, signal);
   }
 
   async summarizeReaderSource(source: ReaderSourceResponse): Promise<unknown> {

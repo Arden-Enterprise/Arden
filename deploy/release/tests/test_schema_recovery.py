@@ -47,6 +47,7 @@ class SchemaRecoveryInventoryTests(unittest.TestCase):
         self.assertIn("0117_single_selected_reader.sql", migration_names)
         self.assertIn("0118_maintenance_case_discussion.sql", migration_names)
         self.assertEqual(self.paths[-1].name, "0119_organization_member_removal.sql")
+        self.assertEqual(self.paths[-1].name, "0120_organization_purge.sql")
         module.validate_migration_inventory(self.paths)
 
     def test_previous_inventory_missing_catalog_is_rejected(self):

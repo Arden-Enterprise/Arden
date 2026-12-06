@@ -469,11 +469,12 @@ export class GovernedAnswering {
       const chunk = evidence.find((entry) => entry.chunkId === citation.chunkId)!;
       const source = current.find((entry) => entry.generationId === chunk.generationId)!;
       const startOffset = chunk.startOffset + Array.from(chunk.content.slice(0, chunk.content.indexOf(citation.quote))).length;
+      const page = citationPage(chunk.sourceBlockIds, chunk.parentSectionBlockId);
       return {
         documentId: source.draftId,
         versionId: source.publishedVersionId,
-        blockId: chunk.sourceBlockIds[0],
-        page: citationPage(chunk.sourceBlockIds, chunk.parentSectionBlockId),
+        blockId: page !== undefined || chunk.sourceBlockIds.length === 1 ? chunk.sourceBlockIds[0] : undefined,
+        page,
         excerpt: citation.quote,
         title: source.title,
         version: source.management?.version ?? "Version unavailable",

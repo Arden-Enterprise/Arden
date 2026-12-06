@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, SecretStr
@@ -26,6 +27,7 @@ class Settings(BaseSettings):
     )
     chroma_url: str = "http://chroma:8000"
     chroma_collection: str = Field(default="arden_knowledge_v1", pattern=r"^[a-z0-9_-]{3,63}$")
+    organization_fence_path: Path | None = None
     service_token: SecretStr | None = None
     maintenance_provider_enabled: bool = False
     langfuse_host: str = "http://langfuse:3000"

@@ -1,0 +1,232 @@
+{
+  "$defs": {
+    "IndexGenerationRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "contractVersion": {
+          "const": 1,
+          "default": 1,
+          "title": "Contractversion",
+          "type": "integer"
+        },
+        "generationId": {
+          "format": "uuid",
+          "title": "Generationid",
+          "type": "string"
+        },
+        "jobId": {
+          "format": "uuid",
+          "title": "Jobid",
+          "type": "string"
+        },
+        "organizationId": {
+          "format": "uuid",
+          "title": "Organizationid",
+          "type": "string"
+        },
+        "snapshotContent": {
+          "anyOf": [
+            {
+              "maxLength": 1500000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Snapshotcontent"
+        },
+        "snapshotContentBase64": {
+          "anyOf": [
+            {
+              "maxLength": 16000000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Snapshotcontentbase64"
+        },
+        "snapshotContentHash": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Snapshotcontenthash",
+          "type": "string"
+        },
+        "snapshotMimeType": {
+          "enum": [
+            "text/plain",
+            "application/pdf"
+          ],
+          "title": "Snapshotmimetype",
+          "type": "string"
+        },
+        "snapshotVersionId": {
+          "format": "uuid",
+          "title": "Snapshotversionid",
+          "type": "string"
+        },
+        "submissionId": {
+          "format": "uuid",
+          "title": "Submissionid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "jobId",
+        "organizationId",
+        "submissionId",
+        "generationId",
+        "snapshotVersionId",
+        "snapshotContentHash",
+        "snapshotMimeType"
+      ],
+      "title": "IndexGenerationRequest",
+      "type": "object"
+    },
+    "ReaderCitationAnchor": {
+      "additionalProperties": false,
+      "properties": {
+        "blockId": {
+          "pattern": "^[A-Za-z0-9_-]{1,128}$",
+          "title": "Blockid",
+          "type": "string"
+        },
+        "endOffset": {
+          "exclusiveMinimum": 0,
+          "title": "Endoffset",
+          "type": "integer"
+        },
+        "startOffset": {
+          "minimum": 0,
+          "title": "Startoffset",
+          "type": "integer"
+        },
+        "text": {
+          "maxLength": 1200,
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "blockId",
+        "startOffset",
+        "endOffset",
+        "text"
+      ],
+      "title": "ReaderCitationAnchor",
+      "type": "object"
+    },
+    "ReaderCitationRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "compilerVersion": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Compilerversion",
+          "type": "string"
+        },
+        "endOffset": {
+          "exclusiveMinimum": 0,
+          "title": "Endoffset",
+          "type": "integer"
+        },
+        "excerpt": {
+          "maxLength": 1200,
+          "minLength": 1,
+          "title": "Excerpt",
+          "type": "string"
+        },
+        "markdownContentHash": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Markdowncontenthash",
+          "type": "string"
+        },
+        "publishedVersionId": {
+          "format": "uuid",
+          "title": "Publishedversionid",
+          "type": "string"
+        },
+        "requestId": {
+          "format": "uuid",
+          "title": "Requestid",
+          "type": "string"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/IndexGenerationRequest"
+        },
+        "startOffset": {
+          "minimum": 0,
+          "title": "Startoffset",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "requestId",
+        "publishedVersionId",
+        "snapshot",
+        "compilerVersion",
+        "markdownContentHash",
+        "excerpt",
+        "startOffset",
+        "endOffset"
+      ],
+      "title": "ReaderCitationRequest",
+      "type": "object"
+    },
+    "ReaderCitationResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "anchors": {
+          "items": {
+            "$ref": "#/$defs/ReaderCitationAnchor"
+          },
+          "maxItems": 1200,
+          "title": "Anchors",
+          "type": "array"
+        },
+        "markdownContentHash": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Markdowncontenthash",
+          "type": "string"
+        },
+        "organizationId": {
+          "format": "uuid",
+          "title": "Organizationid",
+          "type": "string"
+        },
+        "publishedVersionId": {
+          "format": "uuid",
+          "title": "Publishedversionid",
+          "type": "string"
+        },
+        "requestId": {
+          "format": "uuid",
+          "title": "Requestid",
+          "type": "string"
+        },
+        "snapshotContentHash": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Snapshotcontenthash",
+          "type": "string"
+        }
+      },
+      "required": [
+        "requestId",
+        "organizationId",
+        "publishedVersionId",
+        "snapshotContentHash",
+        "markdownContentHash",
+        "anchors"
+      ],
+      "title": "ReaderCitationResponse",
+      "type": "object"
+    }
+  },
+  "title": "Arden reader citation anchor contract v1"
+}

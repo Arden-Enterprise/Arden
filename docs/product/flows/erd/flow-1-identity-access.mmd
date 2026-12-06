@@ -1,10 +1,10 @@
 %% Flow 1 — Identity, Access, Private Workspace, Direct Share & Isolated System Admin (21 tables).
-%% Derived visual reference from SQL migrations 0001-0111 (2026-12-02).
+%% Derived visual reference from SQL migrations 0001-0119 (2026-12-06).
 %% Migration 0111 (F02-DEL slice 1, ADR 0044) adds the organization deletion journal and two states.
 %% Migration 0119 (F02-REM, ADR 0050, 2026-12-06, based on staging fcc8c79a): one non-LEFT membership per account and organization; a re-invited
 %% person gets a new membership row and earlier LEFT rows stay as history.
 %% The requesting Root id is stored without a cross-schema foreign key.
-%% DELETED is a receipt state after org removal, not a required physical organization row.
+%% Migration 0119 records DELETED in arden_system administration_event and expires it after six months.
 %% Specs and SQL migrations are the source of truth; this ERD is a derived view.
 %% Render monochrome PNG/SVG with ../mermaid-erd-style.json.
 %% Note: arden_system__* entities map to tables in the isolated arden_system schema.
@@ -33,7 +33,7 @@ erDiagram
         text deletion_previous_status "nullable; restored on cancellation"
         uuid deletion_requested_by_id "nullable; installation Root id, no FK"
         text deletion_reason "nullable; 1-500 chars; removed with org"
-        jsonb deletion_progress "nullable; bounded versioned journal"
+        jsonb deletion_progress "nullable; stage, lease, retry, file cursor and batch (0119)"
     }
     membership {
         uuid id PK

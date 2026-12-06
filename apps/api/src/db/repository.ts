@@ -818,6 +818,7 @@ export type DeleteDepartmentResult =
   | { success: false; errorReason: "OWNS_PUBLICATIONS"; publicationCount: number };
 
 export interface ArdenDataRepository {
+  isOrganizationResponseClosed?(organizationId: string): Promise<boolean>;
   readonly uploadedPdfs?: UploadedPdfStore;
   readonly notifications?: NotificationStore;
   readonly readerSources?: ReaderSourceStore;
@@ -1022,6 +1023,21 @@ export class ArdenRepository implements ArdenDataRepository {
     this.graph = new PgGraphStore((user, org, work) => this.withActorContext(user, org, work));
     this.graphRelationships = new PgDocumentRelationshipStore((user, org, work) => this.withActorContext(user, org, work));
     this.uiSurfaceHydrator = new PgSurfaceHydrator((user, org, work) => this.withActorContext(user, org, work));
+  }
+
+  async isOrganizationResponseClosed(organizationId: string): Promise<boolean> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL ROLE arden_runtime");
+      const result = await client.query<{ closed: boolean }>(
+        "SELECT arden.organization_response_closed($1::uuid) AS closed", [organizationId]);
+      await client.query("COMMIT");
+      return result.rows[0]?.closed !== false;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally { client.release(); }
   }
 
   async requireActiveMembership(userId: string, organizationId: string): Promise<ActiveMembership | null> {

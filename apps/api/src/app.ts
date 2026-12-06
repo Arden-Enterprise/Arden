@@ -21,6 +21,7 @@ import { registerAnswerRoutes } from "./answers/routes.js";
 import type { JevRerankConfig } from "./answers/jev-rerank.js";
 import { registerReaderSummaryRoutes } from "./reader-ai/routes.js";
 import { registerReaderQuestionRoutes } from "./reader-ai/question-routes.js";
+import { registerReaderCitationRoutes } from "./reader-ai/citation-routes.js";
 import { registerPrivateNoteQuestion } from "./private-notes/question.js";
 import { privateFeedbackTickets, registerPrivateFeedbackRoute } from "./private-notes/feedback.js";
 import { registerWritingRoutes } from "./writing/routes.js";
@@ -143,6 +144,19 @@ export function buildApp(dependencies: AppDependencies) {
     bodyLimit: 128 * 1024,
     ajv: { customOptions: { removeAdditional: false } },
   });
+  // Recheck tenant lifecycle just before emission, including handlers that read files or await AI
+  // after their repository transaction. This preserves each service's normal access checks.
+  app.addHook("onSend", async (request, reply, payload) => {
+    if (reply.statusCode < 200 || reply.statusCode >= 300 || payload == null
+      || !request.routeOptions.url?.startsWith("/api/v1/organizations/:organizationId")) return payload;
+    const organizationId = (request.params as { organizationId?: string } | undefined)?.organizationId;
+    if (organizationId && await dependencies.repository.isOrganizationResponseClosed?.(organizationId)) {
+      reply.code(404).removeHeader("Content-Disposition").removeHeader("Content-Length")
+        .header("Cache-Control", "no-store").type("application/json");
+      return JSON.stringify(safeError("RESOURCE_NOT_AVAILABLE", "This resource is not available.", request.id));
+    }
+    return payload;
+  });
   app.addContentTypeParser("application/json", { parseAs: "string" }, (_req, body, done) => {
     if (typeof body === "string" && body.trim().length === 0) {
       done(null, {});
@@ -177,6 +191,8 @@ export function buildApp(dependencies: AppDependencies) {
       guidedForms: { storage: dependencies.storage, secret: sessionKey } });
   registerReaderQuestionRoutes(app, dependencies.repository, dependencies.storage, dependencies.askArden ?? null,
     requestActor, uuidPattern, dependencies.jevRerank);
+  registerReaderCitationRoutes(app, dependencies.repository, dependencies.storage, dependencies.askArden ?? null,
+    requestActor, uuidPattern);
   // Decision 0010 (2026-11-27): System Admin routes accept only the isolated System Admin
   // session; an ordinary member session never reaches them.
   const systemServices = dependencies.systemAdministration ?? null;

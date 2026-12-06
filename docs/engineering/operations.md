@@ -371,6 +371,50 @@ See the [54-table migration plan](schema-54-migration-plan.md) for rehearsal of 
 - Document deletion/retention effects on backups and restore-time tombstone/revocation handling. Restoring old snapshots must not silently reactivate access or erased content.
 - A single Coolify host is a pilot single point of failure. HA/failover is a separate accepted architecture/operations project, not an automatic capability of Compose.
 
+### Organization deletion (ADR 0044)
+
+For an isolated rollout, apply operator migration `0119` with the trusted bootstrap owner.
+Provision a dedicated NOINHERIT worker login with membership in `arden_organization_purge_worker`
+and its URL in `ARDEN_ORGANIZATION_PURGE_DATABASE_URL`. Keep the runtime and notification logins
+separate. Set `ARDEN_ORGANIZATION_PURGE_ENVIRONMENT` to the Python AI environment and configure
+the usual AI URL and service token. Give the AI replica a durable, writable local volume and
+set `ARDEN_AI_ORGANIZATION_FENCE_PATH` to a database file on that volume. Its process lock must
+cover the sole writer for the installation's configured Chroma collection. Use the same
+volume across AI restarts.
+
+Set `ARDEN_ORGANIZATION_DELETION_LEDGER_DIRECTORY` to an independently protected persistent
+directory and `ARDEN_ORGANIZATION_DELETION_INSTALLATION_ID` to its stable installation UUID.
+Provision the directory with an `installation-id` file containing that UUID. Protect the
+directory from other processes and back it up independently of the stores being restored. It
+must support durable file and directory sync and atomic hard links. Move it with the installation
+and preserve newer records from outside the restore snapshot. Keep the bounded six-month backup
+and replica policy and verify restore and receipt cleanup before setting
+`ARDEN_ORGANIZATION_DELETION_RETENTION_VERIFIED=true` and
+`ARDEN_ORGANIZATION_DELETION_ENABLE_SCHEDULING=true`. Scheduling also requires lifecycle SMTP
+and a healthy compatible AI and worker capability. Enablement is per installation and stays off
+on shared demo environments. `ARDEN_ORGANIZATION_DELETION_PAUSE_PURGE=true` pauses new claims
+and disables scheduling while retaining existing access locks.
+
+Before opening a restore to traffic, keep Core and its workers stopped in the isolated target.
+Bring up only its Chroma and fenced AI service, attach the current external ledger, and set
+`ARDEN_RESTORE_DATABASE_URL` to the restored PostgreSQL bootstrap connection. From the restored
+release checkout run:
+
+```sh
+pnpm --filter @arden/api exec tsx src/root/reconcile-organization-deletion.ts <restored-database-name>
+```
+
+An uncertain schedule/cancel, ledger mismatch, missing volume, or failed AI erasure blocks
+reopening. Reconcile it using newer trustworthy transition evidence before rerunning the command.
+Core checks the configured ledger on startup and refuses a database whose tenant state disagrees.
+The command reapplies access locks and the original deadline, resets restored purge journals to
+recheck external cleanup, replays confirmed cancellations, and erases due indexes even if the
+restored DB no longer contains those tenants. Complete the storage and worker checks on the
+isolated target before allowing API or indexing traffic. An unknown Chroma write outcome
+requires an operator to quiesce and reconcile the Chroma writer before restarting cleanup.
+Keep the fence record while older stores could be restored. Never remove fence or ledger data
+as part of replacing a service container.
+
 ## 8. Observability and operational safety
 
 - Provide bounded liveness/readiness checks, request errors/latency, queue depth/age/failures, source sync lag, extraction/indexing state, disk/volume capacity, model latency/errors/concurrency, and auth/security/audit alerts as features appear.

@@ -228,6 +228,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const [editorBack, setEditorBack] = useState<"drafts" | "submissions" | "document">("drafts");
   /** Decision 0034: the directly shared private item open in the read-only reader. */
   const [sharedItemId, setSharedItemId] = useState<string | null>(null);
+  const [openingSharedPublicationId, setOpeningSharedPublicationId] = useState<string | null>(null);
   const [sharedGroup, setSharedGroup] = useState<SharedWorkspaceGroup>();
   const [workspaceSharedFilters, setWorkspaceSharedFilters] = useState(emptySharedFilters);
   const [librarySection, setLibrarySection] = useState<"organization" | "shared" | "reports">("organization");
@@ -367,7 +368,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const homeActive = active && view === "knowledge";
   const onLibrary = homeActive && screen === "library"
     && (!incomingRoute || incomingRoute === "home");
-  const homeBrowse = onLibrary && librarySection !== "reports";
+  const homeBrowse = onLibrary && librarySection !== "reports" && !openingSharedPublicationId;
   const masterBrowse = homeActive && screen === "master-list" && (!incomingRoute || incomingRoute === "master-list");
   const draftList = homeActive && screen === "drafts" && (!incomingRoute || incomingRoute === "drafts");
   const submissionHistory = homeActive && screen === "submissions" && (!incomingRoute || incomingRoute === "submissions");
@@ -921,7 +922,11 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             && [401, 403, 404].includes(analysis.reason.status) && analysisEpoch.current === analysisRequest) {
             analysisEpoch.current++; setAnalysisRun(null);
           }
-          if ([links, suggestions, publications, analysis, reviewers].some(result => result.status === "rejected")) {
+          // A case with no analysis run returns MAINTENANCE_UNAVAILABLE from the optional analysis lookup.
+          const analysisReadFailed = analysis.status === "rejected"
+            && !(analysis.reason instanceof ApiError && analysis.reason.status === 404
+              && analysis.reason.code === "MAINTENANCE_UNAVAILABLE");
+          if (analysisReadFailed || [links, suggestions, publications, reviewers].some(result => result.status === "rejected")) {
             setMaintenanceActionError("Some case updates could not be loaded. Updates will retry automatically.");
           }
         }
@@ -1415,22 +1420,20 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     if (previousPublicationView.current !== publicationView) publicationRequest.current += 1;
     previousPublicationView.current = publicationView;
   }, [publicationView]);
-  const openPublished = (id: string, source?: "library" | "home-organization" | "master-list" | "shared-list") => {
+  const openPublished = (id: string, source?: "library" | "home-organization" | "master-list") => {
     const request = ++publicationRequest.current;
     const orgScopedList = source === "master-list" || source === "home-organization";
-    const scopedList = orgScopedList || source === "shared-list";
     return run(async () => {
       try {
         const loaded = await loadPublishedKnowledge(platform, organizationId, id);
         if (request !== publicationRequest.current) return;
-        const matchesList = orgScopedList ? isOrganizationPublication(loaded) : loaded.targetReaders?.mode !== "ORGANIZATION";
-        if (scopedList && (loaded.id !== id || !matchesList)) {
-          const viewLabel = source === "master-list" ? "Knowledge Base" : source === "home-organization" ? "Home" : "Shared with me";
+        if (orgScopedList && (loaded.id !== id || !isOrganizationPublication(loaded))) {
+          const viewLabel = source === "master-list" ? "Knowledge Base" : "Home";
           throw new ApiError(404, `This document is unavailable in ${viewLabel}.`);
         }
         if (source) {
           setReaderBack(source === "master-list" ? "master-list" : "library");
-          setLibrarySection(source === "shared-list" ? "shared" : "organization");
+          setLibrarySection("organization");
         }
         closeCorrectionEditor();
         setOpenedCitation(null); setDocument(loaded); setScreen("document");
@@ -1441,9 +1444,6 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         if (source === "master-list") {
           if (screen === "master-list" && unavailable) void home.refresh("organization");
           setScreen("master-list");
-        } else if (source === "shared-list") {
-          if (screen === "library" && librarySection === "shared" && unavailable) void refreshShared();
-          setLibrarySection("shared"); setScreen("library");
         } else if (source === "home-organization") {
           if (screen === "library" && librarySection === "organization" && unavailable) void home.refresh("organization");
           setLibrarySection("organization"); setScreen("library");
@@ -1456,6 +1456,33 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   };
 
   useEffect(() => {
+    if (!openingSharedPublicationId) return;
+    if (!active || view !== "knowledge") { setOpeningSharedPublicationId(null); return; }
+    const controller = new AbortController();
+    void loadPublishedKnowledge(platform, organizationId, openingSharedPublicationId, controller.signal)
+      .then(loaded => {
+        if (controller.signal.aborted) return;
+        if (loaded.id !== openingSharedPublicationId || loaded.targetReaders?.mode === "ORGANIZATION") {
+          throw new ApiError(404, "This document is unavailable in Shared with me.");
+        }
+        setDocument(loaded);
+        setScreen("document");
+        setOpeningSharedPublicationId(null);
+      })
+      .catch((cause: unknown) => {
+        if (controller.signal.aborted) return;
+        if (cause instanceof ApiError && [401, 403, 404, 410].includes(cause.status)) {
+          home.forget(openingSharedPublicationId);
+          void refreshShared();
+        }
+        replaceRoute.current = true;
+        setError(errorMessage(cause));
+        setOpeningSharedPublicationId(null);
+      });
+    return () => controller.abort();
+  }, [active, view, platform, organizationId, openingSharedPublicationId]);
+
+  useEffect(() => {
     if (!active || view !== "knowledge" || !citationTarget || openedCitationId.current === citationTarget.navigationId) return;
     publicationRequest.current += 1;
     openedCitationId.current = citationTarget.navigationId;
@@ -1464,6 +1491,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     const open = () => {
       if (!present) return;
       loading = true;
+      setOpeningSharedPublicationId(null);
       setBusy(true); setError("");
       void loadPublishedKnowledge(platform, organizationId, citationTarget.versionId)
         .then((loaded) => {
@@ -1748,7 +1776,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     setReview(null); setComment(""); setCommentSubmitted(false); decisionRequest.current = null;
   });
   // Full-page screens have their own address; tabs, filters and dialogs stay in memory.
-  const homeLocation: KnowledgeHomeLocation = screen === "shared" && sharedItemId ? { kind: "shared", id: sharedItemId }
+  const homeLocation: KnowledgeHomeLocation = openingSharedPublicationId ? { kind: "shared-publication", id: openingSharedPublicationId }
+    : screen === "shared" && sharedItemId ? { kind: "shared", id: sharedItemId }
     : screen === "document" && document ? {
       kind: readerBack === "master-list" && isOrganizationPublication(document) ? "master-document"
         : readerBack === "library" && librarySection === "shared" && document.targetReaders?.mode !== "ORGANIZATION" ? "shared-publication"
@@ -1771,6 +1800,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
 
   const closeHomeScreen = (destination: "library" | "master-list" = "library") => {
     publicationRequest.current += 1;
+    setOpeningSharedPublicationId(null);
     setManagingCatalog(false);
     if (screen === "document" && document) readerReturnId.current = document.id;
     if (screen === "editor") {
@@ -1781,13 +1811,23 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     if (caseSurface === "reports" && maintenanceCase) leaveMaintenanceCase();
     setOpenedCitation(null); setError(""); setScreen(destination);
   };
+  const openSharedPublication = (id: string) => {
+    closeHomeScreen();
+    setLibrarySection("shared");
+    setReaderBack("library");
+    setOpeningSharedPublicationId(id);
+  };
   const closeReview = () => { reviewAccess.current.epoch++; setReview(null); setComment(""); setCommentSubmitted(false); decisionRequest.current = null; };
   const showLocation = ({ location, focusDocumentId, navigationId, history, draftSource, maintenanceCorrection }: KnowledgeRouteRequest) => {
     const settle = () => onRouteSettled?.(history);
     const homeDirty = (screen === "create" && creationDirty) || pdfCorrectionDirty;
     const reviewDirty = Boolean(review && comment.trim());
     // Unsaved work keeps its screen behind the discard dialog; the shell restores the address meanwhile.
-    const show = (changed: boolean, action: () => void | Promise<void>, leavingEditor = false) => {
+    const show = (changed: boolean, navigate: () => void | Promise<void>, leavingEditor = false) => {
+      const action = () => {
+        if (location.kind !== "shared-publication") setOpeningSharedPublicationId(null);
+        return navigate();
+      };
       if (busy) { settle(); return; }
       if (leavingEditor && pdfCorrectionDirty) {
         setDiscardAction(() => () => { void action(); });
@@ -1813,7 +1853,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         setSharedGroup(location.group);
         if (location.group && location.group !== sharedGroup) setWorkspaceSharedFilters(emptySharedFilters);
       }, true);
-      case "shared-publication": return show(homeDirty, () => openPublished(location.id, "shared-list"), true);
+      case "shared-publication": return show(homeDirty, () => openSharedPublication(location.id), true);
       case "reports": return show(homeDirty, () => { closeHomeScreen(); setLibrarySection("reports"); }, true);
       case "master-list": return show(homeDirty, () => closeHomeScreen("master-list"), true);
       case "master-document": return show(homeDirty, () => openPublished(location.id, "master-list"), true);
@@ -1877,6 +1917,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     : librarySection === "shared" ? "Shared" : "Home";
   const breadcrumb = view === "review-queue" ? `${organizationName} / Knowledge / Reviews${reviewSection === "maintenance" ? " / Maintenance" : ""}`
     : screen === "master-list" ? `${organizationName} / Knowledge Base`
+      : openingSharedPublicationId ? `${organizationName} / Workspace / Shared`
       : screen === "library" ? `${organizationName} / ${librarySection === "shared" ? "Workspace / " : ""}${browseTitle}`
       : screen === "create" ? `${organizationName} / Publishing / New draft`
         : screen === "drafts" ? `${organizationName} / Publishing / Drafts`
@@ -1890,7 +1931,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     && caseSurface === "reviews" && showingMaintenanceCase;
   const showingReportedCase = view === "knowledge" && screen === "library" && librarySection === "reports"
     && !managingCatalog && caseSurface === "reports" && showingMaintenanceCase;
-  const showingSharedInventory = view === "knowledge" && screen === "library" && librarySection === "shared";
+  const showingSharedInventory = view === "knowledge" && screen === "library" && librarySection === "shared" && !openingSharedPublicationId;
   const canUsePdfCorrection = Boolean(active && platform === "web" && screen === "editor" && draft
     && draft.currentVersion.mimeType === "application/pdf"
     && draft.pdfBase64 && !draft.hasPendingSubmission && !lockedByOther);
@@ -1901,7 +1942,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       : draftList || submissionHistory ? "workspace-page release-document-register-page" : "workspace-page"} tabIndex={-1}>
     {!embedded && <WorkspaceTopbar breadcrumb={breadcrumb} contextOpen={contextOpen} onToggleContext={onToggleContext}
       search={librarySearch} searchActive={Boolean(librarySearch && query && !draftList && !submissionHistory)}
-      chrome={screen === "document" && document ? "reader" : "full"} />}
+      chrome={openingSharedPublicationId || (screen === "document" && document) ? "reader" : "full"} />}
     {embedded && librarySearch && <div className="knowledge-embedded-search">{librarySearch}</div>}
     <div className={showingSharedInventory ? "workspace-inventory-scroll" : `knowledge-feature-page knowledge-live-page${screen === "editor" || screen === "create" ? " is-draft-workspace" : ""}${view === "review-queue" && !showingReviewMaintenanceCase ? " is-review" : ""}${publicationReviews && !review ? " is-publication-review-list" : ""}${showingReviewMaintenanceCase || showingReportedCase ? " is-maintenance-case" : ""}`}>
       {!embedded && (draftList || submissionHistory) && <header className="publishing-header">
@@ -1924,7 +1965,8 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       {(pendingAction === "open-review" || pendingAction === "open-draft" || loadingVersion) &&
         <KnowledgeLoading className="knowledge-loading-notice"
           label={pendingAction === "open-review" ? "Opening submission…" : pendingAction === "open-draft" ? "Opening draft…" : "Opening version…"} />}
-      {view === "review-queue" && !reviewAllowed ? <div className="island island-empty"><p role="alert">Review access is no longer available.</p></div>
+      {view === "knowledge" && openingSharedPublicationId ? <KnowledgeLoading label="Opening shared document…" className="island knowledge-loading-surface" />
+      : view === "review-queue" && !reviewAllowed ? <div className="island island-empty"><p role="alert">Review access is no longer available.</p></div>
       : view === "review-queue" && reviewSection === "maintenance" ? <>
         <div className="island-seg maintenance-section-switch" role="group" aria-label="Review sections">
           <button type="button" aria-pressed={false} onClick={() => { setReviewSection("publication"); leaveMaintenanceCase(); }}>Publications</button>
@@ -2653,7 +2695,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
               loading={shared.loading || (!sharedGroup && home.views.other.status === "loading")}
               partial={shared.partial || (!sharedGroup && home.views.other.status === "error")} onRetry={refreshShared}
               onOpen={location => {
-                if (location.kind === "shared-publication") void openPublished(location.id, "shared-list");
+                if (location.kind === "shared-publication") openSharedPublication(location.id);
                 else { setSharedItemId(location.id); setScreen("shared"); }
               }} />
           </div> : librarySection === "organization" && <KnowledgeHomeBrowse source="organization" state={{ ...home.views.organization,
