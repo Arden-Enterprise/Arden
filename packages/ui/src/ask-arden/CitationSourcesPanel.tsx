@@ -2,8 +2,11 @@ import { useEffect, useMemo, useRef } from "react";
 import { Icon } from "../shared/Icon";
 import type { AnswerCitation } from "./askArdenModel";
 
-const passageKey = (citation: AnswerCitation) =>
-  `${citation.versionId}:${citation.blockId ?? ""}:${citation.page ?? ""}:${citation.excerpt}`;
+function passageKey(citation: AnswerCitation): string {
+  const anchor = citation.page === undefined && citation.startOffset !== undefined && citation.endOffset !== undefined
+    ? `${citation.startOffset}:${citation.endOffset}` : citation.blockId ?? "";
+  return `${citation.versionId}:${citation.page ?? ""}:${anchor}:${citation.excerpt}`;
+}
 
 /**
  * Side panel listing the sources of one answer, like a reference drawer: each cited document with its exact

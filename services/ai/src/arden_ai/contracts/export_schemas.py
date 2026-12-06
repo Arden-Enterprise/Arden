@@ -29,7 +29,12 @@ from arden_ai.contracts.maintenance_similarity import (
 )
 from arden_ai.contracts.passage_reranking import PassageRerankRequest, PassageRerankResponse
 from arden_ai.contracts.question_routing import QuestionRoutingRequest, QuestionRoutingResponse
-from arden_ai.contracts.reader import ReaderSourceRequest, ReaderSourceResponse
+from arden_ai.contracts.reader import (
+    ReaderCitationRequest,
+    ReaderCitationResponse,
+    ReaderSourceRequest,
+    ReaderSourceResponse,
+)
 from arden_ai.contracts.reader_summary import ReaderSummaryResponse
 from arden_ai.contracts.submission_review import (
     SubmissionReviewRequest,
@@ -126,6 +131,11 @@ def build_schemas() -> dict[str, dict[str, object]]:
             [(ReaderSourceRequest, "validation"), (ReaderSourceResponse, "validation")],
             by_alias=True,
             title="Arden reader source contract v1",
+        )[1],
+        "reader-citation-v1.schema.json": models_json_schema(
+            [(ReaderCitationRequest, "validation"), (ReaderCitationResponse, "validation")],
+            by_alias=True,
+            title="Arden reader citation anchor contract v1",
         )[1],
         "answer-v3.schema.json": models_json_schema(
             [

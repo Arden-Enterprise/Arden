@@ -20,7 +20,7 @@ from arden_ai.application import GenerationIndexer, PermissionAwareAnswerer
 from arden_ai.application.governed import GovernedAnswerer
 from arden_ai.application.governed_v3 import GovernedV3Answerer
 from arden_ai.application.reader_question import UnsupportedReaderQuestion
-from arden_ai.application.reader_sources import prepare_reader_source
+from arden_ai.application.reader_sources import prepare_reader_source, resolve_reader_citation
 from arden_ai.application.reader_summary import ReaderSummarizer, UnsupportedSummary
 from arden_ai.application.submission_review import (
     InvalidSubmissionReview,
@@ -72,7 +72,12 @@ from arden_ai.contracts.question_routing import (
     QuestionRoutingRequest,
     QuestionRoutingResponse,
 )
-from arden_ai.contracts.reader import ReaderSourceRequest, ReaderSourceResponse
+from arden_ai.contracts.reader import (
+    ReaderCitationRequest,
+    ReaderCitationResponse,
+    ReaderSourceRequest,
+    ReaderSourceResponse,
+)
 from arden_ai.contracts.reader_summary import ReaderSummaryResponse
 from arden_ai.contracts.submission_review import (
     SubmissionReviewRequest,
@@ -750,6 +755,15 @@ def create_api(
                 },
             )
             raise HTTPException(status_code=422, detail="Reader source unavailable") from error
+
+    @application.post(
+        "/v1/reader-citation-anchors",
+        response_model=ReaderCitationResponse,
+        dependencies=[Depends(authorize_service)],
+        tags=["reader-v1"],
+    )
+    def reader_citation_anchors(request: ReaderCitationRequest) -> ReaderCitationResponse:
+        return resolve_reader_citation(request)
 
     def runtime_question_router() -> RouteQuestion:
         route: RouteQuestion | None = application.state.question_router

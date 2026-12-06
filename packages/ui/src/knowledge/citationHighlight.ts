@@ -1,4 +1,5 @@
 import { findPageQuoteMatches, findQuoteInSegments, type TextMatch } from "./citationTextMatch";
+import type { NoteCitationAnchor } from "./knowledgeCitation";
 
 export function textNodesIn(root: Node): Text[] {
   const walker = root.ownerDocument!.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -85,6 +86,37 @@ export function quoteRanges(root: HTMLElement, quote: string): Range[] {
     range.setEnd(node, to);
     return range;
   });
+}
+
+/** Convert verified Note codepoint offsets into the DOM's UTF-16 ranges. */
+export function noteAnchorRanges(block: HTMLElement, anchor: NoteCitationAnchor): Range[] {
+  // BlockNote nests child blocks next to their parent's content. Their text has its own offsets.
+  const content = block.querySelector<HTMLElement>(".bn-block-content") ?? block;
+  const walker = content.ownerDocument.createTreeWalker(content, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  const ranges: Range[] = [];
+  const matched: string[] = [];
+  let offset = 0;
+  for (let node = walker.nextNode(); node && offset < anchor.endOffset; node = walker.nextNode()) {
+    const text = node instanceof Text ? node.data
+      : node instanceof HTMLBRElement && !node.classList.contains("ProseMirror-trailingBreak") ? "\n" : "";
+    if (!text) continue;
+    const characters = Array.from(text);
+    const from = Math.max(0, anchor.startOffset - offset);
+    const to = Math.min(characters.length, anchor.endOffset - offset);
+    if (from < to) {
+      const slice = characters.slice(from, to).join("");
+      matched.push(slice);
+      if (node instanceof Text) {
+        const start = characters.slice(0, from).join("").length;
+        const range = content.ownerDocument.createRange();
+        range.setStart(node, start);
+        range.setEnd(node, start + slice.length);
+        ranges.push(range);
+      }
+    }
+    offset += characters.length;
+  }
+  return matched.join("") === anchor.text ? ranges : [];
 }
 
 type HighlightRegistry = { set(name: string, value: unknown): void; delete(name: string): boolean };
