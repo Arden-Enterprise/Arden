@@ -230,6 +230,16 @@ like `0116`.
 
 Verify the target, its existing ledger through 0117, its backup and tested restore, and the exact SQL checksum before an authorized application. Rehearse recovery and restricted runtime access on a disposable database. After application, confirm the validated constraint, the two restrictive policies, and the recorded checksum. Then retry the signed staging workflow and compare the running `release.json` with the release commit and tree. Exercise the assigned reviewer, reporter, and excluded actor paths after rollout. The old app can continue reading existing events during the cutover. Preserve the expanded schema and case events if an application rollback is needed.
 
+#### Member removal migration 0120
+
+[Migration 0120](../../apps/api/migrations/0120_organization_member_removal.sql) is operator-class. Verify the ledger through
+`0119`, the registered checksum and a restorable backup before applying it as the trusted superuser. It replaces full
+membership uniqueness with one non-`LEFT` row per account and organization and registers the removal authority in the
+reviewed definer inventory. Rehearse authorization and re-invitation using the runtime role after the ownership handoff.
+
+Keep the expanded schema for an application rollback. Restoring the old uniqueness rule would first require reconciling
+historical memberships for re-invited accounts. Removal itself is final. See [ADR 0050](../decisions/0050-organization-member-removal.md).
+
 #### Recovering a lost Root
 
 Members and Organization admins use the normal email password-reset flow. Root uses the isolated `arden_system` identity rather than Supabase Auth and has no email reset, so a forgotten Root password or lost Root account must be reset with the server recovery command on the API host, using the same `ARDEN_SYSTEM_AUTH_DATABASE_URL` the API uses; holding that secret is the proof of owning the installation. Pass the new password on standard input so it stays out of the process list and shell history:

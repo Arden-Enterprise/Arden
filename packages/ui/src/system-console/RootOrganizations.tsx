@@ -184,6 +184,7 @@ export function IamAdminsPanel({ platform, organizationId }: { platform: Platfor
 /** RW-AC9: every notice type Root can receive has a visible label; an unknown future type still gets one. */
 const noticeTags: Partial<Record<string, { label: string; tone: string }>> = {
   ADMIN_DEPARTMENT_CHANGED: { label: "Department change", tone: "warn" },
+  MEMBER_REMOVED: { label: "Member removed", tone: "warn" },
   REVIEW_REQUESTED: { label: "Review request", tone: "info" },
   REVIEW_APPROVED: { label: "Approved", tone: "ok" },
   REVIEW_REJECTED: { label: "Rejected", tone: "danger" },

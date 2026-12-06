@@ -41,10 +41,12 @@ function useDetailFocus() {
 }
 
 export function MemberDetailIsland({ member, isAdmin, departmentName, departments, grants,
-  busy, feedback, feedbackError, onClose, onDepartmentChange, onGrant }: {
+  busy, feedback, feedbackError, onClose, onDepartmentChange, onGrant, onRemove }: {
   member: Member; isAdmin: boolean; departmentName: (id: string | null) => string; departments: Department[];
   grants: ReviewerGrant[]; busy: boolean; feedback: string; feedbackError: string;
   onClose: () => void; onDepartmentChange: (id: string) => void; onGrant: () => void;
+  /** Decision 0050: shown only when the server allows the current administrator to remove this member. */
+  onRemove?: () => void;
 }) {
   const heading = useDetailFocus();
   const titleId = useId();
@@ -78,6 +80,9 @@ export function MemberDetailIsland({ member, isAdmin, departmentName, department
         <button type="button" className="island-link-button" onClick={onGrant} disabled={member.status !== "ACTIVE"}>Manage</button></div>
     </div>
     {otherDepartments.length > 0 && <p className="island-meta">Also in {otherDepartments.map(departmentName).join(", ")}</p>}
+    {member.canRemove && onRemove && <div className="island-side-footer">
+      <button type="button" className="secondary-button is-danger" disabled={busy} onClick={onRemove}>Remove from organization</button>
+    </div>}
   </aside>;
 }
 

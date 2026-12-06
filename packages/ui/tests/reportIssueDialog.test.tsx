@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ReportIssueDialog } from "../src/maintenance/ReportIssueDialog";
 import { ApiError } from "../src/shared/api-client";
@@ -83,7 +83,7 @@ describe("report an issue dialog", () => {
     expect(alert.closest(".maintenance-location")).toBeNull();
     expect(input.getAttribute("aria-invalid")).toBe("true");
     expect(input.getAttribute("aria-describedby")).toBe(alert.id);
-    expect(document.activeElement).toBe(input);
+    await waitFor(() => expect(document.activeElement).toBe(input));
     expect(onSubmit).not.toHaveBeenCalled();
     fireEvent.change(input, { target: { value: "" } });
     expect(screen.queryByRole("alert")).toBeNull();

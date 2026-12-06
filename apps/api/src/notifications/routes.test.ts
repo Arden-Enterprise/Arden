@@ -111,6 +111,28 @@ describe("notification routes", () => {
     ]);
   });
 
+  it("formats MEMBER_REMOVED notices for Root with administrator, member, and reason without leaking resourceId (0050)", async () => {
+    const membershipId = "c6c6c6c6-c6c6-4c6c-8c6c-c6c6c6c6c6c6";
+    const { app } = makeApp({ list: async () => ({ unreadCount: 2, nextCursor: null, items: [
+      { id: "91919191-9191-4919-8919-919191919191", type: "MEMBER_REMOVED", resourceType: "MEMBERSHIP",
+        resourceId: membershipId, publicationTitle: "Mona Member", sharedByName: "Ivy Admin",
+        requestReason: "Left the company", createdAt: "2026-12-06T08:00:00.000Z", readAt: null },
+      { id: "92929292-9292-4929-8929-929292929292", type: "MEMBER_REMOVED", resourceType: "MEMBERSHIP",
+        resourceId: membershipId, createdAt: "2026-12-06T07:00:00.000Z", readAt: null },
+    ] }) });
+    const response = await app.inject(`/api/v1/organizations/${organizationId}/notifications`);
+    expect(response.statusCode).toBe(200);
+    expect(response.json().items).toEqual([
+      { id: "91919191-9191-4919-8919-919191919191", type: "MEMBER_REMOVED",
+        createdAt: "2026-12-06T08:00:00.000Z", readAt: null,
+        message: "Ivy Admin removed Mona Member from the organization. Reason: Left the company" },
+      { id: "92929292-9292-4929-8929-929292929292", type: "MEMBER_REMOVED",
+        createdAt: "2026-12-06T07:00:00.000Z", readAt: null,
+        message: "An administrator removed a member from the organization." },
+    ]);
+    expect(JSON.stringify(response.json())).not.toContain(membershipId);
+  });
+
   it("returns generic messages and links only items currently visible to the actor", async () => {
     const { app, list, repository } = makeApp();
     const response = await app.inject(`/api/v1/organizations/${organizationId}/notifications?unreadOnly=true`);

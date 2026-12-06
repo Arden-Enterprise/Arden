@@ -28,6 +28,8 @@ import { sameReaders, type ApprovedReadersField } from "../target-readers/narrow
 import { defaultIamPermissionRoleCodes, iamPermissionHeldSql, iamPermissionRoleCodes, iamPermissions, type IamPermission } from "../iam/permissions.js";
 
 export type MembershipStatus = "INVITED" | "ACTIVE" | "SUSPENDED" | "LEFT";
+/** Decision 0050: the result of `remove_organization_member`. */
+export type MemberRemovalOutcome = "REMOVED" | "NOT_FOUND" | "NOT_ALLOWED";
 export type MembershipSummary = {
   organizationId: string;
   organizationName: string;
@@ -793,7 +795,9 @@ export type CreatedInvitation = { invitationId: string; email: string; organizat
 export type OrganizationAdminData = {
   departments: Array<{ id: string; name: string; code?: string; isBase?: boolean; defaultRoleId: string; defaultRoleName: string }>;
   roles: Array<{ id: string; name: string; code: string; isDefault: boolean }>;
-  members: Array<{ id: string; email: string; name: string; status: MembershipStatus; departmentId: string | null; departmentIds?: string[]; isOrganizationAdmin: boolean; roleIds: string[]; roleNames: string[] }>;
+  members: Array<{ id: string; email: string; name: string; status: MembershipStatus; departmentId: string | null; departmentIds?: string[]; isOrganizationAdmin: boolean;
+    /** Decision 0050: whether the current administrator may remove this member. */
+    canRemove: boolean; roleIds: string[]; roleNames: string[] }>;
   invitations: Array<{ id: string; email: string; departmentId: string | null; status: string; expiresAt: Date }>;
   /** IAM permissions the signed-in Organization admin holds, so the client shows only the sections Root turned on. */
   permissions: IamPermission[];
@@ -850,6 +854,8 @@ export interface ArdenDataRepository {
   createDepartment(userId: string, organizationId: string, name: string, requestId: string): Promise<boolean>;
   deleteDepartment(userId: string, organizationId: string, departmentId: string, requestId: string): Promise<DeleteDepartmentResult>;
   changePrimaryDepartment(userId: string, organizationId: string, membershipId: string, departmentId: string, requestId: string): Promise<boolean>;
+  /** Decision 0050: removes a member; NOT_FOUND also covers an administrator without the Members permission. */
+  removeMember(userId: string, organizationId: string, membershipId: string, reason: string, requestId: string): Promise<MemberRemovalOutcome>;
   listDrafts(userId: string, organizationId: string, limit: number, cursor: DraftCursor | null): Promise<{ items: DraftListItem[]; nextCursor: DraftCursor | null } | null>;
   getDraft(userId: string, organizationId: string, draftId: string, options?: { forQuestion: boolean }): Promise<PrivateDraft | null>;
   canCreateDraft(userId: string, organizationId: string): Promise<boolean>;
@@ -1126,6 +1132,8 @@ export class ArdenRepository implements ArdenDataRepository {
          AND (ra.valid_until IS NULL OR ra.valid_until > now())
         LEFT JOIN role r ON r.id = ra.role_id AND r.status = 'ACTIVE'
        WHERE om.account_id = $1
+         -- Decision 0050: a removed membership no longer lists its organization.
+         AND om.status <> 'LEFT'
        GROUP BY o.id, o.name, om.id, om.status
        ORDER BY o.name, o.id`, [userId, "PRIVATE_WORKSPACE_READ"]);
 
@@ -1349,7 +1357,7 @@ export class ArdenRepository implements ArdenDataRepository {
     return this.withOrganizationAdmin(userId, organizationId, null, async (client, actorMembershipId) => {
       const held = await client.query<{ code: string }>(`SELECT c.code FROM unnest($1::text[]) AS c(code)
         WHERE ${iamPermissionHeldSql("$2::uuid", "$3::uuid", "c.code")}`,
-      [iamPermissions.map((permission) => iamPermissionRoleCodes[permission]), actorMembershipId, organizationId]);
+      [["ROOT", ...iamPermissions.map((permission) => iamPermissionRoleCodes[permission])], actorMembershipId, organizationId]);
       const heldCodes = new Set(held.rows.map((row) => row.code));
       const departments = await client.query<{ id: string; name: string; code: string; is_base: boolean; default_role_id: string; default_role_name: string }>(`
         SELECT d.id AS id, d.name, d.code, false AS is_base,
@@ -1374,7 +1382,8 @@ export class ArdenRepository implements ArdenDataRepository {
                COALESCE(array_agg(DISTINCT r.id::text) FILTER (WHERE r.id IS NOT NULL), '{}') AS role_ids,
                COALESCE(array_agg(DISTINCT r.name) FILTER (WHERE r.name IS NOT NULL), '{}') AS role_names,
                COALESCE(bool_or(r.organization_id IS NULL AND r.is_system AND r.code = 'ORG_ADMIN'
-                 AND role_scope.organization_id = $1 AND role_scope.scope = 'ORGANIZATION'), false) AS is_organization_admin
+                 AND role_scope.organization_id = $1 AND role_scope.scope = 'ORGANIZATION'
+                 AND role_scope.status = 'ACTIVE'), false) AS is_organization_admin
           FROM membership om JOIN account ua ON ua.id = om.account_id
           LEFT JOIN department_membership dm ON dm.membership_id = om.id AND dm.is_primary AND dm.status = 'ACTIVE'
           LEFT JOIN role_assignment ra ON ra.membership_id = om.id AND ra.status = 'ACTIVE'
@@ -1382,6 +1391,8 @@ export class ArdenRepository implements ArdenDataRepository {
           LEFT JOIN access_scope role_scope ON role_scope.id = ra.access_scope_id
           LEFT JOIN role r ON r.id = ra.role_id AND r.status = 'ACTIVE'
          WHERE om.organization_id = $1
+           -- Decision 0050: removed members leave the list.
+           AND om.status <> 'LEFT'
            -- Decision 0041: Root's hidden membership is not an organization member.
            AND NOT ${iamPermissionHeldSql("om.id", "om.organization_id", "'ROOT'")}
          GROUP BY om.id, ua.email, ua.full_name, om.status
@@ -1407,6 +1418,8 @@ export class ArdenRepository implements ArdenDataRepository {
           id: row.id, email: row.email, name: row.name, status: row.status, departmentId: row.department_id,
           departmentIds: row.department_ids,
           isOrganizationAdmin: row.is_organization_admin,
+          canRemove: row.status === "ACTIVE" && row.id !== actorMembershipId
+            && (heldCodes.has("ROOT") || (heldCodes.has("IAM_MEMBERS") && !row.is_organization_admin)),
           roleIds: row.role_ids ?? [], roleNames: row.role_names ?? [],
         })),
         invitations: invitations.rows.map((row) => ({ id: row.id, email: row.email, departmentId: row.department_id, status: row.status, expiresAt: row.expires_at })),
@@ -1535,6 +1548,9 @@ export class ArdenRepository implements ArdenDataRepository {
 
   async changePrimaryDepartment(userId: string, organizationId: string, membershipId: string, departmentId: string, requestId: string): Promise<boolean> {
     return (await this.withOrganizationAdmin(userId, organizationId, "MEMBERS", async (client, actorMembershipId) => {
+      // Coordinate the active membership check and writes with member removal (0120).
+      await client.query("SELECT pg_advisory_xact_lock(hashtext(($1::uuid)::text), hashtext(($2::uuid)::text))",
+        [organizationId, membershipId]);
       const member = await client.query<{ current_department_id: string | null }>(`
         SELECT max(department_id::text) FILTER (WHERE is_primary AND status = 'ACTIVE')::uuid AS current_department_id
           FROM department_membership WHERE membership_id = $1`, [membershipId]);
@@ -1570,6 +1586,14 @@ export class ArdenRepository implements ArdenDataRepository {
       [organizationId, actorMembershipId, JSON.stringify({ membershipId, departmentId, requestId })]);
       return true;
     })) ?? false;
+  }
+
+  async removeMember(userId: string, organizationId: string, membershipId: string, reason: string, requestId: string): Promise<MemberRemovalOutcome> {
+    return (await this.withOrganizationAdmin(userId, organizationId, "MEMBERS", async (client) => {
+      const result = await client.query<{ outcome: MemberRemovalOutcome }>(
+        "SELECT remove_organization_member($1, $2, $3) AS outcome", [membershipId, reason, requestId]);
+      return result.rows[0]?.outcome ?? "NOT_FOUND";
+    })) ?? "NOT_FOUND";
   }
 
   async getInvitationByToken(tokenHash: string): Promise<{ invitationId: string; organizationName: string; email: string; expiresAt: Date } | null> {
@@ -2683,6 +2707,9 @@ export class ArdenRepository implements ArdenDataRepository {
     requestId: string): Promise<ReviewerGrantRecord | null> {
     return this.withOrganizationAdmin(userId, organizationId, "REVIEWER_GRANTS", async (client, adminMembershipId) => {
       if (input.reviewerMembershipId === adminMembershipId) throw new ReviewerGrantSelfError();
+      // Serialize the active membership and duplicate checks with removal and other grants.
+      await client.query("SELECT pg_advisory_xact_lock(hashtext(($1::uuid)::text), hashtext(($2::uuid)::text))",
+        [organizationId, input.reviewerMembershipId]);
       const target = await client.query(`SELECT 1 FROM membership om
         JOIN account ua ON ua.id = om.account_id AND ua.status = 'ACTIVE'
         WHERE om.id = $1 AND om.organization_id = $2 AND om.status = 'ACTIVE'`,
@@ -2694,10 +2721,6 @@ export class ArdenRepository implements ArdenDataRepository {
       if (target.rowCount === 0
         || (input.scope === "DEPARTMENT" && (!department || department.rowCount === 0))
         || (input.scope === "ORGANIZATION" && input.departmentId !== null)) return null;
-      // Serialize writes for the same reviewer in this organization so concurrent requests
-      // cannot both pass the duplicate check before either inserts a grant.
-      await client.query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))",
-        [organizationId, input.reviewerMembershipId]);
       const level = input.level ?? "STANDARD";
       const duplicate = await client.query(`SELECT 1 FROM reviewer_grant
         WHERE organization_id = $1 AND reviewer_id = $2 AND scope = $3
@@ -3250,7 +3273,9 @@ export class ArdenRepository implements ArdenDataRepository {
           FROM membership om
           JOIN account ua ON ua.id = om.account_id AND ua.status = 'ACTIVE'
           JOIN organization o ON o.id = om.organization_id AND o.status = 'ACTIVE'
-         WHERE om.account_id = $1 AND om.organization_id = $2`, [userId, organizationId]);
+         WHERE om.account_id = $1 AND om.organization_id = $2
+           -- Decision 0050: earlier removed memberships of the same account stay as history.
+           AND om.status <> 'LEFT'`, [userId, organizationId]);
       const actorRow = actorResult.rows[0];
       if (!actorRow || actorRow.status !== "ACTIVE") return false;
       if (uniqueIds.length === 0) return true;
@@ -3291,7 +3316,9 @@ export class ArdenRepository implements ArdenDataRepository {
           FROM membership om
           JOIN account ua ON ua.id = om.account_id AND ua.status = 'ACTIVE'
           JOIN organization o ON o.id = om.organization_id AND o.status = 'ACTIVE'
-         WHERE om.account_id = $1 AND om.organization_id = $2`, [userId, organizationId]);
+         WHERE om.account_id = $1 AND om.organization_id = $2
+           -- Decision 0050: earlier removed memberships of the same account stay as history.
+           AND om.status <> 'LEFT'`, [userId, organizationId]);
       const row = result.rows[0];
       return row ? { membershipId: row.membership_id, organizationId, status: row.status,
         departmentIds: row.department_ids, ...(row.is_root ? { isRoot: true } : {}) } : null;

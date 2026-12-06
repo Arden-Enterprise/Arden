@@ -714,6 +714,12 @@
       "filename": "0119_organization_purge.sql",
       "sha256": "136a4ca3b717933d0688a92fe92f9531522d2305474bb435fec3e96d723b0816",
       "rollout": "operator"
+    },
+    {
+      "id": "0120",
+      "filename": "0120_organization_member_removal.sql",
+      "sha256": "71551ea9268c626f88e808554f89f2a6a7501f18cdfa8091f2e5f87650ec6a8b",
+      "rollout": "operator"
     }
   ]
 }

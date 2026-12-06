@@ -10,7 +10,7 @@ import { buildApp } from "./app.js";
 import * as notificationRealtime from "./notifications/realtime.js";
 import type { AuthProvider, SupabaseSignUp } from "./auth/provider.js";
 import type { ConfirmedInvitationAccount, InvitationAccountAdmin, InvitationAccountStatus } from "./auth/invitation-account-admin.js";
-import { ReviewerGrantConflictError, ReviewerGrantSelfError, type ReviewBaseVersion, type PublishedVersionSummary, type ActiveMembership, type ArdenDataRepository, type DecidedReview, type AuthorizedAiSource, type CreatedOrganization, type CreateSharedDraftResult, type OrganizationSetup, type DecideReviewResult, type DeleteDepartmentResult, type DraftCursor, type DraftListItem, type DraftPatch, type DraftUpdateResult, type DraftWrite, type KnowledgeDraftVersion, type KnowledgeOptions, type MembershipSummary, type OrganizationAdminData, type PrivateContributionSource, type PrivateDraft, type PublishedKnowledge, type ReviewerGrantInput, type ReviewerGrantRecord, type ReviewDetail, type SharedDraftPatch, type SharedKnowledgeDraft, type SharedKnowledgeSubmission, type StoredContentFields, type SubmitKnowledgeDraftResult, type UpdateSharedDraftResult, type WithdrawKnowledgeSubmissionResult, type RetryKnowledgePublicationResult, type GovernancePublication, type GovernanceInspectionView, type GovernanceDocumentView, type PublicationReport, type OpenGovernanceInspectionResult, type DirectWithdrawalResult, type ReportPublicationResult, type PublicationChangeInput, type RequestPublicationChangeResult, type PublicationRenewalInput, type PublicationRenewalState, type RequestPublicationRenewalResult } from "./db/repository.js";
+import { ReviewerGrantConflictError, ReviewerGrantSelfError, type ReviewBaseVersion, type PublishedVersionSummary, type ActiveMembership, type ArdenDataRepository, type DecidedReview, type AuthorizedAiSource, type CreatedOrganization, type CreateSharedDraftResult, type OrganizationSetup, type DecideReviewResult, type DeleteDepartmentResult, type MemberRemovalOutcome, type DraftCursor, type DraftListItem, type DraftPatch, type DraftUpdateResult, type DraftWrite, type KnowledgeDraftVersion, type KnowledgeOptions, type MembershipSummary, type OrganizationAdminData, type PrivateContributionSource, type PrivateDraft, type PublishedKnowledge, type ReviewerGrantInput, type ReviewerGrantRecord, type ReviewDetail, type SharedDraftPatch, type SharedKnowledgeDraft, type SharedKnowledgeSubmission, type StoredContentFields, type SubmitKnowledgeDraftResult, type UpdateSharedDraftResult, type WithdrawKnowledgeSubmissionResult, type RetryKnowledgePublicationResult, type GovernancePublication, type GovernanceInspectionView, type GovernanceDocumentView, type PublicationReport, type OpenGovernanceInspectionResult, type DirectWithdrawalResult, type ReportPublicationResult, type PublicationChangeInput, type RequestPublicationChangeResult, type PublicationRenewalInput, type PublicationRenewalState, type RequestPublicationRenewalResult } from "./db/repository.js";
 import type { AssignedReview } from "./knowledge/review-queue.js";
 import type { ReviewAction } from "./knowledge/review-decision.js";
 import { LocalPrivateContentStorage } from "./private-notes/content-storage.js";
@@ -829,6 +829,41 @@ describe("API auth and private draft routes", () => {
     });
     expect(deniedDelete.statusCode).toBe(404);
     expect((await app.inject({ method: "POST", url: `/api/v1/organizations/${organizationId}/roles`, headers: { cookie: adminSession, origin: "http://localhost:5180" }, payload: { name: "Legacy role" } })).statusCode).toBe(404);
+  });
+
+  it("removes a member with a required reason and maps each outcome (decision 0050)", async () => {
+    const adminSession = await desktopSession(app, "owner@example.test");
+    const memberId = "77777777-7777-4777-8777-777777777777";
+    const url = `/api/v1/organizations/${organizationId}/members/${memberId}/remove`;
+    const headers = { cookie: adminSession, origin: "http://localhost:5180" };
+
+    const removed = await app.inject({ method: "POST", url, headers, payload: { reason: "  Left the company  " } });
+    expect(removed.statusCode).toBe(200);
+    expect(removed.json()).toEqual({ membershipId: memberId, status: "removed" });
+    expect(repository.removals).toEqual([expect.objectContaining({ membershipId: memberId, reason: "Left the company" })]);
+
+    for (const reason of ["", "   ", "x".repeat(1001)]) {
+      const invalid = await app.inject({ method: "POST", url, headers, payload: { reason } });
+      expect(invalid.statusCode).toBe(400);
+      expect(invalid.json().error.code).toBe("INVALID_REASON");
+    }
+    expect((await app.inject({ method: "POST", url, headers, payload: {} })).statusCode).toBe(400);
+    expect((await app.inject({ method: "POST", url: `/api/v1/organizations/${organizationId}/members/not-a-uuid/remove`, headers,
+      payload: { reason: "Left" } })).statusCode).toBe(400);
+    expect(repository.removals).toHaveLength(1);
+
+    repository.removalOutcome = "NOT_ALLOWED";
+    const notAllowed = await app.inject({ method: "POST", url, headers, payload: { reason: "Left" } });
+    expect(notAllowed.statusCode).toBe(409);
+    expect(notAllowed.json().error.code).toBe("MEMBER_REMOVAL_NOT_ALLOWED");
+
+    repository.removalOutcome = "NOT_FOUND";
+    expect((await app.inject({ method: "POST", url, headers, payload: { reason: "Left" } })).statusCode).toBe(404);
+
+    const memberSession = await desktopSession(app, "member@example.test");
+    const denied = await app.inject({ method: "POST", url, headers: { cookie: memberSession, origin: "http://localhost:5180" },
+      payload: { reason: "Left" } });
+    expect(denied.statusCode).toBe(404);
   });
 
   it("no longer serves reader group management to anyone (decision 0039)", async () => {
@@ -3392,7 +3427,7 @@ class MemoryRepository implements ArdenDataRepository {
     return {
       departments: [{ id: "ffffffff-ffff-4fff-8fff-ffffffffffff", name: "Product", defaultRoleId: "11111111-aaaa-4aaa-8aaa-111111111111", defaultRoleName: "Product Member" }],
       roles: [{ id: "11111111-aaaa-4aaa-8aaa-111111111111", name: "Product Member", code: "DEPT_DEFAULT_TEST", isDefault: true }],
-      members: [{ id: "77777777-7777-4777-8777-777777777777", email: "owner@example.test", name: "Owner", status: "ACTIVE", departmentId: "ffffffff-ffff-4fff-8fff-ffffffffffff", isOrganizationAdmin: true, roleIds: ["global-org-admin"], roleNames: ["Organization Admin"] }],
+      members: [{ id: "77777777-7777-4777-8777-777777777777", email: "owner@example.test", name: "Owner", status: "ACTIVE", departmentId: "ffffffff-ffff-4fff-8fff-ffffffffffff", isOrganizationAdmin: true, canRemove: false, roleIds: ["global-org-admin"], roleNames: ["Organization Admin"] }],
       invitations: [],
       permissions: ["MEMBERS", "DEPARTMENTS", "REVIEWER_GRANTS", "DOCUMENT_GOVERNANCE", "SHARING"],
     };
@@ -3416,6 +3451,13 @@ class MemoryRepository implements ArdenDataRepository {
     return { success: true, unassignedCount: 0, reassignedCount: 0 };
   }
   async changePrimaryDepartment(userId: string, requestedOrganization: string, _membershipId: string, _departmentId: string): Promise<boolean> { return userId === ownerId && requestedOrganization === organizationId; }
+  removals: Array<{ userId: string; membershipId: string; reason: string; requestId: string }> = [];
+  removalOutcome: MemberRemovalOutcome = "REMOVED";
+  async removeMember(userId: string, requestedOrganization: string, membershipId: string, reason: string, requestId: string): Promise<MemberRemovalOutcome> {
+    if (userId !== ownerId || requestedOrganization !== organizationId) return "NOT_FOUND";
+    this.removals.push({ userId, membershipId, reason, requestId });
+    return this.removalOutcome;
+  }
 
   async createInvitation(userId: string, requestedOrganization: string, _departmentId: string | null | undefined, email: string, tokenHash: string, expiresAt: Date): Promise<{ invitationId: string; email: string; organizationName: string; expiresAt: Date } | null> {
     if (userId !== ownerId || requestedOrganization !== organizationId) return null;

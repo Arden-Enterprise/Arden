@@ -34,7 +34,7 @@ export type NotificationItem = {
     | "PUBLICATION_FAILED" | "DOCUMENT_SHARED_PERSONAL" | "DOCUMENT_SHARED_GROUP"
     | "PRIMARY_DEPARTMENT_CHANGED" | "REVIEWER_GRANT_CREATED" | "REVIEWER_GRANT_REVOKED" | "DOCUMENT_SHARED_DIRECT"
     | "MAINTENANCE_CASE_UPDATED" | "PUBLICATION_EXPIRING" | "PUBLICATION_RENEWAL_ON_BEHALF"
-    | "DOCUMENT_INSPECTED" | "PUBLICATION_WITHDRAWN" | "ADMIN_DEPARTMENT_CHANGED";
+    | "DOCUMENT_INSPECTED" | "PUBLICATION_WITHDRAWN" | "ADMIN_DEPARTMENT_CHANGED" | "MEMBER_REMOVED";
   message: string;
   createdAt: string;
   readAt: string | null;
@@ -76,7 +76,9 @@ export type CurrentSession = {
 export type OrganizationAdministration = {
   departments: Array<{ id: string; name: string; code?: string; isBase?: boolean; defaultRoleId: string; defaultRoleName: string }>;
   roles: Array<{ id: string; name: string; code: string; isDefault: boolean }>;
-  members: Array<{ id: string; email: string; name: string; status: string; departmentId: string | null; departmentIds?: string[]; isOrganizationAdmin: boolean; roleIds: string[]; roleNames: string[] }>;
+  members: Array<{ id: string; email: string; name: string; status: string; departmentId: string | null; departmentIds?: string[]; isOrganizationAdmin: boolean;
+    /** Decision 0050: the server says whether the current administrator may remove this member. */
+    canRemove?: boolean; roleIds: string[]; roleNames: string[] }>;
   invitations: Array<{ id: string; email: string; departmentId: string | null; status: string; expiresAt: string }>;
   /** Permissions Root turned on for the signed-in admin; absent from older servers, which means show everything. */
   permissions?: IamPermission[];
@@ -1057,6 +1059,11 @@ export async function deleteDepartment(platform: Platform, organizationId: strin
 
 export async function changePrimaryDepartment(platform: Platform, organizationId: string, membershipId: string, departmentId: string): Promise<void> {
   await request(platform, `/api/v1/organizations/${organizationId}/members/${membershipId}/department`, { method: "POST", body: JSON.stringify({ departmentId }) });
+}
+
+/** Decision 0050: removes a member from the organization; the reason is recorded in the audit event. */
+export async function removeOrganizationMember(platform: Platform, organizationId: string, membershipId: string, reason: string): Promise<void> {
+  await request(platform, `/api/v1/organizations/${organizationId}/members/${membershipId}/remove`, { method: "POST", body: JSON.stringify({ reason }) });
 }
 
 export async function inviteOrganizationMember(platform: Platform, organizationId: string, departmentId: string | null | undefined, email: string): Promise<{ deliveryMode: "email" | "local-test-no-email" }> {

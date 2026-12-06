@@ -941,6 +941,35 @@ export function buildApp(dependencies: AppDependencies) {
     }
   });
 
+  // Decision 0050: Root removes any listed member; an IAM admin with Members removes ordinary members only.
+  app.post<{ Params: { organizationId: string; membershipId: string }; Body: { reason: string } }>("/api/v1/organizations/:organizationId/members/:membershipId/remove", {
+    schema: {
+      params: {
+        type: "object", required: ["organizationId", "membershipId"],
+        properties: { organizationId: { type: "string", pattern: uuidPattern }, membershipId: { type: "string", pattern: uuidPattern } },
+      },
+      body: { type: "object", additionalProperties: false, required: ["reason"], properties: { reason: { type: "string", maxLength: 4000 } } },
+    },
+  }, async (request, reply) => {
+    const context = await requestActor(request, reply);
+    if (!context) return;
+    const reason = request.body.reason.trim();
+    if (!reason || [...reason].length > 1000) {
+      return reply.code(400).send(safeError("INVALID_REASON", "Enter a reason of up to 1000 characters.", request.id));
+    }
+    try {
+      const outcome = await dependencies.repository.removeMember(context.userId, request.params.organizationId, request.params.membershipId, reason, request.id);
+      if (outcome === "NOT_FOUND") return reply.code(404).send(resourceNotAvailable(request.id));
+      if (outcome === "NOT_ALLOWED") {
+        return reply.code(409).send(safeError("MEMBER_REMOVAL_NOT_ALLOWED", "You can't remove yourself, and only Root can remove an organization admin.", request.id));
+      }
+      return reply.code(200).send({ membershipId: request.params.membershipId, status: "removed" });
+    } catch (error) {
+      request.log.error({ errorType: safeErrorType(error), requestId: request.id }, "Member removal failed");
+      return reply.code(500).send(safeError("INTERNAL_ERROR", "The request could not be completed.", request.id));
+    }
+  });
+
   app.post<{ Params: { organizationId: string }; Body: { departmentId?: string | null; email: string } }>("/api/v1/organizations/:organizationId/invitations", {
     schema: {
       params: { type: "object", required: ["organizationId"], properties: { organizationId: { type: "string", pattern: uuidPattern } } },
