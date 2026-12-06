@@ -1,0 +1,110 @@
+:root,
+.settings-theme-preview[data-preview-theme="dark"] {
+  color-scheme: dark;
+  --arden-bg-app: #1c1d20;
+  --arden-bg-sidebar: #222327;
+  --arden-surface-base: #28292d;
+  --arden-surface-raised: #303136;
+  --arden-border: #3a3b41;
+  --arden-border-strong: #55565e;
+  --arden-text-primary: #ececee;
+  --arden-text-secondary: #b4b5bc;
+  --arden-text-muted: #9d9ea6;
+  --arden-text-disabled: #6e6f77;
+  --arden-accent: #e6e6e9;
+  --arden-accent-subtle: #323337;
+  --arden-on-accent: var(--arden-bg-app);
+  --arden-brand-filter: none;
+  --arden-shadow-island: inset 0 1px 0 rgb(255 255 255 / 3%), 0 16px 36px -20px rgb(0 0 0 / 75%);
+  --arden-shadow-float: 0 18px 40px -20px rgb(0 0 0 / 80%);
+
+  --arden-accent-hover: var(--arden-text-primary);
+  --arden-accent-border: color-mix(in srgb, var(--arden-accent) 38%, transparent);
+  --arden-focus-ring: var(--arden-accent);
+  --arden-surface-hover: color-mix(in srgb, var(--arden-text-primary) 6%, transparent);
+  --arden-hover: var(--arden-accent-subtle);
+  --arden-success: #7fcfa3;
+  --arden-warning: #e3b26b;
+  --arden-danger: #f2938a;
+  --arden-info: #7eb0f0;
+  --arden-success-subtle: color-mix(in srgb, var(--arden-success) 12%, transparent);
+  --arden-success-border: color-mix(in srgb, var(--arden-success) 30%, transparent);
+  --arden-warning-subtle: color-mix(in srgb, var(--arden-warning) 12%, transparent);
+  --arden-warning-border: color-mix(in srgb, var(--arden-warning) 30%, transparent);
+  --arden-danger-subtle: color-mix(in srgb, var(--arden-danger) 12%, transparent);
+  --arden-danger-border: color-mix(in srgb, var(--arden-danger) 30%, transparent);
+  --arden-info-subtle: color-mix(in srgb, var(--arden-info) 12%, transparent);
+  --arden-info-border: color-mix(in srgb, var(--arden-info) 30%, transparent);
+
+  /* Older UI rules share the same palette through these compatibility names. */
+  --arden-canvas: var(--arden-bg-app);
+  --arden-sidebar: var(--arden-bg-sidebar);
+  --arden-surface: var(--arden-surface-base);
+  --arden-elevated: var(--arden-surface-raised);
+  --arden-line: var(--arden-border);
+  --arden-line-strong: var(--arden-border-strong);
+  --arden-control-border: var(--arden-border-strong);
+  --arden-charcoal: var(--arden-on-accent);
+  --arden-warm: var(--arden-text-primary);
+  --arden-mist: var(--arden-text-secondary);
+  --arden-stone: var(--arden-text-muted);
+  --arden-violet: var(--arden-accent);
+  --arden-violet-hover: var(--arden-accent-hover);
+  --arden-amber-hover: var(--arden-accent-hover);
+}
+
+:root[data-arden-appearance="light"],
+.settings-theme-preview[data-preview-theme="light"] {
+  color-scheme: light;
+  --arden-bg-app: #f3f3f4;
+  --arden-bg-sidebar: #ebebed;
+  --arden-surface-base: #fafafa;
+  --arden-surface-raised: #ffffff;
+  --arden-border: #e0e0e3;
+  --arden-border-strong: #c4c4ca;
+  --arden-text-primary: #1d1d20;
+  --arden-text-secondary: #4d4d55;
+  --arden-text-muted: #65656d;
+  --arden-text-disabled: #9a9aa2;
+  --arden-accent: #2b2b30;
+  --arden-accent-subtle: #ededee;
+  --arden-on-accent: var(--arden-surface-raised);
+  --arden-brand-filter: brightness(0);
+  --arden-status-backdrop: #28292d;
+  --arden-shadow-island: 0 16px 36px -20px rgb(29 29 32 / 22%);
+  --arden-shadow-float: 0 18px 40px -20px rgb(29 29 32 / 28%);
+}
+
+.context-toggle-mark,
+.agent-panel-mark,
+.agent-panel-empty-mark img,
+.note-ask-button img,
+.reader-ai-trigger img,
+.reader-ai-mark img { filter: var(--arden-brand-filter); }
+
+/* The graphite backdrop preserves contrast for the shared status colours in Light. */
+:root[data-arden-appearance="light"] :is(
+  .island-chip:is(.tone-success, .tone-warning, .tone-danger, .tone-info),
+  .knowledge-reader-status:is(.is-effective, .is-expiring, .is-expired),
+  .workspace-status-badge:is(.is-active, .is-warning),
+  .system-console-status:not(.status-archived),
+  .root-status-tag:is(.tone-ok, .tone-warn, .tone-danger, .tone-info),
+  .auth-message, .welcome-status,
+  .settings-banner:is(.settings-banner-info, .settings-banner-notice, .settings-banner-error, .settings-banner-success),
+  .admin-feedback, .knowledge-live-error, .system-console-error, .root-iam-message,
+  .root-session-warning, .root-deletion-unavailable, .root-notice-info, .responsible-department-notice,
+  .organization-form-error, .organization-validation, .organization-feedback,
+  .arden-document-error, .arden-document-limit, .pn-feedback, .review-reject
+) { background-color: var(--arden-status-backdrop); }
+
+:root[data-arden-appearance="light"] :is(
+  .auth-password-guidance li:is(.is-met, .is-unmet),
+  .pn-title-error, .ask-history-inline-error, .ask-guided-form-error,
+  .draft-save-state:is(.is-error, .is-conflict), .review-decision-footer > small, .settings-tag-test
+) {
+  width: fit-content;
+  max-width: 100%;
+  padding-inline: 4px;
+  border-radius: 4px;
+  background: var(--arden-status-backdrop);
+}

@@ -33,6 +33,10 @@ function makeGraphDoc(index: number, overrides: Partial<GraphDocumentNode> = {})
     ownerDepartmentId: "dept-eng",
     ownerDepartmentName: "Engineering",
     authorDisplayName: "Lan Nguyen",
+    originalAuthorId: "member-lan",
+    originalAuthorDisplayName: "Lan Nguyen",
+    contributors: [],
+    canUpdate: false,
     publishedAt: "2026-11-20T00:00:00Z",
     validUntil: null,
     validityStatus: "Current",
@@ -260,7 +264,6 @@ describe("ChatComposer Context Basket chips and Private isolation", () => {
             companyChat={makeFakeChat()}
             basket={basket}
             onClose={vi.fn()}
-            onOpenAskArden={vi.fn()}
           />
         </div>
       );

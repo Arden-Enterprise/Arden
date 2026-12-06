@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, SecretStr
@@ -16,6 +17,8 @@ class Settings(BaseSettings):
     environment: Literal["development", "test", "staging", "production"] = "development"
     log_level: str = "INFO"
     openai_api_key: SecretStr | None = None
+    openrouter_api_key: SecretStr | None = None
+    jev_model: str = Field(default="typesafe/jev-1.14", pattern=r"^typesafe/jev-[a-z0-9.-]+$")
     openai_embedding_model: str = "text-embedding-3-small"
     openai_embedding_dimensions: int = Field(default=1_536, gt=0)
     openai_chat_model: str = "gpt-6-luna"
@@ -24,6 +27,7 @@ class Settings(BaseSettings):
     )
     chroma_url: str = "http://chroma:8000"
     chroma_collection: str = Field(default="arden_knowledge_v1", pattern=r"^[a-z0-9_-]{3,63}$")
+    organization_fence_path: Path | None = None
     service_token: SecretStr | None = None
     maintenance_provider_enabled: bool = False
     langfuse_host: str = "http://langfuse:3000"

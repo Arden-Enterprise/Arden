@@ -50,7 +50,7 @@ function ReviewMemberDialog({ memberIds, platform, organizationId, title, onClos
 
   const members = lookup.status === "ready" ? new Map(lookup.members.map(member => [member.id, member])) : null;
   const selection: TargetReaders = { mode: "SELECTED_MEMBERS", departmentId: null, memberIds: draftIds };
-  const canRemove = draftIds.length > 2;
+  const canRemove = draftIds.length > 1;
 
   // Leave Escape to the native modal instead of also closing the confirmation behind it.
   return <div onKeyDown={event => { if (event.key === "Escape") event.stopPropagation(); }}>
@@ -63,7 +63,7 @@ function ReviewMemberDialog({ memberIds, platform, organizationId, title, onClos
             return <li className="review-member-tag" key={id}>
               <span tabIndex={member?.email ? 0 : undefined} data-tooltip={member?.email}>{name}</span>
               {onApply && <button type="button" className="review-member-remove" aria-label={`Remove ${name}`} disabled={!canRemove}
-                onClick={() => setDraftIds(current => current.length > 2 ? current.filter(memberId => memberId !== id) : current)}>
+                onClick={() => setDraftIds(current => current.length > 1 ? current.filter(memberId => memberId !== id) : current)}>
                 <Icon name="close" size={12} />
               </button>}
             </li>;
@@ -71,7 +71,7 @@ function ReviewMemberDialog({ memberIds, platform, organizationId, title, onClos
         </ul> : lookup.status === "failed"
           ? <p className="review-member-status" role="alert">Couldn’t load members. Close the list and try again.</p>
           : <KnowledgeLoading label="Loading members…" />}
-        {onApply && members && !canRemove && <p className="review-member-status" role="status">Keep at least 2 readers.</p>}
+        {onApply && members && !canRemove && <p className="review-member-status" role="status">Keep at least 1 reader.</p>}
       </div>
       {onApply && <div className="reason-dialog-footer">
         <button type="button" className="secondary-button" onClick={onClose}>Cancel</button>

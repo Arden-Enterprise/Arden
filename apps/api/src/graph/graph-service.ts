@@ -6,6 +6,7 @@ import {
   knowledgeTypes,
   knowledgeTypeToCode,
   validityStatus,
+  type DocumentContributor,
   type DocumentId,
   type DocumentRelationshipType,
   type GraphDocumentNode,
@@ -48,6 +49,10 @@ export interface GraphRawDocument {
   ownerDepartmentId: string;
   ownerDepartmentName: string;
   authorDisplayName: string | null;
+  originalAuthorId?: string | null;
+  originalAuthorDisplayName?: string | null;
+  contributors?: DocumentContributor[];
+  canUpdate?: boolean;
   publishedAt: Date;
   validUntil: string | null;
   targetReaders: ReaderSelection | null;
@@ -228,12 +233,21 @@ function normalizeVersionLabel(raw: unknown): string {
   return trimmed.length > 0 ? trimmed : VERSION_UNAVAILABLE_LABEL;
 }
 
+type PgProvenanceRow = {
+  document_id: string;
+  original_author_id: string | null;
+  original_author_display_name: string | null;
+  contributors: DocumentContributor[] | null;
+  can_update: boolean;
+};
+
 function mapGraphDocumentRow(
   row: PgGraphDocumentRow,
   input: {
     authorDisplayName: string | null;
     isAuthor: boolean;
     canRenew: boolean;
+    provenance?: PgProvenanceRow;
   },
 ): GraphRawDocument {
   const management: KnowledgeMetadata | null = row.management
@@ -252,6 +266,10 @@ function mapGraphDocumentRow(
     ownerDepartmentId: row.owner_department_id ?? "",
     ownerDepartmentName: row.owner_department_name ?? UNKNOWN_DEPARTMENT_LABEL,
     authorDisplayName: input.authorDisplayName,
+    originalAuthorId: input.provenance?.original_author_id ?? null,
+    originalAuthorDisplayName: input.provenance?.original_author_display_name ?? null,
+    contributors: input.provenance?.contributors ?? [],
+    canUpdate: input.provenance?.can_update === true,
     publishedAt: row.published_at,
     validUntil: row.expiration_date,
     targetReaders: mapReaderSelection(row),
@@ -364,26 +382,31 @@ export class PgGraphStore implements GraphStore {
                   AND dm.status = 'ACTIVE'
                 ORDER BY dm.department_id
              ) AS department_ids,
-             EXISTS (
-               SELECT 1
-                 FROM role_assignment ra
-                 JOIN role r
-                   ON r.id = ra.role_id
-                  AND r.code = 'ORG_ADMIN'
-                  AND r.is_system
-                  AND r.status = 'ACTIVE'
-                 JOIN access_scope s
-                   ON s.id = ra.access_scope_id
-                  AND s.organization_id = om.organization_id
-                  AND s.scope = 'ORGANIZATION'
-                  AND s.status = 'ACTIVE'
-                WHERE ra.membership_id = om.id
-                  AND ra.status = 'ACTIVE'
-                  AND ra.valid_from <= now()
-                  AND (ra.valid_until IS NULL OR ra.valid_until > now())
-             )
-             -- Decision 0041 C1: monitor mode, relationship editing and renew-on-behalf are Document governance.
-             AND ${iamPermissionHeldSql("om.id", "om.organization_id", "$3::text")} AS is_org_admin,
+             (
+               ${iamPermissionHeldSql("om.id", "om.organization_id", "'ROOT'")}
+               OR (
+                 EXISTS (
+                   SELECT 1
+                     FROM role_assignment ra
+                     JOIN role r
+                       ON r.id = ra.role_id
+                      AND r.code = 'ORG_ADMIN'
+                      AND r.is_system
+                      AND r.status = 'ACTIVE'
+                     JOIN access_scope s
+                       ON s.id = ra.access_scope_id
+                      AND s.organization_id = om.organization_id
+                      AND s.scope = 'ORGANIZATION'
+                      AND s.status = 'ACTIVE'
+                    WHERE ra.membership_id = om.id
+                      AND ra.status = 'ACTIVE'
+                      AND ra.valid_from <= now()
+                      AND (ra.valid_until IS NULL OR ra.valid_until > now())
+                 )
+                 -- Decision 0041 C1: monitor mode, relationship editing and renew-on-behalf are Document governance.
+                 AND ${iamPermissionHeldSql("om.id", "om.organization_id", "$3::text")}
+               )
+             ) AS is_org_admin,
              to_char((now() AT TIME ZONE 'UTC')::date, 'YYYY-MM-DD') AS utc_today
         FROM membership om
         JOIN account ua ON ua.id = om.account_id AND ua.status = 'ACTIVE'
@@ -392,6 +415,23 @@ export class PgGraphStore implements GraphStore {
          AND om.organization_id = $2
          AND om.status = 'ACTIVE'`, [userId, organizationId, iamPermissionRoleCodes.DOCUMENT_GOVERNANCE]);
     return actorResult.rows[0] ?? null;
+  }
+
+  private async loadProvenanceInTx(
+    client: PoolClient,
+    documentIds: readonly string[],
+  ): Promise<Map<string, PgProvenanceRow>> {
+    const unique = [...new Set(documentIds.filter(Boolean))];
+    const map = new Map<string, PgProvenanceRow>();
+    for (let offset = 0; offset < unique.length; offset += AUTHOR_NAME_BATCH_SIZE) {
+      const chunk = unique.slice(offset, offset + AUTHOR_NAME_BATCH_SIZE);
+      const result = await client.query<PgProvenanceRow>(
+        "SELECT document_id, original_author_id, original_author_display_name, contributors, can_update FROM list_document_provenance($1::uuid[])",
+        [chunk],
+      );
+      for (const row of result.rows) map.set(row.document_id, row);
+    }
+    return map;
   }
 
   private async hasAuthoredPublishedDocInTx(
@@ -407,10 +447,23 @@ export class PgGraphStore implements GraphStore {
             ON d.id = cp.document_id
            AND d.organization_id = cp.organization_id
            AND d.status = 'ACTIVE'
+          JOIN published_version pv
+            ON pv.id = cp.published_version_id
          WHERE cp.organization_id = $1
            AND cp.valid_from <= now()
            AND (cp.valid_until IS NULL OR cp.valid_until > now())
-           AND d.author_id = $2
+           AND (
+             d.author_id = $2
+             OR pv.author_id = $2
+             OR (
+               actor_can_maintain_published_document(cp.document_id)
+               AND EXISTS (
+                 SELECT 1 FROM published_version pv_c
+                  WHERE pv_c.document_id = cp.document_id
+                    AND pv_c.author_id = $2
+               )
+             )
+           )
       ) OR EXISTS (
         SELECT 1
           FROM company_document d
@@ -418,7 +471,7 @@ export class PgGraphStore implements GraphStore {
             ON s.document_id = d.id
            AND s.organization_id = d.organization_id
          WHERE d.organization_id = $1
-           AND d.author_id = $2
+           AND (d.author_id = $2 OR s.submitted_by_id = $2)
            AND d.status = 'ACTIVE'
            AND s.status = 'APPROVED'
            AND s.publication_state = 'ACTIVE'
@@ -431,6 +484,7 @@ export class PgGraphStore implements GraphStore {
     organizationId: string,
     membershipId: string,
   ): Promise<boolean> {
+    // Decision 0048: Review all submissions acts as every reviewer grant.
     const grantCheck = await client.query<{ has_grant: boolean }>(`
       SELECT EXISTS (
         SELECT 1
@@ -440,7 +494,7 @@ export class PgGraphStore implements GraphStore {
            AND g.status = 'ACTIVE'
            AND g.valid_from <= now()
            AND (g.valid_until IS NULL OR g.valid_until > now())
-      ) AS has_grant`, [organizationId, membershipId]);
+      ) OR iam_review_all_held($2, $1) AS has_grant`, [organizationId, membershipId]);
     return grantCheck.rows[0]?.has_grant === true;
   }
 
@@ -461,7 +515,7 @@ export class PgGraphStore implements GraphStore {
       ), current_versions AS MATERIALIZED (
         SELECT pv.id AS published_version_id, pv.document_id AS shared_draft_id, pv.knowledge_base_id,
                pv.title, pv.metadata AS management, pv.owner_department_id AS responsible_department_id, pv.published_at,
-               pv.reader_policy_id AS reader_selection_id, pv.index_status
+               pv.reader_policy_id AS reader_selection_id, pv.index_status, pv.author_id
           FROM published_version pv
          WHERE pv.id = ANY (ARRAY(SELECT published_version_id FROM current_pointers))
            AND pv.published_at <= now()
@@ -528,7 +582,7 @@ export class PgGraphStore implements GraphStore {
              vs.reader_mode AS readers_mode,
              vs.department_id AS readers_department_id,
              COALESCE(vsr.member_ids, ARRAY[]::text[]) AS readers_member_ids,
-             (own_draft.shared_draft_id IS NOT NULL) AS is_author,
+             (own_draft.shared_draft_id IS NOT NULL OR pv.author_id = $2) AS is_author,
              kc.collection_id,
              kc.name AS collection_name,
              kc.allowed_types AS collection_allowed_types
@@ -589,14 +643,24 @@ export class PgGraphStore implements GraphStore {
       activeAuthorVersionIds: new Set(authorNames.keys()),
     });
 
-    const hasAuthoredPublishedDoc = docsResult.rows.some((row) => row.is_author)
-      || await this.hasAuthoredPublishedDocInTx(client, organizationId, actorRow.membership_id);
+    const provenance = await this.loadProvenanceInTx(
+      client,
+      docsResult.rows.map((row) => row.document_id),
+    );
+
+    const hasAuthoredPublishedDoc = docsResult.rows.some((row) => {
+      if (row.is_author) return true;
+      const prov = provenance.get(row.document_id);
+      return prov?.original_author_id === actorRow.membership_id
+        || prov?.contributors?.some((contributor) => contributor.memberId === actorRow.membership_id) === true;
+    }) || await this.hasAuthoredPublishedDocInTx(client, organizationId, actorRow.membership_id);
 
     const documents: GraphRawDocument[] = docsResult.rows.map((row) =>
       mapGraphDocumentRow(row, {
         authorDisplayName: authorNames.get(row.published_version_id) ?? null,
         isAuthor: row.is_author,
         canRenew: canRenewByDocument.get(row.document_id) === true,
+        provenance: provenance.get(row.document_id),
       }),
     );
 
@@ -693,11 +757,16 @@ export class PgGraphStore implements GraphStore {
         "SELECT * FROM list_graph_monitor_documents($1)",
         [true],
       );
+      const provenance = await this.loadProvenanceInTx(
+        client,
+        result.rows.map((row) => row.document_id),
+      );
       const documents: GraphMonitorDocumentEntry[] = result.rows.map((row) => ({
         raw: mapGraphDocumentRow(row, {
           authorDisplayName: row.author_display_name,
           isAuthor: row.is_author,
           canRenew: row.can_renew,
+          provenance: row.is_currently_readable || row.is_author ? provenance.get(row.document_id) : undefined,
         }),
         isCurrentlyReadable: row.is_currently_readable,
         openTarget: normalizeOpenTarget(row.open_target),
@@ -807,6 +876,10 @@ export class PgGraphStore implements GraphStore {
         }
 
         if (accountable) {
+          const provenance = await this.loadProvenanceInTx(
+            client,
+            result.rows.map((row) => row.document_id),
+          );
           loaded = {
             organization: { id: organizationId, name: actorRow.organization_name },
             actor: {
@@ -827,6 +900,7 @@ export class PgGraphStore implements GraphStore {
                 authorDisplayName: row.author_display_name,
                 isAuthor: row.is_author,
                 canRenew: row.can_renew,
+                provenance: row.is_currently_readable || row.is_author ? provenance.get(row.document_id) : undefined,
               }),
               isCurrentlyReadable: row.is_currently_readable,
               openTarget: normalizeOpenTarget(row.open_target),
@@ -944,6 +1018,10 @@ function projectGraphSelection(
       ownerDepartmentId: raw.ownerDepartmentId,
       ownerDepartmentName: raw.ownerDepartmentName,
       authorDisplayName: raw.authorDisplayName,
+      originalAuthorId: raw.originalAuthorId ?? null,
+      originalAuthorDisplayName: raw.originalAuthorDisplayName ?? null,
+      contributors: raw.contributors ?? [],
+      canUpdate: raw.canUpdate === true,
       publishedAt: raw.publishedAt.toISOString(),
       validUntil: raw.validUntil,
       validityStatus: validity.status,
@@ -983,6 +1061,11 @@ function projectGraphSelection(
     }
     if (query.readerScope && node.readerScope !== query.readerScope) return false;
     if (query.validity && !matchesValidityFilter(node.validityStatus, query.validity)) return false;
+    if (query.contributorId) {
+      const matchesContributor = node.originalAuthorId === query.contributorId
+        || node.contributors.some((c) => c.memberId === query.contributorId);
+      if (!matchesContributor) return false;
+    }
     if (monitorActive && query.onlyOpenCases && (node.monitorSignals?.openMaintenanceCaseCount ?? 0) <= 0) {
       return false;
     }
@@ -994,6 +1077,8 @@ function projectGraphSelection(
         node.title,
         node.ownerDepartmentName,
         node.authorDisplayName ?? "",
+        node.originalAuthorDisplayName ?? "",
+        ...node.contributors.map((c) => c.displayName ?? ""),
         node.version,
         node.type ?? "Uncategorized",
         collectionMeta?.name ?? "",

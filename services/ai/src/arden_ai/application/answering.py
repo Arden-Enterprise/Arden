@@ -3,6 +3,7 @@ from typing import Protocol
 from uuid import UUID
 
 from arden_ai.contracts import AnswerRequest, AnswerResponse
+from arden_ai.domain.response_language import require_english
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,7 +56,8 @@ class PermissionAwareAnswerer:
 
         generated = await self._generator.generate(request.query, evidence)
         if generated.insufficient_evidence:
-            return self._insufficient(request, generated.answer)
+            return self._insufficient(request)
+        require_english(generated.answer)
 
         by_id = {chunk.chunk_id: chunk for chunk in evidence}
         if len(set(generated.cited_chunk_ids)) != len(generated.cited_chunk_ids):
@@ -88,17 +90,15 @@ class PermissionAwareAnswerer:
         )
 
     @staticmethod
-    def _insufficient(
-        request: AnswerRequest,
-        answer: str = (
-            "I could not find enough authorized published knowledge to answer that question."
-        ),
-    ) -> AnswerResponse:
+    def _insufficient(request: AnswerRequest) -> AnswerResponse:
         return AnswerResponse.model_validate(
             {
                 "requestId": str(request.request_id),
                 "status": "INSUFFICIENT_EVIDENCE",
-                "answer": answer,
+                "answer": (
+                    "I could not find enough authorized published knowledge "
+                    "to answer that question."
+                ),
                 "citations": [],
             }
         )

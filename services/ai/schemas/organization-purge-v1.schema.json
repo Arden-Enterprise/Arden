@@ -1,0 +1,87 @@
+{
+  "$defs": {
+    "OrganizationPurgeRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "contractVersion": {
+          "const": 1,
+          "title": "Contractversion",
+          "type": "integer"
+        },
+        "environment": {
+          "enum": [
+            "development",
+            "test",
+            "staging",
+            "production"
+          ],
+          "title": "Environment",
+          "type": "string"
+        },
+        "operationId": {
+          "format": "uuid",
+          "title": "Operationid",
+          "type": "string"
+        },
+        "organizationId": {
+          "format": "uuid",
+          "title": "Organizationid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "environment",
+        "organizationId",
+        "operationId"
+      ],
+      "title": "OrganizationPurgeRequest",
+      "type": "object"
+    },
+    "OrganizationPurgeResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "contractVersion": {
+          "const": 1,
+          "title": "Contractversion",
+          "type": "integer"
+        },
+        "environment": {
+          "enum": [
+            "development",
+            "test",
+            "staging",
+            "production"
+          ],
+          "title": "Environment",
+          "type": "string"
+        },
+        "operationId": {
+          "format": "uuid",
+          "title": "Operationid",
+          "type": "string"
+        },
+        "organizationId": {
+          "format": "uuid",
+          "title": "Organizationid",
+          "type": "string"
+        },
+        "result": {
+          "const": "FENCED_AND_EMPTY",
+          "title": "Result",
+          "type": "string"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "environment",
+        "organizationId",
+        "operationId",
+        "result"
+      ],
+      "title": "OrganizationPurgeResponse",
+      "type": "object"
+    }
+  },
+  "title": "Arden organization purge contract v1"
+}

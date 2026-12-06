@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { createElement, type ReactNode } from "react";
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as api from "../src/shared/api-client";
+import * as shares from "../src/shared/direct-share-api";
 import * as maintenance from "../src/maintenance/maintenance-client";
 import { homeSourceItems, useHomePublications } from "../src/knowledge/useHomePublications";
 import { ServerKnowledgeFeaturePage } from "../src/knowledge/ServerKnowledgeFeaturePage";
@@ -30,8 +31,9 @@ const legacy = { ...common, id: "old-version", draftId: "old-doc", title: "Legac
 const catalog: api.KnowledgeCatalog = { canManage: true, collections: [{ id: "folder", name: "Company handbook", description: "", status: "ACTIVE", version: 1,
   cover: "handbook", allowedTypes: ["Guide", "Reference"], documentIds: [assigned.id] }] };
 const props = { platform: "web" as const, organizationId: "org", organizationName: "Synthetic organization", view: "knowledge" as const,
-  active: true, createdDraftId: null, contextOpen: false, onToggleContext: vi.fn() };
+  active: true, contextOpen: false, onToggleContext: vi.fn() };
 function setup() {
+  vi.spyOn(shares, "listSharedWithMe").mockResolvedValue([]);
   vi.spyOn(api, "listKnowledgeDrafts").mockResolvedValue([]);
   vi.spyOn(api, "listKnowledgeSubmissions").mockResolvedValue([]);
   vi.spyOn(api, "listKnowledgeReviewBoard").mockResolvedValue({ items: [], decided: [] });
@@ -42,7 +44,6 @@ function setup() {
   vi.spyOn(api, "loadPublishedKnowledge").mockImplementation(async (_platform, _org, id) => [common, assigned, department, selected, legacy].find(item => item.id === id)!);
   return lists;
 }
-const tab = (name: RegExp) => screen.getByRole("tab", { name });
 const read = (title: string) => screen.queryByRole("button", { name: `Read ${title}` });
 const handbookFilter = () => screen.getByRole<HTMLSelectElement>("combobox", { name: "Handbook" });
 function navigate(page: ReturnType<typeof render>, location: KnowledgeHomeLocation, navigationId: string) {
@@ -50,55 +51,59 @@ function navigate(page: ReturnType<typeof render>, location: KnowledgeHomeLocati
 }
 
 describe("Home source contract", () => {
-  it.each(["web", "desktop"] as const)("returns an author's notification or citation to My Contributions on %s", async platform => {
+  it.each(["web", "desktop"] as const)("keeps submission navigation for an author's notification and opens their restricted citation in Shared with me on %s", async platform => {
     setup();
     const own = { ...department, isAuthor: true };
     vi.mocked(api.loadPublishedKnowledge).mockResolvedValue(own);
     const page = render(createElement(ServerKnowledgeFeaturePage, { ...props, platform, citationTarget: {
       kind: "publication" as const, versionId: own.id, navigationId: "own-notification" } }));
     await screen.findByRole("heading", { name: "Document information" });
-    fireEvent.click(screen.getByRole("button", { name: "My Contributions" }));
-    expect(screen.getByRole("heading", { name: "My Contributions" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Submissions" }));
+    expect(screen.getByRole("heading", { name: "Publishing" })).toBeTruthy();
     page.rerender(createElement(ServerKnowledgeFeaturePage, { ...props, platform, citationTarget: {
       documentId: own.draftId, versionId: own.id, excerpt: "Exact document content", navigationId: "own-citation" } }));
     await screen.findByRole("heading", { name: "Document information" });
-    fireEvent.click(screen.getByRole("button", { name: "My Contributions" }));
-    expect(screen.getByRole("heading", { name: "My Contributions" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Shared" }));
+    expect(await screen.findByRole("heading", { name: "Shared" })).toBeTruthy();
   });
   it("counts the API's Shared list while the author's publications remain readable elsewhere", async () => {
     const lists = setup();
     const own = { ...department, id: "own-version", draftId: "own-doc", title: "My authored guide", authorName: "Same name" };
     lists.mockImplementation(async (_platform, _org, scope) => scope === "ORGANIZATION" ? [common]
       : scope === "SHARED" ? [{ ...department, authorName: "Same name" }] : [common, department, own]);
-    render(createElement(ServerKnowledgeFeaturePage, props));
+    const page = render(createElement(ServerKnowledgeFeaturePage, props));
     await screen.findByRole("heading", { name: "Handbooks" });
-    expect(tab(/Organization/).textContent).toBe("Organization1");
-    expect(tab(/Shared with me/).textContent).toBe("Shared with me1");
-    fireEvent.click(tab(/Shared with me/));
+    navigate(page, { kind: "shared-list" }, "show-shared");
+    await screen.findByRole("button", { name: "Read " + department.title });
     expect(read(department.title)).toBeTruthy();
     expect(read(own.title)).toBeNull();
   });
-  it("keeps an unsaved contribution when cancelling a share notification navigation", async () => {
+  it.each([
+    { entry: "a share notification", target: { kind: "publication" as const, versionId: selected.id } },
+    { entry: "an Ask Arden source", target: { documentId: common.draftId, versionId: common.id, excerpt: "" } },
+  ])("keeps an unsaved contribution when opening $entry is cancelled", async ({ target }) => {
     Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true,
       value: function (this: HTMLDialogElement) { this.open = true; } });
     Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true,
       value: function (this: HTMLDialogElement) { this.open = false; } });
     setup();
-    const page = render(createElement(ServerKnowledgeFeaturePage, { ...props,
+    const flow = { ...props, embedded: true };
+    const page = render(createElement(ServerKnowledgeFeaturePage, { ...flow,
       routeRequest: { location: { kind: "create" }, navigationId: "new-1" } }));
     fireEvent.change(screen.getByLabelText("Choose PDF file"), {
       target: { files: [new File(["%PDF-1.7"], "Draft.pdf", { type: "application/pdf" })] },
     });
     fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Unsaved contribution" } });
-    const target = { kind: "publication" as const, versionId: selected.id, navigationId: "guarded-share" };
-    page.rerender(createElement(ServerKnowledgeFeaturePage, { ...props, citationTarget: target }));
+    page.rerender(createElement(ServerKnowledgeFeaturePage, { ...flow,
+      citationTarget: { ...target, navigationId: "guarded-open" } }));
     expect(await screen.findByRole("heading", { name: "Discard changes?" })).toBeTruthy();
     expect(api.loadPublishedKnowledge).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Keep working" }));
     expect((screen.getByRole("textbox", { name: "Title" }) as HTMLInputElement).value).toBe("Unsaved contribution");
-    page.rerender(createElement(ServerKnowledgeFeaturePage, { ...props, citationTarget: { ...target, navigationId: "confirmed-share" } }));
+    page.rerender(createElement(ServerKnowledgeFeaturePage, { ...flow,
+      citationTarget: { ...target, navigationId: "confirmed-open" } }));
     fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
-    await waitFor(() => expect(api.loadPublishedKnowledge).toHaveBeenCalledWith("web", "org", selected.id));
+    await waitFor(() => expect(api.loadPublishedKnowledge).toHaveBeenCalledWith("web", "org", target.versionId));
   });
   it.each([department, selected])("opens a share notification at its exact document and returns to Shared: $title", async (publication) => {
     setup();
@@ -107,8 +112,8 @@ describe("Home source contract", () => {
     } }));
     await screen.findByText("Exact document content");
     expect(api.loadPublishedKnowledge).toHaveBeenCalledWith("web", "org", publication.id);
-    fireEvent.click(screen.getByRole("button", { name: /Home|Library/ }));
-    await waitFor(() => expect(tab(/Shared with me/).getAttribute("aria-selected")).toBe("true"));
+    fireEvent.click(screen.getByRole("button", { name: "Shared" }));
+    expect(await screen.findByRole("heading", { name: "Shared" })).toBeTruthy();
   });
   it("does not display a notification document after access is revoked", async () => {
     setup();
@@ -185,7 +190,7 @@ describe("connected Home composition", () => {
     setup().mockImplementation(async (_platform, _org, scope) => scope === "ORGANIZATION"
       ? new Promise(resolve => { finish = resolve; }) : scope === "SHARED" ? [department] : []);
     const view = render(createElement(ServerKnowledgeFeaturePage, props));
-    fireEvent.click(await screen.findByRole("tab", { name: /Shared with me/ }));
+    navigate(view, { kind: "shared-list" }, "show-shared");
     await screen.findByRole("button", { name: `Read ${department.title}` }); expect(read(common.title)).toBeNull();
     view.unmount(); await act(async () => { finish([common]); });
   });
@@ -194,23 +199,23 @@ describe("connected Home composition", () => {
     setup().mockImplementation(async (_platform, org, scope) => org === "org" ? new Promise(resolve => { pending.push(resolve); })
       : scope === "ORGANIZATION" ? [{ ...common, title: "Other organization guide" }] : []);
     const view = render(createElement(ServerKnowledgeFeaturePage, props));
-    await screen.findByRole("tab", { name: /Organization/ });
+    await screen.findByRole("status", { name: "" });
     view.rerender(createElement(ServerKnowledgeFeaturePage, { ...props, organizationId: "other-org" }));
     await screen.findByRole("heading", { name: "Handbooks" });
-    expect(tab(/Organization/).textContent).toBe("Organization1");
+    expect(screen.getByRole("heading", { name: "Handbooks" })).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: "Guide" }));
     await screen.findByRole("button", { name: "Read Other organization guide" });
     await act(async () => { pending.forEach((finish, index) => finish(index === 0 ? [common] : index === 1 ? [department] : [legacy])); });
     expect(read(common.title)).toBeNull(); expect(read(department.title)).toBeNull();
-    expect(screen.getByRole("table", { name: "Master List" })).toBeTruthy();
+    expect(screen.getByRole("table", { name: "Knowledge Base" })).toBeTruthy();
   });
   it("opens a shared citation independently of the Organization tab and returns to Shared with me", async () => {
     setup(); render(createElement(ServerKnowledgeFeaturePage, { ...props, citationTarget: {
       navigationId: "citation-1", documentId: department.draftId, versionId: department.id, excerpt: "Exact document content" } }));
     await screen.findByRole("heading", { name: "Document information" });
     expect(api.loadPublishedKnowledge).toHaveBeenCalledWith("web", "org", department.id);
-    fireEvent.click(screen.getByRole("button", { name: "Home" }));
-    expect(tab(/Shared with me/).getAttribute("aria-selected")).toBe("true"); expect(read(department.title)).toBeTruthy(); expect(read(common.title)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Shared" }));
+    expect(await screen.findByRole("heading", { name: "Shared" })).toBeTruthy(); expect(await screen.findByRole("button", { name: "Read " + department.title })).toBeTruthy(); expect(read(common.title)).toBeNull();
   });
   it("removes a publication from discovery when opening it confirms access is lost", async () => {
     const lists = setup(); vi.mocked(api.loadPublishedKnowledge).mockRejectedValue(new api.ApiError(404, "This document is unavailable."));
@@ -222,23 +227,29 @@ describe("connected Home composition", () => {
     await waitFor(() => expect(read(common.title)).toBeNull());
     expect(screen.queryByRole("heading", { name: "Document information" })).toBeNull();
   });
-  it("separates common, shared and legacy discovery/counts; Admin does not merge them", async () => {
-    setup(); render(createElement(ServerKnowledgeFeaturePage, props));
+  it("separates Organization, shared and legacy discovery", async () => {
+    setup(); const page = render(createElement(ServerKnowledgeFeaturePage, props));
     await screen.findByRole("heading", { name: "Handbooks" });
-    expect(tab(/Organization/).textContent).toBe("Organization2"); expect(tab(/Shared with me/).textContent).toBe("Shared with me2");
+    expect(screen.queryByRole("tablist", { name: "Home knowledge" })).toBeNull();
     expect(read(department.title)).toBeNull(); expect(read(selected.title)).toBeNull(); expect(read(legacy.title)).toBeNull();
-    fireEvent.click(tab(/Shared with me/)); expect(read(department.title)).toBeTruthy(); expect(read(selected.title)).toBeTruthy();
-    expect(screen.getByText("Department readers")).toBeTruthy(); expect(screen.getByText("Selected readers")).toBeTruthy();
+    navigate(page, { kind: "shared-list" }, "show-shared");
+    expect(await screen.findByRole("button", { name: "Read " + department.title })).toBeTruthy(); expect(read(selected.title)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    const shareType = screen.getByRole("combobox", { name: "Share type" });
+    fireEvent.change(shareType, { target: { value: "department" } });
+    expect(read(department.title)).toBeTruthy(); expect(read(selected.title)).toBeNull();
+    fireEvent.change(shareType, { target: { value: "selected" } });
+    expect(read(department.title)).toBeNull(); expect(read(selected.title)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(screen.queryByText("synthetic-member")).toBeNull();
     expect(read(common.title)).toBeNull(); expect(screen.queryByRole("combobox", { name: "Handbook" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Company handbook|Manage handbooks/ })).toBeNull();
-    fireEvent.click(tab(/Other documents/)); expect(read(legacy.title)).toBeTruthy(); expect(read(common.title)).toBeNull();
-    expect(screen.getByRole("tabpanel", { name: /Other documents/ })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Read " + legacy.title })).toBeTruthy();
   });
-  it("opens a handbook in Master List, where All and Unassigned still work", async () => {
+  it("opens a handbook in Knowledge Base, where All and Unassigned still work", async () => {
     setup(); render(createElement(ServerKnowledgeFeaturePage, props));
     fireEvent.click(await screen.findByRole("button", { name: /Company handbook/ }));
-    expect(await screen.findByRole("table", { name: "Master List" })).toBeTruthy();
+    expect(await screen.findByRole("table", { name: "Knowledge Base" })).toBeTruthy();
     expect(handbookFilter().value).toBe("folder"); expect(read(assigned.title)).toBeTruthy(); expect(read(common.title)).toBeNull();
     fireEvent.change(handbookFilter(), { target: { value: "" } }); expect(read(common.title)).toBeTruthy(); expect(read(assigned.title)).toBeTruthy();
     fireEvent.change(handbookFilter(), { target: { value: "unassigned" } }); expect(read(common.title)).toBeTruthy(); expect(read(assigned.title)).toBeNull();
@@ -246,8 +257,10 @@ describe("connected Home composition", () => {
   it("retains each scope's search/filter state and reader Back restores the origin and focus", async () => {
     setup(); const page = render(createElement(ServerKnowledgeFeaturePage, props));
     await screen.findByRole("heading", { name: "Handbooks" });
-    fireEvent.click(tab(/Shared with me/)); expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("");
-    expect((screen.getByRole("combobox", { name: "Type" }) as HTMLSelectElement).value).toBe("");
+    navigate(page, { kind: "shared-list" }, crypto.randomUUID());
+    await screen.findByRole("heading", { name: "Shared" });
+    expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("");
+    expect(screen.getByRole("button", { name: "Filters" }).getAttribute("aria-expanded")).toBe("false");
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Selected" } }); expect(read(department.title)).toBeNull();
     navigate(page, { kind: "master-list" }, "show-master");
     await screen.findByRole("button", { name: `Read ${common.title}` });
@@ -256,29 +269,33 @@ describe("connected Home composition", () => {
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "working" } });
     fireEvent.change(screen.getByRole("combobox", { name: "Type" }), { target: { value: "Guide" } });
     fireEvent.click(read(common.title)!); await screen.findByRole("heading", { name: "Document information" });
-    fireEvent.click(screen.getByRole("button", { name: "Master List" }));
+    fireEvent.click(screen.getByRole("button", { name: "Knowledge Base" }));
     expect(read(common.title)).toBe(document.activeElement); expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("working");
     expect(handbookFilter().value).toBe("unassigned");
     navigate(page, { kind: "home" }, "show-home");
-    fireEvent.click(tab(/Shared with me/)); expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("Selected");
+    navigate(page, { kind: "shared-list" }, crypto.randomUUID());
+    await screen.findByRole("heading", { name: "Shared" });
+    expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("Selected");
   });
-  it("preserves legacy readability/owner labels separately when scoped results are empty", async () => {
+  it("preserves legacy readability and owner labels when typed shares are empty", async () => {
     setup().mockImplementation(async (_platform, _org, scope) => scope === "ALL_READABLE" ? [legacy] : []);
-    render(createElement(ServerKnowledgeFeaturePage, props));
+    const page = render(createElement(ServerKnowledgeFeaturePage, props));
     await screen.findByText("No handbooks available."); expect(read(legacy.title)).toBeNull();
-    fireEvent.click(tab(/Other documents/)); expect(read(legacy.title)).toBeTruthy();
-    expect(screen.getByRole("cell", { name: "Finance" })).toBeTruthy();
+    navigate(page, { kind: "shared-list" }, "show-legacy");
+    expect(await screen.findByRole("button", { name: "Read " + legacy.title })).toBeTruthy();
+    expect(screen.getByText("Finance", { exact: true })).toBeTruthy();
   });
   it("shows outage, not empty or cached content; a deliberate retry can recover", async () => {
     const lists = setup().mockImplementation(async (_platform, _org, scope) => { if (scope === "ORGANIZATION") throw new Error("internal detail"); return scope === "SHARED" ? [department] : []; });
-    render(createElement(ServerKnowledgeFeaturePage, props));
+    const page = render(createElement(ServerKnowledgeFeaturePage, props));
     await screen.findByRole("heading", { name: "Documents unavailable" }); expect(screen.queryByText("No documents available")).toBeNull();
-    expect(screen.queryByText("internal detail")).toBeNull(); expect(tab(/Organization/).textContent).toBe("Organization");
-    fireEvent.click(tab(/Shared with me/)); expect(read(department.title)).toBeTruthy();
+    expect(screen.queryByText("internal detail")).toBeNull();
+    navigate(page, { kind: "shared-list" }, "show-shared");
+    await screen.findByRole("button", { name: "Read " + department.title });
     lists.mockImplementation(async (_platform, _org, scope) => scope === "ORGANIZATION" ? [common] : []);
-    fireEvent.click(tab(/Organization/)); fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    navigate(page, { kind: "home" }, "show-home");
     await screen.findByRole("heading", { name: "Handbooks" });
-    expect(tab(/Organization/).textContent).toBe("Organization1");
+    expect(screen.getByRole("heading", { name: "Handbooks" })).toBeTruthy();
   });
   it("keeps the Private shortcut and availability note out of Home", async () => {
     const lists = setup();
@@ -286,22 +303,19 @@ describe("connected Home composition", () => {
     await screen.findByRole("heading", { name: "Handbooks" });
     expect(screen.queryByRole("button", { name: "Private" })).toBeNull();
     expect(screen.queryByText("Unavailable in this workspace")).toBeNull();
-    expect(lists.mock.calls.map(call => call[2])).toEqual(["ORGANIZATION", "SHARED", "ALL_READABLE"]);
+    expect(lists.mock.calls.map(call => call[2])).toEqual(["ORGANIZATION"]);
   });
-  it("lets keyboard users reach My reports without loading the author's documents", async () => {
-    setup(); render(createElement(ServerKnowledgeFeaturePage, props)); await screen.findByRole("tab", { name: /Organization/ });
-    const tabs = screen.getByRole("tablist", { name: "Home knowledge" });
-    const start = within(tabs).getByRole("tab", { name: /Organization/ }); start.focus(); fireEvent.keyDown(start, { key: "ArrowRight" });
-    expect(tab(/Shared with me/)).toBe(document.activeElement);
-    const listReports = vi.spyOn(maintenance, "listMaintenanceCases").mockResolvedValue([]);
-    fireEvent.keyDown(document.activeElement!, { key: "End" });
-    expect(tab(/My reports/)).toBe(document.activeElement);
-    expect(screen.getByRole("tabpanel", { name: "My reports" })).toBeTruthy();
-    expect(read(common.title)).toBeNull();
-    await waitFor(() => expect(listReports).toHaveBeenCalledWith("web", "org", "mine"));
-    fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
-    expect(tab(/Other documents/)).toBe(document.activeElement);
-    expect(screen.queryByRole("tab", { name: "My Contributions" })).toBeNull();
+  it.each(["web", "desktop"] as const)("opens the member's reports from Home on %s", async platform => {
+    setup();
+    const listReports = vi.spyOn(maintenance, "listMaintenanceCasesPage").mockResolvedValue({ items: [], nextCursor: null });
+    const onRouteChange = vi.fn();
+    render(createElement(ServerKnowledgeFeaturePage, { ...props, platform, onRouteChange }));
+    const reportsButton = await screen.findByRole("button", { name: "My reports" });
+    expect(listReports).not.toHaveBeenCalled();
+    fireEvent.click(reportsButton);
+    expect(await screen.findByRole("heading", { name: "No reports yet" })).toBeTruthy();
+    expect(listReports).toHaveBeenCalledWith(platform, "org", "mine", { limit: 50 });
+    expect(onRouteChange).toHaveBeenLastCalledWith({ home: { kind: "reports" }, reviews: { kind: "reviews" } }, { replace: false });
     expect(api.listKnowledgeDrafts).not.toHaveBeenCalled();
   });
   it("keeps All usable when catalog fails and never reports Unassigned as empty", async () => {
@@ -311,7 +325,7 @@ describe("connected Home composition", () => {
     await waitFor(() => expect(handbookFilter().disabled).toBe(false));
     fireEvent.change(handbookFilter(), { target: { value: "unassigned" } });
     vi.mocked(api.loadKnowledgeCatalog).mockRejectedValue(new Error("catalog outage"));
-    fireEvent.click(screen.getByRole("button", { name: "Refresh Master List" }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh Knowledge Base" }));
     expect(await screen.findByText("Handbook unavailable. Clear filters to browse documents.")).toBeTruthy(); expect(screen.queryByText("No results")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" })); expect(read(common.title)).toBeTruthy();
   });
@@ -329,7 +343,7 @@ describe("connected Home composition", () => {
     expect(screen.getByRole("button", { name: /Company handbook/ })).toBe(handbook);
   });
   it("restores Home navigation if catalog refresh fails while management is open", async () => {
-    setup(); render(createElement(ServerKnowledgeFeaturePage, props));
+    setup(); const page = render(createElement(ServerKnowledgeFeaturePage, props));
     await screen.findByRole("button", { name: /Manage handbooks/ });
     fireEvent.click(screen.getByRole("button", { name: /Manage handbooks/ }));
     expect(await screen.findByRole("heading", { name: "Manage handbooks" })).toBeTruthy();
@@ -337,12 +351,12 @@ describe("connected Home composition", () => {
     // Window focus refreshes at most every 30 seconds; pretend that much time has passed.
     vi.spyOn(Date, "now").mockReturnValue(Date.now() + 31_000);
     fireEvent.focus(window);
-    await screen.findByRole("tab", { name: /Organization/ });
-    expect(screen.getByRole("button", { name: "Refresh" })).toBeTruthy();
-    fireEvent.click(tab(/Shared with me/));
+    await screen.findByRole("heading", { name: "Handbooks" });
+    expect(await screen.findByRole("button", { name: "Refresh" })).toBeTruthy();
+    navigate(page, { kind: "shared-list" }, "show-shared");
     expect(await screen.findByRole("button", { name: `Read ${department.title}` })).toBeTruthy();
   });
-  it("replaces a stale Master List search when entering with a Home type shortcut", async () => {
+  it("replaces a stale Knowledge Base search when entering with a Home type shortcut", async () => {
     setup(); const page = render(createElement(ServerKnowledgeFeaturePage, props));
     navigate(page, { kind: "master-list" }, "show-master");
     fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "missing" } });
@@ -356,8 +370,9 @@ describe("connected Home composition", () => {
     expect(screen.queryByRole("heading", { name: "Handbooks" })).toBeNull();
   });
   it("cannot treat an older server ignoring scope as the Organization register", async () => {
-    setup().mockResolvedValue([common, department, legacy]); render(createElement(ServerKnowledgeFeaturePage, props));
+    setup().mockResolvedValue([common, department, legacy]); const page = render(createElement(ServerKnowledgeFeaturePage, props));
     await screen.findByRole("heading", { name: "Documents unavailable" }); expect(read(common.title)).toBeNull();
-    fireEvent.click(tab(/Other documents/)); expect(read(legacy.title)).toBeTruthy(); expect(read(department.title)).toBeNull();
+    navigate(page, { kind: "shared-list" }, "show-legacy");
+    expect(await screen.findByRole("button", { name: "Read " + legacy.title })).toBeTruthy(); expect(read(department.title)).toBeNull();
   });
 });

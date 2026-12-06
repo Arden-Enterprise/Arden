@@ -154,6 +154,83 @@ describe("System Console", () => {
       expect.objectContaining({ page: 2 })));
   });
 
+  it("lays the Overview out as a dashboard with key figures and part-to-whole bars", async () => {
+    api.getSystemConsoleReport.mockResolvedValue({
+      organizations: { total: 10, active: 8, suspended: 1, archived: 1 },
+      knowledge: { drafts: 45, archivedDrafts: 7 },
+      publications: { current: 17, expired: 1 },
+      contributions: { pending: 5, approved: 21, rejected: 1 },
+      ai: { calls: 1284, inputTokens: null, outputTokens: null, estimatedCostMicroUsd: null, usageComplete: false },
+      feedback: { positive: 0, negative: 0 },
+    });
+    render(createElement(SystemConsolePage, { platform: "web", embedded: "reports" }));
+    const kpis = await screen.findByRole("region", { name: "Key figures" });
+    const tile = (name: string) => within(kpis).getByRole("group", { name });
+    expect(within(tile("Organizations")).getByText("10")).toBeTruthy();
+    expect(within(tile("Organizations")).getByText("8 active")).toBeTruthy();
+    expect(within(tile("Waiting for review")).getByText("5")).toBeTruthy();
+    expect(within(tile("AI requests")).getByText("1,284")).toBeTruthy();
+    expect(within(tile("AI requests")).getByText("Cost unavailable: usage data incomplete")).toBeTruthy();
+    expect(screen.getByRole("img", { name: "Organizations by status: Active 8 (80%), Suspended 1 (10%), Archived 1 (10%)" })).toBeTruthy();
+    const outcomes = screen.getByRole("region", { name: "Contribution outcomes" });
+    expect(within(outcomes).getByText("Last 30 days")).toBeTruthy();
+    expect(within(outcomes).getByRole("meter", { name: "Approved" }).getAttribute("aria-valuenow")).toBe("21");
+    expect(within(screen.getByRole("region", { name: "Answer feedback" })).getByText("No ratings in this period.")).toBeTruthy();
+    expect(screen.queryByText(/Tổ chức|Kho tri thức|Insufficient data/)).toBeNull();
+  });
+
+  it("shows Service health as an overall verdict with service and queue cards, refreshed on demand", async () => {
+    api.getSystemConsoleReport.mockResolvedValue({
+      database: { status: "ok", latencyMs: 5 },
+      indexing: { status: "degraded", pending: 2, running: 0, failed: 1, oldestPendingSeconds: 372 },
+      notifications: { status: "ok", pending: 0, failed: 0, oldestPendingSeconds: null },
+      auth: { status: "ok", latencyMs: 7 },
+      ardenAi: { status: "unavailable", latencyMs: 1500 },
+    });
+    render(createElement(SystemConsolePage, { platform: "web", embedded: "health" }));
+    expect(await screen.findByRole("heading", { name: "2 checks need attention" })).toBeTruthy();
+    expect(screen.queryByLabelText("Date range")).toBeNull();
+    const ai = screen.getByRole("region", { name: "Arden-AI" });
+    expect(within(ai).getByText("Unavailable")).toBeTruthy();
+    expect(within(ai).getByText("1,500 ms")).toBeTruthy();
+    const indexing = screen.getByRole("region", { name: "Indexing queue" });
+    expect(within(indexing).getByText("Degraded")).toBeTruthy();
+    expect(within(indexing).getByText("6m 12s")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Notification queue" })).getByText("Nothing waiting")).toBeTruthy();
+    const calls = api.getSystemConsoleReport.mock.calls.length;
+    api.getSystemConsoleReport.mockResolvedValueOnce({
+      database: { status: "ok", latencyMs: 4 }, auth: { status: "ok", latencyMs: 6 }, ardenAi: { status: "ok", latencyMs: 9 },
+      indexing: { status: "ok", pending: 0, running: 0, failed: 0, oldestPendingSeconds: null },
+      notifications: { status: "ok", pending: 0, failed: 0, oldestPendingSeconds: null },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(api.getSystemConsoleReport).toHaveBeenCalledTimes(calls + 1));
+    expect(await screen.findByRole("heading", { name: "All systems operational" })).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Arden-AI" })).getByText("9 ms")).toBeTruthy();
+  });
+
+  it("checks health even when a hidden custom range is invalid, and offers Retry after a failure", async () => {
+    api.getSystemConsoleReport.mockResolvedValue({ organizations: { total: 1 } });
+    render(createElement(SystemConsolePage, { platform: "web", onSignOut: vi.fn() }));
+    await screen.findByRole("heading", { name: "Overview" });
+    fireEvent.change(screen.getByLabelText("Date range"), { target: { value: "custom" } });
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: "2024-01-01" } });
+    fireEvent.change(screen.getByLabelText("To"), { target: { value: "2026-01-01" } });
+    expect(await screen.findByRole("alert")).toBeTruthy();
+
+    api.getSystemConsoleReport.mockRejectedValueOnce(new Error("offline"));
+    fireEvent.click(screen.getByRole("button", { name: "Service health", exact: true }));
+    await waitFor(() => expect(api.getSystemConsoleReport).toHaveBeenLastCalledWith("web", "health", expect.objectContaining({
+      from: expect.any(String), to: expect.any(String),
+    })));
+    expect((await screen.findByRole("alert")).textContent).toContain("Couldn’t load the report.");
+
+    api.getSystemConsoleReport.mockResolvedValueOnce({ database: { status: "ok", latencyMs: 3 } });
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("region", { name: "Database" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("keeps the organization route for a member session", async () => {
     window.history.replaceState(null, "", "/workspaces");
     api.restoreSession.mockResolvedValue({

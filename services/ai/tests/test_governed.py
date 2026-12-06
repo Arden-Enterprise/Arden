@@ -124,6 +124,80 @@ def generation() -> GenerationRequest:
     )
 
 
+@pytest.mark.parametrize(("purpose", "query", "quote"), [
+    ("PUBLISHED_CHAT", "Có phải bật MFA không?", "Tất cả các tài khoản phải bật MFA."),
+    ("READER_QUESTION", "MFA est-elle obligatoire ?", "La MFA est obligatoire."),
+    ("READER_QUESTION", "MFAは必要ですか\uff1f", "MFAの利用が必須です。"),
+])
+def test_generation_retries_foreign_prose_and_returns_english_with_verbatim_quote(
+    purpose: str, query: str, quote: str,
+) -> None:
+    class Answerer(Generator):
+        async def generate_grounded(self, value: GenerationRequest) -> GenerationResponse:
+            self.calls.append(value)
+            return GenerationResponse.model_validate({
+                "requestId": str(value.request_id), "status": "ANSWERED",
+                "answer": "Verifique la configuración y siga las instrucciones del documento."
+                if len(self.calls) == 1 else "Multi-factor authentication is required.",
+                "citations": [{"chunkId": value.evidence[0].chunk_id, "quote": quote}],
+                "usedEvidence": [value.evidence[0].chunk_id],
+            })
+
+    provider = Answerer()
+    api = TestClient(create_api(
+        service_token=SecretStr("test-only"),
+        governed=GovernedAnswerer(HybridRetriever(Search()), provider),
+    ))
+    body = generation().model_dump(mode="json", by_alias=True)
+    body.update(purpose=purpose, query=query, evidence=[
+        source_evidence(document(quote), request()).model_dump(mode="json", by_alias=True)
+    ])
+    reply = api.post("/v2/generations", json=body, headers={"Authorization": "Bearer test-only"})
+    assert reply.status_code == 200
+    assert reply.json()["answer"] == "Multi-factor authentication is required."
+    assert reply.json()["citations"][0]["quote"] == quote
+    assert [call.query for call in provider.calls] == [query, query]
+
+
+def test_generation_does_not_return_foreign_prose_after_both_attempts() -> None:
+    foreign = "従業員は年次休暇を申請できます。"
+
+    class Answerer(Generator):
+        async def generate_grounded(self, value: GenerationRequest) -> GenerationResponse:
+            output = await super().generate_grounded(value)
+            return output.model_copy(update={"answer": foreign})
+
+    provider = Answerer()
+    api = TestClient(create_api(
+        service_token=SecretStr("test-only"),
+        governed=GovernedAnswerer(HybridRetriever(Search()), provider),
+    ))
+    reply = api.post(
+        "/v2/generations", headers={"Authorization": "Bearer test-only"},
+        json=generation().model_dump(mode="json", by_alias=True),
+    )
+    assert reply.status_code == 502
+    assert reply.json()["detail"] == "Grounded generation failed"
+    assert len(provider.calls) == 2
+
+
+def test_candidates_return_sixteen_rrf_seeds_and_preserve_baseline() -> None:
+    documents = [document(f"MFA rule {index}", f"{index:064x}") for index in range(1, 21)]
+    search = Search(dense=documents, lexical=documents)
+    service = GovernedAnswerer(HybridRetriever(search), Generator())
+    client = TestClient(create_api(service_token=SecretStr("test-only"), governed=service))
+    body = request().model_dump(mode="json", by_alias=True)
+    headers = {"Authorization": "Bearer test-only"}
+    result = client.post("/v2/retrieval-candidates", json=body, headers=headers)
+    assert result.status_code == 200
+    candidate_result = result.json()
+    assert [chunk["chunkId"] for chunk in candidate_result.pop("candidates")] == [
+        f"{index:064x}" for index in range(1, 17)
+    ]
+    assert len(search.calls) == 2
+    assert client.post("/v2/retrievals", json=body, headers=headers).json() == candidate_result
+
+
 def test_lexical_codes_unicode_and_deterministic_fusion() -> None:
     assert "ns-it-001" in lexical_tokens("\uff2e\uff33-IT-001")
     assert lexical_tokens("QUYỀN truy cập") == ["quyền", "truy", "cập"]

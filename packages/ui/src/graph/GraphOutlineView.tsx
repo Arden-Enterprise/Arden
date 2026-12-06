@@ -9,9 +9,11 @@ export interface GraphOutlineViewProps {
   edges: readonly GraphPositionedEdge[];
   selectedNodeId: string | null;
   pinnedDocumentIds: ReadonlySet<string>;
+  showPeople?: boolean;
   onSelectNode: (nodeId: string | null) => void;
   onToggleBranch: (branchId: string, nextCollapsed: boolean) => void;
   onOpenDocument: (document: GraphDocumentNode) => void;
+  onUpdateDocument?: (document: GraphDocumentNode) => void;
   onManageLinks?: (document: GraphDocumentNode) => void;
   onPinDocument?: (document: GraphDocumentNode) => void;
   onPinBranch?: (branch: { kind: string; id: string; label: string; documentIds: string[] }) => void;
@@ -42,6 +44,7 @@ function iconForKind(kind: OutlineNode["kind"]): IconName {
     case "unassigned":
       return "folder";
     case "shared":
+    case "person":
       return "people";
     case "document":
       return "document";
@@ -71,9 +74,11 @@ export function GraphOutlineView({
   edges,
   selectedNodeId,
   pinnedDocumentIds,
+  showPeople = false,
   onSelectNode,
   onToggleBranch,
   onOpenDocument,
+  onUpdateDocument,
   onManageLinks,
   onPinDocument,
   onPinBranch,
@@ -242,7 +247,7 @@ export function GraphOutlineView({
               }}
               onKeyDown={(event) => handleRowKeyDown(event, row, index)}
             >
-              <div role="gridcell" className="graph-treegrid-name" style={{ paddingLeft: `${(row.level - 1) * 18 + 10}px` }}>
+              <div role="gridcell" className="graph-treegrid-name" style={{ paddingLeft: `${(row.level - 1) * 18}px` }}>
                 {row.hasChildren ? (
                   <button
                     type="button"
@@ -263,6 +268,16 @@ export function GraphOutlineView({
                   <Icon name={iconForKind(row.kind)} size={14} />
                 </span>
                 <span className="graph-tree-label" data-tooltip={row.label}>{row.label}</span>
+                {doc && showPeople && (
+                  <span className="graph-outline-provenance">
+                    <span className="graph-chip">Author: {doc.originalAuthorDisplayName ?? "—"}</span>
+                    {doc.contributors.length > 0 && (
+                      <span className="graph-chip">
+                        Updated by: {doc.contributors.map((entry) => entry.displayName ?? "—").join(", ")}
+                      </span>
+                    )}
+                  </span>
+                )}
                 {!doc && row.badge && (
                   <span className="graph-count-pill">{row.badge}</span>
                 )}
@@ -336,6 +351,18 @@ export function GraphOutlineView({
                     >
                       {openLabelFor(doc)}
                     </button>
+                    {doc.canUpdate && onUpdateDocument && (
+                      <button
+                        type="button"
+                        className="secondary-button graph-inline-btn"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onUpdateDocument(doc);
+                        }}
+                      >
+                        Update
+                      </button>
+                    )}
                     {doc.canEditRelationships && onManageLinks && (
                       <button
                         type="button"

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createElement } from "react";
+import { suggestedKnowledgeType } from "@arden/domain";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "../src/shared/api-client";
 import { AppSidebar } from "../src/app/AppSidebar";
@@ -49,8 +50,7 @@ function Workspace({ seedNotes = notes, seedCollections = collections, connect }
       trashCount: controller.trash.length, onOpenTrash: () => controller.openTrash(),
     }),
     createElement(PersonalWorkspacePage, {
-      controller, platform: "web", organizationId: connect ? "org" : "", contributionAttempt: null,
-      onContributionAttemptChange: vi.fn(), onKnowledgeDraftCreated: vi.fn(), contextOpen: false, onToggleContext: vi.fn(),
+      controller, platform: "web", organizationId: connect ? "org" : "", authorEmail: "", onCreateReviewDraft: vi.fn(), contextOpen: false, onToggleContext: vi.fn(),
     }));
 }
 
@@ -75,11 +75,11 @@ describe("private notes model", () => {
 
   it("excludes a collection and its descendants from Move to and marks the current place", () => {
     const destinations = moveDestinations(collections, { kind: "collection", id: "c1", parentId: null });
-    expect(destinations.map((entry) => entry.title)).toEqual(["Private", "Reading"]);
+    expect(destinations.map((entry) => entry.title)).toEqual(["Workspace", "Reading"]);
     expect(destinations[0]).toMatchObject({ current: true });
     const forNote = moveDestinations(collections, { kind: "note", id: "n2", parentId: "c2" });
     expect(forNote.map((entry) => [entry.title, entry.depth, entry.current])).toEqual([
-      ["Private", 0, false], ["Capstone", 1, false], ["Sprints", 2, true], ["Reading", 1, false]]);
+      ["Workspace", 0, false], ["Capstone", 1, false], ["Sprints", 2, true], ["Reading", 1, false]]);
   });
 
   it("lists favorites oldest first across notes and collections", () => {
@@ -92,7 +92,7 @@ describe("private notes model", () => {
   it("describes trash batches with their origin and remaining days", () => {
     const now = Date.parse("2026-11-23T00:00:00Z");
     expect(trashMeta({ batchId: "b", kind: "note", id: "n", title: "x", fromCollectionTitle: null, itemCount: 1,
-      trashedAt: "2026-11-23T00:00:00Z", purgeAfter: "2026-12-23T00:00:00Z" }, now)).toBe("From Private · Deletes in 30 days");
+      trashedAt: "2026-11-23T00:00:00Z", purgeAfter: "2026-12-23T00:00:00Z" }, now)).toBe("From Workspace · Deletes in 30 days");
     expect(trashMeta({ batchId: "b", kind: "collection", id: "c", title: "x", fromCollectionTitle: "Capstone", itemCount: 3,
       trashedAt: "2026-11-23T00:00:00Z", purgeAfter: "2026-11-24T00:00:00Z" }, now)).toBe("From Capstone · 3 items · Deletes in 1 day");
   });
@@ -159,7 +159,7 @@ describe("Private tree in demo mode", () => {
     expect(within(menu).getByText("Move to…")).toBeTruthy();
     expect(within(menu).queryByRole("menuitem", { name: "Move to Capstone" })).toBeNull();
     expect(within(menu).queryByRole("menuitem", { name: "Move to Sprints" })).toBeNull();
-    const current = within(menu).getByRole("menuitem", { name: "Move to Private" }) as HTMLButtonElement;
+    const current = within(menu).getByRole("menuitem", { name: "Move to Workspace" }) as HTMLButtonElement;
     expect(current.disabled).toBe(true);
     expect(within(current).getByText("Current")).toBeTruthy();
     fireEvent.keyDown(menu, { key: "Escape" });
@@ -207,7 +207,7 @@ describe("Private tree in demo mode", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Trash" }));
     expect(screen.getByRole("heading", { name: "Trash" })).toBeTruthy();
     expect(screen.getByText("Trash is permanently deleted after 30 days.")).toBeTruthy();
-    expect(screen.getByText("From Private · 4 items · Deletes in 30 days")).toBeTruthy();
+    expect(screen.getByText("From Workspace · 4 items · Deletes in 30 days")).toBeTruthy();
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Restore" })));
     expect(rowTitles()).toEqual(["Capstone", "Reading", "Loose idea"]);
     expect(controllerRef.state.notes).toHaveLength(3);
@@ -248,37 +248,69 @@ describe("Private tree in demo mode", () => {
     expect(within(toolbar).queryByRole("button", { name: "Discard changes" })).toBeNull();
   });
 
-  it("opens a collection page listing its children with a New note in this collection action", async () => {
+  it("opens a collection page listing its children with a New note action", async () => {
     render(createElement(Workspace));
     fireEvent.click(within(tree()).getByRole("button", { name: "Capstone" }));
     const page = screen.getByRole("region", { name: "Capstone" });
     expect(within(page).getByText("2 items")).toBeTruthy();
-    expect(within(page).getAllByRole("button").map(textOf)).toEqual(
-      expect.arrayContaining(["SprintsCollection", "DashboardNote", "New note in this collection"]));
-    await act(async () => fireEvent.click(within(page).getByRole("button", { name: "New note in this collection" })));
+    expect(within(page).getByRole("button", { name: "Sprints" })).toBeTruthy();
+    expect(within(page).getByRole("button", { name: "Dashboard Note" })).toBeTruthy();
+    fireEvent.click(page.querySelector("summary")!);
+    await act(async () => fireEvent.click(within(page).getByRole("button", { name: "New note" })));
+    expect(screen.queryByRole("dialog", { name: "New note" })).toBeNull();
     expect(controllerRef.selectedNote?.collectionId).toBe("c1");
+    expect(controllerRef.draft.body).toBe("");
+    const templates = await screen.findByRole("button", { name: "Templates" });
+    fireEvent.click(templates);
+    const picker = screen.getByRole("dialog", { name: "Note templates" });
+    expect(within(picker).getByRole("button", { name: "FAQ" })).toBeTruthy();
+    const createdId = controllerRef.selectedNote?.id;
+    fireEvent.click(within(picker).getByRole("button", { name: "Incident review" }));
+    expect(controllerRef.draft.body).toBe("");
+    expect(within(picker).getByText("Suggested type · Lessons Learned")).toBeTruthy();
+    fireEvent.click(within(picker).getByRole("button", { name: "Use template" }));
+    expect(controllerRef.selectedNote?.id).toBe(createdId);
+    expect(controllerRef.draft.body).toContain("Follow-up actions");
+    expect(suggestedKnowledgeType(controllerRef.draft.body)).toBe("Lessons Learned");
+    expect(screen.queryByRole("button", { name: "Templates" })).toBeNull();
+  });
+
+  it("sorts root items without pulling nested folder items into the root inventory", () => {
+    render(createElement(Workspace));
+    act(() => controllerRef.openNote("n1"));
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByRole("button", { name: "Workspace" }));
+    const table = within(screen.getByRole("table", { name: "Private items" }));
+    expect(table.getByRole("button", { name: "Capstone" })).toBeTruthy();
+    expect(table.getByRole("button", { name: "Loose idea Note" })).toBeTruthy();
+    expect(table.queryByRole("button", { name: "Dashboard Note" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Filters/ }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Sort by" }), { target: { value: "title" } });
+    expect(table.getByRole("button", { name: "Capstone" })).toBeTruthy();
+    expect(table.getByRole("button", { name: "Loose idea Note" })).toBeTruthy();
+    expect(table.queryByRole("button", { name: "Dashboard Note" })).toBeNull();
   });
 });
 
 describe("top bar breadcrumb", () => {
   const crumbs = () => [...within(screen.getByRole("navigation", { name: "Breadcrumb" })).getAllByRole("listitem")].map(textOf);
 
-  it("starts at the outermost collection and navigates back through its steps", () => {
+  it("includes the workspace root and navigates back through its folders", () => {
     render(createElement(Workspace));
     act(() => controllerRef.openNote("n2"));
-    expect(crumbs()).toEqual(["Capstone", "Sprints", "Sprint plan"]);
+    expect(crumbs()).toEqual(["Workspace", "Capstone", "Sprints", "Sprint plan"]);
     const bar = screen.getByRole("navigation", { name: "Breadcrumb" });
     expect(within(bar).queryByRole("button", { name: "Sprint plan" })).toBeNull();
     fireEvent.click(within(bar).getByRole("button", { name: "Capstone" }));
     expect(screen.getByRole("region", { name: "Capstone" })).toBeTruthy();
-    expect(crumbs()).toEqual(["Private", "Capstone"]);
+    expect(crumbs()).toEqual(["Workspace", "Capstone"]);
   });
 
-  it("shows the Private root only for top-level notes and returns to it", () => {
+  it("returns from a top-level note to Workspace", () => {
     render(createElement(Workspace));
     act(() => controllerRef.openNote("n1"));
-    expect(crumbs()).toEqual(["Private", "Loose idea"]);
-    fireEvent.click(within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByRole("button", { name: "Private" }));
+    expect(crumbs()).toEqual(["Workspace", "Loose idea"]);
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByRole("button", { name: "Workspace" }));
     expect(controllerRef.focus.kind).toBe("root");
   });
 });

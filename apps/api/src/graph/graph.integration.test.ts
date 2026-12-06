@@ -608,7 +608,11 @@ describe.skipIf(!databaseUrl)("Knowledge Graph projection with real PostgreSQL (
       ids.docRenewed,
     ]);
     expect(engineerGraph!.collections.map((c) => c.id)).toEqual([ids.colHandbook]);
-    expect(JSON.stringify(engineerGraph)).not.toContain(ids.authorM);
+    // ADR 0044: active originalAuthorId is intentionally returned on readable docs for the contributor filter,
+    // while reviewer identities and policy_reader member lists are never leaked.
+    expect(engineerGraph!.documents.find((d) => d.documentId === ids.docOrgPolicy)?.originalAuthorId).toBe(ids.authorM);
+    expect(JSON.stringify(engineerGraph)).not.toContain(ids.reviewerM);
+    expect(JSON.stringify(engineerGraph)).not.toContain(ids.engineerM);
   });
 
   it("projects role-scoped Monitor rows, renewal dates, and nullable current-version case counts", async () => {
@@ -680,6 +684,9 @@ describe.skipIf(!databaseUrl)("Knowledge Graph projection with real PostgreSQL (
     expect(restrictedForAdmin).toMatchObject({
       openTarget: "ADMIN_INSPECTION",
       authorDisplayName: null,
+      originalAuthorId: null,
+      originalAuthorDisplayName: null,
+      contributors: [],
       canEditRelationships: false,
       monitorSignals: {
         openMaintenanceCaseCount: 2,
@@ -691,6 +698,9 @@ describe.skipIf(!databaseUrl)("Knowledge Graph projection with real PostgreSQL (
     expect(expiredForAdmin).toMatchObject({
       openTarget: "ADMIN_INSPECTION",
       authorDisplayName: null,
+      originalAuthorId: null,
+      originalAuthorDisplayName: null,
+      contributors: [],
       canEditRelationships: false,
       monitorSignals: {
         openMaintenanceCaseCount: 0,
@@ -698,9 +708,11 @@ describe.skipIf(!databaseUrl)("Knowledge Graph projection with real PostgreSQL (
       },
     });
 
+    const hiddenSerialized = JSON.stringify([restrictedForAdmin, expiredForAdmin]);
+    expect(hiddenSerialized).not.toContain(ids.authorM);
     const serialized = JSON.stringify(adminMonitor);
-    expect(serialized).not.toContain(ids.authorM);
     expect(serialized).not.toContain(ids.reviewerM);
+    expect(serialized).not.toContain(ids.engineerM);
     expect(serialized).not.toContain("Fixture maintenance detail");
     expect(serialized).not.toContain("Current procedure is accurate");
   });
@@ -1005,70 +1017,80 @@ describe.skipIf(!databaseUrl)("Knowledge Graph projection with real PostgreSQL (
     }
   }, 90_000);
 
-  it("enforces the 500-document cap and guarantees authorized focusDocumentId inclusion beyond 500 without leaking unauthorized targets", async () => {
-    if (!service || !pool || !repository) throw new Error("Graph service is unavailable");
-
+  describe("with more than 500 published documents", () => {
+    // Keep each expensive RLS read and the shared fixture setup on its own deadline.
     const bulkDocIds: string[] = Array.from({ length: 505 }, () => id());
     const oldestBulkDocId = bulkDocIds[504]!;
-    await asSuperuser(async (client) => {
-      await client.query("SET LOCAL session_replication_role = replica");
-      const baseTime = Date.UTC(2026, 10, 15, 0, 0, 0);
-      for (let i = 0; i < bulkDocIds.length; i += 1) {
-        await seedPublishedDocument(client, {
-          documentId: bulkDocIds[i]!,
-          organizationId: ids.orgA,
-          authorMembershipId: ids.authorM,
-          ownerDepartmentId: ids.sales,
-          knowledgeBaseId: ids.kbOrgA,
-          targetScopeType: "ORGANIZATION",
-          targetDepartmentId: null,
-          readerSelectionId: ids.selOrgA,
-          title: `Bulk Policy ${i + 1}`,
-          management: { type: "Guide", version: "1.0", expirationDate: null, changeNote: "" },
-          publishedAt: new Date(baseTime - i * 60_000),
-          indexStatus: "INDEXED",
-          collectionId: null,
-        });
-      }
-    });
+    beforeAll(async () => {
+      await asSuperuser(async (client) => {
+        await client.query("SET LOCAL session_replication_role = replica");
+        const baseTime = Date.UTC(2026, 10, 15, 0, 0, 0);
+        for (let i = 0; i < bulkDocIds.length; i += 1) {
+          await seedPublishedDocument(client, {
+            documentId: bulkDocIds[i]!,
+            organizationId: ids.orgA,
+            authorMembershipId: ids.authorM,
+            ownerDepartmentId: ids.sales,
+            knowledgeBaseId: ids.kbOrgA,
+            targetScopeType: "ORGANIZATION",
+            targetDepartmentId: null,
+            readerSelectionId: ids.selOrgA,
+            title: `Bulk Policy ${i + 1}`,
+            management: { type: "Guide", version: "1.0", expirationDate: null, changeNote: "" },
+            publishedAt: new Date(baseTime - i * 60_000),
+            indexStatus: "INDEXED",
+            collectionId: null,
+          });
+        }
+        // Refresh the bulk fixture's statistics before the reads can race autoanalyze.
+        await client.query("ANALYZE current_publication, published_version, company_document, review_submission");
+      });
+    }, 60_000);
 
-    const capped = await service.getGraph(ids.outsider, ids.orgA, {});
-    expect(capped!.truncation.limit).toBe(GRAPH_MAX_DOCUMENTS);
-    expect(capped!.truncation.returnedCount).toBe(GRAPH_MAX_DOCUMENTS);
-    expect(capped!.truncation.truncated).toBe(true);
-    expect(capped!.documents.some((d) => d.documentId === oldestBulkDocId)).toBe(false);
+    it("caps the default graph at 500 documents", async () => {
+      const capped = await service!.getGraph(ids.outsider, ids.orgA, {});
+      expect(capped!.truncation.limit).toBe(GRAPH_MAX_DOCUMENTS);
+      expect(capped!.truncation.returnedCount).toBe(GRAPH_MAX_DOCUMENTS);
+      expect(capped!.truncation.truncated).toBe(true);
+      expect(capped!.documents.some((d) => d.documentId === oldestBulkDocId)).toBe(false);
+    }, 90_000);
 
-    const focused = await service.getGraph(ids.outsider, ids.orgA, { focusDocumentId: oldestBulkDocId });
-    expect(focused!.documents).toHaveLength(GRAPH_MAX_DOCUMENTS);
-    expect(focused!.truncation.truncated).toBe(true);
-    expect(focused!.documents.some((d) => d.documentId === oldestBulkDocId)).toBe(true);
+    it("includes an authorized focus beyond the cap", async () => {
+      const focused = await service!.getGraph(ids.outsider, ids.orgA, { focusDocumentId: oldestBulkDocId });
+      expect(focused!.documents).toHaveLength(GRAPH_MAX_DOCUMENTS);
+      expect(focused!.truncation.truncated).toBe(true);
+      expect(focused!.documents.some((d) => d.documentId === oldestBulkDocId)).toBe(true);
+    }, 90_000);
 
-    // Passing an unreadable restricted document as focusDocumentId must never include it.
-    const probed = await service.getGraph(ids.outsider, ids.orgA, { focusDocumentId: ids.docSelectedRestricted });
-    expect(probed!.documents.some((d) => d.documentId === ids.docSelectedRestricted)).toBe(false);
+    it("omits an unreadable focus from the capped graph", async () => {
+      const probed = await service!.getGraph(ids.outsider, ids.orgA, { focusDocumentId: ids.docSelectedRestricted });
+      expect(probed!.documents.some((d) => d.documentId === ids.docSelectedRestricted)).toBe(false);
+    }, 90_000);
 
-    const eligibleCount = await asSuperuser(async (client) => {
-      await client.query("SET LOCAL session_replication_role = replica");
-      await client.query(`
-        INSERT INTO index_generation (
-          organization_id, review_submission_id, document_id, snapshot_version_id, snapshot_content_hash,
-          status, manifest, completed_at
-        ) SELECT organization_id, id, document_id, working_version_id, content_hash,
-                 'READY', '{"chunks":[]}'::jsonb, now()
-            FROM review_submission
-           WHERE organization_id = $1 AND document_id = ANY($2::uuid[])`, [ids.orgA, bulkDocIds]);
-      await client.query("SET LOCAL ROLE arden_runtime");
-      await client.query("SELECT set_config('arden.actor_id', $1, true), set_config('arden.organization_id', $2, true)",
-        [ids.outsider, ids.orgA]);
-      const { rows } = await client.query<{ count: number }>("SELECT count(*)::int AS count FROM eligible_ai_publications()");
-      return rows[0]!.count;
-    });
-    expect(eligibleCount).toBeGreaterThan(500);
-    const scoped = await repository.listAuthorizedAiSources(ids.outsider, ids.orgA, undefined, undefined, [oldestBulkDocId]);
-    expect(scoped?.map(({ draftId }) => draftId)).toEqual([oldestBulkDocId]);
-    expect(await repository.listAuthorizedAiSources(ids.foreign, ids.orgA, undefined, undefined, [oldestBulkDocId]))
-      .toBeNull();
-  }, 90_000);
+    it("scopes AI sources to an authorized document beyond the graph cap", async () => {
+      const eligibleCount = await asSuperuser(async (client) => {
+        await client.query("SET LOCAL session_replication_role = replica");
+        await client.query(`
+          INSERT INTO index_generation (
+            organization_id, review_submission_id, document_id, snapshot_version_id, snapshot_content_hash,
+            status, manifest, completed_at
+          ) SELECT organization_id, id, document_id, working_version_id, content_hash,
+                   'READY', '{"chunks":[]}'::jsonb, now()
+              FROM review_submission
+             WHERE organization_id = $1 AND document_id = ANY($2::uuid[])`, [ids.orgA, bulkDocIds]);
+        await client.query("SET LOCAL ROLE arden_runtime");
+        await client.query("SELECT set_config('arden.actor_id', $1, true), set_config('arden.organization_id', $2, true)",
+          [ids.outsider, ids.orgA]);
+        const { rows } = await client.query<{ count: number }>("SELECT count(*)::int AS count FROM eligible_ai_publications()");
+        return rows[0]!.count;
+      });
+      expect(eligibleCount).toBeGreaterThan(500);
+      const scoped = await repository!.listAuthorizedAiSources(ids.outsider, ids.orgA, undefined, undefined, [oldestBulkDocId]);
+      expect(scoped?.map(({ draftId }) => draftId)).toEqual([oldestBulkDocId]);
+      expect(await repository!.listAuthorizedAiSources(ids.foreign, ids.orgA, undefined, undefined, [oldestBulkDocId]))
+        .toBeNull();
+    }, 90_000);
+  });
 
 
 });

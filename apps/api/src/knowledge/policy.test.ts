@@ -24,10 +24,30 @@ describe("submission and review policy", () => {
     expect(canSubmitReaderSnapshot({ ...submissionInput, actor: { ...actor, status: "SUSPENDED" } })).toBe(false);
   });
 
-  it("requires the author's current primary department", () => {
+  it("requires the author's current primary department on unpublished drafts and allows Owner Department members on published docs (decision 0044)", () => {
     expect(canSubmitReaderSnapshot({ ...submissionInput, responsibleDepartmentId: "other-dept" })).toBe(false);
     expect(canSubmitReaderSnapshot({ ...submissionInput, authorPrimaryDepartmentId: "moved-dept" })).toBe(false);
     expect(canSubmitReaderSnapshot({ ...submissionInput, responsibleDepartmentId: null, authorPrimaryDepartmentId: null })).toBe(false);
+    // Unpublished initial drafts stay Original-author-only even if a teammate is in the department.
+    const teammate: MembershipActor = { membershipId: "teammate", organizationId: "org", status: "ACTIVE" };
+    expect(canSubmitReaderSnapshot({
+      ...submissionInput, actor: teammate, hasPublishedVersion: false, actorInOwnerDepartment: true,
+    })).toBe(false);
+    // Active Owner Department member (primary or secondary) may submit updates on a published document.
+    expect(canSubmitReaderSnapshot({
+      ...submissionInput, actor: teammate, authorPrimaryDepartmentId: "other-dept",
+      hasPublishedVersion: true, actorInOwnerDepartment: true,
+    })).toBe(true);
+    // Non-member of Owner Department cannot submit.
+    expect(canSubmitReaderSnapshot({
+      ...submissionInput, actor: teammate, authorPrimaryDepartmentId: "other-dept",
+      hasPublishedVersion: true, actorInOwnerDepartment: false,
+    })).toBe(false);
+    // Root can submit on a published document with an active Owner Department.
+    expect(canSubmitReaderSnapshot({
+      ...submissionInput, actor: { ...teammate, isRoot: true }, authorPrimaryDepartmentId: null,
+      hasPublishedVersion: true, actorIsRoot: true,
+    })).toBe(true);
   });
 
   it("derives the responsible department from the author and rejects any other department (decision 0014)", () => {
@@ -56,7 +76,7 @@ describe("submission and review policy", () => {
     expect(canRespondToSubmission(input)).toBe(true);
   });
 
-  it("lets only Root review without a grant, and no admin self-approve (decision 0041)", () => {
+  it("lets only Root review others without a grant, and Root decide its own submissions (decisions 0041, 0043)", () => {
     const submission = { organizationId: "org", submittedByMembershipId: "author", departmentId: "dept",
       status: "PENDING_REVIEW" as const, classification: "RESTRICTED" as const, policyVersion: 2,
       readerBreadth: "ORGANIZATION_WIDE" as const, reviewRule: "GRANT_SCOPE" as const };
@@ -66,7 +86,45 @@ describe("submission and review policy", () => {
     expect(canRespondToSubmission({ actor: { ...actor, membershipId: "admin", isOrganizationAdmin: true }, submission,
       grant: null, effectivePolicyVersion: 2, now })).toBe(false);
     expect(canRespondToSubmission({ actor: { ...root, membershipId: "author" }, submission,
-      grant: null, effectivePolicyVersion: 2, now })).toBe(false);
+      grant: null, effectivePolicyVersion: 2, now })).toBe(true);
+  });
+
+  it("lets an IAM admin decide their own submission only with Self-approval, without a grant (decision 0043)", () => {
+    const submission = { organizationId: "org", submittedByMembershipId: "author", departmentId: "dept",
+      status: "PENDING_REVIEW" as const, classification: "RESTRICTED" as const, policyVersion: 1,
+      readerBreadth: "ORGANIZATION_WIDE" as const, reviewRule: "GRANT_SCOPE" as const };
+    const admin = { ...actor, membershipId: "author", isOrganizationAdmin: true };
+    const matchingGrant = { membershipId: "author", organizationId: "org", scope: "ORGANIZATION" as const,
+      departmentId: null, status: "ACTIVE" as const, classifications: ["RESTRICTED" as const], level: "SENIOR" as const,
+      validFrom: new Date("2026-10-01T00:00:00Z"), validUntil: null };
+    const input = { submission, effectivePolicyVersion: 1, now };
+    expect(canRespondToSubmission({ ...input, actor: { ...admin, canSelfApprove: true }, grant: null })).toBe(true);
+    // Without the permission, a matching grant does not help with one's own submission.
+    expect(canRespondToSubmission({ ...input, actor: admin, grant: matchingGrant })).toBe(false);
+    // Self-approval counts only for an IAM admin, and never for other people's submissions.
+    expect(canRespondToSubmission({ ...input, actor: { ...actor, membershipId: "author", canSelfApprove: true },
+      grant: null })).toBe(false);
+    expect(canRespondToSubmission({ ...input, actor: { ...admin, membershipId: "other", canSelfApprove: true },
+      grant: null })).toBe(false);
+  });
+
+  it("lets an IAM admin with Review all submissions decide others' submissions in every department, never their own (decision 0048)", () => {
+    const submission = { organizationId: "org", submittedByMembershipId: "author", departmentId: "dept",
+      status: "PENDING_REVIEW" as const, classification: "RESTRICTED" as const, policyVersion: 1,
+      readerBreadth: "LIMITED" as const, reviewRule: "GRANT_SCOPE" as const };
+    const admin = { ...actor, membershipId: "admin", isOrganizationAdmin: true, canReviewAll: true };
+    const input = { submission, grant: null, effectivePolicyVersion: 1, now };
+    expect(canRespondToSubmission({ ...input, actor: admin })).toBe(true);
+    expect(canRespondToSubmission({ ...input, actor: admin,
+      submission: { ...submission, departmentId: "other", readerBreadth: "ORGANIZATION_WIDE" } })).toBe(true);
+    expect(canReviewSnapshot({ ...input, actor: admin, readersEnforceable: true })).toBe(true);
+    // The permission counts only for an IAM admin, only in their organization and only while the submission is pending.
+    expect(canRespondToSubmission({ ...input, actor: { ...admin, isOrganizationAdmin: false } })).toBe(false);
+    expect(canRespondToSubmission({ ...input, actor: { ...admin, organizationId: "other-org" } })).toBe(false);
+    expect(canRespondToSubmission({ ...input, actor: admin, submission: { ...submission, status: "APPROVED" } })).toBe(false);
+    // It never covers their own submission: that still needs Self-approval (decision 0043).
+    expect(canRespondToSubmission({ ...input, actor: { ...admin, membershipId: "author" } })).toBe(false);
+    expect(canRespondToSubmission({ ...input, actor: { ...admin, membershipId: "author", canSelfApprove: true } })).toBe(true);
   });
 
   describe("reviewer grant scope derived from frozen readers (decision 0015)", () => {
@@ -122,22 +180,12 @@ describe("submission and review policy", () => {
         grant: { ...organizationGrant, validUntil: now } })).toBe(false);
     });
 
-    it("lets a reviewer decide their own submission only with a matching current grant (decision 0033)", () => {
+    it("never lets a reviewer decide their own submission, even with a matching grant (decision 0043)", () => {
       const self = { ...actor, membershipId: "author" };
       expect(canRespondToSubmission({ ...input, actor: self, submission: organizationWide,
-        grant: { ...organizationGrant, membershipId: "author" } })).toBe(true);
-      expect(canRespondToSubmission({ ...input, actor: self, submission,
-        grant: { ...grant, membershipId: "author" } })).toBe(true);
-      // The wrong scope is still refused for one's own submission: a Department grant for an organization-wide
-      // snapshot, an Organization grant for a department-only one, another department, or an expired grant.
-      expect(canRespondToSubmission({ ...input, actor: self, submission: organizationWide,
-        grant: { ...grant, membershipId: "author" } })).toBe(false);
-      expect(canRespondToSubmission({ ...input, actor: self, submission,
         grant: { ...organizationGrant, membershipId: "author" } })).toBe(false);
       expect(canRespondToSubmission({ ...input, actor: self, submission,
-        grant: { ...grant, membershipId: "author", departmentId: "other-dept" } })).toBe(false);
-      expect(canRespondToSubmission({ ...input, actor: self, submission,
-        grant: { ...grant, membershipId: "author", validUntil: now } })).toBe(false);
+        grant: { ...grant, membershipId: "author" } })).toBe(false);
     });
 
     it("lets an IAM admin decide other people's submissions only with a matching grant (decision 0041)", () => {
@@ -147,7 +195,7 @@ describe("submission and review policy", () => {
         grant: organizationGrant })).toBe(true);
     });
 
-    it("refuses an admin's own submission even with a matching grant (decision 0041 B1)", () => {
+    it("refuses an IAM admin's own submission without Self-approval, even with a matching grant (decision 0043)", () => {
       const admin = { ...actor, membershipId: "author", isOrganizationAdmin: true };
       expect(canRespondToSubmission({ ...input, actor: admin, submission: organizationWide, grant: null })).toBe(false);
       expect(canRespondToSubmission({ ...input, actor: admin, submission: organizationWide,

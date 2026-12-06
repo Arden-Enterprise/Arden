@@ -1,14 +1,21 @@
+import type { MaintenanceCorrectionLocation } from "../shared/api-client";
+
+export type SharedWorkspaceGroup = "department" | "people";
+
 /** A full-page screen in the Knowledge view. */
 export type KnowledgeHomeLocation =
   | { kind: "home" }
   | { kind: "master-list" }
   | { kind: "master-document"; id: string }
+  | { kind: "shared-list"; group?: SharedWorkspaceGroup }
+  | { kind: "shared-publication"; id: string }
   | { kind: "document"; id: string }
   | { kind: "draft"; id: string }
   | { kind: "create" }
-  | { kind: "my-documents" }
-  | { kind: "my-contributions" }
+  | { kind: "drafts" }
+  | { kind: "submissions" }
   | { kind: "report"; caseId: string }
+  | { kind: "reports" }
   /** Decision 0034: a private item shared directly with this member (read only, not reviewed). */
   | { kind: "shared"; id: string };
 
@@ -29,6 +36,8 @@ export type KnowledgeRouteRequest = {
   location: KnowledgeLocation;
   navigationId: string;
   focusDocumentId?: string;
+  draftSource?: string;
+  maintenanceCorrection?: { instruction: string; location?: MaintenanceCorrectionLocation; requestId?: string };
   history?: "push";
 };
 

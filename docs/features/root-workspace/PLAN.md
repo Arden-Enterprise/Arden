@@ -92,10 +92,10 @@ Steps:
 
 Steps:
 - [ ] Write failing real-PostgreSQL tests:
-  - Counts: two members plus Root, one active and one archived department, one pending submission by a member and one by Root, one unread Root notice, and one IAM admin must give `2, 1, 1, 1, 1`.
+  - Counts: two members plus Root, one active and one archived department, one pending submission by a member and one by Root, one unread Root notice, and one Organization admin must give `2, 1, 1, 1, 1`.
   - A runtime login calling `list_root_organizations` gets `42501`.
-  - Renewal guard, with Core bypassed: a Root on-behalf `request_publication_renewal` is refused while an active IAM admin holds Document governance, and succeeds after that permission is removed.
-  - An IAM admin with Document governance can still renew on the author's behalf.
+  - Renewal guard, with Core bypassed: a Root on-behalf `request_publication_renewal` is refused while an active Organization admin holds Document governance, and succeeds after that permission is removed.
+  - An Organization admin with Document governance can still renew on the author's behalf.
   - A non-Root reviewer sees the author name `Root` for Root's submission.
 - [ ] Write the migration (count definitions are in SPEC "Data rules"):
   - `DROP FUNCTION` and `CREATE FUNCTION arden_system.list_root_organizations(uuid)`, keeping the first four columns, then `REVOKE ALL ... FROM PUBLIC` and `GRANT EXECUTE ... TO arden_system_auth`;
@@ -114,7 +114,7 @@ Steps:
 
 ### Task 3: Root shell, shared theme, switcher, status island
 
-> Delivered in `6f7d47f`: the shell reuses the System Console token block and sidebar styles, and the organization navigation lists only screens that already exist (Notices, IAM admins, Administration). Task 5 then embedded the first member screen with a `.arden-app-shell.arden-island-embedded` wrapper and one layout override instead of moving shared selectors (SPEC "Shared styles"); member screens are unchanged.
+> Delivered in `6f7d47f`: the shell reuses the System Console token block and sidebar styles, and the organization navigation lists only screens that already exist (Notices, Organization admins, Administration). Task 5 then embedded the first member screen with a `.arden-app-shell.arden-island-embedded` wrapper and one layout override instead of moving shared selectors (SPEC "Shared styles"); member screens are unchanged.
 **Files:**
 - Create `packages/ui/src/root-workspace/{RootWorkspace,RootSidebar,OrganizationSwitcher,RootStatusIsland}.tsx`, `rootWorkspaceContext.ts` and `packages/ui/src/styles/root-workspace.css`.
 - Modify `SystemConsolePage.tsx`, `system-console.css`, `island-shell.css` and the other island CSS files (selectors move to `.arden-island-theme`), `ArdenShell.tsx` (adds the class), and `OrganizationAdminPage.tsx` (`embedded` prop).
@@ -157,7 +157,7 @@ Steps:
 Steps:
 - [ ] Write failing tests:
   - labelled counts;
-  - the five filters, with Needs Root = pending reviews, unread notices or no IAM admin, and archived organizations hidden until the Archived filter is chosen (G3);
+  - the five filters, with Needs Root = pending reviews, unread notices or no Organization admin, and archived organizations hidden until the Archived filter is chosen (G3);
   - suspended and archived cards cannot open;
   - arrow-key movement between cards;
   - the empty state;
@@ -268,7 +268,7 @@ Steps:
 
 Steps:
 - [ ] Write a failing PostgreSQL test: as Root, `GovernedAnswering.answer()` and then `load()` over a `SELECTED_MEMBERS` publication Root is not selected for returns citations, with no 409 and no `UNAVAILABLE`.
-- [ ] Write a failing test that hydrated surfaces offer no renewal while an IAM admin holds Document governance.
+- [ ] Write a failing test that hydrated surfaces offer no renewal while an Organization admin holds Document governance.
 - [ ] Write failing client tests: on the web, `askArden` passes `120_000` as `request`'s fourth argument; on the desktop it passes `undefined`, and the bridge receives no `timeoutMs`.
 - [ ] Write failing UI tests: the scope bar copy and count, hidden hand-off buttons, the citation note, and history that lists only the current organization's conversations (G7).
 - [ ] Implement, then verify.
@@ -284,7 +284,7 @@ Steps:
   - staging shows the count;
   - Save sends one request per changed admin, and Discard restores;
   - a failed save keeps the staged changes;
-  - removing the last IAM admin asks for confirmation with the Needs Root copy (G12);
+  - removing the last Organization admin asks for confirmation with the Needs Root copy (G12);
   - each `NotificationItem["type"]` has a labelled tag, with a fallback;
   - supported targets open inside the workspace;
   - pagination still works.
@@ -326,7 +326,7 @@ Steps:
 ### Task 16: Review 2 report wording (outside this repository)
 
 **Deferred by the maintainer (2026-12-01) until Tasks 0–15 are finished.**
-- [ ] Replace "Org Admin" in F-06, F-08, F-13, F-15, F-16, WF-02 and WF-04 with "Root", "IAM admin (Document governance)" or "Reviewer", as each step requires. The source file still needs to be located: Arden-Knowledge holds only the 4 November assessment of it.
+- [ ] Replace "Org Admin" in F-06, F-08, F-13, F-15, F-16, WF-02 and WF-04 with "Root", "Organization admin (Document governance)" or "Reviewer", as each step requires. The source file still needs to be located: Arden-Knowledge holds only the 4 November assessment of it.
 
 ## Risks
 

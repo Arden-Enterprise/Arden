@@ -98,8 +98,7 @@ describe("explicit cancellation", () => {
       const controller = usePrivateNotes([{ id: "saved", title: "Saved note", body: "Original", updatedLabel: "Saved" }]);
       notesController = controller;
       return createElement(PersonalWorkspacePage, {
-        controller, platform: "web", organizationId: "org", contributionAttempt: null,
-        onContributionAttemptChange: vi.fn(), onKnowledgeDraftCreated: vi.fn(), contextOpen: false, onToggleContext: vi.fn(),
+        controller, platform: "web", organizationId: "org", authorEmail: "", onCreateReviewDraft: vi.fn(), contextOpen: false, onToggleContext: vi.fn(),
       });
     }
     render(createElement(Notes));
@@ -133,8 +132,7 @@ describe("explicit cancellation", () => {
       return createElement("div", null,
         createElement("button", { type: "button", onClick: () => controller.createNote() }, "Start local note"),
         createElement(PersonalWorkspacePage, {
-          controller, platform: "web", organizationId: "org", contributionAttempt: null,
-          onContributionAttemptChange: vi.fn(), onKnowledgeDraftCreated: vi.fn(), contextOpen: false, onToggleContext: vi.fn(),
+          controller, platform: "web", organizationId: "org", authorEmail: "", onCreateReviewDraft: vi.fn(), contextOpen: false, onToggleContext: vi.fn(),
         }));
     }
     render(createElement(Notes));
@@ -142,7 +140,7 @@ describe("explicit cancellation", () => {
     await act(() => notesController.save());
     fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Discard changes" }));
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "New note" })));
+    await waitFor(() => expect(document.activeElement).toBe(document.querySelector("summary.pn-root-new-note")));
     expect(screen.queryByRole("textbox", { name: "Note content" })).toBeNull();
   });
 

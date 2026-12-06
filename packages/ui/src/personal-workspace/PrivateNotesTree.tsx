@@ -4,6 +4,9 @@ import type { PrivateNotesController } from "./usePrivateNotes";
 import { ItemActionsMenu, type ItemActions } from "./ItemActionsMenu";
 import { childrenOf, favoriteItems, moveDestinations, notesIn, ROOT_LABEL, type TreeItem } from "./privateNotesModel";
 import { getNoteDraft } from "./noteDraftModel";
+import { WorkspaceOverflow } from "./WorkspaceOverflow";
+
+const rootItemLimit = 10;
 
 /** Where a dragged note lands: into a collection (or the root) last, or before/after a note in the same place. */
 type DropTarget =
@@ -65,6 +68,11 @@ function RenameInput({ title, onCommit, onCancel }: { title: string; onCommit: (
       else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); settled.current = true; onCancel(); }
     }}
     onBlur={(event) => { if (!settled.current) { settled.current = true; onCommit(event.currentTarget.value); } }} />;
+}
+
+function treeIndent(depth: number) {
+  // Leave room for the title, chevron and row actions, including when a scrollbar is present.
+  return `min(${2 + depth * 14}px, max(2px, calc(100% - 164px)))`;
 }
 
 /**
@@ -131,7 +139,8 @@ export function PrivateNotesNavSection({ controller, navItem, pageVisible, colla
   };
   const favorites = favoriteItems(collections, state.notes, titleOf);
   const focus = controller.focus;
-  const selectedKey = focus.kind === "note" && state.selectedId ? `note:${state.selectedId}` : focus.kind === "collection" ? `collection:${focus.id}` : "";
+  const selectedKey = !pageVisible ? "" : focus.kind === "note" && state.selectedId ? `note:${state.selectedId}`
+    : focus.kind === "collection" ? `collection:${focus.id}` : "";
   const treeId = "private-notes-tree";
 
   const open = (item: TreeItem) => {
@@ -156,7 +165,7 @@ export function PrivateNotesNavSection({ controller, navItem, pageVisible, colla
     const dropClass = dropTarget?.key === dropKey && inTree ? ` is-drop-${dropTarget.mode}` : "";
     const rows: ReactNode[] = [
       <div key={key} className={`pn-row${selectedKey === `${item.kind}:${item.id}` ? " is-selected" : ""}${menuFor === key ? " has-menu" : ""}${dragging === item.id && inTree ? " is-dragging" : ""}${dropClass}`}
-        style={{ paddingLeft: 2 + depth * 14 }}
+        style={{ paddingInlineStart: treeIndent(depth) }}
         draggable={draggable || undefined}
         onDragStart={draggable ? (event) => {
           event.dataTransfer.effectAllowed = "move";
@@ -178,7 +187,8 @@ export function PrivateNotesNavSection({ controller, navItem, pageVisible, colla
             }} />
         </> : <>
           <button type="button" className="pn-row-main" data-pn-row={section === "tree" ? `${item.kind}:${item.id}` : undefined}
-            aria-current={selectedKey === `${item.kind}:${item.id}` ? "page" : undefined} onClick={() => open(item)}>
+            aria-current={selectedKey === `${item.kind}:${item.id}` ? "page" : undefined}
+            data-tooltip={item.title} onClick={() => open(item)}>
             <Icon name={itemIcon(item)} size={15} />
             <span className="pn-ellipsis">{item.title}</span>
             {unsaved && <span className="pn-unsaved" data-tooltip="Unsaved changes"><span className="sr-only">, unsaved changes</span></span>}
@@ -198,7 +208,7 @@ export function PrivateNotesNavSection({ controller, navItem, pageVisible, colla
       if (!children.length) {
         const emptyKey = `empty:${item.id}`;
         rows.push(<div key={`${key}:empty`} className={`pn-empty${dropTarget?.key === emptyKey ? " is-drop-into" : ""}`}
-          style={{ paddingLeft: 2 + (depth + 1) * 14 + 26 }}
+          style={{ paddingInlineStart: `calc(${treeIndent(depth + 1)} + 26px)` }}
           {...dropProps(emptyKey, () => ({ key: emptyKey, mode: "into", collectionId: item.id, title: item.title }))}>No notes inside</div>);
       }
       for (const child of children) rows.push(...row(child, "tree", depth + 1));
@@ -207,6 +217,7 @@ export function PrivateNotesNavSection({ controller, navItem, pageVisible, colla
   };
 
   const rootItems = childrenOf(collections, state.notes, null, titleOf);
+  const hasOverflow = rootItems.length >= rootItemLimit;
   const showTree = treeOpen && !collapsed;
 
   const rootKey = "root";
@@ -240,7 +251,15 @@ export function PrivateNotesNavSection({ controller, navItem, pageVisible, colla
         </div>
         <div className="pn-section-label">{collections.length ? "Collections & notes" : "Notes"}</div>
       </>}
-      {!loading && rootItems.flatMap((item) => row(item, "tree", 0))}
+      {!loading && rootItems.slice(0, rootItemLimit).flatMap((item) => row(item, "tree", 0))}
+      {!loading && hasOverflow && <WorkspaceOverflow
+        items={[
+          ...collections.map(folder => ({ key: `folder:${folder.id}`, title: folder.title, icon: "folder" as const,
+            onOpen: () => { controller.openCollection(folder.id); onOpen(); } })),
+          ...state.notes.map(note => ({ key: `note:${note.id}`, title: titleOf(note),
+            icon: note.kind === "pdf" ? "pdf" as const : "document" as const,
+            onOpen: () => { controller.openNote(note.id); onOpen(); } })),
+        ]} onOpenWorkspace={() => { controller.openRoot(); onOpen(); }} />}
     </div>}
     <span className="sr-only" role="status" aria-live="polite">{pageVisible ? "" : controller.notice?.message ?? ""}</span>
   </div>;

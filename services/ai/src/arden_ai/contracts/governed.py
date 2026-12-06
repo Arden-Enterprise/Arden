@@ -80,6 +80,10 @@ class RetrievalResponse(ContractModel):
     evidence: Annotated[list[Evidence], Field(max_length=8)]
 
 
+class CandidateRetrievalResponse(RetrievalResponse):
+    candidates: Annotated[list[Evidence], Field(max_length=16)]
+
+
 class GenerationRequest(ContractModel):
     contract_version: Literal[2] = 2
     purpose: Literal["PUBLISHED_CHAT", "READER_QUESTION"] = "PUBLISHED_CHAT"

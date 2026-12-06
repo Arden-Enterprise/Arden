@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildApp } from "./app.js";
 import { resolveSupabaseAuthPublicUrl, SupabaseAuthProvider } from "./auth/provider.js";
+import { SupabaseInvitationAccountAdmin } from "./auth/invitation-account-admin.js";
 import { sessionSigningKey } from "./auth/session-timebox.js";
 import { assertLocalFlow1TestTarget, LocalFlow1TestAuthProvider, parseLocalTestAccounts } from "./auth/local-flow1-test.js";
 import { assertBooleanEnvironmentValue, parseUiSurfaceV3Environment } from "./config/env.js";
@@ -13,13 +14,17 @@ import { createSmtpMailer, smtpConfigurationFromEnvironment } from "./email/smtp
 import { LocalFlow1TestInvitationMailer } from "./email/local-flow1-test-mailer.js";
 import { isKietLocalFlow1TestTarget, kietLocalFlow1TestActor } from "./auth/remote-flow1-test.js";
 import { HttpAskArdenClient } from "./answers/ai-client.js";
+import { readJevRerankConfig } from "./answers/jev-rerank.js";
 import { HttpArdenAiClient } from "./indexing/ai-client.js";
 import { PgIndexGenerationStore } from "./indexing/store.js";
 import { IndexingWorker, indexWorkerLeaseSeconds } from "./indexing/worker.js";
 import { NotificationOutboxWorker, notificationWorkerPollMilliseconds } from "./notifications/outbox.js";
+import { OrganizationLifecycleNoticeWorker } from "./notifications/lifecycle-notices.js";
 import { notificationRealtimeConfiguration } from "./notifications/realtime.js";
 import { PrivateTrashRetention, startPrivateTrashRetentionLoop } from "./private-notes/trash-retention.js";
 import { createSystemAdministrationServices, type SystemAdministrationServices } from "./system-auth/services.js";
+import { OrganizationDeletionLedger } from "./root/organization-deletion-ledger.js";
+import { OrganizationAiPurgeClient, OrganizationPurgeWorker, PgOrganizationPurgeStore } from "./root/organization-purge-worker.js";
 import { createSystemHealthProbe } from "./system-console/routes.js";
 
 const publicationExpiryReminderIntervalMs = 60 * 60 * 1000;
@@ -36,6 +41,8 @@ if (!databaseUrl) {
 const pool = new Pool({ connectionString: databaseUrl });
 const supabaseUrl = process.env.SUPABASE_URL;
 const supabasePublishableKey = process.env.SUPABASE_PUBLISHABLE_KEY ?? process.env.SUPABASE_ANON_KEY;
+// Decision 0038: optional server-only key for invitation account routing; never logged or sent to clients.
+const supabaseSecretKey = process.env.SUPABASE_SECRET_KEY?.trim() || undefined;
 const supabaseAuthPublicUrl = resolveSupabaseAuthPublicUrl(
   process.env.SUPABASE_AUTH_PUBLIC_URL, supabaseUrl,
 );
@@ -79,9 +86,8 @@ const flow1TestMode = localFlow1TestMode || remoteFlow1TestMode;
 // Local disposable tests always use the mail sink. The fenced Kiet Local
 // dev-2 actor may use real SMTP when all server-side settings are configured.
 const smtpConfiguration = localFlow1TestMode ? null : smtpConfigurationFromEnvironment(process.env);
-const invitationMailer = smtpConfiguration
-  ? createSmtpMailer(smtpConfiguration)
-  : flow1TestMode ? new LocalFlow1TestInvitationMailer() : null;
+const smtpMailer = smtpConfiguration ? createSmtpMailer(smtpConfiguration) : null;
+const invitationMailer = smtpMailer ?? (flow1TestMode ? new LocalFlow1TestInvitationMailer() : null);
 const aiUrl = process.env.ARDEN_AI_URL?.trim();
 const aiServiceToken = process.env.ARDEN_AI_SERVICE_TOKEN?.trim();
 const indexDatabaseUrl = process.env.ARDEN_INDEX_DATABASE_URL?.trim();
@@ -99,12 +105,14 @@ function optedInOrganizations(variable: string): ReadonlySet<string> {
 }
 const privateNoteAiOrganizations = optedInOrganizations("ARDEN_PRIVATE_NOTE_AI_ORGANIZATIONS");
 const reviewerAiOrganizations = optedInOrganizations("ARDEN_REVIEWER_AI_ORGANIZATIONS");
+const draftSummaryAiOrganizations = optedInOrganizations("ARDEN_DRAFT_SUMMARY_AI_ORGANIZATIONS");
 const indexPool = askArden && indexDatabaseUrl
   ? new Pool({ connectionString: indexDatabaseUrl, max: 2, connectionTimeoutMillis: 10_000 }) : null;
 const contentStorage = new LocalPrivateContentStorage(privateStorageRoot ?? defaultStorageRoot);
 const notificationRealtime = notificationRealtimeConfiguration(process.env);
 const notificationDatabaseUrl = process.env.ARDEN_NOTIFICATION_DATABASE_URL?.trim();
-if (Boolean(notificationRealtime) !== Boolean(notificationDatabaseUrl)) {
+// Realtime needs the notification worker login. The login alone is valid too: ADR 0044 lifecycle email uses it.
+if (notificationRealtime && !notificationDatabaseUrl) {
   throw new Error("Realtime notifications require both complete Realtime configuration and ARDEN_NOTIFICATION_DATABASE_URL");
 }
 const notificationPool = notificationDatabaseUrl
@@ -167,8 +175,28 @@ const systemAuthPool = systemAuthDatabaseUrl
   ? new Pool({ connectionString: systemAuthDatabaseUrl, max: 4, connectionTimeoutMillis: 10_000 })
   // Local development only: the disposable superuser login can switch to the role itself.
   : production ? null : pool;
+const purgeDatabaseUrl = process.env.ARDEN_ORGANIZATION_PURGE_DATABASE_URL?.trim();
+const purgeEnvironment = process.env.ARDEN_ORGANIZATION_PURGE_ENVIRONMENT;
+const ledgerDirectory = process.env.ARDEN_ORGANIZATION_DELETION_LEDGER_DIRECTORY;
+const ledgerInstallation = process.env.ARDEN_ORGANIZATION_DELETION_INSTALLATION_ID;
+const ledger = ledgerDirectory && ledgerInstallation ? new OrganizationDeletionLedger(ledgerDirectory, ledgerInstallation) : undefined;
+const aiPurge = aiUrl && aiServiceToken && (purgeEnvironment === "test" || purgeEnvironment === "development"
+  || purgeEnvironment === "staging" || purgeEnvironment === "production")
+  ? new OrganizationAiPurgeClient(aiUrl, aiServiceToken, purgeEnvironment) : null;
+const purgePool = purgeDatabaseUrl && ledger && aiPurge
+  ? new Pool({ connectionString: purgeDatabaseUrl, max: 1, connectionTimeoutMillis: 2_000 }) : null;
+const purgeStore = purgePool ? new PgOrganizationPurgeStore(purgePool) : null;
+const purgeWorker = purgeStore && ledger && aiPurge
+  ? new OrganizationPurgeWorker(purgeStore, ledger, aiPurge,
+    { remove: uri => contentStorage.removeForPurge(uri) },
+    failure => app.log.warn({ failure }, "Organization purge will be retried")) : null;
+if (ledger) {
+  // Opted-in installations must have the protected volume and a reconciled database before serving.
+  if (!purgeStore) throw new Error("The configured deletion ledger requires a purge worker and AI service");
+  await purgeStore.checkRestore(await ledger.outstanding());
+}
 let systemAdministration: SystemAdministrationServices | null = systemAuthPool
-  ? createSystemAdministrationServices(systemAuthPool) : null;
+  ? createSystemAdministrationServices(systemAuthPool, ledger) : null;
 let systemSetupStatus: Awaited<ReturnType<SystemAdministrationServices["auth"]["setupStatus"]>> | null = null;
 if (systemAdministration) {
   try {
@@ -192,6 +220,25 @@ if (configuredSystemSetupToken !== undefined && configuredSystemSetupToken.lengt
 const systemSetupToken = configuredSystemSetupToken ?? (production ? undefined : randomBytes(32).toString("base64url"));
 
 const repository = new ArdenRepository(pool, contentStorage);
+const publicWebOrigin = (() => {
+  if (flow1TestMode) return localFlow1Origin("ARDEN_PUBLIC_WEB_ORIGIN", "http://127.0.0.1:5180");
+  const configured = process.env.ARDEN_PUBLIC_WEB_ORIGIN ?? (process.env.NODE_ENV === "production" ? null : "http://127.0.0.1:5180");
+  if (!configured) return null;
+  const parsed = new URL(configured);
+  if (parsed.origin !== configured || parsed.username || parsed.password || parsed.pathname !== "/" || parsed.search || parsed.hash || (process.env.NODE_ENV === "production" && parsed.protocol !== "https:")) {
+    throw new Error("ARDEN_PUBLIC_WEB_ORIGIN must be an exact web origin (HTTPS in production)");
+  }
+  return parsed.origin;
+})();
+// ADR 0044 lifecycle notices need real mail, the notification worker login and a sign-in address.
+const lifecycleNoticeWorker = smtpMailer && notificationPool && publicWebOrigin
+  ? new OrganizationLifecycleNoticeWorker(randomUUID(), notificationPool, smtpMailer, `${publicWebOrigin}/`, {
+    info: (fields, message) => app.log.info(fields, message),
+    warn: (fields, message) => app.log.warn(fields, message),
+    error: (fields, message) => app.log.error(fields, message),
+  })
+  : null;
+
 const app = buildApp({
   checkDatabase: checkRuntimeDatabase,
   auth: localFlow1TestMode
@@ -201,6 +248,9 @@ const app = buildApp({
         requirePublicAuthUrl: process.env.NODE_ENV === "production",
       })
       : null,
+  invitationAccountAdmin: !flow1TestMode && supabaseUrl && supabasePublishableKey && supabaseSecretKey
+    ? new SupabaseInvitationAccountAdmin(supabaseUrl, supabaseSecretKey)
+    : null,
   testActor: remoteFlow1TestMode ? kietLocalFlow1TestActor : undefined,
   authTrustedOrigins: flow1TestMode ? [localFlow1Origin("ARDEN_PUBLIC_WEB_ORIGIN", "http://127.0.0.1:5180")] : trustedOrigins,
   secureCookies: process.env.NODE_ENV === "production",
@@ -214,22 +264,27 @@ const app = buildApp({
   storage: contentStorage,
   invitationMailer,
   askArden,
+  jevRerank: readJevRerankConfig(process.env),
   useUiSurfaceV3,
   privateNoteAiOrganizations,
   reviewerAiOrganizations,
+  draftSummaryAiOrganizations,
   readerAi: askArden,
   notificationRealtime,
   invitationDeliveryMode: smtpConfiguration ? "email" : "local-test-no-email",
-  publicWebOrigin: (() => {
-    if (flow1TestMode) return localFlow1Origin("ARDEN_PUBLIC_WEB_ORIGIN", "http://127.0.0.1:5180");
-    const configured = process.env.ARDEN_PUBLIC_WEB_ORIGIN ?? (process.env.NODE_ENV === "production" ? null : "http://127.0.0.1:5180");
-    if (!configured) return null;
-    const parsed = new URL(configured);
-    if (parsed.origin !== configured || parsed.username || parsed.password || parsed.pathname !== "/" || parsed.search || parsed.hash || (process.env.NODE_ENV === "production" && parsed.protocol !== "https:")) {
-      throw new Error("ARDEN_PUBLIC_WEB_ORIGIN must be an exact web origin (HTTPS in production)");
-    }
-    return parsed.origin;
-  })(),
+  publicWebOrigin,
+  organizationDeletion: {
+    schedulingEnabled: Boolean(purgeWorker && systemAdministration
+      && process.env.ARDEN_ORGANIZATION_DELETION_PAUSE_PURGE !== "true"
+      && process.env.ARDEN_ORGANIZATION_DELETION_RETENTION_VERIFIED === "true"
+      && process.env.ARDEN_ORGANIZATION_DELETION_ENABLE_SCHEDULING === "true"),
+    lifecycleMailAvailable: Boolean(lifecycleNoticeWorker),
+    checkCleanup: async () => {
+      if (!purgeStore || !ledger || !aiPurge) return false;
+      await Promise.all([ledger.check(), purgeStore.check(), aiPurge.check()]);
+      return true;
+    },
+  },
   publicApiOrigin: (() => {
     if (flow1TestMode) return localFlow1Origin("ARDEN_PUBLIC_API_ORIGIN", "http://127.0.0.1:3001");
     const configured = process.env.ARDEN_PUBLIC_API_ORIGIN ?? (process.env.NODE_ENV === "production" ? null : "http://127.0.0.1:3001");
@@ -280,6 +335,10 @@ const privateTrashRetention = new PrivateTrashRetention(repository.privateTrashR
 let privateTrashRetentionLoop: { stop(): void } | undefined;
 let indexWorkerTimer: NodeJS.Timeout | undefined;
 let notificationWorkerTimer: NodeJS.Timeout | undefined;
+let lifecycleNoticeTimer: NodeJS.Timeout | undefined;
+let organizationPurgeTimer: NodeJS.Timeout | undefined;
+let organizationPurgeRun: Promise<void> | undefined;
+let nextReceiptExpiry = 0;
 let expiryReminderTimer: NodeJS.Timeout | undefined;
 let stopping = false;
 
@@ -323,8 +382,44 @@ function scheduleNotificationWorker(delayMs: number): void {
   notificationWorkerTimer.unref();
 }
 
+function scheduleLifecycleNoticeWorker(delayMs: number): void {
+  if (!lifecycleNoticeWorker || stopping) return;
+  lifecycleNoticeTimer = setTimeout(() => {
+    void lifecycleNoticeWorker.runOnce()
+      .then((worked) => scheduleLifecycleNoticeWorker(worked ? 250 : 15_000))
+      .catch((error: unknown) => {
+        app.log.error({ errorType: error instanceof Error ? error.name : "UnknownError" }, "Lifecycle notice poll failed");
+        scheduleLifecycleNoticeWorker(30_000);
+      });
+  }, delayMs);
+  lifecycleNoticeTimer.unref();
+}
+
+function scheduleOrganizationPurge(delayMs: number): void {
+  if (!purgeWorker || !purgeStore || stopping) return;
+  organizationPurgeTimer = setTimeout(() => {
+    organizationPurgeRun = (async () => {
+      try {
+        if (Date.now() >= nextReceiptExpiry) {
+          await purgeStore.expireReceipts();
+          nextReceiptExpiry = Date.now() + 60 * 60_000;
+        }
+        const worked = await purgeWorker.runOnce();
+        scheduleOrganizationPurge(worked ? 750 : 15_000);
+      } catch {
+        app.log.warn("Organization purge poll failed");
+        scheduleOrganizationPurge(30_000);
+      }
+    })();
+  }, delayMs);
+  organizationPurgeTimer.unref();
+}
+
 async function shutdown() {
   stopping = true;
+  if (lifecycleNoticeTimer) clearTimeout(lifecycleNoticeTimer);
+  if (organizationPurgeTimer) clearTimeout(organizationPurgeTimer);
+  await organizationPurgeRun;
   if (indexWorkerTimer) clearTimeout(indexWorkerTimer);
   if (notificationWorkerTimer) clearTimeout(notificationWorkerTimer);
   if (expiryReminderTimer) clearTimeout(expiryReminderTimer);
@@ -334,6 +429,7 @@ async function shutdown() {
   await pool.end();
   await indexPool?.end();
   await notificationPool?.end();
+  await purgePool?.end();
   if (systemAuthPool && systemAuthPool !== pool) await systemAuthPool.end();
 }
 
@@ -357,6 +453,9 @@ if (systemSetupStatus?.needsInitialSetup) {
 }
 scheduleIndexWorker(250);
 scheduleNotificationWorker(250);
+scheduleLifecycleNoticeWorker(1_000);
+purgePool?.on("error", () => app.log.warn("Organization purge database connection interrupted"));
+if (process.env.ARDEN_ORGANIZATION_DELETION_PAUSE_PURGE !== "true") scheduleOrganizationPurge(1_500);
 scheduleExpiryReminders(30_000);
 privateTrashRetentionLoop = startPrivateTrashRetentionLoop(privateTrashRetention, {
   error: (fields, message) => app.log.error(fields, message),

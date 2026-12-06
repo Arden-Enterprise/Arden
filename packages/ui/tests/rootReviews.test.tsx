@@ -32,7 +32,7 @@ describe("Root Reviews (RW-AC5)", () => {
     render(createElement(RootReviewsPage, { platform: "web", organization }));
     expect(seen.props).toMatchObject({ view: "review-queue", organizationId: organization.id,
       organizationName: "NorthStar Corp", groupReviewsByDepartment: true, active: true });
-    expect(screen.getByText(/Your own submissions never appear here/)).toBeTruthy();
+    expect(screen.getByText(/your own included: you decide them like any/)).toBeTruthy();
   });
 
   it("guards an unsaved review comment when Root leaves (G6)", () => {

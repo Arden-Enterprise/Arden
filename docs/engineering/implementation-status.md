@@ -1,19 +1,103 @@
 # Implementation status and rollout boundaries
 
-## Root user and IAM admins (ADR 0041) — slices B–F, 30 November–1 December 2026
+**Maintenance correction lifecycle** · [F4-05 through F4-07](../product/flows/flow-4-maintenance.md#f4-05-and-f4-06--decide-hand-off-and-close) and [ADR 0051](../decisions/0051-tracked-maintenance-corrections.md) use migration `0121` for task ownership, immutable replacement binding, gated resolution and transition notices. The operator migration and staging release receipt are separate rollout steps.
+
+## Session, Reviews and Maintenance freshness — 5 December 2026
+
+`feat/workspace-live-updates`, based on staging `a947f6d`, adds notification/reconnect invalidation and 15-second visible reconciliation for session department/roles, pending-publication count (including outside Reviews), the Reviews board/detail, and visible Maintenance lists/cases/analysis. Root IAM writes add a recipient-only data-free `session-changed` hint with additive desktop IPC. Core remains authoritative; no schema, new infrastructure or dependency changes. Owning acceptance: F01-LIVE, F09-LIVE, KM-LIVE. PR evidence records executed checks; live multi-session Realtime/provider/native acceptance, staging merge and deployment are not implied.
+
+## Flow 4 governance alignment, department provenance, document summary & navigation consolidation (ADRs 0045–0047) — 3 December 2026
+
+All three implementation batches (`T-19`–`T-25`) from [PLAN.md](../features/knowledge-maintenance/PLAN.md) were implemented, verified in GitHub CI, squash-merged into `staging`, and deployed live on staging (`https://staging.ardenai.tech`; Core verified at `969601d` and subsequently updated on staging to `21629260`, Arden-AI live at `4e8d1e7`), preserving the **54-table schema baseline** (`0` new tables, `0` new PostgreSQL extensions):
+
+- **Batch 1 (`T-19`–`T-21`, [ADR 0046](../decisions/0046-flow4-governance-alignment-and-hybrid-case-linking.md)):** Merged in PR `#163` (`d11aa99`, migration `0112_flow4_governance_expiry_and_case_links.sql`; 10/10 CI checks green, 23 Greptile + CodeRabbit review threads resolved). Ships Root/IAM Flow 4 governance, ADR 0043 self-decision parity, UTC-inclusive expiry enforcement, Flow 4 RLS hardening & batched cursor pagination, Core bounded PDF text diff & `VH-08` public version labels, `/v3/maintenance-analyses` + background worker + Desktop Root timeouts, hybrid `case_link` similar-case linking + `/v1/maintenance-similarities`, and retirement of `POST /maintenance/imports`.
+- **Batch 2 (`T-22`–`T-23`, [ADR 0045](../decisions/0045-department-maintained-documents-and-provenance.md)):** Merged in PR `#165` (`1c9d407`, migration `0114_department_maintained_documents_and_provenance.sql`; 8/8 CI checks green, 12 Greptile + CodeRabbit review threads resolved). Ships Target-Readers-gated department-maintained published documents, single-editor lock & `discardUpdateDraft` reset, sticky Owner Department & audited transfer, `RENEWAL`/`READER_CHANGE`/`WITHDRAWAL` parity, F4-05b Owner Department handoff & searchable Flow 4 pickers, multi-contributor provenance in Document Info & Version History, and Knowledge Graph provenance + Author/Contributor filter + bounded opt-in `People` overlay. Migration `0114` was rehearsed on a disposable staging DB clone, backed up (`staging-0114-live-20261203T025041Z-7754a0f1`), applied atomically on staging with `78` `arden` and `15` `arden_system` `SECURITY DEFINER` routines verified under `postgres` plus `valid_migration_role_probe = True`, and activated via GitHub Actions `Deploy verified app release`.
+- **Batch 3 (`T-24`–`T-25`, [ADR 0047](../decisions/0047-document-summary-and-navigation-consolidation.md)):** Merged in PR `#171` (`4e8d1e7`, 0 migrations; 10/10 CI checks green, 15 Greptile + CodeRabbit review threads resolved). Ships author-editable 600 code-point `Document summary` (`metadata.summary`), `POST .../drafts/:draftId/summary-draft` → `/v1/draft-summaries` (`DRAFT_SUMMARY` `ai_usage` telemetry, fail-closed `ARDEN_DRAFT_SUMMARY_AI_ORGANIZATIONS` allowlist, `409 DRAFT_CHANGED` guard), `Key takeaways` rename in `Arden AI (Ctrl J)`, unified `Report an issue` dialog, and workspace navigation consolidation.
+- **Remaining rollout/acceptance boundaries:** `ARDEN_DRAFT_SUMMARY_AI_ORGANIZATIONS` stays unset (fail-closed) on staging until specific org UUIDs are opted in; signed-in interactive Web + Electron walkthrough across all 5 revision branches and production (`main`) operator cutover/promotion remain pending. Detailed evidence lives in [Flow 4 STATUS.md](../features/knowledge-maintenance/STATUS.md).
+
+## PR #148 reconciliation with staging — 3 December 2026
+
+Reconciled head `40d3133` with staging `4161abf`, with main contracts refreshed at unchanged `fdaba40c`. Retained staging's workspace PDF header, browser viewer and desktop reader, and combined them with the existing PR's selection-safe recipient updates, abortable file requests and stale-PDF retry. The mounted PDF remains visible during a requested replacement and transient failure; file-access denial still clears the entire shared reader. Regression tests now check mounted-view identity during loading and failure. Both the live-sharing and organization-deletion specification entries and prior implementation checkpoints are retained.
+
+The merged migration tree is identical to staging: 113 existing entries, no added/renumbered SQL, release-policy change or new dependency. Realtime reuses the private member notification channel; there is one live-update service and one shared reader, without a parallel implementation of staging's PDF viewer.
+
+Fresh verification: full UI 868/868 across 112 files (focused UI 41/41), API routes/live updates/Realtime 197/197, desktop 55/55, workspace typecheck and sequential build, migration inventory and schema-recovery units 4/4. Build retains bundle-size warnings. No fresh live Supabase, PostgreSQL ownership/migration rehearsal, browser or native Electron interaction is claimed for this conflict reconciliation; earlier runtime evidence retains its original limits. Merge into staging and deployment are separate operations.
+
+## Reviews refresh layout — local fix, 1 December 2026
+
+At the maintainer's request, `fix/reviews-refresh-layout` moves Reviews refresh
+progress into its existing Refresh button. Its reserved spinner slot avoids
+changing the toolbar width, and the standalone notice above the board is removed.
+Request timing, initial loading and access rules are unchanged. The owning
+[refresh contract](../product/knowledge-lifecycle.md) records the refinement.
+The checkout starts at staging `41b5a79`; inspected main is `fdaba40`.
+
+Pinned pnpm 11.19.0 verification: workspace `typecheck` and `build` passed;
+domain **55**, desktop **52**, remote workflow **16**, and API **709** tests
+passed. API **137** database-gated tests were skipped; no database was provisioned
+for this presentation-only fix. UI reported **817 passed, 1 timeout** across
+108 files during concurrent build/test load. The affected, unrelated
+`privateNotesArrangeArchive.test.tsx` then passed all **12** tests alone with one
+worker and unchanged assertions/timeouts. This is full-run plus targeted-rerun
+evidence, not an uninterrupted green full run. The focused Reviews run passed
+**11** tests, including web/desktop focus and manual refresh, retained filters,
+collapsed groups, board identity and accessible busy status.
+
+Chromium used actual shared components with synthetic HTTP responses delayed
+by 1.6 seconds. At 1440 px, a dispatched window-focus event kept the board bounds,
+Refresh width and scroll offset (120 px) identical before/during/after refresh;
+at 390 px, manual refresh also kept the board bounds and button width identical.
+Reduced-motion mode disabled spinner animation. Browser tab activation did not
+reliably generate an OS focus event in automation, so literal Alt+Tab, native
+Electron and an authenticated deployment remain unverified. Temporary preview
+files, the task's browser tabs and dev server were removed/stopped.
+
+The maintainer subsequently authorized committing and publishing this fix on
+existing PR #148 (`feat/direct-share-realtime`), including reconciling its older
+staging baseline before publication. Merge into staging and deployment remain
+unauthorized. Linear tracking is pending because its connector is unavailable.
+The unrelated dirty checkout and earlier draft-deletion PR were preserved.
+
+PR #148 reconciliation checkpoint: merge `6cbf789` includes staging `41b5a79`
+without conflicts. On the combined tree, workspace typecheck/build, domain
+**55**, desktop **52** and remote **16** tests passed. API reported **719 passed,
+3 failed, 137 skipped** (PDF parser admission/deadline and maintenance timeout);
+both affected files then passed all **9** tests with one worker. UI reported
+**830 passed, 1 timeout** across 110 files; the affected
+`ardenShellBatchNavigation.test.tsx` then passed all **6** tests with one worker.
+Assertions and timeouts were unchanged. Earlier Chromium evidence applies to the
+unchanged Reviews components; no additional browser/native/live-data run is
+claimed for reconciliation. These combined checks supersede the earlier local
+checkout counts above; hosted checks and final-head AI review remain pending.
+
+## PR #141 reconciliation with staging — 3 December 2026
+
+Compared draft-deletion head `4e03515` with staging `73b9ce9`, after refreshing main `fdaba40c`. Commit `b567eb7` already integrated F07-AC8: author deletion, revision/eligibility checks, retained history, private originals, tombstones and retry protection. Its migration `0101_delete_unfinished_drafts.sql` is byte-identical to PR #141's obsolete `0097_delete_unfinished_drafts.sql`; retain `0101` and the existing `0097` IAM migration, without adding or replaying disposal SQL. Current Publishing navigation and snapshot-history access supersede the old My Documents wiring.
+
+The reconciliation retains staging's implementation and restores only missing coverage and the desktop prohibition on custom deletion timeouts. Fresh verification: draft UI 11/11, desktop 55/55, focused deletion API 1 passed / 171 unrelated tests skipped, workspace typecheck, migration inventory 113 and schema-recovery units 4/4. No migration SQL changed; a fresh database migration rehearsal and native Electron interaction were not run for this reconciliation. Merge and deployment remain separate steps.
+
+## Organization deletion (ADR 0044) — slices 1–2 implemented, scheduling disabled, 2 December 2026
+
+[F02-DEL](../features/organization-deletion/SPEC.md) records the accepted Root-only workflow and [implementation plan](../features/organization-deletion/PLAN.md) against staging `41b5a79e` / main `fdaba40c` (same tree, migrations through `0108`). It covers immediate access denial, a 30-day cancellation window, resumable database/file/AI purge and an installation receipt. The API/schema design is proposed. Slice 1 on `feat/organization-deletion` adds migration `0111` (lifecycle journal, restrictive membership/private-item/outbox gates, index fence), Root preview/status/schedule/cancel routes and the shared UI; scheduling is refused unless a test enables it. Slice 2 adds migration `0113` and the lifecycle email worker: scheduling and cancellation notices are enqueued with the transition and emailed while the organization is locked, and scheduling also needs SMTP and the notification worker login. The local `0119` slice adds a leased purge worker, the single-replica AI fence, a restore ledger and reconciliation command, and Root retry and receipts. See the plan for verification and rollout status. Retention is six months for receipts and backups. Tenant audit is removed with the org. Suspend/archive/restore commands remain deferred.
+
+## Root user and Organization admins (ADR 0041) — slices B–F, 30 November–1 December 2026
 
 [ADR 0041](../decisions/0041-root-and-iam-administration.md) replaces the read-only, no-membership System Admin with one
-installation **Root** and turns Organization Admins into permission-scoped **IAM admins**. This supersedes the System
+installation **Root** and turns Organization Admins into permission-scoped **Organization admins**. This supersedes the System
 Admin description in the historical inventory below.
 
 | Slice | State | Migrations | Evidence and limits |
 | --- | --- | --- | --- |
-| B: no admin self-approval or self-granted reviewer grant | Merged (PR #135) | `0095` | Core and PostgreSQL refusals with mutation-checked real-database tests |
+| B: no admin self-approval or self-granted reviewer grant (self-approval part superseded by ADR 0043) | Merged (PR #135) | `0095` | Core and PostgreSQL refusals with mutation-checked real-database tests |
 | C1/C2: five IAM permissions in Core and PostgreSQL | Merged (PR #138, #139) | `0096`–`0098` | Per-permission refusals in Core and in admin-mode database writes |
 | D: Root user, Root route group, console organization and IAM management | Merged (PR #142) | `0099`, `0100` | Real PostgreSQL with a dedicated `arden_system_auth` login |
 | E: author and Root notices (B3, B4), Root renewal on behalf | PR #145, merged (`b75215a`) | `0104` | Mutation-checked real-database tests; Root reads its notices in the console |
 | F: one Root, setup into existing organizations, recovery command | PR #145, merged (`b75215a`) | `0105` | Mutation-checked real-database tests; the built command was run on a disposable database |
 | Root workspace screens ([spec](../features/root-workspace/SPEC.md)) | PR #150, in review | `0108` | Component tests for RW-AC1 to RW-AC11 and G1 to G15; real PostgreSQL in CI for the organization summary, renewal guard and hint, Root names, department options, version history, review queue and Ask Arden recheck |
+| [ADR 0043](../decisions/0043-self-approval-permission.md): Root and Self-approval Organization admins decide their own submissions; reviewers never do; sidebar hint | Branch `feat/admin-self-approval-permission`, not merged | `0109` | Unit tests; real PostgreSQL 17 after full ownership handoff (CI rehearsal run locally); not rehearsed on a shared target or deployed |
+| [ADR 0048](../decisions/0048-iam-review-all-submissions.md): Root-toggled Review all submissions makes an Organization admin a reviewer for every department without a grant | Branch `feat/iam-review-all-submissions`, not merged | `0116` | Unit tests; real PostgreSQL 17 locally before and after the full-schema ownership handoff, schema-recovery rehearsal; not rehearsed on a shared target or deployed |
+| [ADR 0049](../decisions/0049-single-selected-reader.md): Selected Members may name a single reader; reviewers may narrow to one | Branch `feat/single-selected-reader`, not merged | `0117` | API and UI unit tests; real PostgreSQL integration tests updated, see the branch report for what ran locally; not rehearsed on a shared target or deployed |
+| [ADR 0050](../decisions/0050-organization-member-removal.md): Root and Organization admins with Members remove members within their authority | PR #220, `feat/member-removal-staging` | `0120` | [F02-REM verification](../product/identity-and-access.md#f02-rem-member-removal-accepted-4-december-2026). Document handover and private-item retention are separate work. |
 
 Root keeps the isolated `arden_system` sign-in. Its hidden, department-less membership in each organization holds the
 `ROOT`, `ORG_ADMIN` and five IAM roles and is provisioned only by `arden_system` routines that `arden_system_auth` alone

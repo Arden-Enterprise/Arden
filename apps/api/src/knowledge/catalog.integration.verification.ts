@@ -70,7 +70,10 @@ async function collectionFolder(name: string) {
 // Registered in repository.integration.test.ts: both fixtures publish through
 // the global worker queue and must not race each other's claims across files.
 export function registerKnowledgeCatalogVerification() {
-describe.skipIf(!pool)("KM catalog and immutable metadata with real runtime RLS", () => {
+// Each case publishes through HTTP, review and activation under runtime RLS and takes about 2-5 s on a warm
+// developer machine, which is too close to the 5 s default on a shared CI runner. A case that times out keeps
+// running and slows every later case, so the whole block gets the same 30 s budget as the KM2 HTTP cases.
+describe.skipIf(!pool)("KM catalog and immutable metadata with real runtime RLS", { timeout: 30_000 }, () => {
   beforeAll(async () => {
     const identity = await pool!.query("SELECT current_database() AS name, rolsuper FROM pg_roles WHERE rolname = current_user");
     if (!identity.rows[0]?.name.startsWith("arden_test_") || !identity.rows[0]?.rolsuper) throw new Error("Disposable superuser database required");

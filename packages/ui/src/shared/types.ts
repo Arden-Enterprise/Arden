@@ -28,4 +28,5 @@ export type PrivateCollection = {
   title: string;
   parentId: string | null;
   favoritedAt: string | null;
+  createdAt?: string;
 };

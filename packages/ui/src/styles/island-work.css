@@ -5,13 +5,14 @@
 /* ---------- Private Notes ---------- */
 .arden-app-shell .personal-content {
   position: relative; max-width: none; width: 100%; grid-template-rows: minmax(0, 1fr);
-  --arden-notes-surface: #141418; --arden-notes-line: #1c1c22;
+  --arden-notes-surface: var(--arden-bg-app);
+  --arden-notes-line: var(--arden-border);
 }
 .arden-app-shell:has(.personal-content) { padding-right: 0; padding-bottom: 0; }
 .arden-app-shell:has(.personal-content) .workspace-page {
   display: grid; grid-template-columns: 270px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
   height: 100dvh; margin-top: calc(-1 * var(--arden-shell-gap)); overflow: visible;
-  box-shadow: -16px 0 0 #141418;
+  box-shadow: -16px 0 0 var(--arden-surface-base);
 }
 .arden-app-shell:has(.personal-content) .workspace-topbar {
   grid-column: 2; grid-row: 1; z-index: 3; align-self: start; height: 76px; padding-right: 12px;
@@ -39,11 +40,11 @@
 .arden-app-shell .note-list-header { display: flex; align-items: center; gap: 6px; min-height: 0; padding: 4px 4px 4px; border: 0; }
 .arden-app-shell .note-list-header .workspace-search {
   flex: 1; min-width: 0; height: 36px; gap: 8px; padding: 0 8px 0 12px;
-  border: 1px solid rgb(255 255 255 / 12%); border-radius: 10px; background: rgb(255 255 255 / 4%);
+  border: 1px solid var(--arden-border); border-radius: 10px; background: var(--arden-surface-hover);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 6%);
 }
 .arden-app-shell .note-list-header .workspace-search:focus-within {
-  border-color: #2a2a32;
+  border-color: var(--arden-border);
   box-shadow: none;
 }
 .arden-app-shell .note-list-header .workspace-search input { caret-color: var(--arden-text-primary); }
@@ -51,7 +52,7 @@
 .arden-app-shell .note-list-header .workspace-search input:focus-visible { outline: none; box-shadow: none; }
 .arden-app-shell .note-list-header .workspace-search kbd {
   display: inline-flex; align-items: center; justify-content: center; height: 22px; padding: 0 8px;
-  border: 1px solid rgb(255 255 255 / 10%); border-radius: 6px; background: rgb(255 255 255 / 7%);
+  border: 1px solid var(--arden-border); border-radius: 6px; background: var(--arden-surface-hover);
   color: var(--arden-text-secondary); font-size: 11px; line-height: 1;
 }
 .arden-app-shell .note-list-count { padding: 6px 8px 2px; }
@@ -89,11 +90,11 @@
   border-top: 1px solid #16161a; border-bottom: 1px solid var(--arden-notes-line);
 }
 .arden-app-shell .private-editor-toolbar .private-state { color: var(--arden-text-secondary); font-size: 12px; letter-spacing: 0; }
-.arden-app-shell .private-editor-toolbar .island-chip { height: 32px; padding: 0 12px; border-color: #2a2a32; border-radius: 8px; background: #1c1c22; }
+.arden-app-shell .private-editor-toolbar .island-chip { height: 32px; padding: 0 12px; border-color: var(--arden-border); border-radius: 8px; background: var(--arden-surface-base); }
 .note-toolbar-spacer { flex: 1; }
 .arden-app-shell .private-editor-toolbar .primary-button { min-height: 32px; }
 .arden-app-shell .note-back-button { display: none; }
-.note-editor-page { display: flex; flex: 1; flex-direction: column; align-content: stretch; gap: 6px; width: 100%; max-width: none; min-height: 0; margin: 0; padding: 28px 36px 20px; overflow: auto; }
+.note-editor-page { display: flex; flex: 1; flex-direction: column; align-content: stretch; gap: 6px; width: 100%; max-width: none; min-height: 0; margin: 0; padding: 28px 36px 10px; overflow: auto; }
 .arden-app-shell .note-editor-page .editor-title-label, .arden-app-shell .note-editor-page .editor-body-label { display: block; min-height: 0; padding: 0; }
 .arden-app-shell .editor-title-label textarea {
   width: 100%; min-height: 0; padding: 0 0 4px; border: 0; color: var(--arden-text-primary); background: transparent;
@@ -104,7 +105,7 @@
 .arden-app-shell .note-editor-page .edit-state.is-dirty { color: var(--arden-warning); }
 .arden-app-shell .note-editor-page .editor-body-label { display: flex; flex: 1; min-height: 0; }
 .arden-app-shell .editor-body-label textarea {
-  width: 100%; flex: 1; min-height: 240px; padding: 0; border: 0; border-radius: 0; color: #dcdbe3; background: transparent;
+  width: 100%; flex: 1; min-height: 240px; padding: 0; border: 0; border-radius: 0; color: var(--arden-text-primary); background: transparent;
   font-size: 15px; line-height: 1.75; resize: none;
 }
 .arden-app-shell .editor-body-label textarea:focus-visible { outline: 0; }
@@ -134,7 +135,9 @@
 }
 
 /* F22 revision 5: the Private note body is the rich editor, borderless and full width like the textarea it replaced. */
-.arden-app-shell .note-editor-page .note-rich-body { flex-direction: column; }
-.arden-app-shell .note-rich-body .arden-rich-text-shell { flex: 1; width: 100%; }
-.arden-app-shell .note-rich-body .arden-blocknote-editor { min-height: 240px; }
-.arden-app-shell .note-rich-body .bn-editor { padding-inline: 0; color: #dcdbe3; font-size: 15px; line-height: 1.75; background: transparent; }
+.arden-app-shell .note-editor-page .note-rich-body { display: flex; flex-direction: column; min-height: 0; }
+.arden-app-shell .note-rich-body .arden-rich-text-shell { display: flex; flex: 1; flex-direction: column; width: 100%; min-height: 0; }
+.arden-app-shell .note-rich-body .arden-format-toolbar { flex: none; }
+.arden-app-shell .note-rich-body .arden-editor-surface { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
+.arden-app-shell .note-rich-body > textarea { min-height: 0; }
+.arden-app-shell .note-rich-body .bn-editor { min-height: 48px; padding: 12px 0 4px; color: var(--arden-text-primary); font-size: 15px; line-height: 1.75; background: transparent; }

@@ -20,7 +20,7 @@ describe("Responsible department for Root (RW-AC6, G5)", () => {
     fireEvent.change(select, { target: { value: "sec" } });
     expect(onChange).toHaveBeenCalledWith("sec");
     expect(screen.getByText(/Root has no department of its own/)).toBeTruthy();
-    expect(screen.getByText("You can’t approve your own submission. A reviewer with a matching grant decides it.")).toBeTruthy();
+    expect(screen.getByText("You can decide your own submission under Reviews, or a reviewer with a matching grant decides it.")).toBeTruthy();
   });
 
   it("sends Root to Administration when the organization has no departments", () => {

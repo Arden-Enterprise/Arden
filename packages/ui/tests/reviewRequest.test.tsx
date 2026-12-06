@@ -34,7 +34,7 @@ describe("publication request review presentation", () => {
     vi.spyOn(api, "loadKnowledgeReview").mockResolvedValue(detail);
     const decide = vi.spyOn(api, "decideKnowledgeReview").mockResolvedValue({ ...detail, status: "APPROVED" });
     render(createElement(ServerKnowledgeFeaturePage, { platform: "web", organizationId: "org", organizationName: "Test",
-      active: true, view: "review-queue", createdDraftId: null, contextOpen: false, onToggleContext: vi.fn() }));
+      active: true, view: "review-queue", contextOpen: false, onToggleContext: vi.fn() }));
     const row = await screen.findByRole("button", { name: /Synthetic policy/ });
     if (type === "WITHDRAWAL" || type === "READER_CHANGE") {
       expect(within(row).getByText(type === "WITHDRAWAL" ? "Withdrawal" : "Reader change")).toBeTruthy();

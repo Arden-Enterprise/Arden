@@ -12,6 +12,35 @@
 
 **Runtime checkpoint, 2026-11-19** — The sequence below is unchanged. On disposable PostgreSQL, a reader pins the current published version without reading the author-only draft. An administrator reassignment sets the existing admin flag inside the maintenance transaction. Removing the current publication pointer, not a validity date, is what hides the reporter's detail and history. Signed-in screens remain unverified.
 
+## 2026-12-02 revision — Root/IAM alignment, expiry checks, hybrid case linking & department handoff ([ADR 0046](../../decisions/0046-flow4-governance-alignment-and-hybrid-case-linking.md))
+
+Accepted on 2026-12-02 and implemented/live on `staging` (`PR #163` / migration `0112`, `PR #165` / migration `0114`, `PR #171`; supersedes conflicting intake, routing, and handoff steps below):
+
+```mermaid
+flowchart TD
+    R["Flow 3 · Open current published version"] --> A["F4-01a · Report an issue (scoped reviewers see mode switch inside dialog)"]
+    A --> V{"Active member, readable & unexpired version (UTC day)?"}
+    V -->|"Expired"| E1["Refuse intake; steer to Flow 2 renewal or withdrawal"]
+    V -->|"Denied or stale"| X["Safe 404 / 409 error; preserve form where allowed"]
+    V -->|"Valid"| C["F4-01d · Persist version-pinned case + anchor page/passage"]
+    C --> L["Reviewed SECURITY DEFINER sync Postgres match (same doc, dept, reader_mode, classification)"]
+    L -->|"High similarity & pair not DISMISSED"| SL["Attach SYSTEM_SUGGESTED case_link (reviewer/admin only)"]
+    C --> D{"Eligible reviewer grant, IAM_DOCUMENT_GOVERNANCE triage, or Root?"}
+    D -->|"Matching grant / triage exception"| N["Notify eligible reviewers; fallback to IAM_DOCUMENT_GOVERNANCE, then Root only if none exist"]
+    SL --> N
+    N --> Q["Claim in Reviews → Maintenance (Member or Root Workspace; Root content opens trigger ADR 0041 B4)"]
+    Q --> CMP["F4-03 · Compare versions (public labels VH-08, Core PDF text diff 200k cap + originals)"]
+    Q --> SIM["On-demand suggestions (Core + opt-in services/ai/ /v1/maintenance-similarities, scope pre-filtered)"]
+    SIM -->|"1-click Confirm"| CM["Update pair to MANUAL + ACTIVE"]
+    SIM -->|"1-click Dismiss"| DM["Update pair to DISMISSED across all reviewers (log LINK_UPDATED)"]
+    CMP --> HO{"Decision?"}
+    HO -->|"Needs update"| H2["F4-05b · Request update from Owner Department (ADR 0045 -> Publishing draft)"]
+    H2 --> P{"F4-06a · Verify unexpired replacement (UTC-inclusive) or applied withdrawal; bar remedy-author self-close"}
+    HO -->|"No change needed"| P2["Confirm NO_CHANGE_NEEDED (refused if expired & unrenewed; requires renewal or WITHDRAWN)"]
+    P -->|"Confirmed"| DONE["F4-07 · Close case, audit (selfApproved: true when ADR 0043 applies), notify reporter"]
+    P2 --> DONE
+```
+
 ```mermaid
 flowchart LR
     UI["Shared React · Web and Electron"] -->|"F4-01 to F4-07 · Authenticated requests"| C["Arden Core · Cases and policy"]
@@ -153,20 +182,22 @@ sequenceDiagram
 ```mermaid
 flowchart TD
     A["F4-05a · Record reviewer decision and reporter explanation"] --> K{"What did the reviewer decide?"}
-    K -->|"No change needed"| F["F4-06b · Human confirms case resolution"]
+    K -->|"No change needed and no active or applied correction"| F["F4-06b · Human confirms case resolution"]
     K -->|"An existing version already fixes it"| L["F4-05c · Link exact applicable version and relevant passage"]
-    K -->|"Request update or withdrawal"| B["F4-05b · Give author action in My Contributions"]
-    B -->|"Author unavailable"| G["Org Admin locates eligible owner"]
+    K -->|"Request correction"| B["F4-05b · Ask the Owner Department to take the draft task"]
+    B -->|"No eligible maintainer"| G["Org Admin locates eligible owner"]
     G --> B
-    B -->|"Update"| U["Flow 2 · Submit replacement for review"]
-    B -->|"Withdrawal"| W["Flow 2 · Submit publication withdrawal request"]
+    B -->|"Maintainer takes task"| U["Flow 2 · Submit replacement with the correction reference"]
+    B -->|"Withdraw an unfulfilled task"| K
+    K -->|"Publication withdrawal"| W["Flow 2 · Submit publication withdrawal request"]
     U --> V{"F4-06a · Verify linked Flow 2 outcome"}
     W -->|"Flow 2 T6.2 approves and applies withdrawal"| T["F4-06c · Read applied state on the exact target"]
     T --> V
     L --> V
     V -->|"Rejected, not ready, upcoming or superseded"| H["Keep In Progress, show next action"]
     H -->|"Revisit or relink"| A
-    V -->|"Applicable correction or actual withdrawal confirmed"| F
+    V -->|"Exact correction applies and reviewer confirms"| F
+    V -->|"Correction needs more work"| B
     F --> O["F4-07a · Append outcome, notify and update My reports"]
 ```
 

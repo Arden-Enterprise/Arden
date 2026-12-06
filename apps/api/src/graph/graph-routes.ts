@@ -58,6 +58,7 @@ export function registerGraphRoutes(
       },
       readerScope: { type: "string", enum: [...graphReaderScopes] },
       validity: { type: "string", enum: [...graphValidityFilters] },
+      contributorId: uuid,
       includeLinks: { type: "boolean" },
       relationshipTypes: {
         type: "string",

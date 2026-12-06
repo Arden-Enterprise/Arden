@@ -2,11 +2,11 @@ import type { ReactNode } from "react";
 import { Icon } from "../shared/Icon";
 
 type RunState = "queued" | "running" | "succeeded" | "failed" | "cancelled";
-type Run = { state: RunState; findings: Array<{ versionId: string; summary: string }> };
+type Run = { state: RunState; findings: Array<{ versionId: string; summary: string; quote?: string }> };
 
 const runChip: Record<RunState, { label: string; tone: string }> = {
   queued: { label: "Queued", tone: "tone-info" },
-  running: { label: "Running", tone: "tone-accent" },
+  running: { label: "Running", tone: "tone-info" },
   succeeded: { label: "Ready", tone: "tone-success" },
   failed: { label: "Failed", tone: "tone-danger" },
   cancelled: { label: "Cancelled", tone: "tone-strong" },
@@ -23,7 +23,7 @@ function runMessage(run: Run | null) {
 
 export function Findings({ run, onOpenCitation, action, scope }: {
   run: Run | null;
-  onOpenCitation?: (versionId: string) => void;
+  onOpenCitation?: (versionId: string, quote?: string) => void;
   action?: ReactNode;
   scope?: string;
 }) {
@@ -40,7 +40,9 @@ export function Findings({ run, onOpenCitation, action, scope }: {
     {run?.state === "succeeded" && run.findings.length > 0 && <ul className="maintenance-findings-list">
       {run.findings.map((item, index) => <li key={`${item.versionId}-${index}`}>
         <p>{item.summary}</p>
-        {onOpenCitation && <button type="button" className="maintenance-cite" onClick={() => onOpenCitation(item.versionId)}>
+        {item.quote && <blockquote className="maintenance-finding-quote">“{item.quote}”</blockquote>}
+        {onOpenCitation && <button type="button" className="maintenance-cite"
+          onClick={() => item.quote ? onOpenCitation(item.versionId, item.quote) : onOpenCitation(item.versionId)}>
           <Icon name="document" size={12} />Open citation</button>}
       </li>)}
     </ul>}

@@ -16,6 +16,13 @@
 
 ## 1. Objective
 
+The [5 December answer presentation refinement](../../product/graph-ai-and-work.md#f13-actions-on-documents-found-in-chat)
+supersedes the general Company answer surface behavior described below.
+Company knowledge questions use cited prose in Web and Desktop. Explicit
+document discovery and guided form requests still use Core-bound cards.
+The typed surface contract and historical turn validation remain available
+for stored conversations and compatible callers.
+
 Enable Company Ask Arden (`AgentPanel` and `AskArdenPage`) to return **modular, composable Typed UI Blocks (`UiSurface` v1)** inspired by Google A2UI's flat adjacency architecture—letting structured answers nest layout containers, Core-hydrated governance/document blocks, cited comparison tables, and allowlisted non-mutating actions—while guaranteeing:
 - **Zero breakage to `/v2/generations`** (Reader Q&A, Private Note Q&A, and un-upgraded Core callers stay untouched via an additive **`Arden-AI /v3/generations`** endpoint);
 - **OpenAI `strict=True` structured-output compatibility** via opaque `sourceCatalog` handles (`D1..D8`) and flat array node encoding;
@@ -186,6 +193,7 @@ To respect `Arden-AI`'s `extra="forbid"` models and Core's exact-key-set `parseG
 - **`Arden-AI` adds `/v3/generations` (`contractVersion: 3`, `purpose: "PUBLISHED_CHAT"` ONLY):**
   - **Request (`GenerationV3Request`):** Same fields as `GenerationRequest` PLUS `sourceCatalog: SourceCatalogEntry[]` (`1..8` entries mapping opaque handles `D1..D8`, `DEPT1..`, `C1..` to titles/types/departments/scopes—zero raw UUIDs!) and `uiSurfaceMode: "AUTO" | "DISABLED"`.
   - **Response (`GenerationV3Response`):** `{ contractVersion: 3, requestId, status, answer, citations, usedEvidence, uiSurface: AiSurfaceDraft | null, uiSurfaceStatus: "GENERATED" | "OMITTED_INSUFFICIENT" | "OMITTED_INVALID" | "DISABLED" }`.
+  - **Direct answers:** Core requests `DISABLED` when question routing identifies a single specific fact. Core renders the validated text, citations and document actions. Comparisons, procedural steps, multi-part questions and routing replies without a style use `AUTO`. Both modes use the same ranked evidence and source authorization.
   - **Mandatory `answer` completeness:** `answer` MUST remain the complete, standalone, citation-grounded plain-text response (so copy-answer and multi-turn `history` never lose table/card content).
   - **Non-failing surface generation inside `Arden-AI`:** If `status === "INSUFFICIENT_EVIDENCE"`, `Arden-AI` sets `uiSurface: null, uiSurfaceStatus: "OMITTED_INSUFFICIENT"`. If the LLM produces a structurally invalid surface, `Arden-AI` catches the surface validation error independently and returns the valid text `answer` + `citations` with `uiSurface: null, uiSurfaceStatus: "OMITTED_INVALID"` (never HTTP 502!).
   - **Non-failing fallback inside `Arden` Core:** `HttpAskArdenClient.generateV3()` validates core answer/citations strictly while passing raw `uiSurface: unknown` to `GovernedAnswering.answer()`. If `uiSurface` is `null`, invalid, or exceeds `48_000` bytes (or if Core falls back to `/v2/generations` when `ARDEN_AI_UI_SURFACE_V3` flag is off), Core logs a privacy-safe fallback reason counter and builds `synthesizeFallbackSurface(answer, citations, evidenceDocs)` (`stack([prose(answer), card(document_items + open_reader/graph_action footer)])` — or `stack([callout(tone: "gap")])` on `INSUFFICIENT_EVIDENCE`). Chat delivery NEVER fails due to UI surface validation.

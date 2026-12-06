@@ -1,6 +1,6 @@
 # 0028 · Maintenance report intake
 
-Status — Accepted for the Flow 4 integration design on 2026-11-18.
+Status — Accepted for the Flow 4 integration design on 2026-11-18. Refined on 2026-12-02 by [0046](0046-flow4-governance-alignment-and-hybrid-case-linking.md) (accepted; implemented in PR `#163` / migration `0112`, live on staging): locks the single reader action label to **`Report an issue`** and retires the post-cutover no-op `POST /maintenance/imports` compatibility route.
 
 Decision owner — Requesting Flow 4 owner. The owner approved Q20 and Q23 on 2026-11-18 after reviewing the existing report workflow and the proposed transition for open and closed records.
 

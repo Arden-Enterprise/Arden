@@ -1,5 +1,5 @@
 import Fastify, { type FastifyInstance } from "fastify";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SystemActorResolver } from "../system-auth/routes.js";
 import { createRootGateway, registerRootRoutes, type RootGateway } from "./routes.js";
 import { RootAccessError, rootAccountEmail, type IamAdmin, type RootAccessStore } from "./store.js";
@@ -44,6 +44,7 @@ describe("Root route group (decision 0041)", () => {
   let gateway: RootGateway;
   let signedIn: boolean;
   const created: unknown[] = [];
+  const membershipChanged = vi.fn();
 
   beforeEach(async () => {
     app = Fastify({ bodyLimit: 128 * 1024 });
@@ -51,12 +52,13 @@ describe("Root route group (decision 0041)", () => {
     gateway = createRootGateway();
     signedIn = true;
     created.length = 0;
+    membershipChanged.mockClear();
     const systemActor: SystemActorResolver = async (_request, reply) => {
       if (signedIn) return { adminId, sessionId: "session", canManageSystemAdmins: true };
       reply.code(404).send({ error: { code: "SYSTEM_CONSOLE_UNAVAILABLE" } });
       return null;
     };
-    registerRootRoutes(app, { store, systemActor, gateway, createOrganization: async (...args) => {
+    registerRootRoutes(app, { store, systemActor, gateway, onMembershipChanged: membershipChanged, createOrganization: async (...args) => {
       created.push(args);
       return { organizationId };
     }, uploadRoutes: [{ method: "POST", path: "upload", bodyLimit: 512 * 1024 }] });
@@ -154,5 +156,6 @@ describe("Root route group (decision 0041)", () => {
       .toBe(404);
     expect(store.permissionWrites).toEqual([{ membershipId: memberId, permissions: ["MEMBERS", "SHARING"] },
       { membershipId: organizationId, permissions: [] }]);
+    expect(membershipChanged).toHaveBeenCalledExactlyOnceWith(organizationId, memberId);
   });
 });

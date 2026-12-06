@@ -39,8 +39,28 @@ describe("Root workspace organizations (RW-AC1)", () => {
     expect(within(card).getByText("142 members · 6 departments")).toBeTruthy();
     expect(within(card).getByText("Pending reviews").previousElementSibling?.textContent).toBe("7");
     expect(within(card).getByText("Unread notices").previousElementSibling?.textContent).toBe("3");
-    expect(within(card).getByText("IAM admins").previousElementSibling?.textContent).toBe("2");
+    expect(within(card).getByText("Organization admins").previousElementSibling?.textContent).toBe("2");
     expect(within(card).getByText("Active")).toBeTruthy();
+  });
+
+  it("shows the organization ID and copies it", async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    renderPage();
+    const card = screen.getByRole("listitem", { name: "NorthStar Corp" });
+    expect(within(card).getByText(northStar.id)).toBeTruthy();
+    fireEvent.click(within(card).getByRole("button", { name: "Copy organization ID" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(northStar.id));
+    expect(await within(card).findByRole("button", { name: "Organization ID copied" })).toBeTruthy();
+  });
+
+  it("says when the organization ID could not be copied", async () => {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn(async () => { throw new Error("denied"); }) },
+      configurable: true });
+    renderPage();
+    const card = screen.getByRole("listitem", { name: "NorthStar Corp" });
+    fireEvent.click(within(card).getByRole("button", { name: "Copy organization ID" }));
+    expect(await within(card).findByRole("button", { name: "Couldn’t copy. Select the ID to copy it manually" })).toBeTruthy();
   });
 
   it("filters by what needs Root and hides archived organizations until asked (G3)", () => {
@@ -48,7 +68,7 @@ describe("Root workspace organizations (RW-AC1)", () => {
     expect(cardNames()).toEqual(["NorthStar Corp", "Lumen Ventures", "Meridian Bio", "Old Atlas"]);
     fireEvent.click(screen.getByRole("button", { name: /^Needs Root/ }));
     expect(cardNames()).toEqual(["NorthStar Corp", "Lumen Ventures"]);
-    fireEvent.click(screen.getByRole("button", { name: /^No IAM admin/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^No Organization admin/ }));
     expect(cardNames()).toEqual(["Lumen Ventures"]);
     fireEvent.click(screen.getByRole("button", { name: /^Suspended/ }));
     expect(cardNames()).toEqual(["Old Atlas"]);

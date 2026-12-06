@@ -27,10 +27,10 @@ export function IslandPagination({ label, noun, page, pageSize, total, onPage, o
   /** Plural noun in the summary (e.g. "documents"). */
   noun: string;
   page: number;
-  pageSize: PageSize;
+  pageSize: number;
   total: number;
   onPage: (page: number) => void;
-  onPageSize: (pageSize: PageSize) => void;
+  onPageSize?: (pageSize: PageSize) => void;
 }) {
   const pageCount = pageCountFor(total, pageSize);
   const first = total ? (page - 1) * pageSize + 1 : 0;
@@ -38,11 +38,11 @@ export function IslandPagination({ label, noun, page, pageSize, total, onPage, o
   const count = (value: number) => value.toLocaleString("en-US");
   const go = (target: number) => { if (target !== page && target >= 1 && target <= pageCount) onPage(target); };
   return <nav className="island-pagination" aria-label={`${label} pages`}>
-    <label className="island-pagination-size">Show
+    {onPageSize && <label className="island-pagination-size">Show
       <select value={pageSize} aria-label={`${noun[0].toUpperCase()}${noun.slice(1)} per page`}
         onChange={event => onPageSize(Number(event.target.value) as PageSize)}>
         {pageSizeOptions.map(option => <option key={option} value={option}>{option}</option>)}
-      </select>per page</label>
+      </select>per page</label>}
     <span className="island-pagination-summary" role="status">Showing {count(first)}–{count(last)} of {count(total)} {noun}</span>
     {pageCount > 1 && <div className="island-pagination-pages">
       <button type="button" className="is-edge" aria-label="First page" disabled={page === 1} onClick={() => go(1)}>«</button>

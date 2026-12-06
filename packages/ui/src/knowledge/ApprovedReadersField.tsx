@@ -7,7 +7,7 @@ import { TargetReadersField, targetReadersComplete } from "./TargetReadersField"
 /**
  * T2.1/T2.2: a reviewer approves the proposed readers as they are, or keeps fewer of them. Narrowing only:
  * Everyone → one department or selected members; a department → selected members of that department;
- * selected members → a subset of at least two. `null` means "as proposed". The server re-checks every rule.
+ * selected members → a subset of at least one. `null` means "as proposed". The server re-checks every rule.
  */
 export function ApprovedReadersField({ review, value, departments, departmentName, busy, platform, organizationId,
   editing, onEditing, onChange }: {
@@ -31,7 +31,7 @@ export function ApprovedReadersField({ review, value, departments, departmentNam
 
   const names = proposedMemberNames(review);
   const proposedLabel = reviewReadAccessLabel(review, proposed, departmentName);
-  const canLimit = proposed.mode !== "SELECTED_MEMBERS" || proposed.memberIds.length > 2;
+  const canLimit = proposed.mode !== "SELECTED_MEMBERS" || proposed.memberIds.length > 1;
   const narrowStart = (): TargetReaders => proposed.mode === "SELECTED_MEMBERS"
     ? { mode: "SELECTED_MEMBERS", departmentId: null, memberIds: [...proposed.memberIds] }
     : proposed.mode === "DEPARTMENT" ? { mode: "SELECTED_MEMBERS", departmentId: null, memberIds: [] }
@@ -57,11 +57,20 @@ export function ApprovedReadersField({ review, value, departments, departmentNam
 
   return <section className="review-approved-readers" aria-label="Read access">
     <h3 className="review-section-label">Read access</h3>
+    <div className="review-confirm-requested">
+      <span>Proposed by author</span>
+      <p className="review-read-access-value">{proposedLabel}</p>
+    </div>
     <div className="review-read-access-summary">
-      <p className="review-read-access-value">{label}</p>
+      <div>
+        <span className="review-section-label">After approval</span>
+        <p className="review-read-access-value">{value ? label : "Same as proposed readers"}</p>
+      </div>
       {canLimit && !editing && <button ref={editButton} type="button" className="secondary-button review-access-action" disabled={busy}
         aria-expanded={false} aria-controls={pickerId} onClick={openEditor}>Edit</button>}
     </div>
+    <p className="island-note">{value ? "The author will be notified that the reader scope was narrowed."
+      : "Keeping the readers proposed by the author."}</p>
     {canLimit && <fieldset ref={editor} id={pickerId} className="review-read-access-editor" hidden={!editing} disabled={busy}
       onKeyDown={event => {
         if (event.key === "Escape" && !busy) { event.stopPropagation(); closeEditor(); }
@@ -76,7 +85,7 @@ export function ApprovedReadersField({ review, value, departments, departmentNam
                 : draft.memberIds.filter(member => member !== id) })} />
               <span>{names.get(id) ?? "Member unavailable"}</span></label></li>)}
           </ul>
-          <small role="status">{draft.memberIds.length < 2 ? "Keep at least 2 readers."
+          <small role="status">{draft.memberIds.length < 1 ? "Keep at least 1 reader."
             : `${draft.memberIds.length} of ${proposed.memberIds.length} kept`}</small>
         </>}
         {draft && proposed.mode !== "SELECTED_MEMBERS" && <TargetReadersField readers={draft}

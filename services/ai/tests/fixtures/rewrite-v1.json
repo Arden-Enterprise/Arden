@@ -1,0 +1,18 @@
+{
+  "request": {
+    "contractVersion": 1,
+    "requestId": "da50c472-ba28-4d86-9e20-32a6ecd293e1",
+    "action": "REWRITE",
+    "scope": "SELECTION",
+    "text": "Please make sure that you send the agenda before the meeting starts.",
+    "instruction": "Make it concise and direct."
+  },
+  "response": {
+    "contractVersion": 1,
+    "requestId": "da50c472-ba28-4d86-9e20-32a6ecd293e1",
+    "action": "REWRITE",
+    "status": "CHANGED",
+    "text": "Send the agenda before the meeting starts.",
+    "sourceQuote": ""
+  }
+}

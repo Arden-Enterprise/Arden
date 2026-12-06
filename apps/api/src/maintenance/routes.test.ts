@@ -47,11 +47,55 @@ describe("maintenance routes", () => {
     await app.close();
   });
 
-  it("returns an empty own-report list", async () => {
-    const app = appFor({ transaction: (async () => []) as MaintenancePort["transaction"] });
+  it("returns an empty own-report list and supports paginated cursor/limit queries while retiring /imports", async () => {
+    const app = appFor({ transaction: (async () => ({ items: [], nextCursor: null })) as MaintenancePort["transaction"] });
     const listed = await app.inject({ method: "GET", url: `/api/v1/organizations/${org}/knowledge/maintenance/cases?scope=mine` });
     expect(listed.statusCode).toBe(200);
     expect(listed.json()).toEqual([]);
+
+    const paged = await app.inject({ method: "GET", url: `/api/v1/organizations/${org}/knowledge/maintenance/cases?scope=mine&limit=10` });
+    expect(paged.statusCode).toBe(200);
+    expect(paged.json()).toEqual({ items: [], nextCursor: null });
+
+    const retired = await app.inject({
+      method: "POST",
+      url: `/api/v1/organizations/${org}/knowledge/maintenance/imports`,
+      headers: { origin: "http://localhost" },
+    });
+    expect(retired.statusCode).toBe(404);
+
+    const expiredApp = appFor({ transaction: async () => { throw new MaintenanceError("EXPIRED"); } });
+    const expired = await expiredApp.inject({
+      method: "POST",
+      url: `/api/v1/organizations/${org}/knowledge/maintenance/cases`,
+      headers: { "idempotency-key": "66666666-6666-4666-8666-666666666666", origin: "http://localhost" },
+      payload: {
+        origin: "READER_REPORT", documentId: "77777777-7777-4777-8777-777777777777",
+        publishedVersionId: "88888888-8888-4888-8888-888888888888", description: "Expired doc",
+      },
+    });
+    expect(expired.statusCode).toBe(409);
+    expect(expired.json()).toEqual({
+      error: { code: "MAINTENANCE_VERSION_EXPIRED", message: "This document version has expired. Renew or withdraw it instead." },
+    });
+    await expiredApp.close();
     await app.close();
+  });
+
+  it("returns the report location error code as a correctable response", async () => {
+    const app = appFor({ transaction: async () => { throw new MaintenanceError("REPORT_PAGE_OUT_OF_RANGE"); } });
+    try {
+      const result = await app.inject({
+        method: "POST", url: `/api/v1/organizations/${org}/knowledge/maintenance/cases`,
+        headers: { "idempotency-key": "66666666-6666-4666-8666-666666666666", origin: "http://localhost" },
+        payload: { origin: "READER_REPORT", documentId: "77777777-7777-4777-8777-777777777777",
+          publishedVersionId: "88888888-8888-4888-8888-888888888888", description: "A PDF issue", anchor: { page: 6 } },
+      });
+      expect(result.statusCode).toBe(400);
+      expect(result.json()).toMatchObject({ error: { code: "REPORT_PAGE_OUT_OF_RANGE" } });
+      expect(result.headers["cache-control"]).toBe("no-store");
+    } finally {
+      await app.close();
+    }
   });
 });

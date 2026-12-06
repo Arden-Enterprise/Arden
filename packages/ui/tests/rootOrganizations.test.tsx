@@ -59,7 +59,7 @@ describe("Root organization management (decision 0041)", () => {
     expect(api.listRootOrganizations).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps unsaved permission edits on other IAM admins when one is saved", async () => {
+  it("keeps unsaved permission edits on other Organization admins when one is saved", async () => {
     const max: IamAdmin = { membershipId: "33333333-3333-4333-8333-333333333333", fullName: "Max", email: "max@example.test",
       permissions: ["DEPARTMENTS"] };
     api.listIamAdmins.mockResolvedValue([ivy, max]);
@@ -73,7 +73,7 @@ describe("Root organization management (decision 0041)", () => {
       .checked).toBe(true);
   });
 
-  it("scopes organization screens to Root while managing IAM admins", async () => {
+  it("scopes organization screens to Root while managing Organization admins", async () => {
     const view = render(createElement(RootOrganizations, { platform: "web" }));
     fireEvent.click(await screen.findByRole("button", { name: "Manage" }));
     expect(api.setOrganizationApiScope).toHaveBeenCalledWith("root");
@@ -86,13 +86,14 @@ describe("Root organization management (decision 0041)", () => {
     fireEvent.click(within(ivyPermissions).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.setIamAdminPermissions).toHaveBeenCalledWith("web", organization.id, ivy.membershipId,
       ["MEMBERS", "SHARING"]));
-    fireEvent.click(within(await screen.findByRole("group", { name: /Ivy/ })).getByRole("button", { name: "Remove IAM admin" }));
+    fireEvent.click(within(await screen.findByRole("group", { name: /Ivy/ })).getByRole("button", { name: "Remove Organization admin" }));
     await waitFor(() => expect(api.setIamAdminPermissions).toHaveBeenLastCalledWith("web", organization.id, ivy.membershipId, []));
-    // Only members who are not IAM admins yet are offered, and are added with all permissions.
-    const picker = screen.getByLabelText("Make a member an IAM admin") as HTMLSelectElement;
+    // Only members who are not Organization admins yet are offered, and are added with every permission except
+    // Self-approval (decision 0043) and Review all submissions (decision 0048).
+    const picker = screen.getByLabelText("Make a member an Organization admin") as HTMLSelectElement;
     expect([...picker.options].map((option) => option.text)).toEqual(["Choose an active member", "Max · max@example.test"]);
     fireEvent.change(picker, { target: { value: "33333333-3333-4333-8333-333333333333" } });
-    fireEvent.click(screen.getByRole("button", { name: "Add with all permissions" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add with default permissions" }));
     await waitFor(() => expect(api.setIamAdminPermissions).toHaveBeenLastCalledWith("web", organization.id,
       "33333333-3333-4333-8333-333333333333", ["MEMBERS", "DEPARTMENTS", "REVIEWER_GRANTS", "DOCUMENT_GOVERNANCE", "SHARING"]));
     fireEvent.click(screen.getByRole("tab", { name: "Administration" }));
@@ -100,7 +101,7 @@ describe("Root organization management (decision 0041)", () => {
     // Leaving is held while an invitation batch is still sending.
     fireEvent.click(screen.getByRole("button", { name: "Start sending" }));
     expect((screen.getByRole("button", { name: /Back to organizations/ }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole("tab", { name: "IAM admins" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("tab", { name: "Organization admins" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Finish sending" }));
     expect((screen.getByRole("button", { name: /Back to organizations/ }) as HTMLButtonElement).disabled).toBe(false);
     view.unmount();

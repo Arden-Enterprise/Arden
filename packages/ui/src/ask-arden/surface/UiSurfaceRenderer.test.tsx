@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   BoundUiSurface,
   HydratedDocumentSummary,
-  SurfaceAction,
   TurnHydration,
 } from "@arden/domain";
 import * as api from "../../shared/api-client";
@@ -656,7 +655,7 @@ describe("UiSurfaceRenderer — containers, leaves, and actions", () => {
     expect(screen.getByText("No direct document relationships visible")).toBeTruthy();
   });
 
-  it("renders all document validity statuses (Current, Expiring soon, Expired) with icon + text and all callout tones", () => {
+  it("hides Current and retains expiry badges and all callout tones", () => {
     const surface: BoundUiSurface = {
       schemaVersion: 1,
       rootId: "root",
@@ -706,10 +705,10 @@ describe("UiSurfaceRenderer — containers, leaves, and actions", () => {
       />,
     );
 
-    expect(screen.getByText("Current")).toBeTruthy();
+    expect(screen.queryByText("Current")).toBeNull();
     expect(screen.getByText("Expiring soon")).toBeTruthy();
     expect(screen.getByText("Expired")).toBeTruthy();
-    expect(container.querySelectorAll(".arden-surface-badge svg")).toHaveLength(3);
+    expect(container.querySelectorAll(".arden-surface-badge svg")).toHaveLength(2);
     expect(screen.getByText("Info note")).toBeTruthy();
     expect(screen.getByText("Expiring policy")).toBeTruthy();
     expect(screen.getByText("Evidence gap")).toBeTruthy();
@@ -818,6 +817,239 @@ describe("UiSurfaceRenderer — XSS hardening and graceful fallback", () => {
 });
 
 describe("Ask Arden chat UI integration (AskArdenPage + AgentPanel)", () => {
+  it("fills the open form from chat and sends only the intervening policy question", async () => {
+    const doc = makeHydratedDoc({ title: "Leave Request Form", type: "Reference", canFillForm: true });
+    const uiSurface: BoundUiSurface = {
+      display: "DOCUMENT_RESULTS", schemaVersion: 1, rootId: "results",
+      nodes: { results: { kind: "stack", childIds: ["doc"] },
+        doc: { kind: "document_item", documentId: DOC_1, publishedVersionId: VER_1 } },
+      bindings: { documents: [{ documentId: DOC_1, publishedVersionId: VER_1 }], citationIndexes: [] },
+    };
+    const field = (id: string, label: string, kind = "text") => ({ id, label, kind, required: true, maxLength: 65 });
+    vi.spyOn(api, "apiRequest").mockResolvedValue({
+      title: doc.title, values: {}, fields: [
+        field("fullName", "Full name"), field("startDate", "Leave starts", "date"),
+        field("endDate", "Leave ends", "date"), field("reason", "Reason"),
+        field("employeeId", "Employee ID"), field("department", "Department"),
+      ],
+    });
+    const ask = vi.spyOn(api, "askArden")
+      .mockResolvedValueOnce({ status: "ANSWERED", answer: "Documents found", requestId: "form-result",
+        conversationId: "conversation", revision: 1, turnId: "first", citations: [], uiSurface, hydratedDocuments: { [VER_1]: doc } })
+      .mockResolvedValueOnce({ status: "ANSWERED", answer: "Submit in advance [1].",
+        conversationId: "conversation", revision: 2, turnId: "policy", citations: [citation1] });
+    render(<AskArdenPage platform="web" organizationId="org-1" />);
+    const send = (value: string) => {
+      fireEvent.change(screen.getByRole("textbox", { name: "Ask Arden" }), { target: { value } });
+      fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    };
+    send("Find the Leave Request Form");
+    fireEvent.click(await screen.findByRole("button", { name: "Fill form · Leave Request Form" }));
+    const form = await screen.findByRole("region", { name: "Fill in the form" });
+    send("Mình nghỉ từ 10 đến 11/12/2026, lý do việc gia đình");
+    expect(within(form).getByText("10/12/2026")).toBeTruthy();
+    expect(within(form).getByText("11/12/2026")).toBeTruthy();
+    expect(within(form).getByText("việc gia đình")).toBeTruthy();
+    expect(within(form).getByRole("status").textContent).toMatch(/Still needed.*Full name, Employee ID, Department/);
+    expect(ask).toHaveBeenCalledTimes(1);
+    send("Mã nhân viên: QA-2041\nMình cần nộp đơn trước bao lâu?");
+    expect(screen.getByText("Send your form details and policy question as separate messages.")).toBeTruthy();
+    expect(within(form).getByLabelText("Employee ID")).toHaveProperty("value", "");
+    expect(ask).toHaveBeenCalledTimes(1);
+    send("Mình cần nộp đơn trước bao lâu?");
+    expect(await screen.findByText(/Submit in advance/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /View sources/i })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Leave Request Form", exact: true }));
+    expect(document.activeElement).toBe(within(form).getByRole("heading", { name: "Fill in the form" }));
+    expect(within(form).getByText("việc gia đình")).toBeTruthy();
+    send("Họ tên: Demo Applicant\nMã nhân viên: QA-2041\nPhòng ban: Finance");
+    expect(within(form).getByRole("status").textContent).toBe("All required fields are ready to review.");
+    expect(ask.mock.calls.map(([, , query]) => query)).toEqual(["Find the Leave Request Form", "Mình cần nộp đơn trước bao lâu?"]);
+    expect(screen.queryByRole("button", { name: "Create file" })).toBeNull();
+  });
+
+  it.each(["FORM_FILL", "FORM_ASSISTANCE"] as const)("keeps preparation and citations distinct for %s", async (display) => {
+    const doc = makeHydratedDoc({ title: "Leave Request Form", type: "Reference", canFillForm: true });
+    const uiSurface: BoundUiSurface = {
+      display, schemaVersion: 1, rootId: "results",
+      nodes: { results: { kind: "stack", childIds: ["doc"] },
+        doc: { kind: "document_item", documentId: DOC_1, publishedVersionId: VER_1 } },
+      bindings: { documents: [{ documentId: DOC_1, publishedVersionId: VER_1 }], citationIndexes: [] },
+    };
+    const request = vi.spyOn(api, "apiRequest").mockResolvedValue({
+      title: doc.title, values: {}, fields: [{ id: "fullName", label: "Full name", kind: "text", required: true }],
+    });
+    vi.spyOn(api, "askArden").mockResolvedValue({
+      requestId: "leave-result", conversationId: "conversation", turnId: "turn-1", revision: 1,
+      status: "ANSWERED", answer: "Submit five working days in advance [1].",
+      citations: display === "FORM_ASSISTANCE" ? [citation1] : [], uiSurface,
+      hydratedDocuments: { [VER_1]: doc },
+    });
+    render(<AskArdenPage platform="web" organizationId="org-1" />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Ask Arden" }), { target: { value: "Help with leave" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    const fill = await screen.findByRole("button", { name: "Fill form · Leave Request Form" });
+    if (display === "FORM_ASSISTANCE") {
+      expect(await screen.findByText(/Submit five working days in advance/)).toBeTruthy();
+      expect(screen.getByRole("button", { name: /View sources/i })).toBeTruthy();
+      expect(request).not.toHaveBeenCalled();
+      fireEvent.click(fill);
+    }
+    const form = await screen.findByRole("region", { name: "Fill in the form" });
+    expect(within(form).getByLabelText("Full name")).toBeTruthy();
+    expect(request).toHaveBeenCalledExactlyOnceWith("web", "/api/v1/organizations/org-1/ai/forms/prepare",
+      expect.objectContaining({ method: "POST" }));
+    expect(screen.queryByRole("button", { name: "Create file" })).toBeNull();
+    fireEvent.click(within(form).getByRole("button", { name: "Close form" }));
+    expect(screen.queryByRole("region", { name: "Fill in the form" })).toBeNull();
+  });
+
+  it("keeps starters editable and opens product help without sending a chat request", async () => {
+    const askSpy = vi.spyOn(api, "askArden").mockResolvedValue({
+      status: "NO_MATCH", answer: "No sources found.", citations: [],
+      conversationId: "conv-starter", turnId: "turn-1", revision: 1,
+    });
+    render(<AskArdenPage platform="web" organizationId="org-1" />);
+    const starters = within(screen.getByRole("group", { name: "Starter prompts" }));
+    const input = screen.getByRole("textbox", { name: "Ask Arden" }) as HTMLTextAreaElement;
+    fireEvent.click(starters.getByRole("button", { name: "Find a document" }));
+    expect(input.value).toBe("Find a document about ");
+    fireEvent.click(starters.getByRole("button", { name: "What is the process for…?" }));
+    expect(input.value).toBe("What is the process for ");
+    const help = starters.getByRole("button", { name: "How do I use Ask Arden?" });
+    help.focus();
+    fireEvent.click(help);
+    const dialog = screen.getByRole("dialog", { name: "How to use Ask Arden" });
+    expect(within(dialog).getByText(/published documents you can read/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close dialog" }));
+    expect(input.value).toBe("What is the process for ");
+    fireEvent.change(input, { target: { value: "Cách dùng Ask Arden?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    expect(screen.getByRole("dialog", { name: "How to use Ask Arden" })).toBeTruthy();
+    expect(askSpy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Close dialog" }));
+    fireEvent.change(input, { target: { value: "What is the process for replacing a laptop?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await screen.findByText("No sources found.");
+    expect(askSpy).toHaveBeenCalledExactlyOnceWith("web", "org-1",
+      "What is the process for replacing a laptop?", expect.any(Object));
+  });
+
+  it("opens and summarizes the selected search result while retaining View sources", async () => {
+    const doc = makeHydratedDoc({ title: "Travel procedure", version: "2.1" });
+    const resultSurface: BoundUiSurface = {
+      display: "DOCUMENT_RESULTS", schemaVersion: 1, rootId: "results",
+      nodes: { results: { kind: "stack", childIds: ["doc"] },
+        doc: { kind: "document_item", documentId: DOC_1, publishedVersionId: VER_1 } },
+      bindings: { documents: [{ documentId: DOC_1, publishedVersionId: VER_1 }], citationIndexes: [] },
+    };
+    const ask = vi.spyOn(api, "askArden")
+      .mockResolvedValueOnce({ requestId: "search-1", status: "ANSWERED", answer: "Documents found",
+        conversationId: "conversation", revision: 1, turnId: "turn-1", citations: [], uiSurface: resultSurface,
+        hydratedDocuments: { [VER_1]: doc } })
+      .mockResolvedValueOnce({ requestId: "summary-1", status: "ANSWERED", answer: "Get approval before booking. [1]",
+        conversationId: "conversation", revision: 2, turnId: "turn-2", citations: [citation1] });
+    const open = vi.fn();
+    render(<AskArdenPage platform="web" organizationId="org-1" onOpenCitation={open} />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Ask Arden" }), { target: { value: "Find a document about travel" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open document · Travel procedure" }));
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ documentId: DOC_1, versionId: VER_1 }));
+    fireEvent.click(screen.getByRole("button", { name: "Summarize · Travel procedure" }));
+    expect(await screen.findByText("Get approval before booking.")).toBeTruthy();
+    expect(ask.mock.calls[1]?.[3]).toMatchObject({ conversationId: "conversation", expectedRevision: 1,
+      summarySource: { sourceRequestId: "search-1", documentId: DOC_1, publishedVersionId: VER_1 } });
+    fireEvent.click(screen.getByRole("button", { name: /View sources/i }));
+    expect(await screen.findByRole("heading", { name: "Sources" })).toBeTruthy();
+  });
+
+  it("only pins the version when explicitly selected, then clears it on a new topic or removal", async () => {
+    const doc = makeHydratedDoc({ title: "Travel procedure", version: "2.1" });
+    const resultSurface: BoundUiSurface = {
+      display: "DOCUMENT_RESULTS", schemaVersion: 1, rootId: "results",
+      nodes: { results: { kind: "stack", childIds: ["doc"] },
+        doc: { kind: "document_item", documentId: DOC_1, publishedVersionId: VER_1 } },
+      bindings: { documents: [{ documentId: DOC_1, publishedVersionId: VER_1 }], citationIndexes: [] },
+    };
+    const answer = (answer: string, revision: number, cleared = false): api.AskArdenAnswer => ({
+      status: "ANSWERED", answer, conversationId: "conversation", revision, turnId: "turn-" + revision,
+      citations: [citation1], ...(cleared ? { documentFocusCleared: true } : {}),
+    });
+    const ask = vi.spyOn(api, "askArden")
+      .mockResolvedValueOnce({ ...answer("Documents found", 1), requestId: "travel-result", citations: [],
+        uiSurface: resultSurface, hydratedDocuments: { [VER_1]: doc } })
+      .mockResolvedValueOnce(answer("Travel summary.", 2))
+      .mockResolvedValueOnce(answer("The deadline is five days.", 3))
+      .mockResolvedValueOnce(answer("Remote locations can request an exception.", 4))
+      .mockResolvedValueOnce(answer("Annual leave is a separate policy.", 5, true))
+      .mockResolvedValueOnce(answer("Company answer with no focus.", 6));
+    render(<AskArdenPage platform="web" organizationId="org-1" />);
+    const send = (query: string) => {
+      fireEvent.change(screen.getByRole("textbox", { name: "Ask Arden" }), { target: { value: query } });
+      fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    };
+    send("Find the travel procedure");
+    const summarize = await screen.findByRole("button", { name: "Summarize · Travel procedure" });
+    fireEvent.click(summarize);
+    await screen.findByText("Travel summary.");
+    expect(screen.queryByRole("group", { name: "Current document" })).toBeNull();
+    const askAbout = screen.getByRole("button", { name: "Ask about this document · Travel procedure" });
+    const input = screen.getByRole("textbox", { name: "Ask Arden" }) as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "What is the deadline?" } });
+    fireEvent.click(askAbout);
+    expect(input.value).toBe("What is the deadline?");
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("group", { name: "Current document" }).textContent).toContain("Travel procedure · v2.1");
+    send("What is the deadline?");
+    await screen.findByText("The deadline is five days.");
+    send("Any exceptions?");
+    await screen.findByText("Remote locations can request an exception.");
+    const focusSource = { sourceRequestId: "travel-result", documentId: DOC_1, publishedVersionId: VER_1 };
+    expect(ask.mock.calls[2]?.[3]?.focusSource).toEqual(focusSource);
+    expect(ask.mock.calls[3]?.[3]?.focusSource).toEqual(focusSource);
+    send("What is the annual leave allowance?");
+    await screen.findByText("Annual leave is a separate policy.");
+    expect(screen.queryByRole("group", { name: "Current document" })).toBeNull();
+    fireEvent.click(askAbout);
+    fireEvent.click(screen.getByRole("button", { name: "Remove Travel procedure from focus" }));
+    expect(screen.queryByRole("group", { name: "Current document" })).toBeNull();
+    send("What documents explain onboarding?");
+    await screen.findByText("Company answer with no focus.");
+    expect(ask.mock.calls[5]?.[3]?.focusSource).toBeUndefined();
+  });
+
+  it.each(["web", "desktop"] as const)("rekeys a failed send after the selected document scope changes on %s", async (platform) => {
+    const ask = vi.spyOn(api, "askArden")
+      .mockRejectedValueOnce(new Error("Temporary failure"))
+      .mockResolvedValueOnce({ status: "ANSWERED", answer: "Keep a receipt.", citations: [],
+        conversationId: "conversation", revision: 1, turnId: "turn-retry" });
+    const selected = new Set([DOC_1]);
+    const { result, rerender } = renderHook(({ scopeDocumentIds }) => useArdenChat({
+      platform, organizationId: "org-1", source: { kind: "company" }, scopeDocumentIds,
+    }), { initialProps: { scopeDocumentIds: selected as ReadonlySet<string> | undefined } });
+
+    await act(() => result.current.submit("What is the follow-up?"));
+    expect(result.current.questionFailure?.retryable).toBe(true);
+    expect(ask.mock.calls[0]?.[3]?.scopeFilter).toEqual({ documentIds: [DOC_1] });
+
+    rerender({ scopeDocumentIds: undefined });
+    await act(() => result.current.submit("What is the follow-up?"));
+    expect(result.current.messages.at(-1)?.body).toBe("Keep a receipt.");
+    expect(ask.mock.calls[1]?.[3]?.scopeFilter).toBeUndefined();
+    expect(ask.mock.calls[1]?.[3]?.requestId).not.toBe(ask.mock.calls[0]?.[3]?.requestId);
+  });
+
+  it("shares the fixed Company starters with the sidebar", () => {
+    const askSpy = vi.spyOn(api, "askArden");
+    render(<AgentPanel open platform="web" organizationId="org-1" source={{ kind: "company" }}
+      onClose={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Find a document" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "What is the process for…?" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "How do I use Ask Arden?" }));
+    expect(screen.getByRole("dialog", { name: "How to use Ask Arden" })).toBeTruthy();
+    expect(askSpy).not.toHaveBeenCalled();
+  });
+
   const richSurface: BoundUiSurface = {
     schemaVersion: 1,
     rootId: "root",
@@ -850,116 +1082,37 @@ describe("Ask Arden chat UI integration (AskArdenPage + AgentPanel)", () => {
     },
   };
 
-  it("renders uiSurface in AskArdenPage, prefills and focuses composer on prompt_chip WITHOUT auto-submitting, and preserves legacy uiSurface: null turns", async () => {
-    const askSpy = vi.spyOn(api, "askArden")
-      .mockResolvedValueOnce({
-        status: "ANSWERED",
-        conversationId: "conv-ui-1",
-        turnId: "turn-1",
-        revision: 1,
-        answer: "Submit requests early [1].",
-        citations: [citation1],
-        uiSurface: richSurface,
-        turnHydration: { metrics: {}, lineages: {} },
-        hydratedDocuments: { [VER_1]: makeHydratedDoc() },
-      })
-      .mockResolvedValueOnce({
-        status: "ANSWERED",
-        conversationId: "conv-ui-1",
-        turnId: "turn-2",
-        revision: 2,
-        answer: "Legacy plain answer without surface.",
-        citations: [],
-        uiSurface: null,
-      });
-
-    const onOpenCitation = vi.fn();
-    render(<AskArdenPage platform="web" organizationId="org-1" onOpenCitation={onOpenCitation} />);
-
-    const initialInput = screen.getByRole("textbox", { name: "Ask Arden" });
-    fireEvent.change(initialInput, { target: { value: "How early do I request access?" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-
-    expect(await screen.findByText("Referenced Policy")).toBeTruthy();
-    expect(askSpy).toHaveBeenCalledTimes(1);
-
-    // Click prompt_chip: prefills + focuses composer ONLY — never auto-submits!
-    const chip = screen.getByRole("button", { name: "Show escalation steps" });
-    fireEvent.click(chip);
-    const dockedInput = screen.getByRole("textbox", { name: "Ask Arden" }) as HTMLTextAreaElement;
-    expect(dockedInput.value).toBe("What are the escalation steps for urgent access?");
-    await waitFor(() => expect(document.activeElement).toBe(dockedInput));
-    expect(askSpy).toHaveBeenCalledTimes(1);
-
-    // Default open_reader action falls back to onOpenCitation when onSurfaceAction is omitted.
-    fireEvent.click(screen.getByRole("button", { name: "Open in reader" }));
-    expect(onOpenCitation).toHaveBeenCalledWith(
-      expect.objectContaining({ documentId: DOC_1, versionId: VER_1, page: 2 }),
-    );
-
-    // Second turn with legacy uiSurface: null still renders via CitedAnswer
-    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-    expect(await screen.findByText("Legacy plain answer without surface.")).toBeTruthy();
-    expect(askSpy).toHaveBeenCalledTimes(2);
-  });
-
-  it("prefills and focuses composer on prompt_chip inside AgentPanel without auto-submitting and forwards onSurfaceAction", async () => {
-    const askSpy = vi.spyOn(api, "askArden").mockResolvedValue({
-      status: "ANSWERED",
-      conversationId: "conv-panel-1",
-      turnId: "turn-p1",
-      revision: 1,
-      answer: "Submit requests early [1].",
-      citations: [citation1],
-      uiSurface: richSurface,
-      turnHydration: { metrics: {}, lineages: {} },
-      hydratedDocuments: { [VER_1]: makeHydratedDoc() },
+  it.each(["page", "sidebar"] as const)("shows only the answer and its cited passage on the Company %s", async (entry) => {
+    vi.spyOn(api, "askArden").mockResolvedValue({
+      status: "ANSWERED", conversationId: "conv-policy", turnId: "turn-policy", revision: 1,
+      answer: "Submit requests early [1].", citations: [citation1], uiSurface: richSurface,
+      hydratedDocuments: { [VER_1]: makeHydratedDoc(), [VER_2]: makeHydratedDoc({ title: "Uncited onboarding guide" }) },
     });
-    const onSurfaceAction = vi.fn();
+    const onOpenCitation = vi.fn();
+    render(entry === "page"
+      ? <AskArdenPage platform="web" organizationId="org-1" onOpenCitation={onOpenCitation} />
+      : <AgentPanel open platform="web" organizationId="org-1" source={{ kind: "company" }}
+          onClose={vi.fn()} onOpenCitation={onOpenCitation} />);
 
-    render(
-      <AgentPanel
-        open
-        platform="web"
-        organizationId="org-1"
-        source={{ kind: "company" }}
-        onClose={vi.fn()}
-        onOpenAskArden={vi.fn()}
-        onSurfaceAction={onSurfaceAction}
-      />,
-    );
+    const input = screen.getByRole("textbox", { name: "Ask Arden" });
+    fireEvent.change(input, { target: { value: "When should I submit an access request?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
 
-    const panel = screen.getByRole("complementary", { name: "Ask Arden" });
-    const input = within(panel).getByRole("textbox", { name: "Ask Arden" }) as HTMLTextAreaElement;
-    fireEvent.change(input, { target: { value: "Check policy" } });
-    fireEvent.click(within(panel).getByRole("button", { name: "Send message" }));
-
-    expect(await within(panel).findByText("Referenced Policy")).toBeTruthy();
-    expect(askSpy).toHaveBeenCalledTimes(1);
-
-    // Clicking prompt_chip prefills + focuses composer without submitting
-    fireEvent.click(within(panel).getByRole("button", { name: "Show escalation steps" }));
-    expect(input.value).toBe("What are the escalation steps for urgent access?");
-    await waitFor(() => expect(document.activeElement).toBe(input));
-    expect(askSpy).toHaveBeenCalledTimes(1);
-
-    // Clicking open_reader forwards to custom onSurfaceAction seam
-    const openBtn = within(panel).getByRole("button", { name: "Open in reader" });
-    fireEvent.click(openBtn);
-    expect(onSurfaceAction).toHaveBeenCalledWith(
-      {
-        kind: "open_reader",
-        label: "Open in reader",
-        documentId: DOC_1,
-        publishedVersionId: VER_1,
-        page: 2,
-      } satisfies SurfaceAction,
-      openBtn,
-      [expect.objectContaining({ documentId: DOC_1, publishedVersionId: VER_1 })],
-    );
+    expect(await screen.findByText(/Submit requests early/)).toBeTruthy();
+    expect(screen.queryByText("Referenced Policy")).toBeNull();
+    expect(screen.queryByText("Uncited onboarding guide")).toBeNull();
+    expect(screen.queryByRole("complementary", { name: "Sources" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "View sources" }));
+    const panel = screen.getByRole("complementary", { name: "Sources" });
+    expect(within(panel).getByText("1 document")).toBeTruthy();
+    expect(within(panel).getByText(citation1.excerpt)).toBeTruthy();
+    fireEvent.click(within(panel).getByRole("button", { name: "Open Access Control Standard at this passage" }));
+    expect(onOpenCitation).toHaveBeenCalledWith(expect.objectContaining({
+      documentId: DOC_1, versionId: VER_1, page: 2, blockId: "blk-1",
+    }));
   });
 
-  it("loads hydrated surfaces from saved conversations via loadAiConversation", async () => {
+  it("uses cited prose for a saved answer with a legacy source card", async () => {
     vi.spyOn(api, "listAiConversations").mockResolvedValue([
       { id: "saved-1", title: "Saved UI Surface Chat", revision: 1, updatedAt: "2026-11-26T10:00:00Z" },
     ]);
@@ -987,10 +1140,10 @@ describe("Ask Arden chat UI integration (AskArdenPage + AgentPanel)", () => {
     render(<AskArdenPage platform="web" organizationId="org-1" />);
     fireEvent.click(screen.getByRole("button", { name: "History" }));
     fireEvent.click(await screen.findByRole("button", { name: /Saved UI Surface Chat/ }));
-    expect(await screen.findByText("Referenced Policy")).toBeTruthy();
-    expect(screen.getByText("Information Security")).toBeTruthy();
+    expect(await screen.findByText(/Submit requests early/)).toBeTruthy();
+    expect(screen.queryByText("Referenced Policy")).toBeNull();
 
-    // Citation chip inside surface prose opens Sources panel and restores focus on Escape.
+    // The surviving citation opens Sources and restores focus on Escape.
     const chip = screen.getByRole("button", { name: "Source 1: Access Control Standard" });
     chip.focus();
     fireEvent.click(chip);
@@ -1027,16 +1180,17 @@ describe("Ask Arden chat UI integration (AskArdenPage + AgentPanel)", () => {
       return <>
         <AskArdenPage platform="web" organizationId="org-1" chat={chat} />
         <AgentPanel open platform="web" organizationId="org-1" source={{ kind: "company" }} companyChat={chat}
-          onClose={vi.fn()} onOpenAskArden={vi.fn()} />
+          onClose={vi.fn()} />
       </>;
     }
     try {
       render(<SharedChat />);
-      fireEvent.click(screen.getByRole("button", { name: "History" }));
-      fireEvent.click(await screen.findByRole("button", { name: /Saved chat/ }));
       const panel = within(screen.getByRole("complementary", { name: "Ask Arden" }));
+      fireEvent.click(panel.getByRole("button", { name: "History" }));
+      fireEvent.click(await panel.findByRole("button", { name: /Saved chat/ }));
       fireEvent.click(await panel.findByRole("button", { name: "Load earlier messages" }));
-      expect(await panel.findByText("Referenced Policy")).toBeTruthy();
+      expect(await panel.findByText(/Submit requests early/)).toBeTruthy();
+      expect(panel.queryByText("Referenced Policy")).toBeNull();
       const transcripts = screen.getAllByRole("region", { name: "Conversation" });
       expect(transcripts).toHaveLength(2);
       for (const transcript of transcripts) {

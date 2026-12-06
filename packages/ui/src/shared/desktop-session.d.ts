@@ -15,6 +15,8 @@ declare global {
       startNotificationStream?(organizationId: string): Promise<void>;
       stopNotificationStream?(organizationId?: string): Promise<void>;
       subscribeNotificationEvents?(listener: (notificationId: string) => void): () => void;
+      subscribeSharedItemEvents?(listener: (itemId: string) => void): () => void;
+      subscribeSessionEvents?(listener: () => void): () => void;
       subscribeNotificationStatus?(listener: (status: "connected" | "reconnected" | "disconnected" | "session-ended") => void): () => void;
     };
   }

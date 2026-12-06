@@ -2,6 +2,15 @@
 
 Knowledge Maintenance tracks problems with published organizational knowledge from intake through a human decision. Its vocabulary distinguishes evidence, publication state, and resolution.
 
+## Organization deletion (F02-DEL, partially implemented)
+
+The detailed contract is [F02-DEL](docs/features/organization-deletion/SPEC.md), accepted product workflow with proposed engineering design. Slice 1 (migration `0111`, PR #161 into staging) implements the lifecycle journal, access gate, Root preview/status/schedule/cancel and the shared UI, with scheduling refused outside tests; slice 2 (migration `0113`) adds the member emails; purge, the AI fence, the receipt and any rollout are not delivered.
+
+- **Pending deletion:** org access is closed; retained data is recoverable by Root cancellation before the fixed 30-day deadline.
+- **Purging:** irreversible cleanup of a due operation; failures remain unavailable and resume the same operation.
+- **Deletion receipt:** minimal installation-level record of an operation/outcome, independent of a deleted tenant membership; operational completion does not promise backup erasure.
+- **AI write fence:** an acknowledged boundary that prevents previously admitted or replayed AI work from recreating derivatives after cleanup, including after restart.
+
 ## Language
 
 **Publication problem report**
@@ -26,7 +35,12 @@ A published version whose guidance currently applies. An upcoming version can be
 
 **Eligible reviewer**
 
-An active member who can review a case in the document's scope and did not author the pinned version.
+An active member with review authority covering the document's scope who did not author the pinned version, or Root, or an Organization admin holding Self-approval strictly for a version they authored.
+
+**Case link**
+
+An undirected association between two Maintenance cases in the same organization — either **Confirmed** (reviewer-verified) or **System-suggested** (proposed automatically for similar open cases on the same document and visibility scope, and confirmable or dismissible by an eligible reviewer).
+_Avoid_: Issue link, document relationship
 
 **Assignee**
 
@@ -78,7 +92,7 @@ An alternate Knowledge Graph grouping organized by Organization Collections (sin
 
 **Governance Monitor Mode**
 
-An opt-in graph overlay available only to accountable roles (authors for their own documents, responsible reviewers for their granted scope, and Organization Admins for metadata-only oversight) that highlights expiry risk, authorized open maintenance cases, unassigned Organization-wide documents, and optionally expired documents awaiting renewal or withdrawal.
+An opt-in graph overlay available only to accountable roles (authors and eligible department contributors for their documents, responsible reviewers for their granted scope, Organization admins with Document governance for metadata-only oversight, and Root) that highlights expiry risk, authorized open maintenance cases, unassigned Organization-wide documents, and optionally expired documents awaiting renewal or withdrawal.
 
 **Document Relationship**
 
@@ -120,19 +134,43 @@ The rule that if any evidence chunk or Surface Binding referenced by a saved con
 
 **Root**
 
-The single administrator of an Arden installation. Root creates organizations and acts inside any of them, one organization at a time, and every action it takes there is audited. Root has no department of its own and never decides its own submissions.
+The single administrator of an Arden installation. Root creates organizations and acts inside any of them, one organization at a time, and every action it takes there is audited. Root has no department of its own. Under [decision 0043](docs/decisions/0043-self-approval-permission.md) it may decide its own submissions.
 _Avoid_: System Admin, Org Admin, superuser
 
 **Root workspace**
 
-The place where Root works: the list of organizations, plus the library, reviews, contributions, Ask Arden, notices and administration of the organization Root has chosen, and the installation's overview and reports.
+The place where Root works: the list of organizations, plus the library, reviews (including Maintenance), contributions, Ask Arden, notices and administration of the organization Root has chosen, and the installation's overview and reports.
 _Avoid_: System Console
 
-**IAM admin**
+**Organization admin**
 
-A member whom Root lets help run one organization through specific permissions (members, departments, reviewer grants, document governance, sharing). An IAM admin is still an ordinary member for everything else.
-_Avoid_: Org Admin, organization administrator
+A member whom Root lets help run one organization through specific permissions (members, departments, reviewer grants, document governance, sharing, self-approval, review all submissions). An Organization admin is still an ordinary member for everything else. Named "IAM admin" in decisions 0041–0048 until 2026-12-05; the `IAM_*` permission codes, `/iam-admins` routes and `ORG_ADMIN` marker keep their names.
+_Avoid_: IAM admin, Org Admin, organization administrator
 
 **Needs Root**
 
-An organization with something only Root can act on: submissions waiting for review, unread Root notices, or no IAM admin.
+An organization with something only Root can act on: submissions waiting for review, unread Root notices, or no Organization admin.
+
+## Knowledge lifecycle and authorship
+
+Published organizational knowledge separates governing responsibility, authorship history, and reader-facing summaries so department materials stay maintainable without exposing reviewer identities.
+
+**Original author**
+
+The person (member or Root) who created a shared document and its initial published version; remains unchanged across subsequent updates.
+_Avoid_: Original owner
+
+**Document contributor**
+
+A person (Owner Department member or Root) who authored a subsequent reviewed update of an already-published shared document.
+_Avoid_: Reviewer, approver
+
+**Document summary**
+
+The canonical, reviewed short overview accompanying a published document and shown to all authorized readers in Document Information.
+_Avoid_: Reader AI summary
+
+**Reader AI breakdown**
+
+On-demand, cited key takeaways generated by Arden AI for a published document, distinct from the canonical Document summary.
+_Avoid_: Document summary

@@ -13,7 +13,7 @@ type Actor = (request: FastifyRequest, reply: FastifyReply) => Promise<{ userId:
 type Params = { organizationId: string; publishedVersionId: string };
 export function registerReaderSummaryRoutes(app: FastifyInstance,
   repository: Pick<ArdenDataRepository, "getTargetReaderActor" | "getPublishedKnowledge" | "readerSources" | "recordAiUsageEvents">,
-  storage: Pick<PrivateContentStorage, "read" | "readPdf">, ai: ReaderAiClient | null, actor: Actor, uuidPattern: string): void {
+  storage: Pick<PrivateContentStorage, "read" | "readPdf">, ai: ReaderAiClient | null, actor: Actor, uuidPattern: string): ReaderSummary | null {
   const sources = repository.readerSources ? new ReaderSourcePreparation(repository, repository.readerSources, storage, ai) : null;
   const engine = ai && sources ? new ReaderSummary(sources, ai) : null;
   const path = "/api/v1/organizations/:organizationId/knowledge/published/:publishedVersionId/summary";
@@ -60,6 +60,7 @@ export function registerReaderSummaryRoutes(app: FastifyInstance,
         return publicSummary;
       } catch (error) { return fail(reply, error, request, { operationId, joinedOperationId, stage, durationMs: Math.round(performance.now() - started) }); }
     });
+  return engine;
 }
 
 function fail(reply: FastifyReply, error: unknown, request: FastifyRequest,

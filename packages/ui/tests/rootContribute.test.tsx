@@ -65,7 +65,7 @@ describe("Root Contribute (RW-AC6, RW-AC11)", () => {
     const onTab = vi.fn();
     render(createElement(RootContributePage, { platform: "web", organization, tab: "mine", onTab,
       onOpenAdministration: vi.fn() }));
-    expect((last().routeRequest as { location: { kind: string } }).location.kind).toBe("my-contributions");
+    expect((last().routeRequest as { location: { kind: string } }).location.kind).toBe("submissions");
     fireEvent.click(screen.getByRole("tab", { name: "New contribution" }));
     expect(onTab).toHaveBeenCalledWith("new");
     expect(screen.getByRole("tab", { name: "My contributions" }).getAttribute("aria-selected")).toBe("true");

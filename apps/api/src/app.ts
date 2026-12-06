@@ -1,7 +1,8 @@
 import Fastify, { LogController, type FastifyError, type FastifyReply, type FastifyRequest } from "fastify";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { accountPasswordMaximumLength, accountPasswordMaximumLengthMessage, accountPasswordRequirementsMessage, meetsAccountPasswordRequirements, parseSemanticDocument, plainTextToSemanticDocument, serializeSemanticDocument, validateSemanticDocument, semanticDocumentHasText, matchesPublicationScope, publicationScopes, type PublicationScope } from "@arden/domain";
+import { accountPasswordMaximumLength, accountPasswordMaximumLengthMessage, accountPasswordRequirementsMessage, compareLines, meetsAccountPasswordRequirements, parseSemanticDocument, plainTextToSemanticDocument, serializeSemanticDocument, validateSemanticDocument, semanticDocumentHasText, matchesPublicationScope, publicationScopes, suggestedKnowledgeType, type PublicationScope } from "@arden/domain";
 import type { AuthProvider, AuthSessionTokens } from "./auth/provider.js";
+import type { InvitationAccountAdmin, InvitationAccountStatus } from "./auth/invitation-account-admin.js";
 import { SignInThrottle } from "./auth/sign-in-throttle.js";
 import { ReviewerGrantConflictError, ReviewerGrantSelfError, type ArdenDataRepository, type DraftCursor, type DraftPatch,
   type DraftWrite, type PrivateDraft, type PublishedKnowledge, type ReviewerGrantInput, type SharedDraftPatch,
@@ -17,31 +18,38 @@ import type { SystemAdministrationServices } from "./system-auth/services.js";
 import type { SystemHealthProbe } from "./system-console/routes.js";
 import type { AskArdenClient } from "./answers/ai-client.js";
 import { registerAnswerRoutes } from "./answers/routes.js";
+import type { JevRerankConfig } from "./answers/jev-rerank.js";
 import { registerReaderSummaryRoutes } from "./reader-ai/routes.js";
 import { registerReaderQuestionRoutes } from "./reader-ai/question-routes.js";
+import { registerReaderCitationRoutes } from "./reader-ai/citation-routes.js";
 import { registerPrivateNoteQuestion } from "./private-notes/question.js";
 import { privateFeedbackTickets, registerPrivateFeedbackRoute } from "./private-notes/feedback.js";
 import { registerWritingRoutes } from "./writing/routes.js";
-import { compareLines } from "./maintenance/diff.js";
 import { visibleVersionText } from "./maintenance/version-text.js";
 import { extractPdfComparisonText, type ComparableText } from "./knowledge/pdf-text.js";
+import { registerDraftSummaryRoutes } from "./knowledge/draft-summary-routes.js";
 import { registerReviewerAiRoutes } from "./knowledge/review-ai-routes.js";
 import type { ReaderAiClient } from "./reader-ai/summary.js";
 import { canRead, readerModes, type ReaderSelection, type TargetReadersInput } from "./target-readers/policy.js";
 import { managementSchema, registerKnowledgeCatalogRoutes } from "./knowledge/catalog-routes.js";
 import { registerNotificationRoutes } from "./notifications/routes.js";
 import type { NotificationRealtimeConfiguration } from "./notifications/realtime.js";
+import { sessionLiveUpdates } from "./notifications/session-live-updates.js";
 import { controlledAnalysisAdapter, httpAnalysisAdapter } from "./maintenance/analysis.js";
+import { httpSimilarityAdapter } from "./maintenance/similarity.js";
 import { MaintenanceCaseService } from "./maintenance/case-service.js";
 import { registerMaintenanceRoutes } from "./maintenance/routes.js";
 import { registerPrivateOrganizationRoutes, representNoteSummary, representPrivateNote } from "./private-notes/organization-routes.js";
 import { registerUploadedPdfRoutes } from "./knowledge/uploaded-pdf-routes.js";
 import { registerDirectShareRoutes } from "./private-notes/direct-share-routes.js";
+import { privateItemLiveUpdates } from "./private-notes/live-updates.js";
 import { isNormalizedEmail } from "./email-address.js";
 import { GraphProjectionService } from "./graph/graph-service.js";
 import { DocumentRelationshipService } from "./graph/relationship-service.js";
 import { registerGraphRoutes } from "./graph/graph-routes.js";
 import { createRootGateway, registerRootRoutes } from "./root/routes.js";
+import { registerOrganizationDeletionRoutes, type OrganizationDeletionCapability } from "./root/organization-deletion.js";
+import { createSystemPasswordConfirmer } from "./system-auth/confirmation.js";
 import { rootAccountEmail } from "./root/store.js";
 
 const maxBodyBytes = 100_000;
@@ -52,6 +60,16 @@ const pdfItemBodyLimit = maxPdfBase64Length + maxBodyBytes * 6 + 4096;
 const maxTitleCodePoints = 200;
 const defaultListLimit = 50;
 const uuidPattern = "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
+type PublishingQuery = { limit?: string; cursor?: string };
+type DraftsPublishingQuery = PublishingQuery & { scope?: "MY" | "DEPARTMENT" };
+const publishingQuerySchema = { type: "object", additionalProperties: false, properties: {
+  limit: { type: "string", pattern: "^(?:[1-9][0-9]?|100)$", maxLength: 3 },
+  cursor: { type: "string", minLength: 1, maxLength: 1024 },
+} };
+const draftsPublishingQuerySchema = { type: "object", additionalProperties: false, properties: {
+  ...publishingQuerySchema.properties,
+  scope: { type: "string", enum: ["MY", "DEPARTMENT"] },
+} };
 // Decision 0013: legacy classification is optional input and no longer routes review.
 const classificationSchema = { type: "string", enum: [...allKnowledgeClassifications] } as const;
 /** Request shape for Target Readers (draft save) and approved readers (review decision). */
@@ -64,6 +82,8 @@ const targetReadersSchema = { type: "object", additionalProperties: false, requi
 type AppDependencies = {
   checkDatabase: () => Promise<void>;
   auth: AuthProvider | null;
+  /** Decision 0038: server-only invitation account routing; absent keeps the combined invitation screen. */
+  invitationAccountAdmin?: InvitationAccountAdmin | null;
   authTrustedOrigins: string[];
   secureCookies: boolean;
   sessionSigningKey?: Buffer;
@@ -80,12 +100,16 @@ type AppDependencies = {
   publicApiOrigin?: string | null;
   invitationDeliveryMode?: "email" | "local-test-no-email";
   askArden?: AskArdenClient | null;
+  jevRerank?: JevRerankConfig;
   useUiSurfaceV3?: boolean;
   privateNoteAiOrganizations?: ReadonlySet<string>;
   reviewerAiOrganizations?: ReadonlySet<string>;
+  draftSummaryAiOrganizations?: ReadonlySet<string>;
   readerAi?: ReaderAiClient | null;
   notificationRealtime?: NotificationRealtimeConfiguration | null;
   testActor?: SessionContext;
+  /** ADR 0044: scheduling stays unavailable until purge and the AI fence exist, and whenever lifecycle mail is missing. */
+  organizationDeletion?: OrganizationDeletionCapability;
 };
 
 type SessionContext = { userId: string; email: string; fullName: string | null; emailVerified: boolean;
@@ -120,6 +144,19 @@ export function buildApp(dependencies: AppDependencies) {
     bodyLimit: 128 * 1024,
     ajv: { customOptions: { removeAdditional: false } },
   });
+  // Recheck tenant lifecycle just before emission, including handlers that read files or await AI
+  // after their repository transaction. This preserves each service's normal access checks.
+  app.addHook("onSend", async (request, reply, payload) => {
+    if (reply.statusCode < 200 || reply.statusCode >= 300 || payload == null
+      || !request.routeOptions.url?.startsWith("/api/v1/organizations/:organizationId")) return payload;
+    const organizationId = (request.params as { organizationId?: string } | undefined)?.organizationId;
+    if (organizationId && await dependencies.repository.isOrganizationResponseClosed?.(organizationId)) {
+      reply.code(404).removeHeader("Content-Disposition").removeHeader("Content-Length")
+        .header("Cache-Control", "no-store").type("application/json");
+      return JSON.stringify(safeError("RESOURCE_NOT_AVAILABLE", "This resource is not available.", request.id));
+    }
+    return payload;
+  });
   app.addContentTypeParser("application/json", { parseAs: "string" }, (_req, body, done) => {
     if (typeof body === "string" && body.trim().length === 0) {
       done(null, {});
@@ -147,10 +184,15 @@ export function buildApp(dependencies: AppDependencies) {
       const readers = (await dependencies.repository.getAssignedReview(userId, organizationId, reviewId))?.submission.proposedTargetReaders;
       return readers?.mode === "DEPARTMENT" ? readers.departmentId : null;
     });
+  const readerSummary = registerReaderSummaryRoutes(
+    app, dependencies.repository, dependencies.storage, dependencies.readerAi ?? null, requestActor, uuidPattern);
   registerAnswerRoutes(app, dependencies.repository, dependencies.askArden ?? null, requestActor, uuidPattern,
-    { useUiSurfaceV3: dependencies.useUiSurfaceV3 });
-  registerReaderSummaryRoutes(app, dependencies.repository, dependencies.storage, dependencies.readerAi ?? null, requestActor, uuidPattern);
-  registerReaderQuestionRoutes(app, dependencies.repository, dependencies.storage, dependencies.askArden ?? null, requestActor, uuidPattern);
+    { useUiSurfaceV3: dependencies.useUiSurfaceV3, jevRerank: dependencies.jevRerank, readerSummary,
+      guidedForms: { storage: dependencies.storage, secret: sessionKey } });
+  registerReaderQuestionRoutes(app, dependencies.repository, dependencies.storage, dependencies.askArden ?? null,
+    requestActor, uuidPattern, dependencies.jevRerank);
+  registerReaderCitationRoutes(app, dependencies.repository, dependencies.storage, dependencies.askArden ?? null,
+    requestActor, uuidPattern);
   // Decision 0010 (2026-11-27): System Admin routes accept only the isolated System Admin
   // session; an ordinary member session never reaches them.
   const systemServices = dependencies.systemAdministration ?? null;
@@ -163,7 +205,13 @@ export function buildApp(dependencies: AppDependencies) {
     passwordWork,
   });
   const systemActor = createSystemActorResolver(systemServices?.auth, sessionKey, dependencies.secureCookies);
+  registerOrganizationDeletionRoutes(app, { store: systemServices?.organizationDeletion, systemActor,
+    confirmPassword: createSystemPasswordConfirmer(systemServices?.auth, passwordWork),
+    capability: dependencies.organizationDeletion ?? { schedulingEnabled: false, lifecycleMailAvailable: false } });
+  const sessionLive = sessionLiveUpdates(dependencies.notificationRealtime ?? null, app.log);
+  app.addHook("onClose", () => sessionLive.close());
   registerRootRoutes(app, { store: systemServices?.root, systemActor, gateway: rootGateway,
+    onMembershipChanged: sessionLive.changed,
     createOrganization: (userId, email, fullName, setup, requestId, options) =>
       dependencies.repository.createOrganization(userId, email, fullName, setup, requestId, options),
     // The same limits as the organization upload routes registered below.
@@ -186,6 +234,9 @@ export function buildApp(dependencies: AppDependencies) {
   const reviewerAiOrganizations = dependencies.reviewerAiOrganizations ?? new Set<string>();
   registerReviewerAiRoutes(app, dependencies.repository, dependencies.storage, dependencies.askArden ?? null,
     requestActor, uuidPattern, reviewerAiOrganizations);
+  const draftSummaryAiOrganizations = dependencies.draftSummaryAiOrganizations ?? new Set<string>();
+  registerDraftSummaryRoutes(app, dependencies.repository, dependencies.storage, dependencies.askArden ?? null,
+    requestActor, uuidPattern, draftSummaryAiOrganizations);
   registerSystemConsoleRoutes(app, systemServices?.console, systemActor, uuidPattern,
     dependencies.systemHealthProbe ?? (async () => ({
       auth: { status: "not_configured", latencyMs: null }, ardenAi: { status: "not_configured", latencyMs: null } })));
@@ -195,8 +246,11 @@ export function buildApp(dependencies: AppDependencies) {
     storage: dependencies.storage, requestActor, uuidPattern });
   registerUploadedPdfRoutes(app, { repository: dependencies.repository, storage: dependencies.storage, requestActor,
     uuidPattern, maxPdfBase64Length, decodePdf: decodePdfBase64 });
+  const privateLive = privateItemLiveUpdates(dependencies.repository.directShares, dependencies.notificationRealtime ?? null, app.log);
+  app.addHook("onClose", () => privateLive.close());
   if (dependencies.repository.directShares) {
-    registerDirectShareRoutes(app, { store: dependencies.repository.directShares, storage: dependencies.storage, requestActor, uuidPattern });
+    registerDirectShareRoutes(app, { store: dependencies.repository.directShares, storage: dependencies.storage, requestActor, uuidPattern,
+      onChanged: dependencies.notificationRealtime ? privateLive.changed : undefined });
   }
   const graphRelationshipService = dependencies.repository.graphRelationships
     ? new DocumentRelationshipService(dependencies.repository.graphRelationships)
@@ -208,19 +262,32 @@ export function buildApp(dependencies: AppDependencies) {
     uuidPattern,
   });
   const maintenanceMode = process.env.ARDEN_MAINTENANCE_ANALYSIS_ADAPTER;
-  const maintenanceAdapter = maintenanceMode === "http" || maintenanceMode === "http-provider"
+  const maintenanceAdapter = maintenanceMode === "http" || maintenanceMode === "http-provider" || maintenanceMode === "http-provider-v3"
     ? httpAnalysisAdapter(process.env.ARDEN_AI_URL ?? "", process.env.ARDEN_AI_SERVICE_TOKEN ?? "",
-      maintenanceMode === "http-provider" ? "provider" : "controlled")
+      maintenanceMode === "http-provider-v3" ? "provider-v3" : maintenanceMode === "http-provider" ? "provider" : "controlled")
     : process.env.ARDEN_MAINTENANCE_ANALYSIS_ADAPTER === "controlled"
     ? async (request: Parameters<typeof controlledAnalysisAdapter>[0]) => {
       const delay = Number(process.env.ARDEN_MAINTENANCE_ANALYSIS_DELAY_MS ?? 0);
       if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
       return controlledAnalysisAdapter(request);
     } : null;
-  registerMaintenanceRoutes(app, dependencies.repository.maintenance
+  const maintenanceSimilarityAdapter = maintenanceMode === "http-provider" || maintenanceMode === "http-provider-v3"
+    ? httpSimilarityAdapter(process.env.ARDEN_AI_URL ?? "", process.env.ARDEN_AI_SERVICE_TOKEN ?? "")
+    : null;
+  const maintenanceService = dependencies.repository.maintenance
     ? new MaintenanceCaseService(dependencies.repository.maintenance, maintenanceAdapter, (error) => app.log.warn({
-      operation: "MAINTENANCE_USAGE", errorType: error instanceof Error ? error.name : "Unknown" }, "AI telemetry write failed"))
-    : undefined, requestActor, uuidPattern);
+      operation: "MAINTENANCE_USAGE", errorType: error instanceof Error ? error.name : "Unknown" }, "AI telemetry write failed"), {
+      reviewerAiOrganizations: maintenanceMode === "http-provider" || maintenanceMode === "http-provider-v3"
+        ? reviewerAiOrganizations
+        : undefined,
+      asyncAnalysisWorker: true,
+      similarityAdapter: maintenanceSimilarityAdapter,
+    })
+    : undefined;
+  if (maintenanceService) {
+    app.addHook("onClose", () => maintenanceService.close());
+  }
+  registerMaintenanceRoutes(app, maintenanceService, requestActor, uuidPattern);
   app.setErrorHandler((error: FastifyError, request, reply) => {
     if (error.validation) {
       const isEmailError = error.validation.some((v) =>
@@ -241,6 +308,7 @@ export function buildApp(dependencies: AppDependencies) {
       }
       if (passwordIssue?.keyword === "minLength" && route !== "/api/v1/auth/sign-in" && passwordIssue.instancePath !== "/currentPassword") {
         const message = route === "/api/v1/auth/sign-up" || route === "/api/v1/auth/password"
+          || route === "/api/v1/invitations/:token/account"
           ? accountPasswordRequirementsMessage : "Password must be at least 8 characters long.";
         return reply.code(400).send(safeError("INVALID_PASSWORD", message, request.id));
       }
@@ -718,6 +786,7 @@ export function buildApp(dependencies: AppDependencies) {
           departmentId: membership.departmentId ?? null,
           departmentName: membership.departmentName ?? null,
           roleCodes: membership.roleCodes,
+          roleNames: membership.roleNames ?? [],
           canUsePrivateWorkspace: membership.canUsePrivateWorkspace,
           canReview: membership.canReview ?? false,
         })),
@@ -872,6 +941,35 @@ export function buildApp(dependencies: AppDependencies) {
     }
   });
 
+  // Decision 0050: Root removes any listed member; an IAM admin with Members removes ordinary members only.
+  app.post<{ Params: { organizationId: string; membershipId: string }; Body: { reason: string } }>("/api/v1/organizations/:organizationId/members/:membershipId/remove", {
+    schema: {
+      params: {
+        type: "object", required: ["organizationId", "membershipId"],
+        properties: { organizationId: { type: "string", pattern: uuidPattern }, membershipId: { type: "string", pattern: uuidPattern } },
+      },
+      body: { type: "object", additionalProperties: false, required: ["reason"], properties: { reason: { type: "string", maxLength: 4000 } } },
+    },
+  }, async (request, reply) => {
+    const context = await requestActor(request, reply);
+    if (!context) return;
+    const reason = request.body.reason.trim();
+    if (!reason || [...reason].length > 1000) {
+      return reply.code(400).send(safeError("INVALID_REASON", "Enter a reason of up to 1000 characters.", request.id));
+    }
+    try {
+      const outcome = await dependencies.repository.removeMember(context.userId, request.params.organizationId, request.params.membershipId, reason, request.id);
+      if (outcome === "NOT_FOUND") return reply.code(404).send(resourceNotAvailable(request.id));
+      if (outcome === "NOT_ALLOWED") {
+        return reply.code(409).send(safeError("MEMBER_REMOVAL_NOT_ALLOWED", "You can't remove yourself, and only Root can remove an organization admin.", request.id));
+      }
+      return reply.code(200).send({ membershipId: request.params.membershipId, status: "removed" });
+    } catch (error) {
+      request.log.error({ errorType: safeErrorType(error), requestId: request.id }, "Member removal failed");
+      return reply.code(500).send(safeError("INTERNAL_ERROR", "The request could not be completed.", request.id));
+    }
+  });
+
   app.post<{ Params: { organizationId: string }; Body: { departmentId?: string | null; email: string } }>("/api/v1/organizations/:organizationId/invitations", {
     schema: {
       params: { type: "object", required: ["organizationId"], properties: { organizationId: { type: "string", pattern: uuidPattern } } },
@@ -1000,16 +1098,91 @@ export function buildApp(dependencies: AppDependencies) {
         reply.header("set-cookie", clearPendingInvitationCookie(dependencies.secureCookies));
         return reply.code(404).send(safeError("INVITATION_NOT_AVAILABLE", "This invitation is invalid, has expired, or has already been accepted.", request.id));
       }
+      let accountStatus: InvitationAccountStatus | undefined;
+      if (dependencies.invitationAccountAdmin) {
+        try {
+          accountStatus = await dependencies.invitationAccountAdmin.accountStatus(invitation.email);
+        } catch (error) {
+          // Fail open to the combined sign-in/registration screen rather than guessing.
+          request.log.warn({ errorType: safeErrorType(error), requestId: request.id }, "Invitation account lookup failed");
+        }
+      }
       reply.header("set-cookie", pendingInvitationCookie(request.params.token, dependencies.secureCookies));
       return reply.code(200).send({
         organizationName: invitation.organizationName,
         email: invitation.email,
         expiresAt: invitation.expiresAt.toISOString(),
+        ...(accountStatus ? { accountStatus } : {}),
       });
     } catch (error) {
       request.log.error({ errorType: safeErrorType(error), requestId: request.id }, "Invitation lookup failed");
       return reply.code(500).send(safeError("INTERNAL_ERROR", "The request could not be completed.", request.id));
     }
+  });
+
+  app.post<{ Params: { token: string }; Body: { fullName: string; password: string } }>("/api/v1/invitations/:token/account", {
+    schema: {
+      params: {
+        type: "object", additionalProperties: false, required: ["token"],
+        properties: { token: { type: "string", minLength: 43, maxLength: 43, pattern: "^[A-Za-z0-9_-]+$" } },
+      },
+      body: {
+        type: "object", additionalProperties: false, required: ["fullName", "password"],
+        properties: {
+          fullName: { type: "string", minLength: 1, maxLength: 200 },
+          password: { type: "string", minLength: 8, maxLength: accountPasswordMaximumLength },
+        },
+      },
+    },
+  }, async (request, reply) => {
+    // Decision 0038: the pending invitation token proves control of the invited mailbox, so the
+    // account is created already confirmed for the invitation's own address, with no confirmation email.
+    const accountAdmin = dependencies.invitationAccountAdmin;
+    if (!dependencies.auth || !accountAdmin) return authUnavailable(reply, request);
+    const fullName = request.body.fullName.trim();
+    if (!fullName) return reply.code(400).send(safeError("INVALID_FULL_NAME", "Enter your name.", request.id));
+    if (!meetsAccountPasswordRequirements(request.body.password)) {
+      return reply.code(400).send(safeError("INVALID_PASSWORD", accountPasswordRequirementsMessage, request.id));
+    }
+    const tokenHash = hashInvitationToken(request.params.token);
+    let invitedEmail: string;
+    try {
+      const invitation = await dependencies.repository.getInvitationByToken(tokenHash);
+      if (!invitation) {
+        reply.header("set-cookie", clearPendingInvitationCookie(dependencies.secureCookies));
+        return reply.code(404).send(safeError("INVITATION_NOT_AVAILABLE", "This invitation is invalid, has expired, or has already been accepted.", request.id));
+      }
+      invitedEmail = invitation.email.trim().toLowerCase();
+    } catch (error) {
+      request.log.error({ errorType: safeErrorType(error), requestId: request.id }, "Invitation lookup failed");
+      return reply.code(500).send(safeError("INTERNAL_ERROR", "The request could not be completed.", request.id));
+    }
+    const locked = signInThrottle.state(invitedEmail);
+    if (locked) {
+      reply.header("Retry-After", String(locked.retryAfterSeconds));
+      return reply.code(429).send(safeError("TOO_MANY_ATTEMPTS", "Too many attempts. Wait a moment and try again.", request.id));
+    }
+    try {
+      await accountAdmin.createConfirmedAccount({ email: invitedEmail, password: request.body.password, fullName });
+    } catch (error) {
+      if (error instanceof Error && error.message === "USER_ALREADY_EXISTS") {
+        return reply.code(409).send(safeError("ACCOUNT_ALREADY_EXISTS", "An account already exists for this invitation. Sign in to accept it.", request.id));
+      }
+      if (error instanceof Error && error.message === "SIGNUP_REJECTED") {
+        signInThrottle.recordFailure(invitedEmail);
+        return reply.code(400).send(safeError("ACCOUNT_SETUP_UNAVAILABLE", "Account setup could not be completed. Try a different password.", request.id));
+      }
+      if (error instanceof Error && error.message === "ACCOUNT_SETUP_UNCONFIRMED") {
+        request.log.error({ errorType: safeErrorType(error), requestId: request.id }, "Invitation account creation outcome unknown");
+        return reply.code(503).send(safeError("ACCOUNT_SETUP_UNCONFIRMED", "Account setup could not be confirmed. Try again; if the account was created, you will be asked to sign in.", request.id));
+      }
+      request.log.error({ errorType: safeErrorType(error), requestId: request.id }, "Invitation account creation failed");
+      return authUnavailable(reply, request);
+    }
+    signInThrottle.clear(invitedEmail);
+    // No session is issued here: the person signs in next, and that sign-in accepts the invitation.
+    reply.header("set-cookie", pendingInvitationCookie(request.params.token, dependencies.secureCookies));
+    return reply.code(201).send({ created: true });
   });
 
   app.post<{ Body: { token: string } }>("/api/v1/invitations/accept", {
@@ -1089,6 +1262,7 @@ export function buildApp(dependencies: AppDependencies) {
         idempotencyKey: request.headers["idempotency-key"] as string,
         expectedSource: source,
         copiedContent: copied,
+        suggestedType: isPdf ? null : suggestedKnowledgeType(semanticBody),
         requestId: request.id,
       });
       if (result.kind === "unavailable" || result.kind === "idempotency-conflict") {
@@ -1267,18 +1441,22 @@ export function buildApp(dependencies: AppDependencies) {
     }
   });
 
-  app.get<{ Params: { organizationId: string } }>("/api/v1/organizations/:organizationId/knowledge/drafts", {
+  app.get<{ Params: { organizationId: string }; Querystring: DraftsPublishingQuery }>("/api/v1/organizations/:organizationId/knowledge/drafts", {
     schema: { params: { type: "object", required: ["organizationId"], properties: {
       organizationId: { type: "string", pattern: uuidPattern },
-    } } },
+    } }, querystring: draftsPublishingQuerySchema },
   }, async (request, reply) => {
     const context = await requestActor(request, reply);
     if (!context) return;
     try {
-      const drafts = await dependencies.repository.listKnowledgeDrafts(context.userId, request.params.organizationId);
+      const cursor = request.query.cursor ? decodeCursor(request.query.cursor, true) : null;
+      if (request.query.cursor && !cursor) return reply.code(400).send(safeError("INVALID_REQUEST", "The cursor is invalid.", request.id));
+      const limit = Number(request.query.limit ?? 100);
+      const scope = request.query.scope ?? "MY";
+      const drafts = await dependencies.repository.listKnowledgeDrafts(context.userId, request.params.organizationId, { limit, cursor }, scope);
       if (!drafts) return reply.code(404).send(resourceNotAvailable(request.id));
       reply.header("Cache-Control", "no-store");
-      return { items: drafts.map(representSharedDraftSummary) };
+      return representPublishingPage(drafts, limit, representSharedDraftSummary);
     } catch (error) {
       request.log.error({ errorType: safeErrorType(error), requestId: request.id }, "Shared draft list failed");
       return reply.code(500).send(safeError("INTERNAL_ERROR", "The request could not be completed.", request.id));
@@ -1396,6 +1574,82 @@ export function buildApp(dependencies: AppDependencies) {
       }
     });
 
+  // Decision 0044: reset an unfinished update draft on a published document back to current_publication.
+  app.post<{ Params: { organizationId: string; draftId: string } }>(
+    "/api/v1/organizations/:organizationId/knowledge/drafts/:draftId/discard-update", {
+      schema: {
+        params: { type: "object", required: ["organizationId", "draftId"], properties: {
+          organizationId: { type: "string", pattern: uuidPattern }, draftId: { type: "string", pattern: uuidPattern },
+        } },
+        headers: { type: "object", properties: { "if-match": { type: "string", maxLength: 64 } } },
+      },
+    }, async (request, reply) => {
+      const context = await requestActor(request, reply);
+      if (!context) return;
+      const expectedVersion = parseEtag(request.headers["if-match"]);
+      if (expectedVersion === "missing") return reply.code(428).send(safeError("PRECONDITION_REQUIRED", "Reload the draft before discarding.", request.id));
+      if (expectedVersion === null) return reply.code(400).send(safeError("INVALID_REQUEST", "The version precondition is invalid.", request.id));
+      if (!dependencies.repository.discardUpdateDraft) {
+        return reply.code(404).send(resourceNotAvailable(request.id));
+      }
+      try {
+        const result = await dependencies.repository.discardUpdateDraft(context.userId,
+          request.params.organizationId, request.params.draftId, expectedVersion, request.id);
+        if (result.kind === "not-found") return reply.code(404).send(resourceNotAvailable(request.id));
+        if (result.kind === "conflict") return reply.code(412).send(safeError("VERSION_CONFLICT", "This draft changed. Reload before discarding.", request.id));
+        if (result.kind === "locked") return reply.code(409).send(safeError("DRAFT_LOCKED", "Another teammate is actively editing this update draft.", request.id));
+        if (result.kind === "pending-review") return reply.code(409).send(safeError("PENDING_REVIEW", "Withdraw the pending submission before discarding the update draft.", request.id));
+        if (result.kind === "not-published") return reply.code(409).send(safeError("DRAFT_NOT_PUBLISHED", "Unpublished drafts use delete instead of discard update.", request.id));
+        if (result.replacedSourceUri) await eraseReplaced([result.replacedSourceUri], request);
+        reply.header("Cache-Control", "no-store");
+        reply.header("ETag", etag(result.currentVersion));
+        return { discarded: true, currentVersion: result.currentVersion };
+      } catch (error) {
+        request.log.error({ errorType: safeErrorType(error), requestId: request.id }, "Update draft discard failed");
+        return reply.code(500).send(safeError("INTERNAL_ERROR", "The request could not be completed.", request.id));
+      }
+    });
+
+  // Decision 0044: explicit audited Owner Department transfer for published documents (IAM_DOCUMENT_GOVERNANCE or Root).
+  app.post<{ Params: { organizationId: string; documentId: string }; Body: { targetDepartmentId: string; reason: string } }>(
+    "/api/v1/organizations/:organizationId/knowledge/documents/:documentId/transfer-department", {
+      schema: {
+        params: { type: "object", required: ["organizationId", "documentId"], properties: {
+          organizationId: { type: "string", pattern: uuidPattern }, documentId: { type: "string", pattern: uuidPattern },
+        } },
+        body: { type: "object", additionalProperties: false, required: ["targetDepartmentId", "reason"], properties: {
+          targetDepartmentId: { type: "string", pattern: uuidPattern },
+          reason: { type: "string", minLength: 1, maxLength: 1000 },
+        } },
+      },
+    }, async (request, reply) => {
+      const context = await requestActor(request, reply);
+      if (!context) return;
+      if (!dependencies.repository.transferDocumentOwnerDepartment) {
+        return reply.code(404).send(resourceNotAvailable(request.id));
+      }
+      try {
+        const result = await dependencies.repository.transferDocumentOwnerDepartment(context.userId,
+          request.params.organizationId, request.params.documentId,
+          request.body.targetDepartmentId, request.body.reason, request.id);
+        if (result.kind === "not-found") return reply.code(404).send(resourceNotAvailable(request.id));
+        if (result.kind === "invalid-reason") return reply.code(400).send(safeError("INVALID_REQUEST", "Give a reason of 1 to 1000 characters.", request.id));
+        if (result.kind === "invalid-department") return reply.code(400).send(safeError("INVALID_DEPARTMENT", "Choose an active department in this organization.", request.id));
+        if (result.kind === "not-published") return reply.code(409).send(safeError("NOT_PUBLISHED", "Only published documents can transfer Owner Department.", request.id));
+        if (result.kind === "pending-review") return reply.code(409).send(safeError("PENDING_REVIEW", "Resolve or withdraw pending review submissions before transferring Owner Department.", request.id));
+        if (result.kind === "preparing") return reply.code(409).send(safeError("PUBLICATION_PREPARING", "Wait for the current publication activation to complete before transferring Owner Department.", request.id));
+        reply.header("Cache-Control", "no-store");
+        return {
+          transferred: result.kind === "transferred",
+          previousDepartmentId: result.previousDepartmentId,
+          targetDepartmentId: result.targetDepartmentId,
+        };
+      } catch (error) {
+        request.log.error({ errorType: safeErrorType(error), requestId: request.id }, "Owner department transfer failed");
+        return reply.code(500).send(safeError("INTERNAL_ERROR", "The request could not be completed.", request.id));
+      }
+    });
+
   app.patch<{ Params: { organizationId: string; draftId: string }; Body: SharedDraftPatch & { pdfBase64?: string } }>(
     "/api/v1/organizations/:organizationId/knowledge/drafts/:draftId", {
       bodyLimit: maxPdfBase64Length + maxBodyBytes,
@@ -1474,6 +1728,19 @@ export function buildApp(dependencies: AppDependencies) {
         if (result.kind !== "updated") {
           if (stored) await dependencies.storage.remove(stored.sourceUri);
           if (result.kind === "conflict") return reply.code(412).send(safeError("VERSION_CONFLICT", "This draft changed. Reload it before saving again.", request.id));
+          if (result.kind === "locked") {
+            const editorLabel = result.activeEditorDisplayName ?? "—";
+            return reply.code(409).send({
+              error: {
+                code: "DRAFT_LOCKED",
+                message: `Currently being edited by ${editorLabel}.`,
+                activeEditorDisplayName: result.activeEditorDisplayName,
+                activeEditorUpdatedAt: result.activeEditorUpdatedAt,
+                activeEditorStale: result.activeEditorStale,
+                requestId: request.id,
+              },
+            });
+          }
           if (result.kind === "invalid-metadata") return reply.code(400).send(safeError("INVALID_METADATA", "The draft metadata is invalid.", request.id));
           if (result.kind === "invalid-target-readers") {
             return reply.code(400).send({ error: { code: "INVALID_TARGET_READERS", message: result.reason,
@@ -1497,11 +1764,12 @@ export function buildApp(dependencies: AppDependencies) {
       }
     });
 
-  app.post<{ Params: { organizationId: string; draftId: string } }>(
-    "/api/v1/organizations/:organizationId/knowledge/drafts/:draftId/submit", {
+  app.post<{ Params: { organizationId: string; draftId: string; correctionRequestId?: string } }>(
+    "/api/v1/organizations/:organizationId/knowledge/drafts/:draftId/submit/:correctionRequestId?", {
       schema: {
         params: { type: "object", required: ["organizationId", "draftId"], properties: {
           organizationId: { type: "string", pattern: uuidPattern }, draftId: { type: "string", pattern: uuidPattern },
+          correctionRequestId: { type: "string", pattern: uuidPattern },
         } },
         headers: { type: "object", required: ["idempotency-key"], properties: {
           "idempotency-key": { type: "string", pattern: uuidPattern },
@@ -1537,9 +1805,24 @@ export function buildApp(dependencies: AppDependencies) {
         }
         const result = await dependencies.repository.submitKnowledgeDraft(context.userId,
           request.params.organizationId, request.params.draftId, expectedVersion,
-          request.headers["idempotency-key"] as string, request.id);
+          request.headers["idempotency-key"] as string, request.id, request.params.correctionRequestId?.toLowerCase());
+        if (result.kind === "correction-conflict") return reply.code(409).send(safeError(
+          "CORRECTION_CONFLICT", "This correction request changed. Reopen the draft to check its status.", request.id));
         if (result.kind === "not-found") return reply.code(404).send(resourceNotAvailable(request.id));
         if (result.kind === "conflict") return reply.code(409).send(safeError("SUBMISSION_CONFLICT", "Reload this draft and its review status.", request.id));
+        if (result.kind === "locked") {
+          const editorLabel = result.activeEditorDisplayName ?? "—";
+          return reply.code(409).send({
+            error: {
+              code: "DRAFT_LOCKED",
+              message: `Currently being edited by ${editorLabel}.`,
+              activeEditorDisplayName: result.activeEditorDisplayName,
+              activeEditorUpdatedAt: result.activeEditorUpdatedAt,
+              activeEditorStale: result.activeEditorStale,
+              requestId: request.id,
+            },
+          });
+        }
         if (result.kind === "not-ready") return reply.code(409).send(safeError("DRAFT_NOT_READY", "Complete document details and readers, then save before submitting.", request.id));
         reply.header("Cache-Control", "no-store");
         return reply.code(result.kind === "submitted" ? 201 : 200).send(representSubmission(result.submission));
@@ -1803,6 +2086,8 @@ export function buildApp(dependencies: AppDependencies) {
           "This failure cannot be fixed by trying again.", request.id));
         if (result.kind === "superseded") return reply.code(409).send(safeError("PUBLICATION_SUPERSEDED",
           "A newer version of this document is already published.", request.id));
+        if (result.kind === "correction-ended") return reply.code(409).send(safeError("CORRECTION_ENDED",
+          "The maintenance correction ended. Open the draft to check for a new request.", request.id));
         reply.header("Cache-Control", "no-store");
         return representSubmission(result.submission);
       } catch (error) {
@@ -1924,18 +2209,21 @@ export function buildApp(dependencies: AppDependencies) {
     }
   });
 
-  app.get<{ Params: { organizationId: string } }>("/api/v1/organizations/:organizationId/knowledge/submissions", {
+  app.get<{ Params: { organizationId: string }; Querystring: PublishingQuery }>("/api/v1/organizations/:organizationId/knowledge/submissions", {
     schema: { params: { type: "object", required: ["organizationId"], properties: {
       organizationId: { type: "string", pattern: uuidPattern },
-    } } },
+    } }, querystring: publishingQuerySchema },
   }, async (request, reply) => {
     const context = await requestActor(request, reply);
     if (!context) return;
     try {
-      const submissions = await dependencies.repository.listKnowledgeSubmissions(context.userId, request.params.organizationId);
+      const cursor = request.query.cursor ? decodeCursor(request.query.cursor, true) : null;
+      if (request.query.cursor && !cursor) return reply.code(400).send(safeError("INVALID_REQUEST", "The cursor is invalid.", request.id));
+      const limit = Number(request.query.limit ?? 100);
+      const submissions = await dependencies.repository.listKnowledgeSubmissions(context.userId, request.params.organizationId, { limit, cursor });
       if (!submissions) return reply.code(404).send(resourceNotAvailable(request.id));
       reply.header("Cache-Control", "no-store");
-      return { items: submissions.map(representSubmission) };
+      return representPublishingPage(submissions, limit, representSubmission);
     } catch (error) {
       request.log.error({ errorType: safeErrorType(error), requestId: request.id }, "Knowledge submission list failed");
       return reply.code(500).send(safeError("INTERNAL_ERROR", "The request could not be completed.", request.id));
@@ -2237,6 +2525,7 @@ export function buildApp(dependencies: AppDependencies) {
         && matchesPublicationScope(item.targetReaders?.mode, scope)
         && (scope !== "SHARED" || !item.authoredByActor));
       return { items: readable.map(({ sourceUri: _sourceUri, authoredByActor: _authoredByActor, targetReaders, ...item }) => ({ ...item,
+        ...(item.management?.summary ? { summary: item.management.summary } : {}),
         targetReaders: representReaderMode(targetReaders),
         publishedAt: item.publishedAt.toISOString(), validFrom: item.validFrom.toISOString(),
         validUntil: item.validUntil?.toISOString() ?? null })) };
@@ -2324,8 +2613,15 @@ export function buildApp(dependencies: AppDependencies) {
         reply.header("Cache-Control", "no-store");
         return { id: publication.id, draftId: publication.draftId, title: publication.title,
           isAuthor: stillAuthorized.authoredByActor ?? false,
+          authorName: stillAuthorized.authorName ?? null,
+          originalAuthorId: stillAuthorized.originalAuthorId ?? null,
+          originalAuthorDisplayName: stillAuthorized.originalAuthorDisplayName ?? null,
+          contributors: stillAuthorized.contributors ?? [],
+          canUpdate: stillAuthorized.canUpdate ?? false,
+          ...(stillAuthorized.activeEditor ? { activeEditor: stillAuthorized.activeEditor } : {}),
           earlier: publication.earlier ?? false, currentPublishedVersionId: publication.currentPublishedVersionId ?? publication.id,
           management: publication.management,
+          ...(publication.management?.summary ? { summary: publication.management.summary } : {}),
           canEditRelationships,
           classification: publication.classification,
           responsibleDepartmentId: publication.responsibleDepartmentId,
@@ -2467,6 +2763,7 @@ export function buildApp(dependencies: AppDependencies) {
         if (stored) await dependencies.storage.remove(stored.sourceUri);
         return reply.code(409).send(safeError("PDF_ITEM_NOT_EDITABLE", "A PDF can't be edited as text. Rename it or replace the file.", request.id));
       }
+      privateLive.saved(context.userId, organizationId, draftId);
       await eraseReplaced(result.replacedSourceUris, request);
       const representation = await representDraft(result.draft, dependencies.storage);
       reply.header("ETag", etag(result.draft.currentVersion));
@@ -2601,6 +2898,7 @@ export function buildApp(dependencies: AppDependencies) {
         if (update.kind === "wrong-kind") return reply.code(409).send(safeError("NOT_A_PDF_ITEM", "Only a PDF item can take a PDF file.", request.id));
         return reply.code(404).send(resourceNotAvailable(request.id));
       }
+      privateLive.saved(context.userId, organizationId, draftId);
       await eraseReplaced(update.replacedSourceUris, request);
       reply.header("ETag", etag(update.draft.currentVersion));
       return representPrivateNote(update.draft, "");
@@ -2838,6 +3136,10 @@ async function readKnowledgeContent(storage: PrivateContentStorage, sourceUri: s
 function representSharedDraft(draft: SharedKnowledgeDraft, body: string) {
   return {
     management: draft.management, hasPublishedVersion: draft.hasPublishedVersion,
+    ...(draft.isOriginalAuthor !== undefined ? { isOriginalAuthor: draft.isOriginalAuthor } : {}),
+    ...(draft.originalAuthorDisplayName !== undefined ? { originalAuthorDisplayName: draft.originalAuthorDisplayName } : {}),
+    ...(draft.activeEditor !== undefined ? { activeEditor: draft.activeEditor } : {}),
+    ...(draft.canDiscardUpdate !== undefined ? { canDiscardUpdate: draft.canDiscardUpdate } : {}),
     id: draft.id,
     organizationId: draft.organizationId,
     title: draft.title,
@@ -2862,6 +3164,10 @@ function representSharedDraft(draft: SharedKnowledgeDraft, body: string) {
 function representSharedDraftSummary(draft: SharedKnowledgeDraft) {
   return {
     canDelete: draft.canDelete ?? false,
+    ...(draft.isOriginalAuthor !== undefined ? { isOriginalAuthor: draft.isOriginalAuthor } : {}),
+    ...(draft.originalAuthorDisplayName !== undefined ? { originalAuthorDisplayName: draft.originalAuthorDisplayName } : {}),
+    ...(draft.activeEditor !== undefined ? { activeEditor: draft.activeEditor } : {}),
+    ...(draft.canDiscardUpdate !== undefined ? { canDiscardUpdate: draft.canDiscardUpdate } : {}),
     management: draft.management, hasPublishedVersion: draft.hasPublishedVersion,
     id: draft.id,
     organizationId: draft.organizationId,
@@ -2952,7 +3258,17 @@ function encodeCursor(cursor: DraftCursor): string {
   return Buffer.from(JSON.stringify(cursor), "utf8").toString("base64url");
 }
 
-function decodeCursor(value: string): DraftCursor | null {
+function representPublishingPage<T extends { id: string; listCursorAt?: string }, R>(
+  rows: T[], limit: number, represent: (row: T) => R,
+) {
+  const items = rows.slice(0, limit).map(represent);
+  const last = rows[limit - 1];
+  return rows.length > limit && last?.listCursorAt
+    ? { items, nextCursor: encodeCursor({ updatedAt: last.listCursorAt, draftId: last.id }) }
+    : { items };
+}
+
+function decodeCursor(value: string, exactTimestamp = false): DraftCursor | null {
   if (value.length > 1024 || !/^[A-Za-z0-9_-]+$/.test(value)) return null;
   try {
     const parsed: unknown = JSON.parse(Buffer.from(value, "base64url").toString("utf8"));
@@ -2960,7 +3276,10 @@ function decodeCursor(value: string): DraftCursor | null {
     const record = parsed as Record<string, unknown>;
     if (typeof record.updatedAt !== "string" || !Number.isFinite(Date.parse(record.updatedAt))) return null;
     if (typeof record.draftId !== "string" || !new RegExp(uuidPattern, "i").test(record.draftId)) return null;
-    return { updatedAt: new Date(record.updatedAt).toISOString(), draftId: record.draftId };
+    const normalized = new Date(record.updatedAt).toISOString();
+    if (exactTimestamp && (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/.test(record.updatedAt)
+      || `${record.updatedAt.slice(0, 23)}Z` !== normalized)) return null;
+    return { updatedAt: exactTimestamp ? record.updatedAt : normalized, draftId: record.draftId };
   } catch {
     return null;
   }

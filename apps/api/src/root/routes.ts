@@ -53,6 +53,7 @@ export function registerRootRoutes(app: FastifyInstance, options: {
   systemActor: SystemActorResolver;
   gateway: RootGateway;
   createOrganization: RootOrganizationCreator;
+  onMembershipChanged?: (organizationId: string, membershipId: string) => void;
   /** Organization upload routes (path relative to `/api/v1/organizations/:organizationId/`). */
   uploadRoutes?: readonly RootUploadRoute[];
 }) {
@@ -73,7 +74,7 @@ export function registerRootRoutes(app: FastifyInstance, options: {
       if (error.code === "ORGANIZATION_UNAVAILABLE") return reply.code(404).send(safeError("RESOURCE_NOT_AVAILABLE",
         "This resource is not available.", request.id));
       if (error.code === "INVALID_PERMISSION") return reply.code(400).send(safeError("INVALID_PERMISSION",
-        "Choose permissions from the IAM list.", request.id));
+        "Choose permissions from the Organization admin list.", request.id));
       return reply.code(403).send(safeError("ROOT_UNAVAILABLE", "Root access is not available for this account.", request.id));
     }
     request.log.error({ requestId: request.id, errorType: error instanceof Error ? error.name : typeof error },
@@ -164,6 +165,7 @@ export function registerRootRoutes(app: FastifyInstance, options: {
           request.params.membershipId, request.body.permissions, request.id);
         if (!updated) return reply.code(404).send(safeError("RESOURCE_NOT_AVAILABLE", "This resource is not available.",
           request.id));
+        options.onMembershipChanged?.(request.params.organizationId, request.params.membershipId);
         return reply.code(204).send();
       } catch (error) { return failure(error, request, reply); }
     });

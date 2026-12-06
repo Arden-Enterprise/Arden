@@ -15,7 +15,13 @@ from arden_ai.application.writing import (
     Writer,
     WritingTextOutput,
 )
-from arden_ai.contracts.writing import WritingRequest, WritingResponse
+from arden_ai.contracts.writing import (
+    NoteRewritePlan,
+    OrganizeNoteRequest,
+    RewriteRequest,
+    WritingRequest,
+    WritingResponse,
+)
 from arden_ai.infrastructure.settings import Settings
 from arden_ai.infrastructure.writing import OpenAIWritingProvider
 from arden_ai.presentation.api import create_api
@@ -26,9 +32,94 @@ class Provider:
         self.output = output
         self.calls = 0
 
-    async def generate(self, request: WritingRequest) -> object:
+    async def generate(self, request: WritingRequest | RewriteRequest) -> object:
         self.calls += 1
         return {"source_quote": "", **self.output}
+
+
+class OrganizationProvider(Provider):
+    def __init__(self, sections: object) -> None:
+        super().__init__({})
+        self.sections = sections
+
+    async def organize(self, request: OrganizeNoteRequest) -> object:
+        self.calls += 1
+        return {"sections": self.sections}
+
+
+def test_organize_note_contract_on_the_writing_route() -> None:
+    fixture = json.loads(
+        (Path(__file__).parent / "fixtures/organize-note-v1.json").read_text(encoding="utf-8")
+    )
+    provider = OrganizationProvider(fixture["response"]["sections"])
+    client = TestClient(create_api(service_token=SecretStr("secret"), writer=Writer(provider)))
+    response = client.post(
+        "/v1/writing-actions", json=fixture["request"], headers={"Authorization": "Bearer secret"}
+    )
+    assert response.status_code == 200
+    assert response.json() == fixture["response"]
+
+
+def test_long_note_rewrite_batches_cover_every_segment_and_use_own_output_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    batches: list[dict] = []
+
+    class Model:
+        def __init__(self, **kwargs: object) -> None:
+            assert kwargs["max_completion_tokens"] == 4_096
+
+        def model_copy(self, *, update: dict) -> "Model":
+            assert update["max_tokens"] == 12_288
+            return self
+
+        def with_structured_output(self, schema: type, **kwargs: object) -> "Model":
+            assert kwargs["strict"] is True
+            return self
+
+        async def ainvoke(self, messages: list) -> NoteRewritePlan:
+            batch = json.loads(messages[1].content)
+            batches.append(batch)
+            return NoteRewritePlan.model_validate({
+                "changes": [
+                    {"id": segment["id"], "text": "Nội dung đã chỉnh."}
+                    for segment in batch["passages"] if segment["editable"]
+                ],
+            })
+
+    monkeypatch.setattr("arden_ai.infrastructure.writing.ChatOpenAI", Model)
+    service = Writer(OpenAIWritingProvider(Settings(openai_api_key=SecretStr("local"))))
+    client = TestClient(create_api(service_token=SecretStr("secret"), writer=service))
+    segments = [
+        {"id": f"R{index}", "text": "Xác nhận quy trình khôi phục. " * 120, "editable": index != 1}
+        for index in range(1, 12)
+    ]
+    response = client.post("/v1/writing-actions", headers={"Authorization": "Bearer secret"}, json={
+        "requestId": str(uuid4()), "action": "REWRITE_NOTE", "scope": "PAGE",
+        "title": "Ghi chú bắt đầu ca", "instruction": "Viết dễ hiểu hơn.", "segments": segments,
+    })
+    assert response.status_code == 200
+    assert len(batches) > 1
+    assert [item["id"] for batch in batches for item in batch["passages"]] == [
+        item["id"] for item in segments
+    ]
+    assert all(batch["title"] == "Ghi chú bắt đầu ca" for batch in batches)
+    assert [item["id"] for item in response.json()["changes"]] == [
+        item["id"] for item in segments if item["editable"]
+    ]
+
+
+@pytest.mark.parametrize("source_ids", [["S1"], ["S1", "S1"], ["S1", "S3"]])
+def test_organize_plan_requires_exact_source_coverage(source_ids: list[str]) -> None:
+    input_note = OrganizeNoteRequest.model_validate({
+        "requestId": str(uuid4()),
+        "action": "ORGANIZE",
+        "sources": [{"id": "S1", "text": "One point."}, {"id": "S2", "text": "Second point."}],
+    })
+    sections = [{"heading": "Note", "layout": "KEEP", "sourceIds": source_ids}]
+    provider = OrganizationProvider(sections)
+    with pytest.raises(InvalidWritingOutput):
+        asyncio.run(Writer(provider).organize(input_note))
 
 
 def request(action: str, text: str = "A long sentence.") -> WritingRequest:
@@ -81,7 +172,7 @@ def test_protected_links_and_code_cannot_change() -> None:
 def test_no_change_message_does_not_need_to_repeat_protected_content() -> None:
     source = request("IMPROVE", "See [guide](https://example.test).")
     result = asyncio.run(
-        Writer(Provider({"status": "UNCHANGED", "text": "No changes needed."})).run(source)
+        Writer(Provider({"status": "UNCHANGED", "text": "Không cần chỉnh sửa."})).run(source)
     )
     assert result.status == "UNCHANGED" and result.text == "No changes needed."
 
@@ -162,6 +253,26 @@ def test_writing_golden_fixture_matches_schema() -> None:
     request_value = WritingRequest.model_validate(fixture["request"])
     response_value = WritingResponse.model_validate(fixture["response"])
     assert request_value.request_id == response_value.request_id
+
+
+def test_rewrite_contract_checks_instruction_and_single_inline_output() -> None:
+    fixture_path = Path(__file__).parent / "fixtures/rewrite-v1.json"
+    fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+    provider = Provider({"status": "CHANGED", "text": fixture["response"]["text"]})
+    client = TestClient(create_api(service_token=SecretStr("secret"), writer=Writer(provider)))
+    headers = {"Authorization": "Bearer secret"}
+    for change in ({"scope": "PAGE"}, {"instruction": ""}, {"instruction": "📘" * 501}):
+        invalid = client.post(
+            "/v1/writing-actions", json={**fixture["request"], **change}, headers=headers
+        )
+        assert invalid.status_code == 422
+    assert provider.calls == 0
+    response = client.post("/v1/writing-actions", json=fixture["request"], headers=headers)
+    assert response.status_code == 200
+    assert response.json() == fixture["response"]
+    provider.output["text"] = "First line.\nSecond line."
+    invalid_output = client.post("/v1/writing-actions", json=fixture["request"], headers=headers)
+    assert invalid_output.status_code == 502
 
 
 def test_provider_keeps_document_in_human_data_and_disables_storage(monkeypatch) -> None:

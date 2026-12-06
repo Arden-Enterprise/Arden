@@ -7,7 +7,7 @@ export const ardenAiMark = new URL("../assets/arden-logo-white.png", import.meta
 export type ReaderAiTask = "summary" | "question";
 
 const tasks: { task: ReaderAiTask; label: string }[] = [
-  { task: "summary", label: "Summary" },
+  { task: "summary", label: "Key takeaways" },
   { task: "question", label: "Ask" },
 ];
 
@@ -51,7 +51,7 @@ export function ReaderAiPanel({ id, title, versionLabel, task, onTask, onClose, 
     {task === null ? <div className="reader-ai-launcher">
       <button type="button" className="reader-ai-task" onClick={() => onTask("summary")}>
         <span className="reader-ai-task-icon"><Icon name="document" size={15} /></span>
-        <strong>Summarize</strong>
+        <strong>Key takeaways</strong>
       </button>
       <button type="button" className="reader-ai-task" onClick={() => onTask("question")}>
         <span className="reader-ai-task-icon"><Icon name="chat" size={15} /></span>

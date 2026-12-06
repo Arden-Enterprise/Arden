@@ -1,5 +1,5 @@
 %% Flow 4 — Knowledge Maintenance, Unified Notifications & Audit (8 Flow 4 tables + anchors).
-%% Derived visual reference from SQL migrations 0001-0092 (staging 57b09d8, 2026-11-29).
+%% Derived through migration 0121 (staging base ae7d69e9, 2026-12-06). Correction requests reuse case_event and review_submission.
 %% Specs and SQL migrations are the source of truth; this ERD is a derived view.
 %% Render monochrome PNG/SVG with ../mermaid-erd-style.json.
 erDiagram
@@ -25,6 +25,7 @@ erDiagram
     }
     review_submission {
         uuid id PK
+        uuid correction_request_id FK, UK "nullable"
     }
     review_decision {
         uuid id PK
@@ -43,10 +44,16 @@ erDiagram
         uuid review_department_id FK
         uuid author_id FK
         uuid assignee_id FK "nullable"
-        text reporter_status
-        text outcome "nullable"
+        text classification
+        integer anchor_page "nullable"
+        text anchor_passage "nullable"
+        text reporter_status "Submitted, In Progress, Resolved"
+        text outcome "nullable; NO_CHANGE_NEEDED, UPDATED, WITHDRAWN"
         uuid remedy_version_id FK "nullable"
         uuid remedy_request_id FK "nullable"
+        uuid correction_request_id FK "nullable; current handoff"
+        uuid correction_owner_id FK "nullable; eligible maintainer"
+        boolean correction_was_published
         integer revision
     }
     case_event {
@@ -55,9 +62,10 @@ erDiagram
         uuid case_id FK
         bigint sequence
         uuid actor_id FK "nullable"
-        text event_type
+        text event_type "0112 (ADR 0046) added LINK_UPDATED"
         text visibility
         uuid source_report_id "nullable"
+        jsonb details "nullable, typed discussion or workflow metadata"
     }
     case_analysis {
         uuid id PK
@@ -72,6 +80,14 @@ erDiagram
         uuid organization_id PK, FK
         uuid left_case_id PK, FK
         uuid right_case_id PK, FK
+        timestamptz created_at
+        text link_origin "0112 (ADR 0046); MANUAL or SYSTEM_SUGGESTED"
+        text state "0112 (ADR 0046); ACTIVE or DISMISSED"
+        real similarity_score "0112 (ADR 0046); nullable"
+        uuid confirmed_by_id FK "0112 (ADR 0046); tenant FK membership; nullable"
+        timestamptz confirmed_at "0112 (ADR 0046); nullable"
+        uuid dismissed_by_id FK "0112 (ADR 0046); tenant FK membership; nullable"
+        timestamptz dismissed_at "0112 (ADR 0046); nullable"
     }
     case_intake_key {
         uuid organization_id PK, FK
@@ -116,9 +132,13 @@ erDiagram
     department ||--o{ maintenance_case : "routes to"
     membership |o--o{ maintenance_case : "reports, authors or claims"
     maintenance_case ||--o{ case_event : "records history"
+    case_event |o--o{ maintenance_case : "current correction request"
+    case_event |o--o| review_submission : "binds to replacement"
+    membership |o--o{ maintenance_case : "owns correction"
     membership |o--o{ case_event : "acts in"
     maintenance_case ||--o{ case_analysis : "runs analysis"
     maintenance_case ||--o{ case_link : "links related cases"
+    membership |o--o{ case_link : "confirms or dismisses"
     maintenance_case ||--o{ case_intake_key : "deduplicates intake"
     membership ||--o{ case_intake_key : "submits"
     organization ||--o{ notification : "scopes"

@@ -180,6 +180,21 @@ function sanitizeFallbackText(raw: string, opts: { maxLength: number; stripUrls:
   return cleaned;
 }
 
+export function documentResultsSurface(
+  docs: readonly SurfaceDocumentHandle[],
+  display: NonNullable<BoundUiSurface["display"]> = "DOCUMENT_RESULTS",
+): BoundUiSurface {
+  const nodes: Record<NodeId, BoundUiNode> = {};
+  const childIds = docs.map((doc, index) => {
+    const id = "result_" + (index + 1);
+    nodes[id] = { kind: "document_item", ...doc };
+    return id;
+  });
+  nodes.root = { kind: "stack", gap: "md", childIds };
+  return { display, schemaVersion: UI_SURFACE_SCHEMA_VERSION, rootId: "root", nodes,
+    bindings: { documents: [...docs], citationIndexes: [] } };
+}
+
 function buildFallbackCandidate(
   status: "ANSWERED" | "INSUFFICIENT_EVIDENCE",
   answerText: string,
@@ -707,6 +722,7 @@ type PgHydratedDocRow = {
   published_version_id: string;
   document_id: string;
   title: string;
+  can_fill_form?: boolean;
   management: KnowledgeMetadata | null;
   owner_department_id: string | null;
   owner_department_name: string | null;
@@ -936,6 +952,10 @@ export class PgSurfaceHydrator implements UiSurfaceHydrator {
       SELECT pv.id AS published_version_id,
              pv.document_id AS document_id,
              pv.title,
+             EXISTS (SELECT 1 FROM index_generation g
+                WHERE g.review_submission_id = pv.review_submission_id AND g.organization_id = cp.organization_id
+                  AND g.status = 'READY' AND g.snapshot_content_hash = pv.content_hash
+                  AND g.manifest ? 'formLayout') AS can_fill_form,
              pv.metadata AS management,
              pv.owner_department_id AS owner_department_id,
              owner_department.name AS owner_department_name,
@@ -1118,6 +1138,7 @@ export class PgSurfaceHydrator implements UiSurfaceHydrator {
           isOrgAdmin: actor.isOrgAdmin,
         }),
         canReportIssue: !isExpired,
+        ...(!isExpired && type === "Reference" && row.can_fill_form === true ? { canFillForm: true as const } : {}),
         canOpenMaintenance,
         // F05-AC9: reviewer or admin eligibility does not let Root renew another author's document while blocked.
         canRenew: canRenewByDocument.get(row.document_id) === true && !(actor.rootRenewalBlocked && !row.is_author),

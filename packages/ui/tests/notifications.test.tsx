@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createElement, useState } from "react";
+import { createElement, useEffect, useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as api from "../src/shared/api-client";
@@ -11,6 +11,8 @@ const realtimeHarness = vi.hoisted(() => ({
   setAuthCount: 0,
   setAuthBeforeSubscribe: false,
   broadcast: null as null | ((message: unknown) => void),
+  sharedItem: null as null | ((message: unknown) => void),
+  session: null as null | ((message: unknown) => void),
   status: null as null | ((status: string) => void),
   topic: null as string | null,
   accessToken: null as null | (() => Promise<string | null>),
@@ -31,8 +33,10 @@ vi.mock("@supabase/realtime-js", () => ({
     channel(topic: string, _options: unknown) {
       realtimeHarness.topic = topic;
       const channel = {
-        on: (_kind: string, _filter: unknown, listener: (message: unknown) => void) => {
-          realtimeHarness.broadcast = listener;
+        on: (_kind: string, filter: { event: string }, listener: (message: unknown) => void) => {
+          if (filter.event === "shared-item-changed") realtimeHarness.sharedItem = listener;
+          else if (filter.event === "session-changed") realtimeHarness.session = listener;
+          else realtimeHarness.broadcast = listener;
           return channel;
         },
         subscribe: (listener: (status: string) => void) => {
@@ -65,6 +69,8 @@ afterEach(() => {
   realtimeHarness.endpoint = null; realtimeHarness.setAuthCount = 0; realtimeHarness.setAuthBeforeSubscribe = false;
   realtimeHarness.broadcast = null; realtimeHarness.status = null; realtimeHarness.topic = null; realtimeHarness.accessToken = null;
   realtimeHarness.removeCount = 0; realtimeHarness.disconnectCount = 0;
+  realtimeHarness.sharedItem = null;
+  realtimeHarness.session = null;
 });
 
 function renderInbox(onOpenTarget = vi.fn()) {
@@ -72,7 +78,63 @@ function renderInbox(onOpenTarget = vi.fn()) {
     children: createElement(NotificationBell) }));
 }
 
+it("invalidates session and mounted data consumers on a notification and reconnect", async () => {
+  vi.spyOn(api, "listNotifications").mockResolvedValue({ items: [], unreadCount: 0, nextCursor: null });
+  vi.spyOn(api, "getNotificationRealtimeCredential").mockResolvedValue({
+    endpoint: "https://realtime.example.test/realtime/v1", apiKey: "publishable-key-value", accessToken: "reader-token",
+    topic: `arden-notifications:staging:${organizationOne}:${notificationId}`, expiresAt: new Date(Date.now() + 120_000).toISOString(),
+  });
+  const changed = vi.fn(); const sessionChanged = vi.fn();
+  function Listener() {
+    const subscribe = useNotifications()?.subscribeChanges;
+    useEffect(() => subscribe?.(changed), [subscribe]);
+    return null;
+  }
+  const view = render(createElement(NotificationProvider, { platform: "web", organizationId: organizationOne,
+    onOpenTarget: vi.fn(), onDataChanged: sessionChanged, children: createElement(Listener) }));
+  await waitFor(() => expect(realtimeHarness.broadcast).toBeTypeOf("function"));
+  act(() => { realtimeHarness.broadcast?.({ payload: { notificationId } }); });
+  expect(changed).toHaveBeenCalledOnce(); expect(sessionChanged).toHaveBeenCalledOnce();
+  act(() => { realtimeHarness.status?.("SUBSCRIBED"); });
+  expect(changed).toHaveBeenCalledTimes(2);
+  act(() => { realtimeHarness.session?.({ payload: { kind: "forged" } }); });
+  expect(changed).toHaveBeenCalledTimes(2);
+  act(() => { realtimeHarness.session?.({ payload: { kind: "session" } }); });
+  expect(changed).toHaveBeenCalledTimes(3);
+  const old = realtimeHarness.broadcast;
+  view.unmount();
+  act(() => { old?.({ payload: { notificationId } }); });
+  expect(changed).toHaveBeenCalledTimes(3);
+});
+
 describe("F21 in-app notification inbox", () => {
+  it("routes validated shared-item hints separately from the inbox and reconciles on subscribe", async () => {
+    const list = vi.spyOn(api, "listNotifications").mockResolvedValue({ items: [], unreadCount: 0, nextCursor: null });
+    vi.spyOn(api, "getNotificationRealtimeCredential").mockResolvedValue({
+      endpoint: "https://realtime.example.test/realtime/v1", apiKey: "publishable-key-value", accessToken: "reader-token",
+      topic: `arden-notifications:staging:${organizationOne}:${notificationId}`, expiresAt: new Date(Date.now() + 120_000).toISOString(),
+    });
+    const changed = vi.fn();
+    function Listener() {
+      const subscribe = useNotifications()?.subscribeSharedItems;
+      useEffect(() => subscribe?.(changed), [subscribe]);
+      return null;
+    }
+    const view = render(createElement(NotificationProvider, { platform: "web", organizationId: organizationOne,
+      onOpenTarget: vi.fn(), children: createElement(Listener) }));
+    await waitFor(() => expect(realtimeHarness.sharedItem).toEqual(expect.any(Function)));
+    const count = list.mock.calls.length;
+    await act(async () => {
+      realtimeHarness.sharedItem?.({ payload: { itemId: "invalid" } });
+      realtimeHarness.sharedItem?.({ payload: { itemId: notificationId, body: "never consumed" } });
+      realtimeHarness.status?.("SUBSCRIBED");
+    });
+    expect(changed.mock.calls).toEqual([[notificationId], [null]]);
+    expect(list).toHaveBeenCalledTimes(count);
+    view.unmount();
+    await act(async () => { realtimeHarness.sharedItem?.({ payload: { itemId: notificationId } }); });
+    expect(changed).toHaveBeenCalledTimes(2);
+  });
   it("shows the canonical inbox while Realtime is offline and opens an authorized target", async () => {
     const list = vi.spyOn(api, "listNotifications").mockResolvedValue({ items: [fixture], unreadCount: 1, nextCursor: null });
     vi.spyOn(api, "getNotificationRealtimeCredential").mockRejectedValue(new Error("offline"));

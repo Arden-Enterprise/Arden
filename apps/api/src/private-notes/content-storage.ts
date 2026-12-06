@@ -108,6 +108,19 @@ export class LocalPrivateContentStorage implements PrivateContentStorage {
     await rm(this.objectPathFromUri(sourceUri), { force: true });
   }
 
+  async removeForPurge(sourceUri: string): Promise<void> {
+    await this.remove(sourceUri);
+    if (process.platform === "win32") return;
+    const directory = await open(this.root, "r").catch(error => {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      return null;
+    });
+    if (directory) {
+      try { await directory.sync(); }
+      finally { await directory.close(); }
+    }
+  }
+
   private objectPathFromUri(sourceUri: string): string {
     const match = objectUriPattern.exec(sourceUri);
     if (!match) throw new Error("Invalid private content reference");

@@ -95,6 +95,11 @@ export function UiSurfaceRenderer({
   onAction,
   onOpenCitation,
   onPrefillPrompt,
+  onSummarizeDocument,
+  onAskAboutDocument,
+  onFillForm,
+  documentActionsBusy,
+  summarizingVersionId,
 }: UiSurfaceRendererProps) {
   const validatedSurface: BoundUiSurface | null = useMemo(() => {
     const result = validateStoredBoundSurface(surface, { citationCount: citations.length });
@@ -127,11 +132,21 @@ export function UiSurfaceRenderer({
     } : undefined,
     onOpenCitation,
     onPrefillPrompt,
+    onSummarizeDocument,
+    onAskAboutDocument,
+    onFillForm,
+    documentActionsBusy,
+    summarizingVersionId,
     renderNode: (nodeId, visited) => renderValidatedNode(nodeId, visited, ctx),
   };
 
   return (
     <div className="arden-ui-surface" data-surface-version={validatedSurface.schemaVersion}>
+      {validatedSurface.display === "FORM_ASSISTANCE" && <CitedAnswer body={fallbackAnswer ?? ""}
+        citations={citations} onOpen={onOpenCitation} />}
+      {validatedSurface.display === "DOCUMENT_RESULTS" && <p className="ask-document-results-title">Documents found</p>}
+      {(validatedSurface.display === "FORM_FILL" || validatedSurface.display === "FORM_ASSISTANCE")
+        && <p className="ask-document-results-title">Forms found</p>}
       {ctx.renderNode(validatedSurface.rootId, new Set())}
     </div>
   );

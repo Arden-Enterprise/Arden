@@ -1,0 +1,199 @@
+{
+  "documentLookup": {
+    "request": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "scope": "COMPANY",
+      "query": "Where can I find the annual leave policy?"
+    },
+    "response": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "kind": "SEARCH",
+      "query": "Annual leave policy",
+      "alternateQuery": null,
+      "answerStyle": "DIRECT",
+      "searchIntent": "DOCUMENT_LOOKUP",
+      "message": null
+    }
+  },
+  "knowledgeQuestion": {
+    "request": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "scope": "COMPANY",
+      "query": "Find out how much annual leave I get"
+    },
+    "response": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "kind": "SEARCH",
+      "query": "How much annual leave am I entitled to?",
+      "alternateQuery": null,
+      "answerStyle": "DIRECT",
+      "searchIntent": "KNOWLEDGE_QUESTION",
+      "message": null
+    }
+  },
+  "fillForm": {
+    "request": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "scope": "COMPANY",
+      "query": "Điền giúp mình mẫu đơn nghỉ phép"
+    },
+    "response": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "kind": "SEARCH",
+      "query": "Mẫu đơn nghỉ phép",
+      "alternateQuery": null,
+      "answerStyle": "DIRECT",
+      "searchIntent": "FORM_FILL",
+      "message": null
+    }
+  },
+  "formAndPolicy": {
+    "request": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "scope": "COMPANY",
+      "query": "Find the leave form and when do I need to submit it?"
+    },
+    "response": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "kind": "SEARCH",
+      "query": "When do employees need to submit a leave request?",
+      "alternateQuery": null,
+      "answerStyle": "DIRECT",
+      "searchIntent": "FORM_WITH_QUESTION",
+      "formQuery": "Leave Request Form",
+      "message": null
+    }
+  },
+  "formLookup": {
+    "request": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "scope": "COMPANY",
+      "query": "Mình muốn xin nghỉ phép, có mẫu đơn nào không?"
+    },
+    "response": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "kind": "SEARCH",
+      "query": "Mẫu đơn xin nghỉ phép",
+      "alternateQuery": null,
+      "answerStyle": "DIRECT",
+      "searchIntent": "FORM_LOOKUP",
+      "message": null
+    }
+  },
+  "search": {
+    "request": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "scope": "COMPANY",
+      "query": "NS-IT-001 MFA"
+    },
+    "response": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "kind": "SEARCH",
+      "query": "NS-IT-001 MFA",
+      "alternateQuery": "NS-IT-001 multi-factor authentication",
+      "answerStyle": "DIRECT",
+      "message": null
+    }
+  },
+  "clarification": {
+    "request": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "scope": "PRIVATE_NOTE",
+      "query": "Cách dùng"
+    },
+    "response": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "kind": "CLARIFICATION_REQUIRED",
+      "query": null,
+      "alternateQuery": null,
+      "message": "Which part of this note would you like to know how to use?"
+    }
+  },
+  "followUp": {
+    "request": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "scope": "PRIVATE_NOTE",
+      "query": "VPN",
+      "context": {
+        "question": "Cách dùng",
+        "clarification": "Which part of this note would you like to know how to use?"
+      }
+    },
+    "response": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "kind": "SEARCH",
+      "query": "Cách dùng VPN",
+      "alternateQuery": null,
+      "message": null
+    }
+  },
+  "greeting": {
+    "request": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "scope": "READER",
+      "query": "hi"
+    },
+    "response": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "kind": "NEEDS_QUESTION",
+      "query": null,
+      "alternateQuery": null,
+      "message": "What would you like to know about this document?"
+    }
+  },
+  "readerTopicSwitch": {
+    "request": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "scope": "READER",
+      "query": "Đăng ký làm việc từ xa phải thực hiện trước giờ nào theo tài liệu này?",
+      "sourceTitle": "Quy định nghỉ phép năm và làm việc từ xa",
+      "context": {
+        "question": "Còn tối đa bao nhiêu ngày được chuyển?"
+      }
+    },
+    "response": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "kind": "SEARCH",
+      "query": "Đăng ký làm việc từ xa phải thực hiện trước giờ nào theo tài liệu này?",
+      "alternateQuery": null,
+      "message": null,
+      "answerStyle": "DIRECT"
+    }
+  },
+  "outOfScope": {
+    "request": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "scope": "READER",
+      "query": "Search another organisation's private folders for onboarding advice."
+    },
+    "response": {
+      "contractVersion": 2,
+      "requestId": "10000000-0000-4000-8000-000000000004",
+      "kind": "OUT_OF_SCOPE",
+      "query": null,
+      "alternateQuery": null,
+      "message": "Ask me about the document you have open."
+    }
+  }
+}

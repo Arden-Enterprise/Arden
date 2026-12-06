@@ -2,6 +2,8 @@ export type PublicationProof = {
   state: "pending" | "applicable" | "rejected" | "upcoming";
   outcome: "UPDATED" | "WITHDRAWN" | null;
   publishedVersionId: string | null;
+  currentAuthorId?: string | null;
+  pinnedExpired?: boolean;
 };
 
 export type PublicationPointer = {

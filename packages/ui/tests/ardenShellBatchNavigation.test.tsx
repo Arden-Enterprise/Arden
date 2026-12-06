@@ -31,10 +31,12 @@ describe("ArdenShell Private sidebar", () => {
     render(createElement(ArdenShell, { platform: "web" }));
     // A restored session with one organization opens it directly.
     await screen.findByRole("button", { name: /Workspace: Test Org/i });
-    fireEvent.click(screen.getAllByRole("button", { name: "Private" })[0]);
-    const privateRoot = await within(screen.getByRole("main", { name: "Private" }))
-      .findByRole("button", { name: "Private", exact: true });
-    fireEvent.click(within(screen.getByRole("main", { name: "Private" })).getByRole("button", { name: "Ask Arden", exact: true }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Workspace" })[0]);
+    const privatePage = within(screen.getByRole("main", { name: "Private" }));
+    fireEvent.click(await privatePage.findByRole("button", { name: /^Personal handover/ }));
+    const privateRoot = await privatePage.findByRole("button", { name: "Workspace", exact: true });
+    const noteEditor = within(privatePage.getByRole("region", { name: "Private note editor" }));
+    fireEvent.click(await noteEditor.findByRole("button", { name: "Ask Arden", exact: true }, { timeout: 4000 }));
     const ready = screen.getByRole("complementary", { name: "Ask Arden" });
     expect(within(ready).getByText("Personal handover")).toBeTruthy();
     fireEvent.change(within(ready).getByRole("textbox", { name: "Ask Arden" }), { target: { value: "When?" } });
@@ -117,16 +119,41 @@ afterEach(() => {
 });
 
 describe("ArdenShell invitation batch navigation", () => {
+  it.each([
+    { departmentId: "dept-1", departmentName: "Engineering", expected: "Engineering" },
+    { departmentId: "dept-1", departmentName: null, expected: "Department unavailable" },
+    { departmentId: "dept-1", departmentName: "  ", expected: "Department unavailable" },
+    { departmentId: null, departmentName: null, expected: "Not assigned" },
+  ])("shows the actual role and department state in Settings: $expected", async ({ departmentId, departmentName, expected }) => {
+    vi.mocked(apiClient.restoreSession).mockResolvedValue({
+      actor: { id: "user-1", email: "member@example.test", fullName: "Synthetic Member" },
+      account: { passwordSetupRequired: false },
+      memberships: [{ organization: { id: "org-1", name: "Test Org" }, status: "active",
+        departmentId, departmentName, roleCodes: ["ENGINEER"], roleNames: ["Software Engineer"],
+        canUsePrivateWorkspace: false, canReview: false }],
+    });
+    render(createElement(ArdenShell, { platform: "web" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Account menu" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Settings" }));
+    const settings = within(screen.getByRole("dialog", { name: "Settings" }));
+    expect(settings.getByText("Software Engineer")).toBeTruthy();
+    expect(settings.getByText(expected)).toBeTruthy();
+    expect(settings.queryByText("Member", { exact: true })).toBeNull();
+  });
+
   it("preserves an unsaved shared draft until workspace switching is confirmed", async () => {
+    vi.spyOn(apiClient, "loadKnowledgeDraft").mockResolvedValue({
+      id: "draft", organizationId: "org-1", title: "Draft", body: "Saved content", classification: "INTERNAL", status: "ACTIVE",
+      responsibleDepartmentId: "dept", hasPendingSubmission: false, targetScopeType: null,
+      currentVersion: { id: "version", version: 1, mimeType: "text/plain", contentHash: "hash" },
+      createdAt: "2026-11-24T00:00:00Z", updatedAt: "2026-11-24T00:00:00Z",
+    });
+    window.history.replaceState(null, "", "/publishing/drafts/draft");
     render(createElement(ArdenShell, { platform: "web" }));
     // A restored session with one organization opens it directly.
     await screen.findByRole("button", { name: /Workspace: Test Org/i });
-    fireEvent.click(screen.getAllByRole("button", { name: "Release Document", exact: true })[0]);
-    fireEvent.click(await screen.findByRole("button", { name: "New submission" }));
-    fireEvent.change(screen.getByLabelText("Choose PDF file"), {
-      target: { files: [new File(["%PDF-1.7"], "Draft.pdf", { type: "application/pdf" })] },
-    });
-    fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Unsaved shared draft" } });
+    const title = await screen.findByRole("textbox", { name: "Title" });
+    fireEvent.change(title, { target: { value: "Unsaved shared draft" } });
     const workspaceButton = screen.getByRole("button", { name: /Workspace: Test Org.*Switch or create workspace/i });
     fireEvent.click(workspaceButton);
     expect(screen.getByRole("heading", { name: "Discard changes?" })).toBeTruthy();
@@ -160,7 +187,7 @@ describe("ArdenShell invitation batch navigation", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Administration" }));
     expect(screen.getByText("Batch in progress")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Start batch" }));
-    fireEvent.click(screen.getAllByRole("button", { name: "Private" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Workspace" })[0]);
     expect(screen.getByText("Batch in progress")).toBeTruthy();
     const unloadWhileSending = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(unloadWhileSending);
@@ -172,7 +199,7 @@ describe("ArdenShell invitation batch navigation", () => {
     const unloadAfterSending = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(unloadAfterSending);
     expect(unloadAfterSending.defaultPrevented).toBe(false);
-    fireEvent.click(screen.getAllByRole("button", { name: "Private" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Workspace" })[0]);
     await waitFor(() => expect(screen.queryByText("Batch in progress")).toBeNull());
   });
 

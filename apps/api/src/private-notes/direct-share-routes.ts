@@ -13,6 +13,7 @@ function representShares(shares: OwnerShares) {
     recipients: shares.recipients.map((recipient) => ({
       shareId: recipient.shareId, membershipId: recipient.membershipId, name: recipient.name,
       email: recipient.email, active: recipient.active, sharedAt: recipient.sharedAt.toISOString(),
+      ...(recipient.pinned ? { pinned: true } : {}),
     })),
   };
 }
@@ -31,6 +32,7 @@ export function registerDirectShareRoutes(app: FastifyInstance, input: {
   storage: PrivateContentStorage;
   requestActor: RequestActor;
   uuidPattern: string;
+  onChanged?: (organizationId: string, itemId: string, shares: OwnerShares) => void;
 }) {
   const { store, storage, requestActor, uuidPattern } = input;
   const organization = "/api/v1/organizations/:organizationId";
@@ -83,7 +85,9 @@ export function registerDirectShareRoutes(app: FastifyInstance, input: {
           case "limit": return error(reply, request, 409, "DIRECT_SHARE_LIMIT",
             company ? `This PDF can be shared with up to ${result.limit} people.`
               : `This item can be shared with up to ${result.limit} people. Contribute a copy to reach more people.`);
-          case "shared": return noStore(reply).code(result.added ? 201 : 200).send(representShares(result.shares));
+          case "shared":
+            if (result.added) input.onChanged?.(request.params.organizationId, request.params.draftId, result.shares);
+            return noStore(reply).code(result.added ? 201 : 200).send(representShares(result.shares));
         }
       } catch (cause) { return failed(reply, request, cause, "creation"); }
     });
@@ -94,7 +98,10 @@ export function registerDirectShareRoutes(app: FastifyInstance, input: {
       const actor = await requestActor(request, reply);
       if (!actor) return;
       try {
+        const before = input.onChanged ? await store.listShares(actor.userId, request.params.organizationId, request.params.draftId, ...scope) : null;
         const shares = await store.revoke(actor.userId, request.params.organizationId, request.params.draftId, request.params.shareId, request.id, ...scope);
+        if (shares && before) input.onChanged?.(request.params.organizationId, request.params.draftId,
+          { ...before, recipients: before.recipients.filter(person => person.shareId === request.params.shareId) });
         return shares ? noStore(reply).send(representShares(shares)) : notFound(reply, request);
       } catch (cause) { return failed(reply, request, cause, "revocation"); }
     });
@@ -105,7 +112,9 @@ export function registerDirectShareRoutes(app: FastifyInstance, input: {
       const actor = await requestActor(request, reply);
       if (!actor) return;
       try {
+        const before = input.onChanged ? await store.listShares(actor.userId, request.params.organizationId, request.params.draftId, ...scope) : null;
         const shares = await store.revoke(actor.userId, request.params.organizationId, request.params.draftId, null, request.id, ...scope);
+        if (shares && before) input.onChanged?.(request.params.organizationId, request.params.draftId, before);
         return shares ? noStore(reply).send(representShares(shares)) : notFound(reply, request);
       } catch (cause) { return failed(reply, request, cause, "revocation"); }
     });

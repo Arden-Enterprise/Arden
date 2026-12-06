@@ -1,5 +1,6 @@
 import type { SettingsSection } from "./types";
 import { AccountSettingsSection } from "./sections/AccountSettingsSection";
+import { AppearanceSettingsSection } from "./sections/AppearanceSettingsSection";
 
 /**
  * Built-in default settings sections.
@@ -39,6 +40,7 @@ export const accountSettingsSection: SettingsSection = {
 
 export const defaultSettingsSections: SettingsSection[] = [
   accountSettingsSection,
+  { id: "appearance", label: "Appearance", icon: "layers", component: AppearanceSettingsSection, order: 20 },
 ];
 
 /**

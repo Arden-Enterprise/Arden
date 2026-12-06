@@ -42,6 +42,7 @@ const userIds = [ids.admin, ids.author, ids.reader, ids.reviewer];
 const membershipIds = [ids.adminM, ids.authorM, ids.readerM, ids.reviewerM];
 let fixtureReady = false;
 let primaryRef: EvidenceReference;
+let peerRef: EvidenceReference;
 let primaryText = "MFA is required for all production accounts.";
 let primaryVersionId = "";
 let peerVersionId = "";
@@ -287,7 +288,7 @@ describe.skipIf(!databaseUrl)("UiSurface v3 persistence, hydration & 4-path revo
       });
       primaryVersionId = primaryRef.publishedVersionId;
 
-      const peerRef = await seedIndexedPublication(client, {
+      peerRef = await seedIndexedPublication(client, {
         documentId: ids.docPeer,
         title: "MFA Rollout Guide",
         readerSelectionId: ids.selOrg,
@@ -469,7 +470,34 @@ describe.skipIf(!databaseUrl)("UiSurface v3 persistence, hydration & 4-path revo
     expect(peerVersionId).toBeTruthy();
   });
 
-  it("persists ui_surface + turn_display_source and enforces 4-path fail-closed revocation on real PostgreSQL", async () => {
+  it("persists a source batch atomically and rejects a single invalid row", async () => {
+    if (!repository) throw new Error("Database unavailable");
+    const conversationId = id();
+    const turn = {
+      id: id(), requestId: id(), question: "What do the two policies say?", answer: "Two policy sources.",
+      status: "ANSWERED" as const, citations: [], evidence: [primaryRef, peerRef],
+      surfaceBindings: [
+        { documentId: ids.docPrimary, publishedVersionId: primaryVersionId },
+        { documentId: ids.docPeer, publishedVersionId: peerVersionId },
+      ],
+    };
+    const store = repository.conversations;
+    await store.ensure(ids.reader, ids.org, conversationId, turn.question);
+    await expect(store.append(ids.reader, ids.org, conversationId, 0, {
+      ...turn, evidence: [primaryRef, { ...peerRef, chunkId: "0".repeat(64) }],
+    })).rejects.toMatchObject({ code: "ACCESS_CHANGED" });
+    await expect(store.append(ids.reader, ids.org, conversationId, 0, {
+      ...turn, surfaceBindings: [turn.surfaceBindings[0]!, { documentId: ids.docPrimary, publishedVersionId: peerVersionId }],
+    })).rejects.toMatchObject({ code: "ACCESS_CHANGED" });
+    expect(await store.load(ids.reader, ids.org, conversationId)).toMatchObject({ revision: 0, turns: [] });
+
+    await store.append(ids.reader, ids.org, conversationId, 0, turn);
+    expect(await store.load(ids.reader, ids.org, conversationId)).toMatchObject({ revision: 1, turns: [
+      { evidence: expect.arrayContaining(turn.evidence), surfaceBindings: expect.arrayContaining(turn.surfaceBindings) },
+    ] });
+  });
+
+  it("persists citation-only answers and document results and withholds both after access is revoked", async () => {
     if (!pool || !repository) throw new Error("Database unavailable");
     const engine = new GovernedAnswering(repository, stubAiClient());
     const conversationId = id();
@@ -484,14 +512,11 @@ describe.skipIf(!databaseUrl)("UiSurface v3 persistence, hydration & 4-path revo
       scopeFilter,
     });
 
-    expect(res.uiSurface).not.toBeNull();
-    expect(validateStoredBoundSurface(res.uiSurface, { citationCount: 1 }).ok).toBe(true);
-    // Reader lacks maintenance visibility: maint_1 stripped, OPEN_MAINTENANCE_CASES tile omitted!
-    expect(res.uiSurface!.nodes.maint_1).toBeUndefined();
-    expect(res.uiSurface!.nodes.report_1).toBeDefined();
-    expect(res.turnHydration?.metrics.metrics.map((m) => m.key)).toEqual(["MATCHED_DOCS"]);
+    expect(res).toMatchObject({ uiSurface: null, hydratedDocuments: {}, citations: [
+      { documentId: ids.docPrimary, versionId: primaryVersionId, page: 2, excerpt: primaryText },
+    ] });
 
-    // Replay returns live hydrated surface; mismatched scopeFilterHash returns CONFLICT.
+    // A repeated request preserves its citations and exact scope.
     const replayed = await engine.answer(ids.reader, ids.org, {
       conversationId,
       requestId,
@@ -500,6 +525,7 @@ describe.skipIf(!databaseUrl)("UiSurface v3 persistence, hydration & 4-path revo
       scopeFilter,
     });
     expect(replayed.turnId).toBe(res.turnId);
+    expect(replayed.citations).toEqual(res.citations);
     await expect(engine.answer(ids.reader, ids.org, {
       conversationId,
       requestId,
@@ -507,6 +533,17 @@ describe.skipIf(!databaseUrl)("UiSurface v3 persistence, hydration & 4-path revo
       query: "What is the MFA policy?",
       scopeFilter: { documentIds: [ids.docPeer] },
     })).rejects.toMatchObject({ code: "CONFLICT" });
+
+    const lookup = { conversationId, requestId: id(), expectedRevision: 1,
+      query: "Find the Security Policy", scopeFilter };
+    const result = await engine.answer(ids.reader, ids.org, lookup);
+    expect(result.uiSurface?.display).toBe("DOCUMENT_RESULTS");
+    expect(validateStoredBoundSurface(result.uiSurface, { citationCount: 0 }).ok).toBe(true);
+    expect(result.hydratedDocuments[primaryVersionId]?.title).toBe("Security Policy");
+    const stored = await repository.conversations.load(ids.reader, ids.org, conversationId);
+    expect(stored?.turns.map((turn) => turn.surfaceBindings)).toEqual([
+      [], [{ documentId: ids.docPrimary, publishedVersionId: primaryVersionId }],
+    ]);
 
     // Revoke reader access by narrowing target readers to selRestricted (author + admin only).
     await asSuperuser(async (client) => {
@@ -529,6 +566,7 @@ describe.skipIf(!databaseUrl)("UiSurface v3 persistence, hydration & 4-path revo
         uiSurface: null,
         turnHydration: null,
       });
+      expect(loaded?.turns[1]).toMatchObject({ status: "UNAVAILABLE", citations: [], uiSurface: null });
 
       // Path 3: replay rejects with ACCESS_CHANGED.
       await expect(engine.answer(ids.reader, ids.org, {
@@ -538,9 +576,10 @@ describe.skipIf(!databaseUrl)("UiSurface v3 persistence, hydration & 4-path revo
         query: "What is the MFA policy?",
         scopeFilter,
       })).rejects.toMatchObject({ code: "ACCESS_CHANGED" });
+      await expect(engine.answer(ids.reader, ids.org, lookup)).rejects.toMatchObject({ code: "ACCESS_CHANGED" });
 
       // Path 1: direct store append with revoked surface binding rejects with ACCESS_CHANGED.
-      await expect(repository.conversations.append(ids.reader, ids.org, conversationId, 1, {
+      await expect(repository.conversations.append(ids.reader, ids.org, conversationId, 2, {
         id: id(),
         requestId: id(),
         question: "Direct append",
@@ -565,6 +604,33 @@ describe.skipIf(!databaseUrl)("UiSurface v3 persistence, hydration & 4-path revo
     }
   });
 
+  it("stores a clarification for its owner, replays it, and resumes retrieval on the next turn", async () => {
+    if (!repository) throw new Error("Database unavailable");
+    const ai = stubAiClient();
+    const retrieve = vi.spyOn(ai, "retrieve");
+    ai.routeQuestion = async input => input.context
+      ? { contractVersion: 2, requestId: input.requestId, kind: "SEARCH",
+        query: "What is the MFA policy?", alternateQuery: null, message: null }
+      : { contractVersion: 2, requestId: input.requestId, kind: "CLARIFICATION_REQUIRED",
+        query: null, alternateQuery: null, message: "Which policy?" };
+    const engine = new GovernedAnswering(repository, ai);
+    const input = { conversationId: id(), requestId: id(), expectedRevision: 0, query: "How does it work?" };
+    const first = await engine.answer(ids.reader, ids.org, input);
+    expect(first).toMatchObject({ status: "CLARIFICATION_REQUIRED", answer: "Which policy?", citations: [], uiSurface: null });
+    expect(await engine.answer(ids.reader, ids.org, input)).toMatchObject({ turnId: first.turnId, status: first.status });
+    expect(await repository.conversations.setFeedback(ids.reader, ids.org, first.conversationId, first.turnId, "GOOD")).toBe(false);
+    expect(retrieve).not.toHaveBeenCalled();
+    const second = await engine.answer(ids.reader, ids.org, {
+      ...input, requestId: id(), expectedRevision: 1, query: "MFA",
+    });
+    expect(second).toMatchObject({ status: "ANSWERED", revision: 2 });
+    expect(retrieve).toHaveBeenCalledWith(expect.objectContaining({ query: "What is the MFA policy?" }));
+    expect(await repository.conversations.setFeedback(ids.reader, ids.org, second.conversationId, second.turnId, "GOOD")).toBe(true);
+    expect(await repository.conversations.setFeedback(ids.reader, ids.org, second.conversationId, second.turnId, null)).toBe(true);
+    expect((await engine.load(ids.reader, ids.org, input.conversationId))?.turns.map(turn => turn.status))
+      .toEqual(["CLARIFICATION_REQUIRED", "ANSWERED"]);
+  });
+
   it("narrows retrieval and dialogue history to the selected eligible documents", async () => {
     if (!repository) throw new Error("Database unavailable");
     const ai = stubAiClient();
@@ -583,7 +649,7 @@ describe.skipIf(!databaseUrl)("UiSurface v3 persistence, hydration & 4-path revo
       conversationId, requestId: id(), expectedRevision: 1, query: "What about the rollout?",
       scopeFilter: { documentIds: [ids.docPeer, ids.docRestrictedPeer] },
     });
-    expect(peer.status).toBe("INSUFFICIENT_EVIDENCE");
+    expect(peer.status).toBe("NO_MATCH");
     const peerRequest = retrieve.mock.calls[1]?.[0];
     expect(peerRequest?.allowedGenerationIds).toHaveLength(1);
     expect(peerRequest?.sourceHints).toEqual([{
@@ -596,7 +662,7 @@ describe.skipIf(!databaseUrl)("UiSurface v3 persistence, hydration & 4-path revo
       conversationId, requestId, expectedRevision: 2, query: "Can you find guidance here?",
       scopeFilter: { documentIds: [ids.docRestrictedPeer, id()] },
     });
-    expect(gap).toMatchObject({ status: "INSUFFICIENT_EVIDENCE", citations: [] });
+    expect(gap).toMatchObject({ status: "NO_ELIGIBLE_SOURCE", citations: [] });
     expect(gap.answer).toContain("None of the selected documents");
     expect(retrieve).toHaveBeenCalledTimes(2);
     const persisted = await repository.conversations.load(ids.reader, ids.org, conversationId);

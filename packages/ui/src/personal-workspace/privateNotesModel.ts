@@ -6,7 +6,7 @@ export type TreeItem =
   | { kind: "collection"; id: string; title: string; parentId: string | null; favoritedAt: string | null; collection: PrivateCollection }
   | { kind: "note"; id: string; title: string; parentId: string | null; favoritedAt: string | null; note: PrivateNote };
 
-export const ROOT_LABEL = "Private";
+export const ROOT_LABEL = "Workspace";
 export const UNTITLED_COLLECTION = "Untitled collection";
 export const UNTITLED_NOTE = "Untitled private note";
 

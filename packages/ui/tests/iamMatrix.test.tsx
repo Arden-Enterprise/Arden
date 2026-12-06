@@ -35,13 +35,16 @@ async function renderMatrix() {
 }
 const cell = (permission: string, name: string) => screen.getByRole("switch", { name: `${permission} for ${name}` });
 
-describe("IAM admins matrix (RW-AC8, G12)", () => {
-  it("shows every admin against the five permissions as labelled switches", async () => {
+describe("Organization admins matrix (RW-AC8, G12)", () => {
+  it("shows every admin against the seven permissions as labelled switches", async () => {
     await renderMatrix();
     expect(cell("Members", "Ivy Tran").getAttribute("aria-checked")).toBe("true");
     expect(cell("Document governance", "Ivy Tran").getAttribute("aria-checked")).toBe("true");
     expect(cell("Sharing configuration", "Max Le").getAttribute("aria-checked")).toBe("false");
-    expect(screen.getAllByRole("switch")).toHaveLength(10);
+    expect(cell("Self-approval", "Ivy Tran").getAttribute("aria-checked")).toBe("false");
+    // Decision 0048: Review all submissions is the seventh switch and starts off.
+    expect(cell("Review all submissions", "Ivy Tran").getAttribute("aria-checked")).toBe("false");
+    expect(screen.getAllByRole("switch")).toHaveLength(14);
   });
 
   it("stages changes, saves each changed admin once, and discards on request", async () => {
@@ -71,34 +74,34 @@ describe("IAM admins matrix (RW-AC8, G12)", () => {
     expect(cell("Sharing configuration", "Max Le").getAttribute("aria-checked")).toBe("true");
   });
 
-  it("asks before removing the last IAM admin", async () => {
+  it("asks before removing the last Organization admin", async () => {
     api.listIamAdmins.mockResolvedValue([ivy]);
     await renderMatrix();
-    fireEvent.click(screen.getByRole("button", { name: "Remove Ivy Tran as IAM admin" }));
-    const dialog = screen.getByRole("alertdialog", { name: "Remove the last IAM admin?" });
+    fireEvent.click(screen.getByRole("button", { name: "Remove Ivy Tran as Organization admin" }));
+    const dialog = screen.getByRole("alertdialog", { name: "Remove the last Organization admin?" });
     expect(within(dialog).getByText("Nobody else will be able to manage NorthStar Corp. It will appear under Needs Root."))
       .toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(api.setIamAdminPermissions).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Remove Ivy Tran as IAM admin" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove Ivy Tran as Organization admin" }));
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(api.setIamAdminPermissions).toHaveBeenCalledWith("web", organization.id, ivy.membershipId, []));
   });
 
-  it("keeps staged switches of other admins when Root adds an IAM admin", async () => {
+  it("keeps staged switches of other admins when Root adds an Organization admin", async () => {
     await renderMatrix();
     fireEvent.click(cell("Sharing configuration", "Max Le"));
     fireEvent.change(screen.getByLabelText("Member"), { target: { value: "44444444-4444-4444-8444-444444444444" } });
-    fireEvent.click(screen.getByRole("button", { name: "Make IAM admin" }));
+    fireEvent.click(screen.getByRole("button", { name: "Make Organization admin" }));
     await waitFor(() => expect(api.setIamAdminPermissions).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(cell("Sharing configuration", "Max Le").getAttribute("aria-checked")).toBe("true"));
     expect(screen.getByText("1 unsaved change")).toBeTruthy();
   });
 
-  it("makes an active member an IAM admin", async () => {
+  it("makes an active member an Organization admin", async () => {
     await renderMatrix();
     fireEvent.change(screen.getByLabelText("Member"), { target: { value: "44444444-4444-4444-8444-444444444444" } });
-    fireEvent.click(screen.getByRole("button", { name: "Make IAM admin" }));
+    fireEvent.click(screen.getByRole("button", { name: "Make Organization admin" }));
     await waitFor(() => expect(api.setIamAdminPermissions).toHaveBeenCalledWith("web", organization.id,
       "44444444-4444-4444-8444-444444444444", ["MEMBERS"]));
   });

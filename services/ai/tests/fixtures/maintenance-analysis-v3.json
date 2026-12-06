@@ -1,0 +1,43 @@
+{
+  "request": {
+    "contractVersion": 3,
+    "requestId": "42a9eb2e-efcc-4bc0-9d81-b8fc3eab6f01",
+    "caseId": "2787171f-9777-42c2-be47-40d538821eee",
+    "reportedDescription": "Step 2 still refers to the retired client restart command.",
+    "anchorPage": 2,
+    "anchorPassage": "Restart the synthetic test client.",
+    "sources": [
+      {
+        "versionId": "78787878-7878-4787-8787-787878787878",
+        "versionLabel": "v1.0",
+        "textHash": "f039f0953a3364a6b8c8c0d6bb15c6769c0b1f37277f40a17a6fb0483ea6adf3",
+        "text": "Restart the synthetic test client."
+      }
+    ]
+  },
+  "response": {
+    "contractVersion": 3,
+    "state": "succeeded",
+    "findings": [
+      {
+        "versionId": "78787878-7878-4787-8787-787878787878",
+        "summary": "The supplied version instructs restarting the synthetic test client.",
+        "quote": "Restart the synthetic test client.",
+        "textHash": "f039f0953a3364a6b8c8c0d6bb15c6769c0b1f37277f40a17a6fb0483ea6adf3"
+      }
+    ],
+    "usageContractVersion": 1,
+    "usageEvents": [
+      {
+        "eventId": "11111111-1111-4111-8111-111111111111",
+        "operation": "MAINTENANCE_ANALYSIS",
+        "provider": "OPENAI",
+        "model": "gpt-6-luna",
+        "inputTokens": 42,
+        "outputTokens": 18,
+        "latencyMs": 310,
+        "usageComplete": true
+      }
+    ]
+  }
+}

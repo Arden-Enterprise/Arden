@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { OrganizationAdminPage } from "../organization/OrganizationAdminPage";
 import {
-  ApiError, createRootOrganization, iamPermissionOptions, loadOrganizationAdministration, listIamAdmins,
+  ApiError, createRootOrganization, defaultIamPermissions, iamPermissionOptions, loadOrganizationAdministration, listIamAdmins,
   listNotifications, listRootOrganizations, markAllNotificationsRead, setIamAdminPermissions, setOrganizationApiScope,
   type IamAdmin, type IamPermission, type NotificationItem, type OrganizationAdministration, type RootOrganization,
 } from "../shared/api-client";
 import type { Platform } from "../shared/types";
 
-/** Decision 0041: Root manages organizations and their IAM admins from the System Console. */
+/** Decision 0041: Root manages organizations and their Organization admins from the System Console. */
 /** `onOpen` hands the chosen organization to the Root workspace instead of the built-in management panel. */
 export function RootOrganizations({ platform, onOpen }: { platform: Platform; onOpen?: (organization: RootOrganization) => void }) {
   const [organizations, setOrganizations] = useState<RootOrganization[] | null>(null);
@@ -85,7 +85,7 @@ function RootOrganizationPanel({ platform, organization, onBack }: { platform: P
       <button type="button" className="system-console-link" disabled={sendingInvitations} onClick={onBack}>← Back to organizations</button>
       <h2>{organization.name}</h2>
       <div role="tablist" aria-label="Organization management">
-        {([["iam", "IAM admins"], ["notices", "Notices"], ["administration", "Administration"]] as const).map(([id, label]) =>
+        {([["iam", "Organization admins"], ["notices", "Notices"], ["administration", "Administration"]] as const).map(([id, label]) =>
           <button type="button" role="tab" key={id} aria-selected={tab === id} className={tab === id ? "is-active" : ""}
             disabled={sendingInvitations} onClick={() => setTab(id)}>{label}</button>)}
       </div>
@@ -118,7 +118,7 @@ export function IamAdminsPanel({ platform, organizationId }: { platform: Platfor
       setDrafts((current) => Object.fromEntries(iam.map((admin) => [admin.membershipId,
         saved !== undefined && admin.membershipId !== saved && current[admin.membershipId]
           ? current[admin.membershipId]! : admin.permissions])));
-    } catch (cause) { setAdmins([]); setError(rootError(cause, "Couldn’t load IAM admins.")); }
+    } catch (cause) { setAdmins([]); setError(rootError(cause, "Couldn’t load Organization admins.")); }
   }, [platform, organizationId]);
   useEffect(() => { void load(); }, [load]);
 
@@ -139,12 +139,13 @@ export function IamAdminsPanel({ platform, organizationId }: { platform: Platfor
   const candidates = members.filter((member) => !adminIds.has(member.id));
 
   return <div className="root-iam-admins">
-    <p className="system-console-footnote">IAM admins are members with the permissions you enable. They decide
-      submissions only with a reviewer grant and never their own.</p>
+    <p className="system-console-footnote">Organization admins are members with the permissions you enable. They decide
+      other people's submissions with a matching reviewer grant or Review all submissions, and their own only with
+      Self-approval.</p>
     {error && <div role="alert" className="system-console-error">{error}</div>}
     {message && <div role="status" className="root-iam-message">{message}</div>}
-    {admins === null ? <p role="status" className="system-console-loading">Loading IAM admins…</p> : <>
-      {admins.length === 0 && <p className="system-console-empty">This organization has no IAM admins. You can manage it yourself.</p>}
+    {admins === null ? <p role="status" className="system-console-loading">Loading Organization admins…</p> : <>
+      {admins.length === 0 && <p className="system-console-empty">This organization has no Organization admins. You can manage it yourself.</p>}
       {admins.map((admin) => {
         const draft = drafts[admin.membershipId] ?? [];
         return <fieldset key={admin.membershipId} className="root-iam-admin" disabled={busy}>
@@ -156,33 +157,34 @@ export function IamAdminsPanel({ platform, organizationId }: { platform: Platfor
             <button type="button" disabled={draft.length === 0}
               onClick={() => void save(admin.membershipId, draft, `Saved permissions for ${admin.fullName}.`)}>Save</button>
             <button type="button" className="danger"
-              onClick={() => void save(admin.membershipId, [], `${admin.fullName} is no longer an IAM admin.`)}>Remove IAM admin</button>
+              onClick={() => void save(admin.membershipId, [], `${admin.fullName} is no longer an Organization admin.`)}>Remove Organization admin</button>
           </div>
         </fieldset>;
       })}
       <form className="root-iam-add" onSubmit={(event) => {
         event.preventDefault();
         const member = candidates.find((item) => item.id === candidate);
-        if (member) void save(member.id, iamPermissionOptions.map((option) => option.id), `${member.name} is now an IAM admin.`);
+        if (member) void save(member.id, [...defaultIamPermissions], `${member.name} is now an Organization admin.`);
       }}>
-        <label>Make a member an IAM admin<select value={candidate} disabled={busy}
+        <label>Make a member an Organization admin<select value={candidate} disabled={busy}
           onChange={(event) => setCandidate(event.target.value)}>
           <option value="">Choose an active member</option>
           {candidates.map((member) => <option key={member.id} value={member.id}>{member.name} · {member.email}</option>)}
         </select></label>
-        <button type="submit" disabled={busy || !candidate}>Add with all permissions</button>
+        <button type="submit" disabled={busy || !candidate}>Add with default permissions</button>
       </form>
     </>}
   </div>;
 }
 
 /**
- * Decision 0041: Root has no member bell, so its notices for this organization (for example an IAM admin changing
+ * Decision 0041: Root has no member bell, so its notices for this organization (for example an Organization admin changing
  * their own department, or a submission waiting for review) are listed here.
  */
 /** RW-AC9: every notice type Root can receive has a visible label; an unknown future type still gets one. */
 const noticeTags: Partial<Record<string, { label: string; tone: string }>> = {
   ADMIN_DEPARTMENT_CHANGED: { label: "Department change", tone: "warn" },
+  MEMBER_REMOVED: { label: "Member removed", tone: "warn" },
   REVIEW_REQUESTED: { label: "Review request", tone: "info" },
   REVIEW_APPROVED: { label: "Approved", tone: "ok" },
   REVIEW_REJECTED: { label: "Rejected", tone: "danger" },
@@ -269,7 +271,7 @@ export function RootNoticesPanel({ platform, organizationId, onOpenTarget }: { p
             <span className={`root-status-tag tone-${noticeTag(item.type).tone}`}>{noticeTag(item.type).label}</span>
             <span>{item.message}</span>
             <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString()}</time>
-            {item.target && onOpenTarget && ["review-queue", "knowledge", "contribution"].includes(item.target.view) && <button type="button" className="system-console-link"
+            {item.target && onOpenTarget && ["review-queue", "maintenance-case", "reported-case", "knowledge", "contribution"].includes(item.target.view) && <button type="button" className="system-console-link"
               onClick={() => { if (item.target) onOpenTarget(item.target); }}>Open</button>}
           </li>)}</ul>
           {nextCursor && <div className="root-notices-more">

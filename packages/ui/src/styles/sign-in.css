@@ -1,28 +1,7 @@
 /*
- * Authentication screens use the Island colours (maintainer request, 22 November 2026) while keeping
- * their own layout and typography. Only colour tokens are redefined here; fonts stay as before.
+ * Authentication inherits the shared appearance palette and keeps its typography.
  */
 .auth-entry-page {
-  --arden-charcoal: #101014;
-  --arden-canvas: #101014;
-  --arden-sidebar: #15151a;
-  --arden-surface: #1c1c23;
-  --arden-elevated: #25252e;
-  --arden-line: #303039;
-  --arden-line-strong: #6a6976;
-  --arden-control-border: #6a6976;
-  --arden-warm: #f2f1f7;
-  --arden-mist: #a5a4b1;
-  --arden-stone: #8c8b98;
-  --arden-text-primary: #f2f1f7;
-  --arden-text-secondary: #a5a4b1;
-  --arden-text-muted: #8c8b98;
-  --arden-accent: #8b82f6;
-  --arden-accent-hover: #a69eff;
-  --arden-amber-hover: #a69eff;
-  --arden-success: #7fcfa3;
-  --arden-info: #7eb0f0;
-  --arden-danger: #f2938a;
   background: var(--arden-canvas);
 }
 
@@ -52,7 +31,7 @@
   overflow-y: auto;
   isolation: isolate;
   color: var(--arden-text-primary);
-  background: #101014;
+  background: var(--arden-bg-app);
 }
 
 .auth-entry-page::before {
@@ -94,6 +73,8 @@
     drop-shadow(0 0 54px rgba(255, 255, 255, .07));
 }
 
+:root[data-arden-appearance="light"] .auth-arden-glyph-orb { filter: invert(1); }
+
 .auth-entry-content {
   display: flex;
   align-items: center;
@@ -124,7 +105,7 @@
   isolation: isolate;
   border-radius: 25px;
   background: transparent;
-  box-shadow: 0 32px 110px rgba(0, 0, 0, .32);
+  box-shadow: var(--arden-shadow-float);
 }
 
 .auth-card::before {
@@ -132,7 +113,7 @@
   inset: -10px;
   z-index: -1;
   border-radius: 32px;
-  background: radial-gradient(ellipse 86% 82% at 50% 46%, rgb(16 16 20 / .76) 0%, rgb(16 16 20 / .64) 54%, rgb(16 16 20 / .3) 78%, rgb(16 16 20 / 0) 100%);
+  background: color-mix(in srgb, var(--arden-surface-base) 89%, transparent);
   -webkit-backdrop-filter: blur(8px) saturate(.78);
   backdrop-filter: blur(8px) saturate(.78);
   content: "";
@@ -145,17 +126,17 @@
 .auth-new-account button { padding: 0; border: 0; color: var(--arden-accent); background: transparent; font: inherit; letter-spacing: inherit; text-decoration: underline; text-underline-offset: 3px; }
 .auth-card form { display: grid; gap: 16px; }
 .auth-card form label { display: grid; gap: 7px; color: var(--arden-text-secondary); font-size: 12px; font-weight: 540; }
-.auth-card input { width: 100%; height: 44px; padding: 0 13px; border: 1px solid rgb(242 241 247 / .15); border-radius: 9px; color: var(--arden-warm); background: rgb(16 16 20 / .44); font-size: 13px; outline: none; transition: border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease; }
-.auth-card input::placeholder { color: #8c8b98; opacity: 1; }
-.auth-card input:hover { border-color: rgb(242 241 247 / .26); }
-.auth-card input:focus { border-color: var(--arden-accent); background: rgb(16 16 20 / .68); box-shadow: 0 0 0 3px rgb(139 130 246 / .1); }
+.auth-card input { width: 100%; height: 44px; padding: 0 13px; border: 1px solid var(--arden-border-strong); border-radius: 9px; color: var(--arden-warm); background: var(--arden-bg-app); font-size: 13px; outline: none; transition: border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease; }
+.auth-card input::placeholder { color: var(--arden-text-muted); opacity: 1; }
+.auth-card input:hover { border-color: var(--arden-text-muted); }
+.auth-card input:focus { border-color: var(--arden-focus-ring); background: var(--arden-surface-raised); box-shadow: 0 0 0 3px var(--arden-accent-subtle); }
 .auth-password-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 9px; min-width: 0; }
 .auth-card form .auth-password-field > label { grid-column: 1; grid-row: 1; align-self: center; color: var(--arden-text-secondary); font-size: 12px; font-weight: 540; }
 .auth-password-field > input { grid-column: 1 / -1; grid-row: 2; }
 .auth-password-visibility { grid-column: 2; grid-row: 1; align-self: center; min-height: 28px; padding: 0 2px; border: 0; color: var(--arden-accent); background: transparent; font-family: inherit; font-size: 11px; font-weight: 600; cursor: pointer; }
 .auth-password-visibility:hover { color: var(--arden-accent-hover); }
 .auth-password-visibility:focus-visible { border-radius: 3px; outline: 2px solid var(--arden-accent); outline-offset: 2px; }
-.auth-password-guidance { grid-column: 1 / -1; grid-row: 3; padding: 11px 12px; border: 1px solid rgb(242 241 247 / .12); border-radius: 9px; background: rgb(16 16 20 / .3); }
+.auth-password-guidance { grid-column: 1 / -1; grid-row: 3; padding: 11px 12px; border: 1px solid var(--arden-border); border-radius: 9px; background: var(--arden-bg-app); }
 .auth-password-guidance p { margin: 0 0 8px; color: var(--arden-text-secondary); font-size: 10px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; }
 .auth-password-guidance ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 10px; margin: 0; padding: 0; list-style: none; }
 .auth-password-guidance li { display: flex; align-items: flex-start; gap: 7px; min-width: 0; color: var(--arden-text-muted); font-size: 11px; line-height: 1.4; }
@@ -163,24 +144,24 @@
 .auth-password-guidance li.is-met { color: var(--arden-success); }
 .auth-password-guidance li.is-unmet { color: var(--arden-danger); }
 .auth-primary, .auth-google-button { display: inline-flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 43px; border-radius: 9px; font-size: 12px; font-weight: 650; }
-.auth-primary { margin-top: 5px; border: 1px solid var(--arden-accent); color: #101014; background: var(--arden-accent); }
+.auth-primary { margin-top: 5px; border: 1px solid var(--arden-accent); color: var(--arden-on-accent); background: var(--arden-accent); }
 .auth-primary:hover:not(:disabled) { border-color: var(--arden-accent-hover); background: var(--arden-accent-hover); }
 .auth-primary:disabled, .auth-google-button:disabled { cursor: wait; opacity: .58; }
-.auth-message { margin: 0 0 18px; padding: 10px 12px; border: 1px solid rgb(242 147 138 / .34); border-radius: 8px; color: #f6aaa2; background: rgb(242 147 138 / .07); font-size: 12px; line-height: 1.5; }
+.auth-message { margin: 0 0 18px; padding: 10px 12px; border: 1px solid var(--arden-danger-border); border-radius: 8px; color: var(--arden-danger); background: var(--arden-danger-subtle); font-size: 12px; line-height: 1.5; }
 .auth-card-social { padding: 13px 35px 23px; }
-.auth-divider { display: flex; align-items: center; gap: 10px; margin: 1px 0 13px; color: #8c8b98; font-family: "Sora", sans-serif; font-size: 8px; font-weight: 650; letter-spacing: .1em; white-space: nowrap; }
-.auth-divider::before, .auth-divider::after { flex: 1; height: 1px; background: rgb(242 241 247 / .1); content: ""; }
-.auth-google-button { border: 1px solid rgb(242 241 247 / .14); color: var(--arden-warm); background: rgb(242 241 247 / .045); }
-.auth-google-button:hover:not(:disabled) { border-color: rgb(139 130 246 / .46); background: rgb(139 130 246 / .08); }
+.auth-divider { display: flex; align-items: center; gap: 10px; margin: 1px 0 13px; color: var(--arden-text-muted); font-family: "Sora", sans-serif; font-size: 8px; font-weight: 650; letter-spacing: .1em; white-space: nowrap; }
+.auth-divider::before, .auth-divider::after { flex: 1; height: 1px; background: var(--arden-border); content: ""; }
+.auth-google-button { border: 1px solid var(--arden-border); color: var(--arden-warm); background: var(--arden-surface-raised); }
+.auth-google-button:hover:not(:disabled) { border-color: var(--arden-accent-border); background: var(--arden-accent-subtle); }
 .auth-google-mark { display: block; flex: none; width: 18px; height: 18px; }
 .auth-eyebrow { display: block; margin-bottom: 10px; color: var(--arden-accent); font-family: "Sora", sans-serif; font-size: 9px; font-weight: 650; letter-spacing: .1em; text-align: center; }
 .auth-account-email { display: block; margin: 9px 0 24px; color: var(--arden-text-muted); font-size: 12px; text-align: center; }
 .auth-password-card .auth-card-main { margin-bottom: 7px; }
 
 .auth-message.is-success {
-  border-color: rgb(127 207 163 / .34);
-  color: #a7e0c0;
-  background: rgb(127 207 163 / .07);
+  border-color: var(--arden-success-border);
+  color: var(--arden-success);
+  background: var(--arden-success-subtle);
 }
 
 .auth-footer-links {
@@ -233,9 +214,9 @@
   gap: 6px;
   width: 100%;
   padding: 14px 16px;
-  border: 1px solid rgb(242 241 247 / .14);
+  border: 1px solid var(--arden-border);
   border-radius: 12px;
-  background: rgb(16 16 20 / .45);
+  background: var(--arden-surface-base);
   color: var(--arden-warm);
   text-align: left;
   cursor: pointer;
@@ -243,20 +224,20 @@
 }
 
 .workspace-choice-card:hover:not(:disabled) {
-  border-color: rgb(139 130 246 / .45);
-  background: rgb(139 130 246 / .08);
+  border-color: var(--arden-accent-border);
+  background: var(--arden-accent-subtle);
   transform: translateY(-1px);
 }
 
 .workspace-choice-card.is-selected {
   border-color: var(--arden-accent);
-  background: rgb(139 130 246 / .1);
+  background: var(--arden-accent-subtle);
 }
 
 .workspace-choice-card.is-unavailable {
   opacity: .5;
   cursor: not-allowed;
-  border-color: rgb(242 241 247 / .08);
+  border-color: var(--arden-border);
 }
 
 .workspace-choice-header {
@@ -292,21 +273,21 @@
 }
 
 .workspace-status-badge.is-active {
-  border: 1px solid rgb(127 207 163 / .35);
-  color: #a7e0c0;
-  background: rgb(127 207 163 / .08);
+  border: 1px solid var(--arden-success-border);
+  color: var(--arden-success);
+  background: var(--arden-success-subtle);
 }
 
 .workspace-status-badge.is-warning {
-  border: 1px solid rgb(139 130 246 / .35);
-  color: var(--arden-accent);
-  background: rgb(139 130 246 / .08);
+  border: 1px solid var(--arden-warning-border);
+  color: var(--arden-warning);
+  background: var(--arden-warning-subtle);
 }
 
 .workspace-status-badge.is-muted {
-  border: 1px solid rgb(242 241 247 / .12);
+  border: 1px solid var(--arden-border);
   color: var(--arden-text-muted);
-  background: rgb(242 241 247 / .04);
+  background: var(--arden-surface-hover);
 }
 
 @media (max-width: 920px) {
@@ -317,7 +298,7 @@
 @media (max-width: 760px) {
   .auth-entry-page::before {
     background:
-      linear-gradient(180deg, rgb(16 16 20 / .26), #101014 58%),
+      linear-gradient(180deg, transparent, var(--arden-bg-app) 58%),
       radial-gradient(circle at 50% 13%, rgba(255, 255, 255, .06), transparent 34%);
   }
   .auth-ambient { inset: -18vmax; opacity: .3; }

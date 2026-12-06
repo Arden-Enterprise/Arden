@@ -1,5 +1,12 @@
 import nodemailer, { type Transporter } from "nodemailer";
+import { escapeHtml } from "./html.js";
 import { invitationLogoCid, invitationLogoPng } from "./invitation-logo.js";
+import {
+  organizationLifecycleSubject,
+  renderOrganizationLifecycleHtml,
+  renderOrganizationLifecycleText,
+  type OrganizationLifecycleMailer,
+} from "./organization-lifecycle-email.js";
 
 export type InvitationEmail = {
   to: string;
@@ -22,14 +29,7 @@ export type SmtpConfiguration = {
   from: string;
 };
 
-export function escapeHtml(text: string): string {
-  return text
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
+export { escapeHtml };
 
 export function renderInvitationEmailHtml(message: InvitationEmail): string {
   const escapedOrg = escapeHtml(message.organizationName);
@@ -117,7 +117,7 @@ export function renderInvitationEmailHtml(message: InvitationEmail): string {
 </html>`;
 }
 
-export function createSmtpMailer(configuration: SmtpConfiguration): InvitationMailer {
+export function createSmtpMailer(configuration: SmtpConfiguration): InvitationMailer & OrganizationLifecycleMailer {
   const transporter: Transporter = nodemailer.createTransport({
     host: configuration.host,
     port: configuration.port,
@@ -143,6 +143,15 @@ export function createSmtpMailer(configuration: SmtpConfiguration): InvitationMa
           contentDisposition: "inline",
           cid: invitationLogoCid,
         }],
+      });
+    },
+    async sendOrganizationLifecycleNotice(message) {
+      await transporter.sendMail({
+        from: configuration.from,
+        to: message.to,
+        subject: organizationLifecycleSubject(message),
+        text: renderOrganizationLifecycleText(message),
+        html: renderOrganizationLifecycleHtml(message),
       });
     },
     close() { transporter.close(); },

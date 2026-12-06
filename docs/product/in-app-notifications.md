@@ -1,6 +1,6 @@
 # F21: In-app notifications
 
-- Spec revision/date: 5 / 2026-11-29
+- Spec revision/date: 6 / 2026-12-02
 - Decision state: accepted for implementation by the requesting user
 - Originator: current user supplied the plan; identity is unavailable in the public record
 - Decision owner: unknown; the user's explicit implementation authorization is recorded, but organizational authority is not inferred
@@ -12,6 +12,12 @@
 - Supersedes / superseded by: none; see [decision 0025](../decisions/0025-in-app-notifications.md)
 
 ## Goal, scope and decisions
+
+Reader-scope refinement explicitly requested by the maintainer on 2 December 2026 ([F09-AC7](knowledge-lifecycle.md)): a `REVIEW_APPROVED` inbox item says that the document was approved with a narrower reader scope when the immutable approved policy differs from the immutable proposal. The notice identifies the submitted title and opens the document's My Contributions details, where Submitted readers and Approved readers can be compared. This reuses the existing transactional notification/outbox and recipient deduplication; it does not send another event or email, and a decision retry creates no second notice. Compare policy contents (selected members as sets), not policy IDs or the mutable draft. Retained-reader and legacy outcomes keep the ordinary approval message. Current author access is rechecked before returning title, scope-change message or target; revocation returns only the unavailable-item message. Realtime remains ID-only. No reader names or document body are added to the notice.
+
+F21-AC9: verify narrowed versus retained approval, replay deduplication, actor-scoped policy comparison, author-target navigation and suppression after loss of ownership access. Source/code baseline: `origin/staging` `a48d4320db633570cfa1a51878635797778570dd`, inspected `origin/main` `fdaba40c25eb889c8c1da29f7bb4786810d0135a`; shared UI and Core notification rendering. Existing tables and event types suffice.
+
+Planned external lifecycle notices (1 December 2026): [F02-DEL](../features/organization-deletion/SPEC.md) / [ADR 0044](../decisions/0044-organization-deletion-and-retention.md) require schedule/cancel notices usable after org lockout, with durable enqueue, bounded recipient fan-out, transition/recipient deduplication and honest delivery state. This is not implemented by the current inbox/Realtime dispatcher. Reusing notification/outbox storage needs a typed email-delivery design and matching schema/ERD changes without widening content access. An in-app bell alone cannot satisfy these lifecycle notices. Existing notification behavior remains unchanged by this documentation task.
 
 Navigation refinement explicitly requested by the maintainer on 29 November 2026:
 opening an authorized publication from a notification (or exact citation) selects
@@ -48,9 +54,11 @@ The current approved `Change readers` workflow is the event source. This change 
 | `PUBLICATION_RENEWAL_ON_BEHALF` | A renewal request was filed on behalf of the author. |
 | `DOCUMENT_SHARED_DIRECT` | A colleague shared a private note or PDF directly with the recipient (ADR 0034). |
 | `MAINTENANCE_CASE_UPDATED` | A Flow 4 Maintenance case was submitted, updated, or resolved (`0087`). |
-| `DOCUMENT_INSPECTED` | Root opened the author's document detail (once per document per day), or an IAM admin opened an inspection with a reason (ADR 0041 B4, `0104`). |
+| `DOCUMENT_INSPECTED` | Root opened the author's document detail (once per document per day), or an Organization admin opened an inspection with a reason (ADR 0041 B4, `0104`). |
 | `PUBLICATION_WITHDRAWN` | An administrator withdrew the author's publication directly, with a reason (ADR 0041 B4, `0104`). |
-| `ADMIN_DEPARTMENT_CHANGED` | Root only: an IAM admin changed their own primary department (ADR 0041 B3, `0104`). Root reads it in the System Console's Notices tab. |
+| `ADMIN_DEPARTMENT_CHANGED` | Root only: an Organization admin changed their own primary department (ADR 0041 B3, `0104`). Root reads it in the System Console's Notices tab. |
+| `MEMBER_REMOVED` | Root only: an Organization admin removed a member, with an audited reason. Root reads it in the System Console's Notices tab. Resource type `MEMBERSHIP`. [ADR 0050](../decisions/0050-organization-member-removal.md) |
+| `ORGANIZATION_DELETION_SCHEDULED`, `ORGANIZATION_DELETION_CANCELLED` | Email only, never listed in the inbox or broadcast over Realtime (ADR 0044, `0113`): Root scheduled or cancelled deletion of the organization. Resource type `ORGANIZATION_DELETION`, resource id the operation. See [Organization deletion](../features/organization-deletion/SPEC.md#lifecycle-notice-delivery). |
 
 The API provides paged `all`/`unread` inbox reads with an unread count, mark-one-read, mark-all-read and a short-lived Realtime credential. Every request, item target and membership is checked using current server policy. A share notification names the person who requested the share and the published document title, without document body or excerpts. Core returns these details and a target only while the recipient can still read the current publication through PostgreSQL RLS; otherwise it returns generic unavailable text and no target.
 

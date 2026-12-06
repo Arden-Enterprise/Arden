@@ -1,0 +1,221 @@
+{
+  "$defs": {
+    "QuestionRoutingContext": {
+      "additionalProperties": false,
+      "properties": {
+        "clarification": {
+          "anyOf": [
+            {
+              "maxLength": 500,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Clarification"
+        },
+        "question": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Question",
+          "type": "string"
+        }
+      },
+      "required": [
+        "question"
+      ],
+      "title": "QuestionRoutingContext",
+      "type": "object"
+    },
+    "QuestionRoutingRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "context": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QuestionRoutingContext"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "contractVersion": {
+          "const": 2,
+          "title": "Contractversion",
+          "type": "integer"
+        },
+        "query": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Query",
+          "type": "string"
+        },
+        "requestId": {
+          "format": "uuid",
+          "title": "Requestid",
+          "type": "string"
+        },
+        "scope": {
+          "enum": [
+            "COMPANY",
+            "PRIVATE_NOTE",
+            "READER"
+          ],
+          "title": "Scope",
+          "type": "string"
+        },
+        "sourceTitle": {
+          "anyOf": [
+            {
+              "maxLength": 800,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sourcetitle"
+        }
+      },
+      "required": [
+        "contractVersion",
+        "requestId",
+        "scope",
+        "query"
+      ],
+      "title": "QuestionRoutingRequest",
+      "type": "object"
+    },
+    "QuestionRoutingResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "alternateQuery": {
+          "anyOf": [
+            {
+              "maxLength": 4000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Alternatequery"
+        },
+        "answerStyle": {
+          "anyOf": [
+            {
+              "enum": [
+                "DIRECT",
+                "STRUCTURED"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Answerstyle"
+        },
+        "contractVersion": {
+          "const": 2,
+          "title": "Contractversion",
+          "type": "integer"
+        },
+        "formQuery": {
+          "anyOf": [
+            {
+              "maxLength": 4000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Formquery"
+        },
+        "kind": {
+          "enum": [
+            "SEARCH",
+            "CLARIFICATION_REQUIRED",
+            "NEEDS_QUESTION",
+            "OUT_OF_SCOPE"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "message": {
+          "anyOf": [
+            {
+              "maxLength": 500,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Message"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "maxLength": 4000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Query"
+        },
+        "requestId": {
+          "format": "uuid",
+          "title": "Requestid",
+          "type": "string"
+        },
+        "searchIntent": {
+          "anyOf": [
+            {
+              "enum": [
+                "DOCUMENT_LOOKUP",
+                "KNOWLEDGE_QUESTION",
+                "FORM_LOOKUP",
+                "FORM_FILL",
+                "FORM_WITH_QUESTION"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Searchintent"
+        }
+      },
+      "required": [
+        "kind",
+        "query",
+        "alternateQuery",
+        "message",
+        "contractVersion",
+        "requestId"
+      ],
+      "title": "QuestionRoutingResponse",
+      "type": "object"
+    }
+  },
+  "title": "Arden question routing contract v2"
+}

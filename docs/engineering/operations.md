@@ -7,6 +7,10 @@ staging cleanup or a physical legacy-schema drop.
 
 Read [AGENTS.md](../../AGENTS.md), [the technology guide](technology-guide.md), and [security/data rules](security-and-data.md). This is the operational policy for the intended product. The repository includes reviewed SQL migration/local database tooling and the [branch-based app release implementation](release-pipeline.md). Its [approved design and delivery status](release-pipeline-design.md) distinguish implementation from live activation. Worker, installer and backup automation remain separate work.
 
+### Planned organization deletion (ADR 0044)
+
+[F02-DEL](../features/organization-deletion/SPEC.md) and its [plan](../features/organization-deletion/PLAN.md) record an accepted Root-only workflow, not an available operator command or authorization to delete data. Migration `0111` is an operator migration applied as the trusted superuser; its three new `arden` definers join the owner-repair inventory and its five `arden_system` routines stay superuser-owned. Migration `0113` (lifecycle notices) is also operator-only: it adds four `arden` definers to the owner-repair inventory (67 routines) and one superuser-owned `arden_system` summary routine. The lifecycle email worker runs only when SMTP, `ARDEN_NOTIFICATION_DATABASE_URL` (the `arden_notification_worker` login, which no longer requires Realtime settings) and `ARDEN_PUBLIC_WEB_ORIGIN` are configured; without it, scheduling stays unavailable. It delivers at least once and records `SENT` when the mail server accepts a message. Before scheduling is enabled, configure backups and replicas to expire within 6 months and deletion receipts to be removed after 6 months, prove restart-safe AI fencing and cross-store purge, and rehearse real runtime/worker execution after the full ownership handoff. Restore old backups only in isolation and reconcile a newer deletion ledger before enabling traffic or reindexing. Rollback must preserve pending/purging access gates and progress; it cannot undo erased content. Staging rehearsal, deployment and production deletion each require their own authorization. Do not substitute ad-hoc SQL, volume removal or a shortened production recovery window.
+
 ### Reader AI diagnostic retention
 
 The Summary reliability follow-up emits operation/HTTP request IDs, stage, safe
@@ -114,6 +118,7 @@ Hosted backend commands now exist: `pnpm dev:remote`, `pnpm remote:preview`, and
 | `ARDEN_MIGRATION_DATABASE_URL` | Unset | Optional locally; production migration connection when the API `DATABASE_URL` is restricted. Never expose it to the running API or client |
 | `SUPABASE_URL` | Unset locally | Supabase project Auth/API URL reachable from the API container |
 | `SUPABASE_PUBLISHABLE_KEY` | Unset locally | Project publishable/anon key used by the server-side Supabase Auth adapter; never substitute a service-role key |
+| `SUPABASE_SECRET_KEY` | Unset | Optional API-only Supabase secret/service-role key, used only for invitation account lookup and confirmed creation ([decision 0038](../decisions/0038-invitation-account-routing-and-direct-setup.md)). When unset, the invitation page keeps the shared sign-in/registration screen. Add it to the protected environment template and compose mapping; never to client configuration |
 | `SUPABASE_REALTIME_PUBLIC_URL` | Unset | Public HTTPS Realtime endpoint ending in `/realtime/v1`; loopback HTTP is local-only |
 | `SUPABASE_REALTIME_API_KEY` | Unset | Optional gateway key when an API gateway in front of Realtime inspects `apikey` separately from `ARDEN_NOTIFICATION_JWT_SECRET`; when unset, Core mints a narrow transport-only HS256 socket token |
 | `ARDEN_NOTIFICATION_JWT_SECRET` | Unset | API-only 64-character HS256 signing value; must exactly match the target Realtime verifier's accepted key. Never place it in client configuration |
@@ -128,7 +133,11 @@ Hosted backend commands now exist: `pnpm dev:remote`, `pnpm remote:preview`, and
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | Unset | Configure all six together for organization invitation email; runtime secrets stay API-side |
 | `ARDEN_PRIVATE_STORAGE_ROOT` | `.private/note-content` default | Required in production; must resolve to a protected persistent mount outside the image/static web root |
 | `ARDEN_CORE_URL` | `http://127.0.0.1:3001` for local desktop | Public HTTPS Core origin for the Windows desktop process; loopback HTTP is allowed only for local development |
-| `ARDEN_AI_URL` | Unset | Private HTTP(S) origin of Arden-AI, with no path or credentials; configure together with the service token |
+| `ARDEN_AI_URL` | Unset | Private HTTP(S) origin of Arden-AI, with no path or credentials. Configure together with the service token. |
+| `ARDEN_AI_JEV_RERANK_ORGANIZATION_IDS` | Empty | Core API only. Comma-separated approved organization UUIDs. Use `*` for all organizations on Arden staging. Empty disables the cloud rerank stage. |
+| `ARDEN_AI_JEV_RERANK_TIMEOUT_MS` | 1500 | Core API only. Deadline in ms per attempt, range 100–10000. Core owns a maximum of two attempts. |
+| `ARDEN_AI_OPENROUTER_API_KEY` | Unset | Arden-AI only. Secret runtime credential for Jev System One. |
+| `ARDEN_AI_JEV_MODEL` | `typesafe/jev-1.14` | Arden-AI only. Optional Jev model ID. Requests target `typesafe/zdr`. |
 | `ARDEN_AI_UI_SURFACE_V3` | Enabled | Core-only flag for Company Ask Arden. Set to `false` to use `/v2/generations` and Core's deterministic answer surface during a paired rollout or rollback. |
 | `ARDEN_AI_SERVICE_TOKEN` | Unset | Server-only shared credential for Core/worker to call Arden-AI; never expose it to web/desktop clients |
 | `ARDEN_PRIVATE_NOTE_AI_ORGANIZATIONS` | Unset | Comma-separated organization UUIDs that have opted in to the configured provider handling Private questions, note excerpts and client-supplied AI writing text; writing actions for shared drafts are also gated because Core cannot verify text provenance |
@@ -137,12 +146,26 @@ Hosted backend commands now exist: `pnpm dev:remote`, `pnpm remote:preview`, and
 | `ARDEN_LOCAL_FLOW1_TEST_MODE` | Unset | Manual local browser-test auth; only `true` with loopback API/PostgreSQL, database `arden_test_*`, no Supabase config, and non-production mode |
 | `ARDEN_LOCAL_TEST_USERS` | Unset | JSON list of synthetic `@example.test` accounts, required only in fenced local Mainflow 1 test mode; keep the passwords in the launching shell, not files/Git |
 | `ARDEN_TEST_SUPABASE_*` | Unset | Optional live Supabase Auth smoke test using a synthetic account in a dedicated test project |
+| `ARDEN_LOCAL_PDF_EDITOR_PACKAGE` | Unset | Development-only loopback Vite setting (`apps/web/localPdfEditor.ts`) pointing to a locally installed `@pdftron/webviewer` package for inline Maintenance correction preview. Ignored in production builds and Electron; never set in shared staging/production |
 
 - Current API reads shell/process environment and dev defaults; `.env.example` is a reference. It does not mean Fastify/tsx automatically load an API `.env` file. Introduce explicit loading/validation if needed and document precedence.
 - Keep secret values out of tracked env/config files. Track sanitized examples with descriptions, defaults, required status, consumer, and restart/build implications. Treat `.env.production` as sensitive even if the current ignore patterns do not cover it.
 - Vite client env values are build-time public values. Future runtime public config must remain distinct from server secrets and support the same immutable artifact in staging/production.
 - Production startup must fail closed on missing/invalid critical configuration. No dev password, default administrator, disabled auth/TLS, or cloud fallback may become an implicit production setting.
 - Supabase Auth URL/publishable key, exact cookie origins, protected storage root, desktop Core URL, migration connection, and gated PostgreSQL/Supabase test connections are implemented for the first slice. Realtime notification configuration is all-or-none: if any of its endpoint, signing key, namespace or optional gateway API key is set, the required Realtime settings must be valid together. When no separate gateway API key is configured, Core mints a narrow transport-only HS256 socket token with `ARDEN_NOTIFICATION_JWT_SECRET`. Keep actual values in private API runtime configuration, not `VITE_*`, Electron renderer env, build arguments, URLs or logs.
+
+### Enable Jev reranking in Coolify
+
+Set the OpenRouter key as a runtime secret on the Arden-AI service. Use an
+OpenRouter workspace or guardrail with ZDR only and input/output logging disabled.
+Apply the matching Arden-AI release before enabling the tenant list in the Core
+API. On `https://staging.ardenai.tech`, use `*` when demoing across organizations. The exact public Web origin is checked at Core startup. An empty list keeps the normal RRF path. If a resource uses Compose, expose
+the variables to its container via the matching `environment` entries before
+redeploying the affected resource. Keep the existing private `ARDEN_AI_URL`
+and `ARDEN_AI_SERVICE_TOKEN` wiring. No database or reindex step is required
+for Jev. Clear the Core allow-list and restart Core to disable it. Check
+`RERANK` timings and `SCORED`/`FAILED` attempts on approved test data.
+[OpenRouter ZDR controls](https://openrouter.ai/docs/guides/features/zdr)
 
 ### In-app notifications and Supabase Realtime
 
@@ -163,9 +186,74 @@ and replaces `renewal_member_name`, `review_submission_authors` and `list_public
 "Root". No table is added and no SECURITY DEFINER owner changes. Apply it as the trusted superuser, like `0104` and
 `0105`.
 
+#### Self-approval migration 0109
+
+Migration `0109_admin_self_approval_permission.sql` ([ADR 0043](../decisions/0043-self-approval-permission.md)) is
+operator-class. It seeds the `IAM_SELF_APPROVAL` system role and its permission, and replaces three routines with
+`CREATE OR REPLACE`, which keeps their owners and grants:
+
+- `validate_review_decision` refuses an own-submission decision unless the actor is Root or holds Self-approval.
+- `arden_system.set_iam_admin_permissions` accepts the new role.
+- `arden_system.list_root_organizations` counts Root's own pending submissions.
+
+No table, no new SECURITY DEFINER routine and no owner change. Nobody receives the new role, so no Organization admin gains
+self-approval on upgrade. After the upgrade, ordinary reviewers can no longer decide their own pending submissions or
+their own on-behalf renewals. Another matching reviewer or Root decides those. Apply it as the trusted superuser, like
+`0108`.
+
+#### Review all submissions migration 0116
+
+Migration `0116_iam_review_all_submissions.sql` ([ADR 0048](../decisions/0048-iam-review-all-submissions.md)) is
+operator-class. It seeds the `IAM_REVIEW_ALL` system role and its permission, adds the invoker helper
+`iam_review_all_held` (execute for `arden_runtime`), and replaces routines with `CREATE OR REPLACE`, which keeps their
+owners and grants:
+
+- `actor_has_review_scope` (invoker) also passes for an active Organization admin holding the role.
+- `governance_is_responsible_reviewer`, `maintenance_reviewer_covers`, `list_maintenance_eligible_reviewers`,
+  `organization_has_active_reviewer_grant` and `list_graph_monitor_documents` treat the role as every reviewer grant.
+- `arden_system.set_iam_admin_permissions` accepts the new role.
+
+No table, no new SECURITY DEFINER routine and no owner change. Nobody receives the new role, so no Organization admin's review
+authority changes on upgrade. Apply it as the trusted superuser, like `0109`.
+
+#### Single selected reader migration 0117
+
+Migration `0117_single_selected_reader.sql` ([ADR 0049](../decisions/0049-single-selected-reader.md)) is
+operator-class. It replaces `check_reader_selection_size` with `CREATE OR REPLACE`, which keeps its owner,
+`SECURITY DEFINER` mode and grants, so that a `SELECTED_MEMBERS` reader policy needs 1–100 readers at commit instead of
+2–100. No table or data changes: every existing policy already has 2–100 readers. Apply it as the trusted superuser,
+like `0116`.
+
+#### Maintenance discussion migration 0118
+
+[Migration 0118](../../apps/api/migrations/0118_maintenance_case_discussion.sql) is operator-class. It adds nullable `case_event.details` with `GRANT INSERT (details)` to `arden_runtime`, adds check constraint `ck_case_event_details`, creates the `SECURITY INVOKER` helper `arden.maintenance_discussion_visible(uuid, uuid, text)` (`GRANT EXECUTE` to `arden_runtime`), and adds restrictive discussion policies `maintenance_discussion_read` and `maintenance_discussion_write`. It preserves existing events and adds no table or `SECURITY DEFINER` function. The release receiver requires the migration to be applied to the target ledger before activating PR #210 or a later candidate containing it.
+
+Verify the target, its existing ledger through 0117, its backup and tested restore, and the exact SQL checksum before an authorized application. Rehearse recovery and restricted runtime access on a disposable database. After application, confirm the validated constraint, the two restrictive policies, and the recorded checksum. Then retry the signed staging workflow and compare the running `release.json` with the release commit and tree. Exercise the assigned reviewer, reporter, and excluded actor paths after rollout. The old app can continue reading existing events during the cutover. Preserve the expanded schema and case events if an application rollback is needed.
+
+#### Member removal migration 0120
+
+[Migration 0120](../../apps/api/migrations/0120_organization_member_removal.sql) is operator-class. Verify the ledger through
+`0119`, the registered checksum and a restorable backup before applying it as the trusted superuser. It replaces full
+membership uniqueness with one non-`LEFT` row per account and organization and registers the removal authority in the
+reviewed definer inventory. Rehearse authorization and re-invitation using the runtime role after the ownership handoff.
+
+Keep the expanded schema for an application rollback. Restoring the old uniqueness rule would first require reconciling
+historical memberships for re-invited accounts. Removal itself is final. See [ADR 0050](../decisions/0050-organization-member-removal.md).
+
+#### Tracked Maintenance corrections migration 0121
+
+[Migration 0121](../../apps/api/migrations/0121_maintenance_correction_lifecycle.sql) is operator-class. Verify the target
+ledger through `0120`, the registered `0121` checksum, and a current backup with a tested restore before applying it as
+the trusted bootstrap owner. It adds correction references to existing cases and submissions and five narrow
+`SECURITY DEFINER` routines. Verify those owners and rehearse the actual maintainer, review, indexing, and notification
+flows after ownership transfer. Retry the signed staging workflow and verify the running `release.json` against the
+released commit and tree. The prior app remains compatible with the additive schema during the release window. For
+application rollback, activate the previous approved image and retain the migration ledger and existing case and
+publication records.
+
 #### Recovering a lost Root
 
-Members and IAM admins use the normal email password-reset flow. Root uses the isolated `arden_system` identity rather than Supabase Auth and has no email reset, so a forgotten Root password or lost Root account must be reset with the server recovery command on the API host, using the same `ARDEN_SYSTEM_AUTH_DATABASE_URL` the API uses; holding that secret is the proof of owning the installation. Pass the new password on standard input so it stays out of the process list and shell history:
+Members and Organization admins use the normal email password-reset flow. Root uses the isolated `arden_system` identity rather than Supabase Auth and has no email reset, so a forgotten Root password or lost Root account must be reset with the server recovery command on the API host, using the same `ARDEN_SYSTEM_AUTH_DATABASE_URL` the API uses; holding that secret is the proof of owning the installation. Pass the new password on standard input so it stays out of the process list and shell history:
 
 ```sh
 printf '%s\n' "$NEW_ROOT_PASSWORD" | node dist/system-auth/recover-root.js --email root@example.org --full-name "Root"
@@ -293,6 +381,50 @@ See the [54-table migration plan](schema-54-migration-plan.md) for rehearsal of 
 - Model weights may be reproducible downloads, but air-gapped/private operation may require an approved model/package mirror with checksums/licenses. Do not assume network access during recovery.
 - Document deletion/retention effects on backups and restore-time tombstone/revocation handling. Restoring old snapshots must not silently reactivate access or erased content.
 - A single Coolify host is a pilot single point of failure. HA/failover is a separate accepted architecture/operations project, not an automatic capability of Compose.
+
+### Organization deletion (ADR 0044)
+
+For an isolated rollout, apply operator migration `0119` with the trusted bootstrap owner.
+Provision a dedicated NOINHERIT worker login with membership in `arden_organization_purge_worker`
+and its URL in `ARDEN_ORGANIZATION_PURGE_DATABASE_URL`. Keep the runtime and notification logins
+separate. Set `ARDEN_ORGANIZATION_PURGE_ENVIRONMENT` to the Python AI environment and configure
+the usual AI URL and service token. Give the AI replica a durable, writable local volume and
+set `ARDEN_AI_ORGANIZATION_FENCE_PATH` to a database file on that volume. Its process lock must
+cover the sole writer for the installation's configured Chroma collection. Use the same
+volume across AI restarts.
+
+Set `ARDEN_ORGANIZATION_DELETION_LEDGER_DIRECTORY` to an independently protected persistent
+directory and `ARDEN_ORGANIZATION_DELETION_INSTALLATION_ID` to its stable installation UUID.
+Provision the directory with an `installation-id` file containing that UUID. Protect the
+directory from other processes and back it up independently of the stores being restored. It
+must support durable file and directory sync and atomic hard links. Move it with the installation
+and preserve newer records from outside the restore snapshot. Keep the bounded six-month backup
+and replica policy and verify restore and receipt cleanup before setting
+`ARDEN_ORGANIZATION_DELETION_RETENTION_VERIFIED=true` and
+`ARDEN_ORGANIZATION_DELETION_ENABLE_SCHEDULING=true`. Scheduling also requires lifecycle SMTP
+and a healthy compatible AI and worker capability. Enablement is per installation and stays off
+on shared demo environments. `ARDEN_ORGANIZATION_DELETION_PAUSE_PURGE=true` pauses new claims
+and disables scheduling while retaining existing access locks.
+
+Before opening a restore to traffic, keep Core and its workers stopped in the isolated target.
+Bring up only its Chroma and fenced AI service, attach the current external ledger, and set
+`ARDEN_RESTORE_DATABASE_URL` to the restored PostgreSQL bootstrap connection. From the restored
+release checkout run:
+
+```sh
+pnpm --filter @arden/api exec tsx src/root/reconcile-organization-deletion.ts <restored-database-name>
+```
+
+An uncertain schedule/cancel, ledger mismatch, missing volume, or failed AI erasure blocks
+reopening. Reconcile it using newer trustworthy transition evidence before rerunning the command.
+Core checks the configured ledger on startup and refuses a database whose tenant state disagrees.
+The command reapplies access locks and the original deadline, resets restored purge journals to
+recheck external cleanup, replays confirmed cancellations, and erases due indexes even if the
+restored DB no longer contains those tenants. Complete the storage and worker checks on the
+isolated target before allowing API or indexing traffic. An unknown Chroma write outcome
+requires an operator to quiesce and reconcile the Chroma writer before restarting cleanup.
+Keep the fence record while older stores could be restored. Never remove fence or ledger data
+as part of replacing a service container.
 
 ## 8. Observability and operational safety
 

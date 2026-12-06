@@ -38,7 +38,7 @@ export function RootContributePage({ platform, organization, tab, onTab, onOpenA
   useEffect(() => { if (tab === "new") setMode({ kind: "choose" }); }, [tab]);
 
   const routeRequest = useMemo<KnowledgeRouteRequest | null>(() => {
-    const location = tab === "mine" ? { kind: "my-contributions" as const }
+    const location = tab === "mine" ? { kind: "submissions" as const }
       : mode.kind === "pdf" ? { kind: "create" as const }
       : mode.kind === "draft" ? { kind: "draft" as const, id: mode.draftId } : null;
     return location ? { location, navigationId: `root-contribute:${tab}:${mode.kind}:${Date.now()}` } : null;
@@ -79,7 +79,7 @@ export function RootContributePage({ platform, organization, tab, onTab, onOpenA
         <button type="button" className="root-primary" onClick={() => setMode({ kind: "pdf" })}>Upload a PDF</button>
       </div>
     </div> : routeRequest && <ServerKnowledgeFeaturePage platform={platform} organizationId={organization.id}
-      organizationName={organization.name} view="knowledge" active createdDraftId={null} authorName="Root" isAdmin embedded
+      organizationName={organization.name} view="knowledge" active authorName="Root" isAdmin embedded
       routeRequest={routeRequest} chooseResponsibleDepartment departmentMemberCounts={memberCounts}
       onOpenAdministration={onOpenAdministration}
       contextOpen={contextOpen} onToggleContext={() => setContextOpen((open) => !open)}

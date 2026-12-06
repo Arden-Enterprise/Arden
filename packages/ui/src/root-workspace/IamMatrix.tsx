@@ -17,7 +17,7 @@ function failure(cause: unknown, fallback: string): string {
   return cause instanceof ApiError && cause.message ? cause.message : fallback;
 }
 
-/** RW-AC8: every IAM admin against the five permissions; changes are staged and saved once (G12 guards the last admin). */
+/** RW-AC8: every Organization admin against the seven permissions (0043 adds Self-approval, 0048 Review all submissions); changes are staged and saved once (G12 guards the last admin). */
 export function IamMatrix({ platform, organization }: Props) {
   const unsaved = useRootUnsavedChanges();
   const [admins, setAdmins] = useState<IamAdmin[] | null>(null);
@@ -41,7 +41,7 @@ export function IamMatrix({ platform, organization }: Props) {
         ? current[admin.membershipId]! : admin.permissions])));
   }, [platform, organization.id]);
   useEffect(() => {
-    load().catch((cause) => { setAdmins([]); setError(failure(cause, "Couldn’t load IAM admins.")); });
+    load().catch((cause) => { setAdmins([]); setError(failure(cause, "Couldn’t load Organization admins.")); });
   }, [load]);
 
   const changed = (admins ?? []).filter((admin) => !sameSet(drafts[admin.membershipId] ?? [], admin.permissions));
@@ -74,19 +74,19 @@ export function IamMatrix({ platform, organization }: Props) {
     }
   }, "Permissions saved. They apply on each admin’s next request.", "Couldn’t save the permissions. Your changes are kept.");
   const remove = (admin: IamAdmin) => void run(() => setIamAdminPermissions(platform, organization.id, admin.membershipId, []),
-    `${admin.fullName} is no longer an IAM admin.`, "Couldn’t remove the IAM admin.", admin.membershipId);
+    `${admin.fullName} is no longer an Organization admin.`, "Couldn’t remove the Organization admin.", admin.membershipId);
   const adminIds = new Set((admins ?? []).map((admin) => admin.membershipId));
   const candidates = members.filter((member) => !adminIds.has(member.id));
 
-  return <section className="root-iam" aria-label="IAM admins">
-    <p className="root-lead">Members with the permissions you enable. They decide submissions only with a reviewer grant,
-      and never their own. Changes take effect on the admin’s next request.</p>
+  return <section className="root-iam" aria-label="Organization admins">
+    <p className="root-lead">Members with the permissions you enable. They review other people’s work with a matching
+      reviewer grant or, in every department, with Review all submissions; their own only with Self-approval. Changes take effect on the admin’s next request.</p>
     {error && <p role="alert" className="system-console-error">{error}</p>}
     {message && <p role="status" className="root-iam-message">{message}</p>}
-    {admins === null ? <p role="status" className="system-console-loading">Loading IAM admins…</p> : <>
-      {admins.length === 0 ? <p className="system-console-empty">{organization.name} has no IAM admins. Only you can manage
+    {admins === null ? <p role="status" className="system-console-loading">Loading Organization admins…</p> : <>
+      {admins.length === 0 ? <p className="system-console-empty">{organization.name} has no Organization admins. Only you can manage
         it, so it appears under Needs Root.</p>
-        : <div className="root-iam-matrix" role="table" aria-label="IAM admin permissions">
+        : <div className="root-iam-matrix" role="table" aria-label="Organization admin permissions">
           <div className="root-iam-row is-head" role="row">
             <span role="columnheader">Admin</span>
             {iamPermissionOptions.map((option) => <span role="columnheader" key={option.id} data-tooltip={option.description}>
@@ -108,7 +108,7 @@ export function IamMatrix({ platform, organization }: Props) {
                 </span>;
               })}
               <span role="cell"><button type="button" className="system-console-link" disabled={busy}
-                aria-label={`Remove ${admin.fullName} as IAM admin`}
+                aria-label={`Remove ${admin.fullName} as Organization admin`}
                 onClick={() => admins.length === 1 ? setRemoving(admin) : remove(admin)}>Remove</button></span>
             </div>;
           })}
@@ -124,19 +124,19 @@ export function IamMatrix({ platform, organization }: Props) {
         event.preventDefault();
         const chosen = candidates.find((item) => item.id === candidate);
         if (chosen) void run(() => setIamAdminPermissions(platform, organization.id, chosen.id, ["MEMBERS"]),
-          `${chosen.name} is now an IAM admin with Members. Turn on more permissions as needed.`,
-          "Couldn’t make the member an IAM admin.", chosen.id);
+          `${chosen.name} is now an Organization admin with Members. Turn on more permissions as needed.`,
+          "Couldn’t make the member an Organization admin.", chosen.id);
       }}>
         <label>Member<select value={candidate} disabled={busy} onChange={(event) => setCandidate(event.target.value)}>
           <option value="">Choose an active member</option>
           {candidates.map((member) => <option key={member.id} value={member.id}>{member.name} · {member.email}</option>)}
         </select></label>
-        <button type="submit" className="root-primary" disabled={busy || !candidate}>Make IAM admin</button>
+        <button type="submit" className="root-primary" disabled={busy || !candidate}>Make Organization admin</button>
       </form>
     </>}
     {removing && <div className="root-overlay">
       <div role="alertdialog" aria-modal="true" aria-labelledby={titleId} className="root-confirm">
-        <h2 id={titleId}>Remove the last IAM admin?</h2>
+        <h2 id={titleId}>Remove the last Organization admin?</h2>
         <p>Nobody else will be able to manage {organization.name}. It will appear under Needs Root.</p>
         <div><button type="button" autoFocus onClick={() => setRemoving(null)}>Cancel</button>
           <button type="button" className="is-primary" onClick={() => { const admin = removing; setRemoving(null); remove(admin); }}>

@@ -223,7 +223,7 @@ describe.skipIf(!databaseUrl)("Root user with real PostgreSQL roles (decision 00
     expect(item && canRead(rootReader, { organizationId, readers: item.targetReaders })).toBe(true);
   });
 
-  it("lets Root contribute by choosing the responsible department, and refuses Root's own submission", async () => {
+  it("lets Root contribute by choosing the responsible department, and decide its own submission (decision 0043)", async () => {
     const rootMembership = (await repository!.requireActiveMembership(rootId, organizationId))!.membershipId;
     const own = await repository!.createNewKnowledgeDraft(rootId, organizationId, { actorMembershipId: rootMembership,
       title: "Root guide", classification: "INTERNAL", idempotencyKey: randomUUID(), content: {
@@ -240,10 +240,11 @@ describe.skipIf(!databaseUrl)("Root user with real PostgreSQL roles (decision 00
     const submitted = await repository!.submitKnowledgeDraft(rootId, organizationId, own.draft.id,
       saved.draft.currentVersion, randomUUID(), "root-submit");
     if (submitted.kind !== "submitted") throw new Error(`Root submit failed: ${submitted.kind}`);
-    await expect(repository!.decideReview(rootId, organizationId, submitted.submission.id, "APPROVE",
-      submitted.submission.snapshotVersionId, submitted.submission.contentHash, null, randomUUID(), "root-self"))
-      .resolves.toEqual({ kind: "denied", reason: "NOT_AUTHORIZED" });
-    await repository!.withdrawKnowledgeSubmission(rootId, organizationId, submitted.submission.id, "root-withdraw");
+    // Decision 0043: Root decides its own submission without a grant. A rejection proves the authority in Core and in
+    // PostgreSQL (validate_review_decision) without queueing an index job for the later tests.
+    await expect(repository!.decideReview(rootId, organizationId, submitted.submission.id, "REJECT",
+      submitted.submission.snapshotVersionId, submitted.submission.contentHash, "Root self-review", randomUUID(),
+      "root-own-decision")).resolves.toMatchObject({ kind: "decided", submission: { status: "REJECTED" } });
   });
 
   it("renews IAM roles whose validity ended instead of reporting them as held (decision 0041)", async () => {
@@ -412,7 +413,7 @@ describe.skipIf(!databaseUrl)("Root user with real PostgreSQL roles (decision 00
     await expect(versions(outsider.account)).resolves.toEqual([]);
   });
 
-  it("keeps Root's own submissions out of Root's review queue and detail (RW-AC5, F05-AC5)", async () => {
+  it("lists Root's own submissions in Root's review queue and detail (RW-AC5, F05-AC5, decision 0043)", async () => {
     const rootMembership = (await repository!.requireActiveMembership(rootId, organizationId))!.membershipId;
     const own = await repository!.createNewKnowledgeDraft(rootId, organizationId, { actorMembershipId: rootMembership,
       title: "Root queue guide", classification: "INTERNAL", idempotencyKey: randomUUID(), content: {
@@ -429,8 +430,9 @@ describe.skipIf(!databaseUrl)("Root user with real PostgreSQL roles (decision 00
     const memberSubmission = await submitAsAuthor("Queue member guide");
     const queue = (await repository!.listAssignedReviews(rootId, organizationId))!.map((item) => item.submissionId);
     expect(queue).toContain(memberSubmission.id);
-    expect(queue).not.toContain(rootSubmission.submission.id);
-    await expect(repository!.getAssignedReview(rootId, organizationId, rootSubmission.submission.id)).resolves.toBeNull();
+    expect(queue).toContain(rootSubmission.submission.id);
+    await expect(repository!.getAssignedReview(rootId, organizationId, rootSubmission.submission.id)).resolves
+      .toMatchObject({ submittedByMembershipId: rootMembership });
     await repository!.withdrawKnowledgeSubmission(rootId, organizationId, rootSubmission.submission.id, "root-queue-withdraw");
     await repository!.withdrawKnowledgeSubmission(author.account, organizationId, memberSubmission.id, "member-queue-withdraw");
   });
@@ -497,6 +499,14 @@ describe.skipIf(!databaseUrl)("Root user with real PostgreSQL roles (decision 00
     await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, ["MEMBERS", "SHARING"], "root-iam-2");
     expect(await store!.listIamAdmins(rootId, organizationId)).toEqual([expect.objectContaining({
       membershipId: iamAdmin.membership, permissions: ["MEMBERS", "SHARING"] })]);
+    // Decision 0043: Root toggles Self-approval like any other IAM permission.
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, ["MEMBERS", "SELF_APPROVAL"], "root-iam-self");
+    expect(await store!.listIamAdmins(rootId, organizationId)).toEqual([expect.objectContaining({
+      membershipId: iamAdmin.membership, permissions: ["MEMBERS", "SELF_APPROVAL"] })]);
+    // Decision 0048: and Review all submissions.
+    await store!.setIamAdminPermissions(rootId, organizationId, iamAdmin.membership, ["MEMBERS", "REVIEW_ALL"], "root-iam-review-all");
+    expect(await store!.listIamAdmins(rootId, organizationId)).toEqual([expect.objectContaining({
+      membershipId: iamAdmin.membership, permissions: ["MEMBERS", "REVIEW_ALL"] })]);
     const rootMembership = (await repository!.requireActiveMembership(rootId, organizationId))!.membershipId;
     await expect(store!.setIamAdminPermissions(rootId, organizationId, rootMembership, [], "root-self")).resolves.toBe(false);
     // Root administers the organization without appearing among its members.

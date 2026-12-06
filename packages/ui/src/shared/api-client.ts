@@ -1,9 +1,11 @@
+import type { AnswerStatus } from "./question-context";
 import { parsePublishedVersions, parseReviewChanges } from "../knowledge/versionHistoryResponse";
 import type { Platform } from "./types";
 import { rememberReturnPath } from "../app/workspaceRoute";
 import type {
   AnswerScopeFilter,
   BoundUiSurface,
+  DocumentContributor,
   DocumentRelationshipType,
   GraphRelationshipEdge,
   HydratedDocumentSummary,
@@ -18,9 +20,10 @@ import type {
 
 export type TargetReaders = { mode: "ORGANIZATION" | "DEPARTMENT" | "SELECTED_MEMBERS";
   departmentId: string | null; memberIds: string[] };
+export type MaintenanceCorrectionLocation = { page: number; offset: number; length: number; contentHash: string };
 export type NotificationTarget = { view: "review-queue"; id: string } | { view: "knowledge"; publicationId?: string }
-  /** Decision 0032: My Documents with this document selected (e.g. to decide an on-behalf renewal). */
-  | { view: "contribution"; documentId: string }
+  /** Decision 0032/0044: Submissions or direct draft editor when `openDraft` is set (Owner Dept handoff). */
+  | { view: "contribution"; documentId: string; openDraft?: boolean; correction?: MaintenanceCorrectionLocation; correctionRequestId?: string }
   /** Decision 0034: a private item shared directly with this member. */
   | { view: "shared-item"; itemId: string }
   | { view: "reported-case"; caseId: string }
@@ -31,7 +34,7 @@ export type NotificationItem = {
     | "PUBLICATION_FAILED" | "DOCUMENT_SHARED_PERSONAL" | "DOCUMENT_SHARED_GROUP"
     | "PRIMARY_DEPARTMENT_CHANGED" | "REVIEWER_GRANT_CREATED" | "REVIEWER_GRANT_REVOKED" | "DOCUMENT_SHARED_DIRECT"
     | "MAINTENANCE_CASE_UPDATED" | "PUBLICATION_EXPIRING" | "PUBLICATION_RENEWAL_ON_BEHALF"
-    | "DOCUMENT_INSPECTED" | "PUBLICATION_WITHDRAWN" | "ADMIN_DEPARTMENT_CHANGED";
+    | "DOCUMENT_INSPECTED" | "PUBLICATION_WITHDRAWN" | "ADMIN_DEPARTMENT_CHANGED" | "MEMBER_REMOVED";
   message: string;
   createdAt: string;
   readAt: string | null;
@@ -56,6 +59,8 @@ export type OrganizationMembership = {
   departmentId?: string | null;
   departmentName?: string | null;
   roleCodes: string[];
+  /** Active role display names; older servers omit this field. Internal IAM permissions are excluded. */
+  roleNames?: string[];
   canUsePrivateWorkspace: boolean;
   /** Organization Admin or an active reviewer grant. Older servers omit it; the UI then keeps Reviews visible. */
   canReview?: boolean;
@@ -71,8 +76,12 @@ export type CurrentSession = {
 export type OrganizationAdministration = {
   departments: Array<{ id: string; name: string; code?: string; isBase?: boolean; defaultRoleId: string; defaultRoleName: string }>;
   roles: Array<{ id: string; name: string; code: string; isDefault: boolean }>;
-  members: Array<{ id: string; email: string; name: string; status: string; departmentId: string | null; departmentIds?: string[]; isOrganizationAdmin: boolean; roleIds: string[]; roleNames: string[] }>;
+  members: Array<{ id: string; email: string; name: string; status: string; departmentId: string | null; departmentIds?: string[]; isOrganizationAdmin: boolean;
+    /** Decision 0050: the server says whether the current administrator may remove this member. */
+    canRemove?: boolean; roleIds: string[]; roleNames: string[] }>;
   invitations: Array<{ id: string; email: string; departmentId: string | null; status: string; expiresAt: string }>;
+  /** Permissions Root turned on for the signed-in admin; absent from older servers, which means show everything. */
+  permissions?: IamPermission[];
 };
 
 export type CreatedKnowledgeDraft = {
@@ -96,9 +105,19 @@ export type KnowledgeOptions = {
   audiences: Array<{ id: string; name: string; departmentId: string | null;
     kind: "ORGANIZATION_ALL" | "DEPARTMENT_ALL" | "GROUP" }>;
 };
+export type ActiveEditorState = {
+  isSelf: boolean;
+  displayName: string | null;
+  updatedAt: string;
+  stale: boolean;
+};
 export type KnowledgeDraftRecord = {
   management?: KnowledgeMetadata | null;
   hasPublishedVersion?: boolean;
+  isOriginalAuthor?: boolean;
+  originalAuthorDisplayName?: string | null;
+  activeEditor?: ActiveEditorState | null;
+  canDiscardUpdate?: boolean;
   targetReaders?: TargetReaders | null;
   id: string;
   organizationId: string;
@@ -123,6 +142,10 @@ export type KnowledgeDraftVersionSummary = {
 export type KnowledgeDraftVersionRecord = KnowledgeDraftVersionSummary & { body: string; pdfBase64?: string };
 export type KnowledgeDraftSummary = {
   canDelete?: boolean;
+  isOriginalAuthor?: boolean;
+  originalAuthorDisplayName?: string | null;
+  activeEditor?: ActiveEditorState | null;
+  canDiscardUpdate?: boolean;
   management?: KnowledgeMetadata | null;
   hasPublishedVersion?: boolean;
   targetReaders?: TargetReaders | null;
@@ -235,6 +258,12 @@ export type PublishedKnowledge = {
   validUntil: string | null;
   /** Home AUTHOR column: the active author's display name; null shows "—" (decision 0032). */
   authorName?: string | null;
+  /** ADR 0044 provenance metadata (never includes reviewer identities). */
+  originalAuthorId?: string | null;
+  originalAuthorDisplayName?: string | null;
+  contributors?: DocumentContributor[];
+  canUpdate?: boolean;
+  activeEditor?: ActiveEditorState | null;
   canEditRelationships?: boolean;
   body?: string;
   mimeType?: "text/plain" | "application/pdf";
@@ -252,6 +281,7 @@ export type ReviewerGrant = {
   status: "ACTIVE" | "INACTIVE";
 };
 export type AnswerFeedback = "GOOD" | "BAD" | null;
+export type AskArdenSummarySource = { sourceRequestId: string; documentId: string; publishedVersionId: string };
 export type AskArdenAnswer = {
   requestId?: string;
   conversationId?: string;
@@ -260,7 +290,8 @@ export type AskArdenAnswer = {
   feedback?: AnswerFeedback;
   feedbackToken?: string;
   noteCoverage?: "FULL" | "PARTIAL";
-  status: "ANSWERED" | "INSUFFICIENT_EVIDENCE";
+  documentFocusCleared?: boolean;
+  status: AnswerStatus;
   answer: string;
   citations: Array<{
     documentId: string;
@@ -285,7 +316,7 @@ export type AiConversation = AiConversationSummary & {
   hydratedDocuments?: Record<string, HydratedDocumentSummary>;
   turns: Array<{
     id: string; requestId: string; question: string; sequence: number; answer: string;
-    status: "ANSWERED" | "INSUFFICIENT_EVIDENCE" | "UNAVAILABLE";
+    status: AnswerStatus | "UNAVAILABLE";
     citations: AskArdenAnswer["citations"];
     feedback?: AnswerFeedback;
     uiSurface?: BoundUiSurface | null;
@@ -377,8 +408,41 @@ export function loadKnowledgeOptions(platform: Platform, organizationId: string)
   return request(platform, `${knowledgePath(organizationId)}/options`);
 }
 
-export async function listKnowledgeDrafts(platform: Platform, organizationId: string): Promise<KnowledgeDraftSummary[]> {
-  return (await request<{ items: KnowledgeDraftSummary[] }>(platform, `${knowledgePath(organizationId)}/drafts`)).items;
+async function loadPublishingList<T extends { id: string }>(platform: Platform, path: string): Promise<T[]> {
+  const items = new Map<string, T>();
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const separator = path.includes("?") ? "&" : "?";
+    const page: { items: T[]; nextCursor?: string } = await request(platform,
+      cursor ? `${path}${separator}${new URLSearchParams({ cursor })}` : path);
+    for (const item of page.items) if (!items.has(item.id)) items.set(item.id, item);
+    cursor = page.nextCursor;
+    if (cursor) {
+      if (seen.has(cursor)) throw new Error("The list couldn’t be loaded. Try again.");
+      seen.add(cursor);
+    }
+  } while (cursor);
+  return [...items.values()];
+}
+
+export function listKnowledgeDrafts(platform: Platform, organizationId: string, scope: "MY" | "DEPARTMENT" = "MY"): Promise<KnowledgeDraftSummary[]> {
+  const suffix = scope === "DEPARTMENT" ? "?scope=DEPARTMENT" : "";
+  return loadPublishingList(platform, `${knowledgePath(organizationId)}/drafts${suffix}`);
+}
+
+export function discardUpdateDraft(platform: Platform, organizationId: string,
+  draftId: string, version: number): Promise<{ discarded: true }> {
+  return request(platform, `${knowledgePath(organizationId)}/drafts/${draftId}/discard-update`, {
+    method: "POST", headers: { "If-Match": `"${version}"` },
+  });
+}
+
+export function transferDocumentOwnerDepartment(platform: Platform, organizationId: string,
+  documentId: string, targetDepartmentId: string, reason: string): Promise<{ transferred: true }> {
+  return request(platform, `${knowledgePath(organizationId)}/documents/${documentId}/transfer-department`, {
+    method: "POST", body: JSON.stringify({ targetDepartmentId, reason }),
+  });
 }
 
 export function deleteKnowledgeDraft(platform: Platform, organizationId: string,
@@ -441,10 +505,6 @@ export function loadUploadedPdf(platform: Platform, organizationId: string, id: 
   return request(platform, `${uploadedPdfsPath(organizationId)}/${id}`);
 }
 
-export function renameUploadedPdf(platform: Platform, organizationId: string, id: string, name: string): Promise<UploadedPdf> {
-  return request(platform, `${uploadedPdfsPath(organizationId)}/${id}`, { method: "PATCH", body: JSON.stringify({ name }) });
-}
-
 export function deleteUploadedPdf(platform: Platform, organizationId: string, id: string): Promise<{ deleted: true }> {
   return request(platform, `${uploadedPdfsPath(organizationId)}/${id}/delete`, { method: "POST" });
 }
@@ -471,10 +531,24 @@ export async function replaceKnowledgePdf(platform: Platform, organizationId: st
 
 export function saveKnowledgeDraft(platform: Platform, organizationId: string, draftId: string, version: number,
   patch: Partial<Pick<KnowledgeDraftRecord, "title" | "body" | "classification" | "responsibleDepartmentId" | "targetScopeType">> & {
-    management?: KnowledgeMetadata; targetReaders?: TargetReaders }): Promise<KnowledgeDraftRecord> {
+    management?: KnowledgeMetadata; targetReaders?: TargetReaders; pdfBase64?: string }): Promise<KnowledgeDraftRecord> {
   return request(platform, `${knowledgePath(organizationId)}/drafts/${draftId}`, {
     method: "PATCH", headers: { "If-Match": `"${version}"` }, body: JSON.stringify(patch),
   });
+}
+
+export function generateDraftSummary(
+  platform: Platform,
+  organizationId: string,
+  draftId: string,
+  signal?: AbortSignal,
+): Promise<{ summary: string }> {
+  return request(
+    platform,
+    `${knowledgePath(organizationId)}/drafts/${draftId}/summary-draft`,
+    { method: "POST", ...(signal ? { signal } : {}) },
+    platform === "web" ? 45_000 : undefined,
+  );
 }
 
 export function loadKnowledgeCatalog(platform: Platform, organizationId: string): Promise<KnowledgeCatalog> {
@@ -516,8 +590,9 @@ export async function findKnowledgeReaders(platform: Platform, organizationId: s
 }
 
 export function submitKnowledgeDraft(platform: Platform, organizationId: string, draftId: string,
-  version: number, idempotencyKey: string): Promise<KnowledgeSubmission> {
-  return request(platform, `${knowledgePath(organizationId)}/drafts/${draftId}/submit`, {
+  version: number, idempotencyKey: string, correctionRequestId?: string): Promise<KnowledgeSubmission> {
+  const correction = correctionRequestId ? `/${encodeURIComponent(correctionRequestId)}` : "";
+  return request(platform, `${knowledgePath(organizationId)}/drafts/${draftId}/submit${correction}`, {
     method: "POST", headers: { "If-Match": `"${version}"`, "Idempotency-Key": idempotencyKey },
   });
 }
@@ -534,9 +609,8 @@ export function withdrawKnowledgeSubmission(platform: Platform, organizationId: 
   return request(platform, `${knowledgePath(organizationId)}/submissions/${submissionId}/withdraw`, { method: "POST" });
 }
 
-export async function listKnowledgeSubmissions(platform: Platform, organizationId: string): Promise<KnowledgeSubmission[]> {
-  const result = await request<{ items: KnowledgeSubmission[] }>(platform, `${knowledgePath(organizationId)}/submissions`);
-  return result.items;
+export function listKnowledgeSubmissions(platform: Platform, organizationId: string): Promise<KnowledgeSubmission[]> {
+  return loadPublishingList(platform, `${knowledgePath(organizationId)}/submissions`);
 }
 
 /** Pending queue plus the reviewer's decided submissions; servers before REV-02 return no history. */
@@ -691,8 +765,8 @@ export async function listPublishedKnowledge(platform: Platform, organizationId:
   return result.items;
 }
 
-export function loadPublishedKnowledge(platform: Platform, organizationId: string, publishedVersionId: string): Promise<PublishedKnowledge> {
-  return request(platform, `${knowledgePath(organizationId)}/published/${publishedVersionId}`);
+export function loadPublishedKnowledge(platform: Platform, organizationId: string, publishedVersionId: string, signal?: AbortSignal): Promise<PublishedKnowledge> {
+  return request(platform, `${knowledgePath(organizationId)}/published/${publishedVersionId}`, { signal });
 }
 
 /** Fetches the authorized Knowledge Graph projection for the active organization. */
@@ -706,6 +780,7 @@ export function getKnowledgeGraph(
     if (query.view) params.set("view", query.view);
     if (query.q && query.q.trim()) params.set("q", query.q.trim().slice(0, 120));
     if (query.ownerDepartmentId) params.set("ownerDepartmentId", query.ownerDepartmentId);
+    if (query.contributorId) params.set("contributorId", query.contributorId);
     if (query.typeCode) params.set("typeCode", query.typeCode);
     if (query.collectionId) params.set("collectionId", query.collectionId);
     if (query.readerScope) params.set("readerScope", query.readerScope);
@@ -763,6 +838,8 @@ export function removeDocumentRelationship(
 
 export function askArden(platform: Platform, organizationId: string, query: string, conversation?: {
   conversationId: string; requestId: string; expectedRevision: number; scopeFilter?: AnswerScopeFilter;
+  summarySource?: AskArdenSummarySource;
+  focusSource?: AskArdenSummarySource;
 }): Promise<AskArdenAnswer> {
   // Answers can take up to the AI service's 120-second limit plus Core's own work; desktop's main process owns its deadline.
   return request(platform, `/api/v1/organizations/${organizationId}/ai/answers`, {
@@ -823,6 +900,7 @@ const userErrorMessages: Record<string, string> = {
   COLLECTION_CYCLE: "A collection can’t move into itself or a collection inside it.",
   RELATIONSHIP_CYCLE: "This supersedes link would create a cycle between documents.",
   RELATIONSHIP_EXISTS: "This relationship already exists between these documents.",
+  REVIEWER_GRANT_EXISTS: "This member already has review permission for this scope.",
 };
 
 export class ApiError extends Error {
@@ -944,10 +1022,19 @@ export type InvitationPreview = {
   organizationName: string;
   email: string;
   expiresAt: string;
+  /** Present only when the server can route the invitation to sign-in or registration (decision 0038). */
+  accountStatus?: "existing" | "new";
 };
 
 export async function getInvitationPreview(platform: Platform, token: string): Promise<InvitationPreview> {
   return request<InvitationPreview>(platform, `/api/v1/invitations/${encodeURIComponent(token)}`);
+}
+
+/** Creates an already-confirmed account for the invited address; the person signs in next to accept. */
+export async function createInvitationAccount(platform: Platform, token: string, fullName: string, password: string): Promise<{ created: true }> {
+  return request<{ created: true }>(platform, `/api/v1/invitations/${encodeURIComponent(token)}/account`, {
+    method: "POST", body: JSON.stringify({ fullName, password }),
+  });
 }
 
 export async function acceptInvitation(platform: Platform, token: string): Promise<void> {
@@ -973,6 +1060,11 @@ export async function deleteDepartment(platform: Platform, organizationId: strin
 
 export async function changePrimaryDepartment(platform: Platform, organizationId: string, membershipId: string, departmentId: string): Promise<void> {
   await request(platform, `/api/v1/organizations/${organizationId}/members/${membershipId}/department`, { method: "POST", body: JSON.stringify({ departmentId }) });
+}
+
+/** Decision 0050: removes a member from the organization; the reason is recorded in the audit event. */
+export async function removeOrganizationMember(platform: Platform, organizationId: string, membershipId: string, reason: string): Promise<void> {
+  await request(platform, `/api/v1/organizations/${organizationId}/members/${membershipId}/remove`, { method: "POST", body: JSON.stringify({ reason }) });
 }
 
 export async function inviteOrganizationMember(platform: Platform, organizationId: string, departmentId: string | null | undefined, email: string): Promise<{ deliveryMode: "email" | "local-test-no-email" }> {
@@ -1026,18 +1118,24 @@ export async function createKnowledgeDraft(platform: Platform, organizationId: s
   };
 }
 
-export async function apiRequest<T>(platform: Platform, path: string, init: RequestInit = {}): Promise<T> {
-  return request<T>(platform, path, init);
+export async function apiRequest<T>(platform: Platform, path: string, init: RequestInit = {}, timeoutMs?: number): Promise<T> {
+  return request<T>(platform, path, init, timeoutMs);
 }
 
-export type IamPermission = "MEMBERS" | "DEPARTMENTS" | "REVIEWER_GRANTS" | "DOCUMENT_GOVERNANCE" | "SHARING";
+export type IamPermission = "MEMBERS" | "DEPARTMENTS" | "REVIEWER_GRANTS" | "DOCUMENT_GOVERNANCE" | "SHARING" | "SELF_APPROVAL"
+  | "REVIEW_ALL";
 export const iamPermissionOptions: ReadonlyArray<{ id: IamPermission; label: string; description: string }> = [
   { id: "MEMBERS", label: "Members", description: "Invite and deactivate members, assign departments" },
   { id: "DEPARTMENTS", label: "Departments", description: "Create, edit and delete departments" },
   { id: "REVIEWER_GRANTS", label: "Reviewer grants", description: "Grant and revoke other members' review permission" },
   { id: "DOCUMENT_GOVERNANCE", label: "Document governance", description: "Catalog, audited inspection, direct withdrawal" },
   { id: "SHARING", label: "Sharing configuration", description: "Direct-share settings" },
+  { id: "SELF_APPROVAL", label: "Self-approval", description: "Approve or reject their own submissions without a reviewer grant" },
+  { id: "REVIEW_ALL", label: "Review all submissions", description: "Act as a reviewer for every department without a reviewer grant (never for their own submissions)" },
 ];
+/** Decisions 0043 and 0048: a new Organization admin receives every permission except Self-approval and Review all submissions. */
+export const defaultIamPermissions: readonly IamPermission[] = iamPermissionOptions
+  .map((option) => option.id).filter((id) => id !== "SELF_APPROVAL" && id !== "REVIEW_ALL");
 export type RootOrganization = { id: string; name: string; status: string; createdAt: string; memberCount: number; departmentCount: number; pendingReviewCount: number;
   unreadNoticeCount: number; iamAdminCount: number };
 export type IamAdmin = { membershipId: string; fullName: string; email: string; permissions: IamPermission[] };
@@ -1057,11 +1155,106 @@ export async function listIamAdmins(platform: Platform, organizationId: string):
   return (await request<{ items: IamAdmin[] }>(platform, `/api/v1/root/organizations/${organizationId}/iam-admins`)).items;
 }
 
-/** An empty list removes IAM admin status. */
+/** An empty list removes Organization admin status. */
 export async function setIamAdminPermissions(platform: Platform, organizationId: string, membershipId: string,
   permissions: readonly IamPermission[]): Promise<void> {
   await request<void>(platform, `/api/v1/root/organizations/${organizationId}/iam-admins/${membershipId}`, {
     method: "PUT", body: JSON.stringify({ permissions }) });
+}
+
+/** ADR 0044 organization deletion (Root only). Counts are aggregate; no titles or per-owner inventory. */
+export type OrganizationLifecycleStatus = "ACTIVE" | "SUSPENDED" | "ARCHIVED" | "PENDING_DELETION" | "PURGING";
+export type OrganizationDeletionPreview = {
+  organization: { id: string; name: string; status: OrganizationLifecycleStatus };
+  revision: string;
+  recoveryWindowHours: number;
+  scheduling: { available: true } | { available: false; reason: string };
+  impact: { memberCount: number; departmentCount: number; documentCount: number; publishedVersionCount: number;
+    privateItemCount: number; pendingReviewCount: number; activeIndexJobCount: number;
+    conversationCount: number; pendingInvitationCount: number };
+};
+export type OrganizationDeletionState = {
+  organization: { id: string; name: string; status: OrganizationLifecycleStatus };
+  revision: string;
+  operation: null | { id: string; requestedAt: string; deleteAfter: string; previousStatus: OrganizationLifecycleStatus;
+    stage: string | null; canCancel: boolean };
+  /** Scheduling emails for the current operation: waiting, accepted by the mail server, or not sent. */
+  notices?: null | { queued: number; accepted: number; failed: number };
+  checkedAt: string;
+};
+export type ScheduledOrganizationDeletion = { id: string; status: string; requestedAt: string; deleteAfter: string;
+  replayed: boolean };
+
+function organizationDeletionPath(organizationId: string, suffix: string): string {
+  return `/api/v1/root/organizations/${encodeURIComponent(organizationId)}/${suffix}`;
+}
+
+function validInstant(value: unknown): value is string {
+  return typeof value === "string" && !Number.isNaN(Date.parse(value));
+}
+
+export async function getOrganizationDeletionPreview(platform: Platform, organizationId: string):
+  Promise<OrganizationDeletionPreview> {
+  const preview = await request<OrganizationDeletionPreview>(platform, organizationDeletionPath(organizationId, "deletion-preview"));
+  if (preview?.organization?.id !== organizationId || typeof preview.revision !== "string"
+    || typeof preview.impact !== "object" || preview.impact === null
+    || Object.values(preview.impact).some((count) => !Number.isSafeInteger(count) || count < 0)) {
+    throw new ApiError(0, "Couldn’t load this information.");
+  }
+  return preview;
+}
+
+export async function getOrganizationDeletionState(platform: Platform, organizationId: string):
+  Promise<OrganizationDeletionState> {
+  const state = await request<OrganizationDeletionState>(platform, organizationDeletionPath(organizationId, "deletion"));
+  if (state?.organization?.id !== organizationId || !validInstant(state.checkedAt)
+    || (state.operation !== null && (!validInstant(state.operation?.requestedAt) || !validInstant(state.operation.deleteAfter)))) {
+    throw new ApiError(0, "Couldn’t load this information.");
+  }
+  return state;
+}
+
+/** Reuse the same idempotency key when retrying an uncertain result, so the server returns the original operation. */
+export async function scheduleOrganizationDeletion(platform: Platform, organizationId: string, input: {
+  confirmationName: string; reason: string; password: string; acknowledgePrivateItems: true; expectedRevision: string;
+}, idempotencyKey: string): Promise<ScheduledOrganizationDeletion> {
+  const result = await request<{ operation: ScheduledOrganizationDeletion }>(platform,
+    organizationDeletionPath(organizationId, "deletion"), {
+      method: "POST", headers: { "Idempotency-Key": idempotencyKey }, body: JSON.stringify(input) });
+  if (!result?.operation || !validInstant(result.operation.deleteAfter)) throw new ApiError(0, "Couldn’t confirm this action.");
+  return result.operation;
+}
+
+export async function cancelOrganizationDeletion(platform: Platform, organizationId: string, operationId: string,
+  password: string): Promise<{ status: OrganizationLifecycleStatus }> {
+  const result = await request<{ organization: { id: string; status: OrganizationLifecycleStatus } }>(platform,
+    organizationDeletionPath(organizationId, "deletion/cancel"), {
+      method: "POST", body: JSON.stringify({ operationId, password }) });
+  if (result?.organization?.id !== organizationId) throw new ApiError(0, "Couldn’t confirm this action.");
+  return { status: result.organization.status };
+}
+
+export type OrganizationDeletionReceipt = {
+  organizationId: string; operationId: string; completedAt: string; backupExpiresAt: string;
+};
+
+export async function listOrganizationDeletionReceipts(platform: Platform): Promise<OrganizationDeletionReceipt[]> {
+  const result = await request<{ receipts: OrganizationDeletionReceipt[] }>(platform,
+    "/api/v1/root/organization-deletion-receipts");
+  if (!Array.isArray(result?.receipts) || result.receipts.some(receipt =>
+    !receipt || typeof receipt.organizationId !== "string" || typeof receipt.operationId !== "string"
+    || !validInstant(receipt.completedAt) || !validInstant(receipt.backupExpiresAt))) {
+    throw new ApiError(0, "Could not load deletion receipts.");
+  }
+  return result.receipts;
+}
+
+export async function retryOrganizationDeletion(platform: Platform, organizationId: string, operationId: string,
+  password: string): Promise<void> {
+  const result = await request<{ operationId: string }>(platform, organizationDeletionPath(organizationId, "deletion/retry"), {
+    method: "POST", body: JSON.stringify({ operationId, password }),
+  });
+  if (result?.operationId !== operationId) throw new ApiError(0, "Could not confirm the retry.");
 }
 
 export async function listNotifications(platform: Platform, organizationId: string, input: {
@@ -1201,7 +1394,14 @@ function requireDesktopBridge() {
   return window.ardenDesktop;
 }
 
-export type PublishedVersionChoice = { publishedVersionId: string; label: string | null; publishedAt: string; current: boolean };
+export type PublishedVersionChoice = {
+  publishedVersionId: string;
+  label: string | null;
+  publishedAt: string;
+  current: boolean;
+  authorId?: string | null;
+  authorDisplayName?: string | null;
+};
 export async function listPublishedVersions(platform: Platform, organizationId: string, documentId: string): Promise<{ items: PublishedVersionChoice[] }> {
   return parsePublishedVersions(await request<unknown>(platform, `${knowledgePath(organizationId)}/documents/${documentId}/versions`));
 }

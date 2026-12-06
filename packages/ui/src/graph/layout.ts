@@ -1,6 +1,7 @@
 import { hierarchy, tree } from "d3-hierarchy";
 import {
   graphTypeCodes,
+  graphTypeLabel,
   knowledgeTypeToCode,
   type DocumentRelationshipType,
   type GraphDocumentNode,
@@ -18,6 +19,8 @@ export const BRANCH_NODE_WIDTH = 208;
 export const BRANCH_NODE_HEIGHT = 68;
 export const DOC_NODE_WIDTH = 248;
 export const DOC_NODE_HEIGHT = 118;
+export const PERSON_NODE_WIDTH = 192;
+export const PERSON_NODE_HEIGHT = 64;
 
 /** Automatic safety thresholds for in-thread lazy ELK layout (SPEC-knowledge-graph.md §2). */
 export const ELK_MAX_NODES = 250;
@@ -29,15 +32,6 @@ export const DIMMED_OPACITY = 0.28;
 const HORIZONTAL_STEP = 316;
 const VERTICAL_STEP = 140;
 
-const TYPE_DISPLAY_LABELS: Record<GraphTypeCode, string> = {
-  POLICY_AND_STANDARD: "Policy & Standard",
-  PROCEDURE: "Procedure",
-  GUIDE: "Guide",
-  REFERENCE: "Reference",
-  LESSONS_LEARNED: "Lessons Learned",
-  UNCATEGORIZED: "Uncategorized",
-};
-
 export type GraphNodeKind =
   | "org"
   | "department"
@@ -45,6 +39,7 @@ export type GraphNodeKind =
   | "collection"
   | "unassigned"
   | "shared"
+  | "person"
   | "document";
 
 export type GraphBranchKind = "department" | "type" | "collection" | "unassigned" | "shared";
@@ -52,6 +47,7 @@ export type GraphBranchKind = "department" | "type" | "collection" | "unassigned
 export interface GraphClientFilters {
   q?: string;
   ownerDepartmentId?: string;
+  contributorId?: string;
   typeCode?: GraphTypeCode | "";
   collectionId?: string;
   readerScope?: GraphReaderScope | "";
@@ -81,7 +77,7 @@ export interface GraphNodeData extends Record<string, unknown> {
 
 export interface GraphPositionedNode {
   id: string;
-  type: "orgNode" | "branchNode" | "documentNode";
+  type: "orgNode" | "branchNode" | "documentNode" | "personNode";
   position: { x: number; y: number };
   width: number;
   height: number;
@@ -92,7 +88,7 @@ export interface GraphPositionedEdge {
   id: string;
   source: string;
   target: string;
-  kind: "hierarchy" | "relationship";
+  kind: "hierarchy" | "relationship" | "provenance";
   relationshipType?: DocumentRelationshipType;
   relationshipId?: string;
   label?: string;
@@ -143,6 +139,7 @@ export interface GraphLayoutOptions {
   isolateMatching?: boolean;
   focusDocumentIds?: readonly string[];
   crossLinksOn?: boolean;
+  showPeople?: boolean;
   elkLayoutFn?: ElkLayoutFn;
 }
 
@@ -182,6 +179,7 @@ function hasAnyClientFilter(filters?: GraphClientFilters): boolean {
   return Boolean(
     (filters.q && filters.q.trim().length > 0)
     || filters.ownerDepartmentId
+    || filters.contributorId
     || filters.typeCode
     || filters.collectionId
     || filters.readerScope
@@ -198,7 +196,7 @@ function matchesClientFilters(
 ): boolean {
   const q = filters.q?.trim().toLocaleLowerCase();
   if (q) {
-    const typeLabel = TYPE_DISPLAY_LABELS[knowledgeTypeToCode(doc.type)];
+    const typeLabel = graphTypeLabel(knowledgeTypeToCode(doc.type));
     const collectionName = doc.collectionId ? (collectionNames.get(doc.collectionId) ?? "") : "";
     const haystack = [
       doc.title,
@@ -206,6 +204,8 @@ function matchesClientFilters(
       typeLabel,
       doc.version,
       doc.authorDisplayName ?? "",
+      doc.originalAuthorDisplayName ?? "",
+      ...(doc.contributors ?? []).map((entry) => entry.displayName ?? ""),
       collectionName,
     ];
     if (!haystack.some((value) => value.toLocaleLowerCase().includes(q))) {
@@ -214,6 +214,13 @@ function matchesClientFilters(
   }
   if (filters.ownerDepartmentId && doc.ownerDepartmentId !== filters.ownerDepartmentId) {
     return false;
+  }
+  if (filters.contributorId) {
+    const matchesOriginal = doc.originalAuthorId === filters.contributorId;
+    const matchesContributor = (doc.contributors ?? []).some((entry) => entry.memberId === filters.contributorId);
+    if (!matchesOriginal && !matchesContributor) {
+      return false;
+    }
   }
   if (filters.typeCode && knowledgeTypeToCode(doc.type) !== filters.typeCode) {
     return false;
@@ -308,7 +315,7 @@ function buildAccountabilityTree(
         id: `type:${dept.id}:${code}`,
         nodeType: "branchNode",
         kind: "type",
-        label: TYPE_DISPLAY_LABELS[code],
+        label: graphTypeLabel(code),
         branchKind: "type",
         branchId: code,
         children: docNodes,
@@ -749,12 +756,123 @@ export async function computeGraphLayout(
     }
   }
 
-  const allEdges = [...hierarchyEdges, ...relationshipEdges];
+  // Append opt-in People overlay nodes and provenance edges (active members only; departed rows never collapse).
+  const personNodes: GraphPositionedNode[] = [];
+  const provenanceEdges: GraphPositionedEdge[] = [];
+  if (options.showPeople) {
+    type PersonBucket = {
+      memberId: string;
+      displayName: string;
+      docs: Map<string, { docNode: GraphPositionedNode; isOriginal: boolean; isContributor: boolean }>;
+    };
+    const people = new Map<string, PersonBucket>();
+    const addPersonLink = (memberId: string, displayName: string, docNode: GraphPositionedNode, role: "original" | "contributor") => {
+      let bucket = people.get(memberId);
+      if (!bucket) {
+        bucket = { memberId, displayName, docs: new Map() };
+        people.set(memberId, bucket);
+      }
+      const existing = bucket.docs.get(docNode.id);
+      if (existing) {
+        if (role === "original") existing.isOriginal = true;
+        else existing.isContributor = true;
+      } else {
+        bucket.docs.set(docNode.id, {
+          docNode,
+          isOriginal: role === "original",
+          isContributor: role === "contributor",
+        });
+      }
+    };
+
+    for (const node of nodes) {
+      const doc = node.data.document;
+      if (!doc) continue;
+      if (doc.originalAuthorId && doc.originalAuthorDisplayName) {
+        addPersonLink(doc.originalAuthorId, doc.originalAuthorDisplayName, node, "original");
+      }
+      for (const contributor of doc.contributors ?? []) {
+        if (contributor.memberId && contributor.displayName) {
+          addPersonLink(contributor.memberId, contributor.displayName, node, "contributor");
+        }
+      }
+    }
+
+    const orderedPeople = [...people.values()].sort((a, b) => (
+      a.displayName.localeCompare(b.displayName, undefined, { sensitivity: "base" })
+      || a.memberId.localeCompare(b.memberId)
+    ));
+    const maxTreeX = nodes.reduce((max, node) => Math.max(max, node.position.x), 0);
+    const personColumnX = maxTreeX + HORIZONTAL_STEP;
+
+    orderedPeople.forEach((person, index) => {
+      const personId = `person:${person.memberId}`;
+      const linkedEntries = [...person.docs.values()];
+      const linkedDocIds = linkedEntries.map((entry) => entry.docNode.data.document!.documentId);
+      const matchCount = linkedEntries.filter((entry) => !entry.docNode.data.dimmed).length;
+      const dimmed = applyClientFiltering && !isolateMatching && matchCount === 0;
+      const hasOriginal = linkedEntries.some((entry) => entry.isOriginal);
+      const hasContributor = linkedEntries.some((entry) => entry.isContributor);
+      const subtitle = hasOriginal && hasContributor
+        ? "Author & contributor"
+        : hasOriginal
+          ? "Original author"
+          : "Contributor";
+      const personNode: GraphPositionedNode = {
+        id: personId,
+        type: "personNode",
+        position: { x: personColumnX, y: index * 96 },
+        width: PERSON_NODE_WIDTH,
+        height: PERSON_NODE_HEIGHT,
+        data: {
+          id: personId,
+          kind: "person",
+          label: person.displayName,
+          subtitle,
+          totalCount: linkedEntries.length,
+          matchCount,
+          collapsed: false,
+          hasChildren: false,
+          dimmed,
+          opacity: dimmed ? DIMMED_OPACITY : 1,
+          partialCounts,
+          documentIds: linkedDocIds,
+        },
+      };
+      personNodes.push(personNode);
+      nodeById.set(personId, personNode);
+
+      for (const entry of linkedEntries) {
+        const edgeDimmed = dimmed || entry.docNode.data.dimmed;
+        const label = entry.isOriginal && entry.isContributor
+          ? "Author & updated"
+          : entry.isOriginal
+            ? "Author"
+            : "Updated";
+        provenanceEdges.push({
+          id: `prov:${person.memberId}->${entry.docNode.id}`,
+          source: entry.docNode.id,
+          target: personId,
+          kind: "provenance",
+          label,
+          dimmed: edgeDimmed,
+          opacity: edgeDimmed ? DIMMED_OPACITY : 1,
+          type: "default",
+        });
+      }
+    });
+  }
+
+  const allNodes = [...nodes, ...personNodes];
+  const allEdges = [...hierarchyEdges, ...relationshipEdges, ...provenanceEdges];
   let layoutEngine: GraphLayoutEngineKind = "d3-tree";
   let elkThresholdExceeded = false;
 
-  if (options.crossLinksOn && relationshipEdges.length > 0) {
-    if (nodes.length <= ELK_MAX_NODES && allEdges.length <= ELK_MAX_EDGES) {
+  const needsLayeredOverlay = (options.crossLinksOn && relationshipEdges.length > 0)
+    || (options.showPeople && provenanceEdges.length > 0);
+
+  if (needsLayeredOverlay) {
+    if (allNodes.length <= ELK_MAX_NODES && allEdges.length <= ELK_MAX_EDGES) {
       const elkGraph: ElkInputGraph = {
         id: "root",
         layoutOptions: {
@@ -764,7 +882,7 @@ export async function computeGraphLayout(
           "elk.layered.spacing.nodeNodeBetweenLayers": "76",
           "elk.edgeRouting": "ORTHOGONAL",
         },
-        children: nodes.map((node) => ({
+        children: allNodes.map((node) => ({
           id: node.id,
           width: node.width,
           height: node.height,
@@ -788,6 +906,9 @@ export async function computeGraphLayout(
           for (const relEdge of relationshipEdges) {
             relEdge.type = "smoothstep";
           }
+          for (const provEdge of provenanceEdges) {
+            provEdge.type = "smoothstep";
+          }
           layoutEngine = "elk-layered";
         } else {
           layoutEngine = "d3-bezier-overlay";
@@ -803,7 +924,7 @@ export async function computeGraphLayout(
   }
 
   return {
-    nodes,
+    nodes: allNodes,
     edges: allEdges,
     outlineRows,
     layoutEngine,

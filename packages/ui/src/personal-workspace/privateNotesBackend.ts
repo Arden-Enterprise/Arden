@@ -43,7 +43,7 @@ export interface PrivateNotesBackend {
 }
 
 const toCollection = (record: PrivateCollectionRecord): PrivateCollection => ({
-  id: record.id, title: record.title, parentId: record.parentId ?? null, favoritedAt: record.favoritedAt ?? null,
+  id: record.id, title: record.title, parentId: record.parentId ?? null, favoritedAt: record.favoritedAt ?? null, createdAt: record.createdAt,
 });
 
 function toNote(record: PrivateNoteRecord): LoadedNote {
@@ -193,7 +193,7 @@ export function createDemoBackend(seed: { notes: PrivateNote[]; collections: Pri
     },
     async createCollection(title, parentId) {
       if (parentId && !findCollection(parentId)) return missing();
-      const collection: PrivateCollection = { id: newId(), title: title.trim() || UNTITLED_COLLECTION, parentId, favoritedAt: null };
+      const collection: PrivateCollection = { id: newId(), title: title.trim() || UNTITLED_COLLECTION, parentId, favoritedAt: null, createdAt: stamp() };
       collections = [...collections, collection];
       return { ...collection };
     },

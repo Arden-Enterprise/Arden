@@ -62,9 +62,38 @@ describe("Root workspace shell", () => {
     expect(await screen.findByRole("heading", { name: "Organizations" })).toBeTruthy();
     expect(document.querySelectorAll("main#arden-main")).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Notices" }).getAttribute("aria-disabled")).toBe("true");
-    expect(screen.getByText(/Root workspace/)).toBeTruthy();
+    expect(screen.getByRole("navigation", { name: "Root workspace" })).toBeTruthy();
+    expect(screen.getByText("ROOT")).toBeTruthy();
+    // The icon rail hides visible labels, so every destination keeps an explicit accessible name.
+    const destinations = within(screen.getByRole("navigation", { name: "Root workspace" })).getAllByRole("button")
+      .filter((button) => button.classList.contains("sidebar-nav-item"));
+    expect(destinations.map((button) => button.getAttribute("aria-label"))).toEqual(["Library", "Reviews", "Contribute",
+      "Ask Arden", "Notices", "Organization admins", "Administration", "All organizations", "Overview & reports", "Service health"]);
     expect(screen.queryByText(/System Console/)).toBeNull();
     expect(screen.getByRole("status").textContent).toContain("installation");
+  });
+
+  it("explains the disabled organization pages and opens the switcher from the hint", async () => {
+    renderWorkspace();
+    await screen.findByRole("heading", { name: "Organizations" });
+    const hint = document.getElementById("root-nav-hint")!;
+    expect(hint.textContent).toContain("to use Library, Reviews, Organization admins");
+    for (const name of ["Library", "Organization admins"]) {
+      expect(screen.getByRole("button", { name }).getAttribute("aria-describedby")).toBe("root-nav-hint");
+    }
+    const choose = within(hint).getByRole("button", { name: "Choose an organization" });
+    fireEvent.click(choose);
+    // Cancelling returns focus to the hint button, not the switcher.
+    fireEvent.keyDown(await screen.findByRole("dialog", { name: "Switch organization" }), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Switch organization" })).toBeNull());
+    expect(document.activeElement).toBe(choose);
+    fireEvent.click(choose);
+    const palette = await screen.findByRole("dialog", { name: "Switch organization" });
+    fireEvent.change(within(palette).getByRole("combobox"), { target: { value: "harb" } });
+    fireEvent.keyDown(within(palette).getByRole("combobox"), { key: "Enter" });
+    expect(await screen.findByText("Administration of Harbor Logistics")).toBeTruthy();
+    expect(document.getElementById("root-nav-hint")).toBeNull();
+    expect(screen.getByRole("button", { name: "Library" }).getAttribute("aria-describedby")).toBeNull();
   });
 
   it("switches organization from the Ctrl K palette, keeps the address, and returns focus on Escape", async () => {
@@ -169,11 +198,54 @@ describe("Root workspace shell", () => {
     expect(await screen.findByRole("listitem", { name: "Acme" })).toBeTruthy();
   });
 
-  it("signs out through the system session", async () => {
+  it("collapses the sidebar like the member shell and returns palette focus to the toggle", async () => {
+    renderWorkspace();
+    await screen.findByRole("heading", { name: "Organizations" });
+    const toggle = screen.getByRole("button", { name: "Collapse navigation" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-label")).toBe("Expand navigation");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(document.getElementById("arden-primary-navigation")!.className).toContain("is-collapsed");
+    // The hidden switcher card leaves the tab order; Ctrl K still opens the palette.
+    expect(screen.getByRole("button", { name: /Switch organization/ }).getAttribute("tabindex")).toBe("-1");
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Switch organization" }), { key: "Escape" });
+    expect(document.activeElement).toBe(toggle);
+    fireEvent.click(toggle);
+    expect(screen.getByRole("button", { name: "Collapse navigation" })).toBe(toggle);
+  });
+
+  it("signs out through the system session from the member-style account menu", async () => {
     const { onSignOut } = renderWorkspace();
     await screen.findByRole("heading", { name: "Organizations" });
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
+    const menu = screen.getByRole("menu", { name: "Account" });
+    expect(within(menu).getByText("Root · All organizations")).toBeTruthy();
+    // Root has no member Settings, Archived or Trash.
+    expect(within(menu).getAllByRole("menuitem")).toHaveLength(2);
+    expect(within(menu).getByRole("menuitem", { name: "Switch to light mode" })).toBeTruthy();
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Log out" }));
     expect(onSignOut).toHaveBeenCalledTimes(1);
+  });
+
+  it("routes maintenance-case notices directly to the Root maintenance case URL (RW-AC12)", async () => {
+    const caseId = "66666666-6666-4666-8666-666666666666";
+    api.listNotifications.mockResolvedValue({
+      items: [{
+        id: "77777777-7777-4777-8777-777777777777",
+        type: "MAINTENANCE_CASE_UPDATED",
+        message: "A maintenance case is waiting for review.",
+        createdAt: "2026-12-01T00:00:00.000Z",
+        readAt: null,
+        target: { view: "maintenance-case", caseId },
+      }],
+      unreadCount: 1,
+      nextCursor: null,
+    });
+    renderWorkspace(`/root/organizations/${acme.id}/notices`);
+    fireEvent.click(await screen.findByRole("button", { name: /Open/i }));
+    await waitFor(() => expect(window.location.pathname).toBe(`/root/organizations/${acme.id}/reviews/maintenance/${caseId}`));
   });
 });
 

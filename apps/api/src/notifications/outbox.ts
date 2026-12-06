@@ -10,6 +10,12 @@ export type NotificationWorkerLogger = {
   error(fields: Record<string, unknown>, message: string): void;
 };
 
+/**
+ * ADR 0044 lifecycle notices are email-only envelopes delivered by `OrganizationLifecycleNoticeWorker`; the Realtime
+ * broadcaster leaves them alone.
+ */
+const lifecycleNoticeTypes = "'ORGANIZATION_DELETION_SCHEDULED', 'ORGANIZATION_DELETION_CANCELLED'";
+
 export class NotificationOutboxWorker {
   constructor(private readonly workerId: string, private readonly pool: Pool,
     private readonly configuration: NotificationRealtimeConfiguration,
@@ -18,14 +24,18 @@ export class NotificationOutboxWorker {
 
   async runOnce(): Promise<boolean> {
     const lease = await this.withWorkerRole(async client => {
-      await client.query(`UPDATE notification_outbox
+      await client.query(`UPDATE notification_outbox o
         SET status = 'FAILED', lease_owner_id = NULL, lease_expires_at = NULL,
             last_error_code = 'LEASE_EXHAUSTED'
-        WHERE status = 'LEASED' AND lease_expires_at <= now() AND attempt_count >= 8`);
+        FROM notification n
+        WHERE n.id = o.notification_id AND n.event_type NOT IN (${lifecycleNoticeTypes})
+          AND o.status = 'LEASED' AND o.lease_expires_at <= now() AND o.attempt_count >= 8`);
       const result = await client.query<LeasedNotification>(`WITH candidates AS (
           SELECT o.id AS outbox_id, o.notification_id
           FROM notification_outbox o
-          WHERE ((o.status = 'PENDING' AND o.available_at <= now())
+          JOIN notification n ON n.id = o.notification_id
+          WHERE n.event_type NOT IN (${lifecycleNoticeTypes})
+            AND ((o.status = 'PENDING' AND o.available_at <= now())
               OR (o.status = 'LEASED' AND o.lease_expires_at <= now()))
             AND o.attempt_count < 8
           ORDER BY o.available_at, o.created_at, o.id

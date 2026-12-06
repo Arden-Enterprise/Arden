@@ -1,14 +1,14 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { knowledgeTypeLabel, type DocumentContributor } from "@arden/domain";
 import { Icon } from "../shared/Icon";
+import type { ActiveEditorState } from "../shared/api-client";
 import type { KnowledgeCitationReference } from "./knowledgeCitation";
-import { clearHighlight, paintHighlight, quoteRanges } from "./citationHighlight";
+import { useNoteCitationHighlight } from "./useNoteCitationHighlight";
 import { useReaderSummary, type ReaderSummaryOptions } from "./useReaderSummary";
 import { ReaderSummaryPanel } from "./ReaderSummaryPanel";
 import { ReaderQuestionPanel } from "./ReaderQuestionPanel";
 import { ardenAiMark, ReaderAiPanel, readerAiPanelId, readerAiTabId, type ReaderAiTask } from "./ReaderAiPanel";
 import { useReaderAccess } from "./useReaderAccess";
-
-const citationHighlightName = "arden-citation";
 
 export type ReaderDocumentStatus = "EFFECTIVE" | "EXPIRING" | "EXPIRED";
 
@@ -17,6 +17,8 @@ export type ReaderDocumentVersion = {
   label: string;
   status: ReaderDocumentStatus | "PUBLISHED" | "EARLIER";
   publishedAt?: string;
+  /** Author of this published version (ADR 0044); null renders as "—". */
+  authorDisplayName?: string | null;
   /** Whole days until the expiration date, for EXPIRING. */
   expiresInDays?: number;
 };
@@ -35,6 +37,11 @@ export type ReaderDocumentMetadata = {
   activeVersionId: string;
   versions: ReaderDocumentVersion[];
   sensitiveLabel?: "CONFIDENTIAL" | "RESTRICTED";
+  /** ADR 0044 provenance metadata (never includes reviewer identities). */
+  showProvenance?: boolean;
+  originalAuthorDisplayName?: string | null;
+  contributors?: readonly DocumentContributor[];
+  activeEditor?: ActiveEditorState | null;
 };
 
 const informationCollapsedKey = "arden.reader.informationCollapsed";
@@ -69,9 +76,10 @@ function dateLabel(value: string): string {
 /**
  * The reader gives the PDF the main column and opens information over it when space is tight.
  */
-export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, informationActions, focusTarget, backLabel = "Home", onBack, onVersionChange, summaryOptions, versionError, versionBusy, onRetryVersions }: {
+export function KnowledgeDocumentDetail({ metadata, content, formatTag, surfaceActions, informationActions, focusTarget, backLabel = "Home", onBack, onVersionChange, onEditSummary, summaryOptions, versionError, versionBusy, onRetryVersions }: {
   metadata: ReaderDocumentMetadata;
   content: ReactNode;
+  formatTag?: "PDF" | "Note";
   /** Actions for the viewer bar, such as Download PDF. */
   surfaceActions?: ReactNode;
   /** Actions shown inside the Document Information island (e.g. View in Graph, Manage links). */
@@ -80,13 +88,15 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
   backLabel?: string;
   onBack: () => void;
   onVersionChange?: (versionId: string) => void;
+  /** Opens a standard Flow 2 update draft focused on Document summary (ADR 0046). */
+  onEditSummary?: () => void;
   summaryOptions?: ReaderSummaryOptions;
   versionError?: boolean;
   versionBusy?: boolean;
   onRetryVersions?: () => void;
 }) {
   const earlier = metadata.earlier === true;
-  if (earlier) { summaryOptions = undefined; surfaceActions = undefined; informationActions = undefined; focusTarget = null; }
+  if (earlier) { summaryOptions = undefined; surfaceActions = undefined; informationActions = undefined; onEditSummary = undefined; focusTarget = null; }
   const [aiOpen, setAiOpen] = useState(false);
   const [panel, setPanel] = useState<ReaderAiTask | null>(null);
   const [questionMounted, setQuestionMounted] = useState(false);
@@ -154,37 +164,13 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
   const canChooseVersion = Boolean(onVersionChange) && metadata.versions.length > 1;
   const visibleFocus = focusTarget?.versionId === activeVersion?.id ? focusTarget : null;
 
-  useEffect(() => {
-    const root = readerRef.current?.querySelector<HTMLElement>(".knowledge-reader-content");
-    const blockId = visibleFocus?.blockId;
-    // PDF block ids never match rendered elements; the PDF reader highlights its own text layer.
-    if (!root || !visibleFocus || !blockId) return;
-    let highlighted: HTMLElement | null = null;
-    const reveal = () => {
-      const candidates = root.querySelectorAll<HTMLElement>("[data-id], [data-source-block-id]");
-      const match = Array.from(candidates).find((element) => element.dataset.id === blockId || element.dataset.sourceBlockId === blockId);
-      if (!match) return false;
-      // The rich-text view owns its DOM and reverts class or markup changes, so the quote is painted
-      // with the CSS Custom Highlight API instead. The block outline is the fallback without that API.
-      const ranges = quoteRanges(match, visibleFocus.excerpt);
-      if (!paintHighlight(citationHighlightName, ranges)) { highlighted = match; match.classList.add("is-citation-source"); }
-      const anchor = ranges[0]?.startContainer.parentElement ?? match;
-      anchor.scrollIntoView?.({ block: "center", behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-      return true;
-    };
-    const clear = () => { clearHighlight(citationHighlightName); highlighted?.classList.remove("is-citation-source"); };
-    if (reveal()) return clear;
-    const observer = new MutationObserver(() => { if (reveal()) observer.disconnect(); });
-    observer.observe(root, { childList: true, subtree: true });
-    const timeout = window.setTimeout(() => observer.disconnect(), 15_000);
-    return () => { observer.disconnect(); window.clearTimeout(timeout); clear(); };
-    // A new citation request (even for the same passage) has a new identity and highlights again.
-  }, [visibleFocus]);
+  const unhighlightedCitation = useNoteCitationHighlight(readerRef, visibleFocus ?? null,
+    summaryOptions?.platform, summaryOptions?.context.organizationId);
 
   if (!activeVersion) return null;
 
   return <div ref={readerRef} className="knowledge-reader-page" onKeyDown={event => {
-    if (event.key !== "Escape") return;
+    if (event.key !== "Escape" || (event.target instanceof Element && event.target.closest("dialog[open]"))) return;
     if (informationOverlays && !informationHidden) { event.stopPropagation(); toggleInformation(true); }
     else if (aiOpen) { event.stopPropagation(); closeAi(); }
   }}>
@@ -201,18 +187,6 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
       <span><strong>This version has expired.</strong> {hasEffectiveVersion ? "Choose the current version." : ""}</span>
     </div>}
 
-    {visibleFocus && (() => {
-      const hasExcerpt = visibleFocus.excerpt.trim().length > 0;
-      return <div className="knowledge-citation-focus" role="status">
-        <span className="knowledge-citation-focus-icon"><Icon name="search" size={14} /></span>
-        <div>
-          <strong>{hasExcerpt ? "Cited passage" : visibleFocus.page ? `Page ${visibleFocus.page}` : "Focused section"}</strong>
-          {hasExcerpt && <mark>{visibleFocus.excerpt}</mark>}
-        </div>
-        {hasExcerpt && visibleFocus.page && <small>Page {visibleFocus.page}</small>}
-      </div>;
-    })()}
-
     <div className={`knowledge-reader-layout${informationHidden || informationOverlays ? " is-information-out-of-flow" : ""}${informationOverlays ? " is-information-overlay" : ""}${aiOpen ? " is-ai-open" : ""}`}>
       <aside id={informationId} hidden={informationHidden} className="island knowledge-reader-information" aria-labelledby={`${informationId}-title`}>
         <div className="knowledge-reader-section-title">
@@ -222,7 +196,7 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
             aria-label="Hide document information" data-tooltip="Hide document information" onClick={() => toggleInformation(true)}><Icon name="sidebar" size={14} /></button>
         </div>
         <dl>
-          {metadata.type && <div><dt>Type</dt><dd>{metadata.type}</dd></div>}
+          {metadata.type && <div><dt>Type</dt><dd>{knowledgeTypeLabel(metadata.type)}</dd></div>}
           <div><dt>Version</dt><dd>{activeVersion.label || "Not recorded"}</dd></div>
           <div><dt>Status</dt><dd><span className={`island-chip knowledge-reader-status is-${activeVersion.status === "PUBLISHED" ? "effective" : activeVersion.status.toLowerCase()}`}>
             {statusLabel(activeVersion)}</span></dd></div>
@@ -234,12 +208,29 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
             : <dd>{dateLabel(metadata.expirationDate)}</dd>}</div>}
           {metadata.readers && <div><dt>Readers</dt><dd>{metadata.readers}</dd></div>}
           <div><dt>Owner department</dt><dd>{metadata.ownerDepartment}</dd></div>
+          {(metadata.showProvenance || metadata.originalAuthorDisplayName !== undefined) && (
+            <div><dt>Original author</dt><dd>{metadata.originalAuthorDisplayName ?? "—"}</dd></div>
+          )}
+          {metadata.contributors && metadata.contributors.length > 0 && (
+            <div><dt>Updated by</dt><dd>{metadata.contributors.map((entry) => entry.displayName ?? "—").join(", ")}</dd></div>
+          )}
           {metadata.publishedDate && <div><dt>Published</dt><dd>{dateLabel(metadata.publishedDate)}</dd></div>}
         </dl>
+        {!earlier && metadata.activeEditor && (
+          <p className="island-note" role="status">
+            Currently being edited by {metadata.activeEditor.isSelf ? "you" : (metadata.activeEditor.displayName ?? "a teammate")}.
+          </p>
+        )}
         {metadata.summary && <section className="knowledge-reader-summary" aria-labelledby="document-summary-title">
-          <h3 id="document-summary-title">Summary</h3>
+          <div className="knowledge-reader-summary-header">
+            <h3 id="document-summary-title">Summary</h3>
+            {onEditSummary && <button type="button" className="island-link-button" onClick={onEditSummary}>Edit summary</button>}
+          </div>
           <p>{metadata.summary}</p>
         </section>}
+        {!metadata.summary && onEditSummary && <div className="knowledge-reader-summary-action">
+          <button type="button" className="island-link-button" onClick={onEditSummary}>Edit summary</button>
+        </div>}
         {informationActions && <div className="knowledge-reader-graph-actions">{informationActions}</div>}
       </aside>
 
@@ -247,14 +238,19 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
         <header className="knowledge-reader-surface-bar">
           <div className="knowledge-reader-heading">
             <Icon name="document" size={16} />
-            <h1>{metadata.title}</h1>
+            {formatTag ? <div className="workspace-item-heading-copy"><h1>{metadata.title}</h1>
+              <span className="workspace-format-tag">{formatTag}</span></div> : <h1>{metadata.title}</h1>}
           </div>
           <div className="knowledge-reader-toolbar">
             {informationHidden && <button type="button" className="island-icon-button knowledge-reader-expand" aria-expanded="false" aria-controls={informationId}
               aria-label="Show document information" data-tooltip="Show document information" onClick={() => toggleInformation(false)}><Icon name="sidebar" size={14} /></button>}
             {canChooseVersion ? <label className="knowledge-reader-title-version"><span className="sr-only">Document version</span><select
               value={activeVersion.id} disabled={versionBusy} onChange={event => onVersionChange?.(event.target.value)}>
-              {metadata.versions.map(version => <option key={version.id} value={version.id}>{version.label || "Not recorded"}{version.publishedAt ? ` · ${dateLabel(version.publishedAt)}` : ""}</option>)}
+              {metadata.versions.map(version => <option key={version.id} value={version.id}>
+                {version.label || "Not recorded"}
+                {version.publishedAt ? ` · ${dateLabel(version.publishedAt)}` : ""}
+                {version.authorDisplayName !== undefined ? ` · ${version.authorDisplayName ?? "—"}` : ""}
+              </option>)}
             </select></label> : activeVersion.label && <small>v{activeVersion.label}</small>}
             {(surfaceActions || summaryOptions) && <div className="knowledge-reader-surface-actions">
               {summaryOptions && <button ref={aiButton} type="button" className="reader-ai-trigger"
@@ -265,6 +261,9 @@ export function KnowledgeDocumentDetail({ metadata, content, surfaceActions, inf
               {surfaceActions}
             </div>}
           </div>
+          {unhighlightedCitation && <span role="status" className="island-meta">
+            Couldn’t highlight the exact passage.
+          </span>}
         </header>
         <div className="knowledge-reader-content">{content}</div>
       </article>

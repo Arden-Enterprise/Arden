@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Icon, type IconName } from "../shared/Icon";
+import { setAppearance, useAppearance } from "../shared/appearance";
 import type { Platform, WorkspaceView } from "../shared/types";
 import type { PrivateNotesController } from "../personal-workspace/usePrivateNotes";
 import { PrivateNotesNavSection } from "../personal-workspace/PrivateNotesTree";
-import { ReleaseDocumentNavigation, type ReleaseDocumentSection } from "./ReleaseDocumentNavigation";
+import { SharedWorkspaceTree } from "../personal-workspace/SharedWorkspaceTree";
 
 type AppSidebarProps = {
   activeView: WorkspaceView;
@@ -29,6 +30,7 @@ type AppSidebarProps = {
   onOpenSettings?: () => void;
   /** Private tree inside the main navigation (ADR 0029); omitted when the private workspace is unavailable. */
   privateNotes?: { controller: PrivateNotesController; pageVisible: boolean; onOpen: () => void };
+  sharedItems?: React.ComponentProps<typeof SharedWorkspaceTree>;
   /** Private trash, reached from the account menu. */
   trashCount?: number;
   onOpenTrash?: () => void;
@@ -36,7 +38,7 @@ type AppSidebarProps = {
   onOpenArchive?: () => void;
 };
 
-export type KnowledgeSection = "home" | "master-list" | ReleaseDocumentSection;
+export type KnowledgeSection = "home" | "master-list" | "shared-list" | "reports" | "drafts" | "submissions" | "create";
 
 export type NavigationItem = {
   label: string;
@@ -46,15 +48,13 @@ export type NavigationItem = {
   knowledgeSection?: KnowledgeSection;
 };
 
-/** Home is the published-knowledge start page (requested 15 Nov 2026); it replaced the sample My Work dashboard. */
-export const releaseNavigation: NavigationItem = { label: "Release Document", shortLabel: "Release", icon: "document", view: "knowledge" };
+/** Home is the discovery start page and Knowledge Base is the full organization register; Ask Arden lives in the Topbar. */
 export const workNavigation: NavigationItem[] = [
   { label: "Home", shortLabel: "Home", icon: "home", view: "knowledge", knowledgeSection: "home" },
-  { label: "Master List", shortLabel: "Master", icon: "rectangle-list", view: "knowledge", knowledgeSection: "master-list" },
-  releaseNavigation,
+  { label: "Knowledge Base", shortLabel: "Knowledge", icon: "book-open", view: "knowledge", knowledgeSection: "master-list" },
+  { label: "Workspace", shortLabel: "Workspace", icon: "folder", view: "personal-workspace" },
+  { label: "Publishing", shortLabel: "Publish", icon: "paper-plane", view: "knowledge", knowledgeSection: "drafts" },
   { label: "Graph", shortLabel: "Graph", icon: "graph", view: "graph" },
-  { label: "Ask Arden", shortLabel: "Ask", icon: "chat", view: "ask-arden" },
-  { label: "Private", shortLabel: "Private", icon: "lock", view: "personal-workspace" },
 ];
 
 export const knowledgeNavigation: NavigationItem[] = [
@@ -64,16 +64,14 @@ export const knowledgeNavigation: NavigationItem[] = [
 export const adminNavigation: NavigationItem = { label: "Administration", shortLabel: "Admin", icon: "organization", view: "organization-access" };
 
 export function isNavigationItemActive(item: NavigationItem, view: WorkspaceView, knowledgeSection: KnowledgeSection): boolean {
+  if (item.knowledgeSection === "drafts") return view === "knowledge" && ["drafts", "submissions", "create"].includes(knowledgeSection);
+  if (item.view === "personal-workspace" && view === "knowledge" && knowledgeSection === "shared-list") return true;
   return item.view === view && (!item.knowledgeSection || item.knowledgeSection === knowledgeSection);
-}
-
-export function activeReleaseSection(view: WorkspaceView, section: KnowledgeSection): ReleaseDocumentSection | undefined {
-  return view === "knowledge" && (section === "create" || section === "my-documents" || section === "my-contributions") ? section : undefined;
 }
 
 /** Server-backed sessions expose Ask Arden through the authenticated Core API and restrict destinations with connected server workflows. */
 export function navigationDisabled(item: NavigationItem, _authenticated: boolean, isUnassigned?: boolean): boolean {
-  if (isUnassigned && (item.view === "personal-workspace" || item.view === "review-queue")) {
+  if (isUnassigned && item.view === "review-queue") {
     return true;
   }
   return false;
@@ -83,8 +81,10 @@ export function initialsOf(label: string): string {
   return label.split(/[\s.@]+/).filter(Boolean).map((part) => part[0]).slice(0, 2).join("").toUpperCase();
 }
 
-/** Notion-style account menu: identity, Settings, Private Archived and Trash, and sign-out. */
-function SidebarAccountMenu({ memberName, memberRole, organizationName, trashCount, onSignOut, onOpenSettings, onOpenTrash, onOpenArchive }: {
+/**
+ * The Root workspace shows a theme switch here because it has no member settings dialog.
+ */
+export function SidebarAccountMenu({ memberName, memberRole, organizationName, trashCount, onSignOut, onOpenSettings, onOpenTrash, onOpenArchive }: {
   memberName: string;
   memberRole: string;
   organizationName: string;
@@ -95,6 +95,8 @@ function SidebarAccountMenu({ memberName, memberRole, organizationName, trashCou
   onOpenArchive?: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const appearance = useAppearance();
+  const nextAppearance = appearance === "dark" ? "light" : "dark";
   const menuId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -147,7 +149,11 @@ function SidebarAccountMenu({ memberName, memberRole, organizationName, trashCou
           <div><strong>{memberName}</strong><small>{memberRole} · {organizationName}</small></div>
         </div>
         <div className="sidebar-account-separator" role="separator" />
-        <button type="button" role="menuitem" onClick={() => choose(onOpenSettings)}><Icon name="settings" size={15} /><b>Settings</b></button>
+        {onOpenSettings ? <button type="button" role="menuitem" onClick={() => choose(onOpenSettings)}>
+          <Icon name="settings" size={15} /><b>Settings</b>
+        </button> : <button type="button" role="menuitem" onClick={() => choose(() => setAppearance(nextAppearance))}>
+          <Icon name="layers" size={15} /><b>Switch to {nextAppearance} mode</b>
+        </button>}
         {onOpenArchive && <button type="button" role="menuitem" onClick={() => choose(onOpenArchive)}>
           <Icon name="archive" size={15} /><b>Archived</b>
         </button>}
@@ -183,17 +189,20 @@ export function AppSidebar({
   onSignOut,
   onOpenSettings,
   privateNotes,
+  sharedItems,
   trashCount,
   onOpenTrash,
   onOpenArchive,
 }: AppSidebarProps) {
   const organizationName = organizationLabel ?? "Organization";
   const sessionLabel = environmentLabel ?? "Signed in";
+  const [workspaceExpanded, setWorkspaceExpanded] = useState(true);
+  const workspaceTreeId = useId();
   const navButton = (item: NavigationItem) => {
     const active = isNavigationItemActive(item, activeView, knowledgeSection);
     const reviewCount = item.view === "review-queue" ? assignedReviewCount : undefined;
     const disabled = navigationDisabled(item, authenticated, isUnassigned);
-    const unassignedNotice = isUnassigned && (item.view === "personal-workspace" || item.view === "review-queue")
+    const unassignedNotice = isUnassigned && item.view === "review-queue"
       ? "Available once assigned to a department" : undefined;
     return (
       <button
@@ -203,7 +212,7 @@ export function AppSidebar({
         onClick={() => { if (item.view) onNavigate(item.view, item.knowledgeSection); }}
         disabled={disabled}
         aria-label={reviewCount !== undefined ? `${item.label}, ${reviewCount} assigned` : item.label}
-        aria-current={active ? "page" : undefined}
+        aria-current={active && !(item.view === "personal-workspace" && activeView === "knowledge") ? "page" : undefined}
         data-tooltip={unassignedNotice ?? item.label}
       >
         <Icon name={item.icon} size={18} />
@@ -238,16 +247,22 @@ export function AppSidebar({
 
       <nav className="sidebar-navigation" aria-label="Workspace">
         <span className="meta-label navigation-label">WORK</span>
-        {workNavigation.map(item => {
-          if (item === releaseNavigation) return <ReleaseDocumentNavigation key={item.label} label={item.label} variant="sidebar"
-            current={activeReleaseSection(activeView, knowledgeSection)}
-            onSelect={section => onNavigate("knowledge", section)} />;
-          if (item.view === "personal-workspace" && privateNotes && !navigationDisabled(item, authenticated, isUnassigned)) {
-            return <PrivateNotesNavSection key={item.label} controller={privateNotes.controller} navItem={navButton(item)}
-              pageVisible={privateNotes.pageVisible} collapsed={collapsed} onOpen={privateNotes.onOpen} />;
-          }
-          return navButton(item);
-        })}
+        {workNavigation.map(item => item.view === "personal-workspace"
+          ? <div key={item.label} className="pn-nav-section">
+            <div className="pn-nav-row">
+              {navButton(item)}
+              {!collapsed && <button type="button" className={`pn-icon-button pn-chevron${workspaceExpanded ? " is-open" : ""}`}
+                aria-label={workspaceExpanded ? "Collapse Workspace" : "Expand Workspace"} aria-expanded={workspaceExpanded}
+                aria-controls={workspaceTreeId} onClick={() => setWorkspaceExpanded(!workspaceExpanded)}><Icon name="chevron" size={13} /></button>}
+            </div>
+            {!collapsed && workspaceExpanded && <div id={workspaceTreeId} className="workspace-nav-branches" role="group" aria-label="Workspace sections">
+              {sharedItems && <SharedWorkspaceTree {...sharedItems} />}
+              {privateNotes && <PrivateNotesNavSection controller={privateNotes.controller}
+                navItem={<button type="button" className="pn-row-main workspace-private-nav" onClick={() => onNavigate("personal-workspace")}>Private</button>}
+                pageVisible={privateNotes.pageVisible} collapsed={false} onOpen={privateNotes.onOpen} />}
+            </div>}
+          </div>
+          : navButton(item))}
         {showReviews && <>
           <span className="meta-label navigation-label">REVIEW</span>
           {knowledgeNavigation.map(navButton)}

@@ -1184,6 +1184,25 @@ def test_orchestrator_strips_invalid_surface_to_omitted_invalid_without_retry_or
     assert len(gen.calls) == 1
 
 
+def test_foreign_ui_surface_keeps_the_validated_english_answer() -> None:
+    surface = valid_minimal_surface()
+    surface["nodes"][1]["markdown"] = "Vous devez activer la double authentification."
+    provider = FakeV3Generator(raw_surface=surface)
+    client = TestClient(create_api(
+        service_token=SecretStr("test-only"), governed_v3=GovernedV3Answerer(provider)
+    ))
+    body = v3_request(query="Dois-je activer la double authentification ?")
+    reply = client.post(
+        "/v3/generations", headers={"Authorization": "Bearer test-only"},
+        json=body.model_dump(mode="json", by_alias=True),
+    )
+    assert reply.status_code == 200
+    assert reply.json()["answer"] == "MFA is required [1]."
+    assert reply.json()["uiSurfaceStatus"] == "OMITTED_INVALID"
+    assert reply.json()["uiSurface"] is None
+    assert len(provider.calls) == 1
+
+
 def test_orchestrator_always_omits_surface_on_insufficient_evidence() -> None:
     gen = FakeV3Generator(insufficient=True, raw_surface=valid_minimal_surface())
     result = asyncio.run(GovernedV3Answerer(gen).generate_v3(v3_request()))
@@ -1339,7 +1358,7 @@ def test_openai_v3_provider_uses_strict_schema_zero_uuids_and_translates_nodes(
                         {
                             "status": "ANSWERED",
                             "answer": "MFA is required for production accounts [1].",
-                            "citations": [{"evidence_id": "E1", "quote": TEXT_1}],
+                            "citation_span_ids": ["E1S1"],
                         }
                     )
 
@@ -1376,7 +1395,11 @@ def test_openai_v3_provider_uses_strict_schema_zero_uuids_and_translates_nodes(
     disabled_result = asyncio.run(
         GovernedV3Answerer(provider).generate_v3(v3_request(uiSurfaceMode="DISABLED"))
     )
-    assert captured["schema"] is answering._GovernedOutput
+    assert captured["schema"] is answering._SpanGroundedOutput
+    payload = json.loads(captured["messages"][1].content)
+    assert payload["evidence"][0]["passages"][0] == {"id": "E1S1", "text": TEXT_1}
+    assert disabled_result.citations[0].quote == TEXT_1
+    assert disabled_result.citations[0].chunk_id == CHUNK_1
     assert disabled_result.ui_surface is None
     assert disabled_result.ui_surface_status == "DISABLED"
 

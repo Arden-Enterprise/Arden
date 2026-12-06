@@ -648,6 +648,84 @@
       "filename": "0108_root_workspace_summary_and_renewal_guard.sql",
       "sha256": "d8887c9ce4579f7c809ce94d20235561014e36d7e358431e23c3bf85dcaaa398",
       "rollout": "operator"
+    },
+    {
+      "id": "0109",
+      "filename": "0109_admin_self_approval_permission.sql",
+      "sha256": "830e088820140adca39b6411b555f54f5e737352b32b3ca7a58ccf50715161f4",
+      "rollout": "operator"
+    },
+    {
+      "id": "0110",
+      "filename": "0110_unify_workspace_pdfs.sql",
+      "sha256": "0c873d538d4e5ed60ea0ea6a903d3b21227dad993a6096f176c77a5659e9629e",
+      "rollout": "operator"
+    },
+    {
+      "id": "0111",
+      "filename": "0111_organization_deletion_lifecycle.sql",
+      "sha256": "e17691c3aa40bef98b0c7843c8efa3a46dd70653064823812eb89fd4eec70de3",
+      "rollout": "operator"
+    },
+    {
+      "id": "0112",
+      "filename": "0112_flow4_governance_expiry_and_case_links.sql",
+      "sha256": "6648299fd50c64c71f03828ba0f6829c4158d4bc7688442ef99901f559d90914",
+      "rollout": "operator"
+    },
+    {
+      "id": "0113",
+      "filename": "0113_organization_deletion_notices.sql",
+      "sha256": "463574c7e235c4d0c51e899ea1efb3006eda0291a320ed2493a440d1b2ba3643",
+      "rollout": "operator"
+    },
+    {
+      "id": "0114",
+      "filename": "0114_department_maintained_documents_and_provenance.sql",
+      "sha256": "30d86462923dad37a8c9bdeda6b53120b9318ea9544de9a7768e4c8a30ce6636",
+      "rollout": "operator"
+    },
+    {
+      "id": "0115",
+      "filename": "0115_ask_arden_question_outcomes.sql",
+      "sha256": "7dd4b5db69e065fc03486f02a56d893b5ad88dbfa35ba774777cd762c16ee07c",
+      "rollout": "operator"
+    },
+    {
+      "id": "0116",
+      "filename": "0116_iam_review_all_submissions.sql",
+      "sha256": "fd3935c95184b2bd501ed1b28d544d657ae171b9792cffe1ecd8a703b5572fce",
+      "rollout": "operator"
+    },
+    {
+      "id": "0117",
+      "filename": "0117_single_selected_reader.sql",
+      "sha256": "43e1a99b9926d8d13f75ccec0cd9f0e8acd42f87a65ec42d9f4759079e857990",
+      "rollout": "operator"
+    },
+    {
+      "id": "0118",
+      "filename": "0118_maintenance_case_discussion.sql",
+      "sha256": "1c73de762632591dd6869a2117a305eae96721aec5aab3dbe1a8cb81515f6882",
+      "rollout": "operator"
+    },
+    {
+      "id": "0119",
+      "filename": "0119_organization_purge.sql",
+      "sha256": "136a4ca3b717933d0688a92fe92f9531522d2305474bb435fec3e96d723b0816",
+      "rollout": "operator"
+    },
+    {
+      "id": "0120",
+      "filename": "0120_organization_member_removal.sql",
+      "sha256": "71551ea9268c626f88e808554f89f2a6a7501f18cdfa8091f2e5f87650ec6a8b",
+      "rollout": "operator"
+    },
+    {
+      "id": "0121",
+      "filename": "0121_maintenance_correction_lifecycle.sql",
+      "sha256": "9ba1438a361f6fa8cd214b010d72ae4802733b8cda7af22bd0f2f1619db76c1f",
+      "rollout": "operator"
     }
   ]
 }

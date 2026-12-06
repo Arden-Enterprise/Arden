@@ -19,7 +19,7 @@
 }
 
 .agent-panel-header {
-  display: flex; flex: none; align-items: center; gap: 10px; min-height: 56px; padding: 10px 10px 10px 14px; border-bottom: 1px solid var(--arden-border);
+  position: relative; display: flex; flex: none; align-items: center; gap: 8px; min-height: 56px; padding: 10px 10px 10px 14px; border-bottom: 1px solid var(--arden-border);
 }
 .agent-panel-mark { flex: none; width: 22px; height: 22px; object-fit: contain; }
 .agent-panel-title { display: grid; flex: 1; min-width: 0; line-height: 1.25; }
@@ -32,13 +32,27 @@
 }
 .agent-panel-action:disabled { color: var(--arden-text-disabled); cursor: default; }
 .agent-panel-action:active:not(:disabled) { transform: scale(.94); }
+.agent-panel-history-trigger {
+  display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+  width: auto; min-width: var(--arden-control-md); padding: 0 7px;
+}
+.agent-panel-history-trigger.is-open { color: var(--arden-text-primary); background: var(--arden-accent-subtle); }
+.agent-panel-history-caret { display: inline-flex; transition: transform var(--arden-motion-quick) var(--arden-motion-ease); }
+.agent-panel-history-trigger.is-open .agent-panel-history-caret { transform: rotate(180deg); }
+.agent-panel .ask-history-anchor { position: static; }
+.agent-panel .ask-history {
+  top: calc(100% + 6px); right: 10px; left: auto;
+  width: min(420px, calc(100% - 20px)); max-height: min(480px, calc(100dvh - 100px));
+  transform-origin: top right;
+}
 
 .agent-panel-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
 .agent-panel-empty { display: grid; justify-items: center; gap: 8px; padding: 48px 20px 24px; text-align: center; }
 .agent-panel-empty-mark {
-  width: 44px; height: 44px; margin-bottom: 8px; padding: 11px; border-radius: var(--arden-radius-md); object-fit: contain;
-  background: var(--arden-surface-raised); box-shadow: inset 0 0 0 1px var(--arden-border), 0 10px 28px -18px rgb(139 130 246 / 55%);
+  display: grid; place-items: center; width: 44px; height: 44px; margin-bottom: 8px; border-radius: var(--arden-radius-md);
+  background: var(--arden-surface-raised); box-shadow: inset 0 0 0 1px var(--arden-border), var(--arden-shadow-float);
 }
+.agent-panel-empty-mark img { width: 22px; height: 22px; object-fit: contain; }
 .arden-app-shell .agent-panel-empty h2 { margin: 0; color: var(--arden-text-primary); font-size: 16px; font-weight: 600; letter-spacing: -.02em; }
 .agent-panel-empty p { max-width: 32ch; margin: 0; color: var(--arden-text-secondary); font-size: 13px; line-height: 1.5; text-wrap: balance; }
 .agent-panel-starters { display: grid; gap: 6px; width: 100%; margin-top: 18px; }
@@ -60,7 +74,7 @@
 .agent-panel .ask-composer.is-panel textarea { min-height: 44px; }
 
 @media (hover: hover) and (pointer: fine) {
-  .agent-panel-action:hover:not(:disabled) { color: var(--arden-text-primary); background: var(--arden-surface-hover); }
+  .agent-panel-action:hover:not(:disabled):not(.is-open) { color: var(--arden-text-primary); background: var(--arden-surface-hover); }
   .agent-panel-starters > button:hover { color: var(--arden-text-primary); border-color: var(--arden-border-strong); background: var(--arden-surface-hover); }
 }
 @media (max-width: 639px) {
@@ -68,16 +82,22 @@
     position: fixed; inset: 0; z-index: 40; width: 100%; height: 100dvh; border: 0; border-radius: 0;
   }
   .agent-panel-action { width: var(--arden-control-touch); height: var(--arden-control-touch); }
+  .agent-panel-history-trigger { width: auto; min-width: var(--arden-control-touch); padding: 0 10px; }
   .agent-panel .ask-composer.is-panel { margin-bottom: max(12px, env(safe-area-inset-bottom)); }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .agent-panel .ask-message { animation: agent-message-in 240ms var(--arden-motion-ease) both; }
+  .agent-panel :is(.ask-message.is-member, .ask-conversation.is-private .ask-message) {
+    animation: agent-message-in 240ms var(--arden-motion-ease) both;
+  }
   .agent-panel-starters > button { animation: agent-message-in 260ms var(--arden-motion-ease) both; animation-delay: calc(60ms + var(--i, 0) * 40ms); }
+  .agent-panel .ask-history { animation: agent-history-in var(--arden-motion-quick) var(--arden-motion-ease) both; }
 }
 @media (prefers-reduced-motion: reduce) {
   .arden-app-shell .agent-panel { transform: none; transition: opacity var(--arden-motion-quick) ease; }
+  .agent-panel-history-caret { transition: none; }
 }
 @keyframes agent-message-in { from { opacity: 0; transform: translateY(6px); } }
+@keyframes agent-history-in { from { opacity: 0; transform: translateY(-4px) scale(.97); } }
 
 /* Sources view inside the narrow Ask Arden panel: covers the chat until Close or Escape. */
 .arden-app-shell .agent-panel .ask-sources-panel {

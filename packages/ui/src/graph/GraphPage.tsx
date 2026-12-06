@@ -40,6 +40,8 @@ export interface GraphPageProps extends ContextControlProps {
   organizationName?: string;
   /** Handles opening a document according to its server-computed `openTarget`. */
   onOpenDocument?: (document: GraphDocumentNode) => void;
+  /** Opens a published document's update draft directly when the actor can maintain it (ADR 0044). */
+  onUpdateDocument?: (document: GraphDocumentNode) => void;
   /** When true, `RESPONSIBLE_VIEW` documents open directly in an in-place read-only dialog. */
   openResponsibleViewInPlace?: boolean;
   pinnedDocumentIds?: ReadonlySet<string> | readonly string[];
@@ -93,6 +95,7 @@ export function GraphPage({
   contextOpen,
   onToggleContext,
   onOpenDocument,
+  onUpdateDocument,
   openResponsibleViewInPlace = false,
   pinnedDocumentIds: rawPinnedIds,
   onPinDocument,
@@ -166,6 +169,7 @@ export function GraphPage({
       filterState.view,
       filterState.q,
       filterState.ownerDepartmentId,
+      filterState.contributorId,
       filterState.typeCode,
       filterState.collectionId,
       filterState.readerScope,
@@ -180,6 +184,7 @@ export function GraphPage({
       filterState.view,
       filterState.q,
       filterState.ownerDepartmentId,
+      filterState.contributorId,
       filterState.typeCode,
       filterState.collectionId,
       filterState.readerScope,
@@ -431,6 +436,7 @@ export function GraphPage({
       isolateMatching: filterState.isolateMatching,
       focusDocumentIds: layoutFocusIds,
       crossLinksOn: effectiveCrossLinksOn,
+      showPeople: filterState.showPeople,
       elkLayoutFn,
     }).then((computed) => {
       if (active && layoutIdRef.current === runId) {
@@ -446,6 +452,7 @@ export function GraphPage({
     payload,
     filterState.view,
     filterState.isolateMatching,
+    filterState.showPeople,
     collapsedBranchIds,
     expandedBranchIds,
     clientFilters,
@@ -491,10 +498,28 @@ export function GraphPage({
       ...defaultGraphFilterState(),
       view: current.view,
       includeLinks: current.includeLinks,
+      showPeople: current.showPeople,
       relationshipTypes: current.relationshipTypes,
       monitor: current.monitor,
     }));
   }, [updateFilterState]);
+
+  const contributorOptions = useMemo(() => {
+    const people = new Map<string, string>();
+    for (const doc of payload?.documents ?? []) {
+      if (doc.originalAuthorId && doc.originalAuthorDisplayName) {
+        people.set(doc.originalAuthorId, doc.originalAuthorDisplayName);
+      }
+      for (const contributor of doc.contributors ?? []) {
+        if (contributor.memberId && contributor.displayName) {
+          people.set(contributor.memberId, contributor.displayName);
+        }
+      }
+    }
+    return [...people.entries()]
+      .map(([id, name]) => ({ id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.id.localeCompare(b.id));
+  }, [payload]);
 
   const handleOpenDocument = useCallback((doc: GraphDocumentNode) => {
     if (openResponsibleViewInPlace && doc.openTarget === "RESPONSIBLE_VIEW") {
@@ -563,6 +588,7 @@ export function GraphPage({
           displayMode={displayMode}
           departments={payload?.departments ?? []}
           collections={payload?.collections ?? []}
+          contributors={contributorOptions}
           capabilities={capabilities}
           matchedCount={layout?.matchedDocumentIds.length ?? payload?.documents.length ?? 0}
           totalCount={payload?.documents.length ?? 0}
@@ -599,7 +625,7 @@ export function GraphPage({
           <div className="island-note graph-banner" role="status">
             <Icon name="branch" size={14} />
             <span>
-              Large graph slice detected — cross-links are rendered as direct overlays over the tree layout.
+              Large graph slice detected — overlay links are rendered as direct overlays over the tree layout.
             </span>
           </div>
         )}
@@ -641,6 +667,7 @@ export function GraphPage({
                 onSelectNode={handleSelectNode}
                 onToggleBranch={handleToggleBranch}
                 onOpenDocument={handleOpenDocument}
+                onUpdateDocument={onUpdateDocument}
                 onManageLinks={(doc) => setRelationshipDialogDoc(doc)}
                 onPinDocument={onPinDocument}
                 onPinBranch={handlePinBranch}
@@ -652,9 +679,11 @@ export function GraphPage({
                 edges={layout.edges}
                 selectedNodeId={selectedNodeId}
                 pinnedDocumentIds={pinnedSet}
+                showPeople={filterState.showPeople}
                 onSelectNode={handleSelectNode}
                 onToggleBranch={handleToggleBranch}
                 onOpenDocument={handleOpenDocument}
+                onUpdateDocument={onUpdateDocument}
                 onManageLinks={(doc) => setRelationshipDialogDoc(doc)}
                 onPinDocument={onPinDocument}
                 onPinBranch={handlePinBranch}

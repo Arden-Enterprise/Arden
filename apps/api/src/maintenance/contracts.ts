@@ -10,12 +10,85 @@ export type PublicationSubmission = {
   producedVersionId: string | null;
   targetPublishedVersionId: string | null;
   withdrawn: boolean;
+  publicationState?: string;
 };
 
 export type MaintenanceOrigin = "READER_REPORT" | "REVIEWER_INTAKE";
 export type ReporterStatus = "Submitted" | "In Progress" | "Resolved";
 export type CaseAudience = "PUBLIC" | "REVIEWER";
-export type CaseEventType = "SUBMITTED" | "CLAIMED" | "REASSIGNED" | "RESOLVED" | "IMPORTED" | "MESSAGE";
+export type CaseEventType = "SUBMITTED" | "CLAIMED" | "REASSIGNED" | "RESOLVED" | "IMPORTED" | "MESSAGE" | "LINK_UPDATED";
+export type DiscussionAudience = "REVIEWER" | "REPORTER";
+export type DiscussionAnchor = { versionId: string; page?: number; passage?: string };
+export type DiscussionInput = { expectedRevision: number; audience: DiscussionAudience; message: string; anchor?: DiscussionAnchor };
+export type CaseEventDetails =
+  | { kind: "COMMENT"; audience: DiscussionAudience; body: string; anchor?: DiscussionAnchor }
+  | { kind: "PUBLICATION_LINK" }
+  | { kind: "OWNER_HANDOFF"; body: string; anchor?: DiscussionAnchor; tracked?: boolean };
+export type CorrectionProgress = {
+  ownerName: string | null;
+  hasMaintainer: boolean;
+  submissionId: string | null;
+  submissionStatus: string | null;
+  publicationState: string | null;
+  publishedVersionId: string | null;
+};
+export type CorrectionStatus = "WAITING_FOR_OWNER" | "EDITING" | "NO_ELIGIBLE_MAINTAINER" | "IN_REVIEW"
+  | "PREPARING" | "FAILED" | "REJECTED" | "SUBMISSION_WITHDRAWN" | "PUBLISHED" | "SUPERSEDED" | "NEEDS_ELIGIBLE_REVIEWER";
+export type CorrectionTask = {
+  requestId: string;
+  instruction: string;
+  page: number | null;
+  contentHash: string;
+  owned: boolean;
+  canClaim: boolean;
+};
+export type Resolution = {
+  outcome: NonNullable<CaseRecord["outcome"]>;
+  version?: { publishedVersionId: string; label: string };
+};
+export type CaseActivityFeed = "discussion" | "audit";
+export type DiscussionRecipient = { role: "Reporter" | "Assigned reviewer"; displayName: string | null; assigned: boolean };
+export type DiscussionItem = {
+  sequence: number; audience: DiscussionAudience | "OWNER_DEPARTMENT"; message: string; occurredAt: string; author: "Reviewer" | "Reporter";
+  mine: boolean;
+  anchor?: DiscussionAnchor;
+};
+export type AuditItem = { sequence: number; message: string; occurredAt: string; actor: "Reviewer" | "Reporter" | "System" };
+export type CaseLinkOrigin = "MANUAL" | "SYSTEM_SUGGESTED";
+export type CaseLinkState = "ACTIVE" | "DISMISSED";
+
+export type CaseLinkRecord = {
+  relatedCaseId: string;
+  linkOrigin: CaseLinkOrigin;
+  state: CaseLinkState;
+  similarityScore: number | null;
+};
+
+export type RelatedCaseItem = {
+  caseId: string;
+  reporterStatus: ReporterStatus;
+  title: string | null;
+  linkOrigin: CaseLinkOrigin;
+  similarityScore: number | null;
+};
+
+export type SuggestedCaseItem = {
+  caseId: string;
+  reporterStatus: ReporterStatus;
+  title: string | null;
+  documentId: string | null;
+  sameDocument: boolean;
+  score: number;
+  reason: string;
+  source: "DETERMINISTIC" | "AI";
+};
+
+export type LinkableCaseItem = {
+  caseId: string;
+  reporterStatus: ReporterStatus;
+  title: string | null;
+  sameDocument: boolean;
+};
 
 export type IntakeInput = {
   origin: MaintenanceOrigin;
@@ -40,6 +113,7 @@ export type AnchorRecord = {
   classification: "INTERNAL" | "CONFIDENTIAL" | "RESTRICTED";
   departmentId: string;
   authorMembershipId: string;
+  isExpired?: boolean;
 };
 
 export type CaseRecord = {
@@ -65,6 +139,9 @@ export type CaseRecord = {
   publicationLinkVersionId: string | null;
   publicationLinkSubmissionId: string | null;
   publicationLinkReason: string | null;
+  correctionRequestId?: string | null;
+  correctionOwnerId?: string | null;
+  correctionWasPublished?: boolean;
   revision: number;
   firstClaimedAt: string | null;
   createdAt: string;
@@ -81,6 +158,7 @@ export type CaseEventRecord = {
   audience: CaseAudience;
   message: string;
   occurredAt: string;
+  details?: CaseEventDetails;
 };
 
 export type NotificationRecord = {
@@ -92,19 +170,39 @@ export type NotificationRecord = {
   message: string;
 };
 
-export type CaseProjection =
+export type CaseProjection = (
   | { kind: "minimal"; caseId: string; reporterStatus: ReporterStatus; unread: boolean }
   | { kind: "reporter"; caseId: string; documentId: string; publishedVersionId: string; title: string;
-      description: string; reporterStatus: ReporterStatus; reporterExplanation: string | null; revision: number; unread: boolean }
+      description: string; anchorPage: number | null; anchorPassage: string | null;
+      pinnedVersionExpired?: boolean; reporterStatus: ReporterStatus; reporterExplanation: string | null;
+      revision: number; unread: boolean }
   | { kind: "queue"; caseId: string; documentId?: string; reporterStatus: ReporterStatus; title: string | null; revision: number; unread: boolean;
       needsReassignment?: boolean }
   | { kind: "assigned"; caseId: string; documentId: string; publishedVersionId: string; title: string;
-      description: string; reporterStatus: ReporterStatus; reporterExplanation: string | null;
+      description: string; anchorPage: number | null; anchorPassage: string | null;
+      pinnedVersionExpired?: boolean; reporterStatus: ReporterStatus; reporterExplanation: string | null;
       reviewerRationale: string | null; revision: number; assigneeMembershipId: string | null;
-      canDecide: boolean; needsReassignment: boolean; canReassign: boolean; unread: boolean;
+      canDecide: boolean; canClaim?: boolean; needsReassignment: boolean; canReassign: boolean; unread: boolean;
       publicationLinkVersionId: string | null;
       publicationLinkSubmissionId: string | null;
-      publicationProof?: PublicationProof; analysisAvailable?: boolean; publicationReady?: boolean };
+      publicationProof?: PublicationProof; analysisAvailable?: boolean; publicationReady?: boolean;
+      canCloseWithoutChanges?: boolean; publicationNeedsReviewer?: boolean;
+      correction?: { status: CorrectionStatus; ownerName: string | null; canWithdraw: boolean; canRequestAgain: boolean } }
+) & { activityAvailable?: true; discussionAvailable?: true; hasReporter?: boolean; resolution?: Resolution };
+
+export type MaintenanceCasePage = {
+  items: CaseProjection[];
+  nextCursor: string | null;
+};
+
+export type MaintenanceVersionItem = {
+  publishedVersionId: string;
+  versionNo: number;
+  versionLabel: string | null;
+  publishedAt: string;
+  current: boolean;
+  expirationDate: string | null;
+};
 
 export type HistoryPage = {
   items: Array<{ sequence: number; eventType: CaseEventType; message: string; occurredAt: string }>;
@@ -112,7 +210,8 @@ export type HistoryPage = {
 };
 
 export class MaintenanceError extends Error {
-  constructor(readonly code: "DENIED" | "CONFLICT" | "STALE" | "INVALID" | "UNAVAILABLE") {
+  constructor(readonly code: "DENIED" | "CONFLICT" | "STALE" | "INVALID" | "UNAVAILABLE" | "EXPIRED"
+    | "REPORT_PAGE_OUT_OF_RANGE" | "REPORT_PAGE_UNVERIFIABLE" | "REPORT_PASSAGE_MISMATCH" | "REPORT_PASSAGE_UNVERIFIABLE") {
     super(code);
   }
 }

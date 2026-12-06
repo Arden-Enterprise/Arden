@@ -1,4 +1,5 @@
 import { useId, type ReactNode } from "react";
+import { knowledgeTypeLabel } from "@arden/domain";
 import type {
   BoundCalloutNode,
   BoundComparisonTableNode,
@@ -64,6 +65,7 @@ function ValidityBadge({
 }: {
   doc: Pick<HydratedDocumentSummary, "validityStatus" | "daysUntilExpiry">;
 }) {
+  if (doc.validityStatus === "Current") return null;
   const badge = formatValidityBadge(doc.validityStatus, doc.daysUntilExpiry);
   return (
     <span
@@ -102,7 +104,7 @@ export function DocumentItemBlock({
   ctx: SurfaceRenderContext;
 }) {
   const doc = safeGetOwn(ctx.hydratedDocuments, node.publishedVersionId);
-  if (!doc) {
+  if (!doc || doc.documentId !== node.documentId || doc.publishedVersionId !== node.publishedVersionId) {
     return (
       <div className="arden-surface-doc is-unavailable" role="status">
         <Icon name="document" size={15} />
@@ -111,8 +113,10 @@ export function DocumentItemBlock({
     );
   }
 
+  const isResult = ctx.surface.display !== undefined;
+  const summarizing = ctx.summarizingVersionId === doc.publishedVersionId;
   return (
-    <div className="arden-surface-doc">
+    <div className={isResult ? "arden-surface-doc is-search-result" : "arden-surface-doc"}>
       <div className="arden-surface-doc-facts">
         <div className="arden-surface-doc-head">
           <span className="arden-surface-doc-icon">
@@ -123,13 +127,35 @@ export function DocumentItemBlock({
         </div>
         <div className="arden-surface-doc-meta">
           <span className="arden-surface-meta-pill">{doc.ownerDepartmentName}</span>
-          <span className="arden-surface-meta-pill">{doc.type ?? "Uncategorized"}</span>
+          <span className="arden-surface-meta-pill">{knowledgeTypeLabel(doc.type ?? "Uncategorized")}</span>
           <span className="arden-surface-meta-pill is-numeric" aria-label={`Version ${doc.version}`}>
             {doc.version}
           </span>
           <span className="arden-surface-meta-pill">{formatReaderScope(doc.readerScope)}</span>
         </div>
       </div>
+      {isResult && <div className="ask-document-actions">
+        {doc.canFillForm === true && ctx.onFillForm && <button type="button" className="secondary-button"
+          aria-label={"Fill form · " + doc.title} disabled={ctx.documentActionsBusy}
+          onClick={(event) => ctx.onFillForm?.(doc, event.currentTarget)}>
+          <Icon name="rectangle-list" size={13} /> Fill form
+        </button>}
+        {ctx.onAction && <button type="button" className="secondary-button" aria-label={"Open document · " + doc.title}
+          onClick={(event) => ctx.onAction?.({ kind: "open_reader", label: "Open document",
+            documentId: doc.documentId, publishedVersionId: doc.publishedVersionId }, event.currentTarget)}>
+          <Icon name="open-external" size={13} /> Open document
+        </button>}
+        {ctx.onSummarizeDocument && <button type="button" className="secondary-button"
+          aria-label={(summarizing ? "Summarizing · " : "Summarize · ") + doc.title}
+          disabled={ctx.documentActionsBusy} onClick={() => ctx.onSummarizeDocument?.(doc)}>
+          <Icon name="rectangle-list" size={13} /> {summarizing ? "Summarizing…" : "Summarize"}
+        </button>}
+        {ctx.onAskAboutDocument && <button type="button" className="secondary-button"
+          aria-label={"Ask about this document · " + doc.title}
+          disabled={ctx.documentActionsBusy} onClick={() => ctx.onAskAboutDocument?.(doc)}>
+          <Icon name="chat" size={13} /> Ask about this document
+        </button>}
+      </div>}
       {node.highlightNote && (
         <aside
           className="arden-surface-ai-note"
@@ -154,7 +180,7 @@ function renderGovernanceFieldValue(
     case "authorDisplayName":
       return doc.authorDisplayName ?? "—";
     case "type":
-      return doc.type ?? "Uncategorized";
+      return knowledgeTypeLabel(doc.type ?? "Uncategorized");
     case "version":
       return doc.version;
     case "publishedAt":
@@ -162,7 +188,7 @@ function renderGovernanceFieldValue(
     case "validUntil":
       return formatSurfaceDate(doc.validUntil);
     case "validityStatus":
-      return <ValidityBadge doc={doc} />;
+      return doc.validityStatus === "Current" ? null : <ValidityBadge doc={doc} />;
     case "readerScope":
       return formatReaderScope(doc.readerScope);
     case "collectionName":
@@ -369,7 +395,7 @@ export function LineageTreeBlock({
                 {formatRelationshipType(edge.relationshipType)}
               </span>
               <span className="arden-surface-lineage-peer">{edge.peerTitle}</span>
-              <span className="arden-surface-meta-pill">{edge.peerType ?? "Uncategorized"}</span>
+              <span className="arden-surface-meta-pill">{knowledgeTypeLabel(edge.peerType ?? "Uncategorized")}</span>
             </li>
           ))}
         </ul>

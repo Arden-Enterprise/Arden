@@ -28,6 +28,33 @@ class ReaderSourceRequest(ContractModel):
     snapshot: IndexGenerationRequest
 
 
+class ReaderCitationRequest(ContractModel):
+    request_id: UUID
+    published_version_id: UUID
+    snapshot: IndexGenerationRequest
+    compiler_version: str = Field(min_length=1, max_length=200)
+    markdown_content_hash: Sha256
+    excerpt: str = Field(min_length=1, max_length=1200)
+    start_offset: int = Field(ge=0, strict=True)
+    end_offset: int = Field(gt=0, strict=True)
+
+
+class ReaderCitationAnchor(ContractModel):
+    block_id: BlockId
+    start_offset: int = Field(ge=0)
+    end_offset: int = Field(gt=0)
+    text: str = Field(min_length=1, max_length=1200)
+
+
+class ReaderCitationResponse(ContractModel):
+    request_id: UUID
+    organization_id: UUID
+    published_version_id: UUID
+    snapshot_content_hash: Sha256
+    markdown_content_hash: Sha256
+    anchors: list[ReaderCitationAnchor] = Field(max_length=1200)
+
+
 class ReaderChunk(ChunkManifestEntry):
     ordinal: int = Field(ge=0, strict=True)
     start_offset: int = Field(ge=0, strict=True)
