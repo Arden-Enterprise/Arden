@@ -68,7 +68,9 @@ DECLARE
         'actor_is_renewal_target_author', 'discard_update_draft',
         'transfer_document_owner_department', 'create_publication_change_request',
         'list_document_provenance', 'list_maintenance_publication_requests',
-        'notify_owner_department_handoff'];
+        'notify_owner_department_handoff',
+        -- 0119 organization member removal (decision 0050).
+        'remove_organization_member'];
     -- Flow 4 includes overloaded routines: match their exact signatures.
     expected_maintenance_signatures text[] := ARRAY[
         'enqueue_maintenance_submission_notices()',

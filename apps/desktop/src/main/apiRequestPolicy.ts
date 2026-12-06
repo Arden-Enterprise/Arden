@@ -90,6 +90,8 @@ const reviewerGrantDeactivate = new RegExp(`^/api/v1/organizations/${uuid}/knowl
 const administrationPath = new RegExp(`^/api/v1/organizations/${uuid}/administration$`);
 const adminCreatePath = new RegExp(`^/api/v1/organizations/${uuid}/(departments|invitations)$`);
 const adminMemberDepartmentPath = new RegExp(`^/api/v1/organizations/${uuid}/members/${uuid}/department$`);
+// Decision 0050: removing a member carries exactly one reason.
+const adminMemberRemovePath = new RegExp(`^/api/v1/organizations/${uuid}/members/${uuid}/remove$`);
 const adminInvitationActionPath = new RegExp(`^/api/v1/organizations/${uuid}/invitations/${uuid}/(resend|revoke)$`);
 const adminDepartmentActionPath = new RegExp(`^/api/v1/organizations/${uuid}/departments/${uuid}/delete$`);
 const systemConsoleRead = new RegExp(`^/api/v1/system/(overview|organizations|organizations/${uuid}|reports/(knowledge|ai-usage|contributions|feedback|quality)|analytics/private-feedback|health)$`);
@@ -226,6 +228,17 @@ function answerBody(body: string | undefined): boolean {
       }
     }
     return true;
+  } catch { return false; }
+}
+
+function memberRemovalBody(body: string | undefined): boolean {
+  if (!body || Buffer.byteLength(body, "utf8") > 32_768) return false;
+  try {
+    const value: unknown = JSON.parse(body);
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+    const data = value as Record<string, unknown>;
+    return Object.keys(data).join() === "reason" && typeof data.reason === "string"
+      && data.reason.length >= 1 && data.reason.length <= 4_000;
   } catch { return false; }
 }
 
@@ -508,7 +521,8 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
   );
   const systemAiFeedback = aiAnswerFeedback.test(url.pathname) && request.method === "POST"
     && Boolean(request.body) && !request.ifMatch && !request.idempotencyKey;
-  const adminPost = (adminCreatePath.test(url.pathname) || adminMemberDepartmentPath.test(url.pathname))
+  const adminPost = (adminCreatePath.test(url.pathname) || adminMemberDepartmentPath.test(url.pathname)
+    || (adminMemberRemovePath.test(url.pathname) && memberRemovalBody(request.body)))
     && request.method === "POST" && Boolean(request.body) && !request.ifMatch && !request.idempotencyKey;
   const adminAction = ((adminInvitationActionPath.test(url.pathname) && !request.body)
     || (adminDepartmentActionPath.test(url.pathname) && (!request.body || request.body === "{}")))

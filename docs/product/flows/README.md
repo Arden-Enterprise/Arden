@@ -24,7 +24,11 @@ flowchart LR
 
 Organization deletion update, 1–2 December 2026: [ADR 0044](../../decisions/0044-organization-deletion-and-retention.md) and [F02-DEL](../../features/organization-deletion/SPEC.md) track Root-only organization deletion (slices 1–2 landed in `0111`/`0113` with scheduling disabled outside tests; purge remains pending). Existing child relationships are removed only by the future verified purge; there is no blanket cascade-delete contract.
 
-**Source-of-truth rule:** Product specifications, accepted ADRs, and SQL migrations (`apps/api/migrations/0001`–`0118`) are the source of truth. Mermaid ERDs are derived visual references — never treat an ERD as authority over a spec or migration.
+Member removal update, 6 December 2026: [ADR 0050](../../decisions/0050-organization-member-removal.md) and
+[F02-REM](../identity-and-access.md#f02-rem-member-removal-accepted-4-december-2026) define the transition to `LEFT` and
+fresh membership upon re-invitation. Migration `0119` applies the partial membership uniqueness shown in the Flow 1 ERD.
+
+**Source-of-truth rule:** Product specifications, accepted ADRs, and SQL migrations (`apps/api/migrations/0001`–`0119`) are the source of truth. Mermaid ERDs are derived visual references — never treat an ERD as authority over a spec or migration.
 
 Whenever a new feature or spec change adds, removes, renames, or alters entities, keys, or relationships, update the matching ERD under `docs/product/flows/erd/` in the same PR using Arden's classic monochrome style config ([`mermaid-erd-style.json`](mermaid-erd-style.json)):
 

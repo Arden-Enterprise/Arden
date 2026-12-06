@@ -708,6 +708,12 @@
       "filename": "0118_maintenance_case_discussion.sql",
       "sha256": "1c73de762632591dd6869a2117a305eae96721aec5aab3dbe1a8cb81515f6882",
       "rollout": "operator"
+    },
+    {
+      "id": "0119",
+      "filename": "0119_organization_member_removal.sql",
+      "sha256": "71551ea9268c626f88e808554f89f2a6a7501f18cdfa8091f2e5f87650ec6a8b",
+      "rollout": "operator"
     }
   ]
 }

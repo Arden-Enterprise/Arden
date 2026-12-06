@@ -6,11 +6,13 @@ export const notificationTypes = [
   "MAINTENANCE_CASE_UPDATED",
   // Decision 0041 B3/B4: administrator access the author (or Root) is told about.
   "DOCUMENT_INSPECTED", "PUBLICATION_WITHDRAWN", "ADMIN_DEPARTMENT_CHANGED",
+  // Decision 0050: Root is told when an IAM admin removes a member.
+  "MEMBER_REMOVED",
 ] as const;
 
 export type NotificationType = typeof notificationTypes[number];
 export type NotificationResourceType = "SUBMISSION" | "PUBLICATION" | "DOCUMENT" | "DEPARTMENT" | "REVIEWER_GRANT"
-  | "PRIVATE_ITEM" | "MAINTENANCE_CASE";
+  | "PRIVATE_ITEM" | "MAINTENANCE_CASE" | "MEMBERSHIP";
 export type MaintenanceCorrectionLocation = { page: number; offset: number; length: number; contentHash: string };
 export type NotificationRecord = {
   id: string;

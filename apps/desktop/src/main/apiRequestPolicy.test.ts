@@ -704,6 +704,15 @@ describe("desktop API request allowlist", () => {
     assert.equal(validateDesktopApiRequest({ path: `/api/v1/organizations/${organizationId}/departments`, method: "POST", body: "{}" }), true);
     assert.equal(validateDesktopApiRequest({ path: `/api/v1/organizations/${organizationId}/departments/${sourcePrivateVersionId}/delete`, method: "POST", body: "{}" }), true);
     assert.equal(validateDesktopApiRequest({ path: `/api/v1/organizations/${organizationId}/departments/${sourcePrivateVersionId}/delete`, method: "GET" }), false);
+    // Decision 0050: member removal is a POST with exactly one reason, for members and through Root's forward.
+    const removal = `/api/v1/organizations/${organizationId}/members/${sourcePrivateVersionId}/remove`;
+    assert.equal(validateDesktopApiRequest({ path: removal, method: "POST", body: JSON.stringify({ reason: "Left" }) }), true);
+    assert.equal(validateDesktopApiRequest({ path: `/api/v1/root/organizations/${organizationId}/members/${sourcePrivateVersionId}/remove`,
+      method: "POST", body: JSON.stringify({ reason: "Left" }) }), true);
+    assert.equal(validateDesktopApiRequest({ path: removal, method: "POST", body: "{}" }), false);
+    assert.equal(validateDesktopApiRequest({ path: removal, method: "POST", body: JSON.stringify({ reason: "" }) }), false);
+    assert.equal(validateDesktopApiRequest({ path: removal, method: "POST", body: JSON.stringify({ reason: "Left", extra: true }) }), false);
+    assert.equal(validateDesktopApiRequest({ path: removal, method: "GET" }), false);
     // Decision 0041: one Root, so the System Admin grant lifecycle is gone.
     assert.equal(validateDesktopApiRequest({ path: "/api/v1/system/administrators", method: "GET" }), false);
     assert.equal(validateDesktopApiRequest({ path: "/api/v1/system/administrators", method: "POST", body: JSON.stringify({ email: "monitor@example.test", fullName: "Monitor", password: "StrongPassword!1" }) }), false);

@@ -10,8 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "deploy" / "release
 from management import migration_role_name, migration_role_probe_sql, valid_migration_role_probe
 
 
-REVIEWED_FULL_SCHEMA_MIGRATION_COUNT = 118
-REVIEWED_BASELINE_DEFINER_COUNT = 64
+REVIEWED_FULL_SCHEMA_MIGRATION_COUNT = 119
+REVIEWED_BASELINE_DEFINER_COUNT = 65
 # Isolated System Admin executors (0072/0074). They stay superuser-owned and outside the transfer.
 REVIEWED_SYSTEM_DEFINERS = {
     "console_report(uuid, text, uuid, timestamp with time zone, timestamp with time zone, text, text, integer, integer)",
@@ -111,6 +111,7 @@ def verify_full_schema(container):
         "claim_organization_lifecycle_notices(uuid, integer, integer)",
         "complete_organization_lifecycle_notice(uuid, uuid)",
         "fail_organization_lifecycle_notice(uuid, uuid, text)",
+        "remove_organization_member(uuid, text, text)",
     }
     if (len(preserved) != REVIEWED_BASELINE_DEFINER_COUNT + len(REVIEWED_MAINTENANCE_DEFINERS)
             or not reviewed.issubset(preserved)

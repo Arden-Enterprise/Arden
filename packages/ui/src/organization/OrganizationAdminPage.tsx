@@ -5,7 +5,7 @@ import { ActionToast } from "../shared/ActionToast";
 import { IslandConfirm } from "../shared/IslandConfirm";
 import {
   ApiError, changePrimaryDepartment, createDepartment, createReviewerGrant, deactivateReviewerGrant,
-  deleteDepartment,
+  deleteDepartment, removeOrganizationMember,
   inviteOrganizationMember, listReviewerGrants, loadOrganizationAdministration,
   resendOrganizationInvitation, revokeOrganizationInvitation,
   type IamPermission, type OrganizationAdministration, type ReviewerGrant,
@@ -19,7 +19,7 @@ import { IslandCell, IslandRow, IslandTable } from "../shared/IslandTable";
 import { countInvitations, invitationFilters, invitationState, visibleInvitations, type InvitationFilter, type InvitationState } from "./invitationStatus";
 import { DepartmentDetailIsland, grantCoverageLabel, grantValidity, MemberDetailIsland, memberInitials, memberStatus as describeMemberStatus } from "./AdminDetailIslands";
 import { departmentDeletionSummary, filterOrganizationMembers, isOrganizationAdminMember, membersInDepartment } from "./memberAdministration";
-import { GovernanceDocumentsPanel } from "../knowledge/PublicationGovernance";
+import { GovernanceDocumentsPanel, ReasonDialog } from "../knowledge/PublicationGovernance";
 import { MAX_INVITATIONS_PER_BATCH, planInvitationBatch, sendInvitationBatch, type InvitationBatchPlan, type InvitationSendResult } from "./invitationBatch";
 
 type Props = { platform: Platform; organizationId: string; organizationName: string; initialTab?: AdminTab;
@@ -98,7 +98,14 @@ export function OrganizationAdminPage({ platform, organizationId, organizationNa
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const [removalTarget, setRemovalTarget] = useState<OrganizationAdministration["members"][number] | null>(null);
+  const memberFocusPending = useRef(false);
   const departmentFocusPending = useRef(false);
+  useEffect(() => {
+    if (removalTarget || !memberFocusPending.current) return;
+    memberFocusPending.current = false;
+    document.getElementById("admin-member-search")?.focus();
+  }, [removalTarget]);
   useEffect(() => {
     if (busy || !departmentFocusPending.current) return;
     departmentFocusPending.current = false;
@@ -285,7 +292,7 @@ export function OrganizationAdminPage({ platform, organizationId, organizationNa
         {allowedTabs.length === 0 && <div className="organization-notice" role="status"><strong>No administration permissions yet.</strong> Ask a Root user to turn on the permissions you need.</div>}
         {tab === "members" && <div role="tabpanel" aria-label="Members" className="admin-tabpanel">
           <div className="admin-filters">
-            <label className="workspace-search admin-search"><Icon name="search" size={15} /><span className="sr-only">Search members</span><input type="search" placeholder="Filter by name or email" value={memberQuery} onChange={(event) => setMemberQuery(event.target.value)} /></label>
+            <label className="workspace-search admin-search"><Icon name="search" size={15} /><span className="sr-only">Search members</span><input id="admin-member-search" type="search" placeholder="Filter by name or email" value={memberQuery} onChange={(event) => setMemberQuery(event.target.value)} /></label>
             <IslandFilterMenu label="Filter department" value={memberDepartment} onChange={setMemberDepartment}
               options={[{ value: "ALL", label: "Department: All" }, ...data.departments.map((item) => ({ value: item.id, label: item.name }))]} />
             <IslandFilterMenu label="Filter membership status" value={memberStatus} onChange={setMemberStatus}
@@ -332,7 +339,8 @@ export function OrganizationAdminPage({ platform, organizationId, organizationNa
                 run: () => changePrimaryDepartment(platform, organizationId, selectedMember.id, targetDepartmentId),
               });
             }}
-            onGrant={() => { setReviewerId(selectedMember.id); setReviewDepartmentId(selectedMember.departmentId ?? ""); setSelectedMemberId(null); focusTabForm("reviewers", "#admin-reviewer-select"); }} />}
+            onGrant={() => { setReviewerId(selectedMember.id); setReviewDepartmentId(selectedMember.departmentId ?? ""); setSelectedMemberId(null); focusTabForm("reviewers", "#admin-reviewer-select"); }}
+            onRemove={() => { setError(""); setMessage(""); setRemovalTarget(selectedMember); }} />}
           </div>
         </div>}
         {tab === "departments" && <div role="tabpanel" aria-label="Departments" className="island-split">
@@ -459,6 +467,23 @@ export function OrganizationAdminPage({ platform, organizationId, organizationNa
         </div>}
       </>}
     </WorkspacePageContent>
+    {removalTarget && <ReasonDialog title="Remove from organization" subtitle={`${removalTarget.name} · ${removalTarget.email}`}
+      icon="warning" noticeIcon="warning" danger label="Reason" submitLabel="Remove member"
+      placeholder="Why is this person leaving the organization?"
+      notice={<p>{removalTarget.name} will lose access to {organizationName} immediately, including their roles, departments and review permissions. Removal is final. A new invitation creates a new membership. The audit log records your reason.</p>}
+      onClose={() => setRemovalTarget(null)}
+      onSubmit={async (reason) => {
+        await removeOrganizationMember(platform, organizationId, removalTarget.id, reason);
+        setData((current) => current && {
+          ...current, members: current.members.filter((member) => member.id !== removalTarget.id),
+        });
+        memberFocusPending.current = true;
+        setRemovalTarget(null);
+        setSelectedMemberId(null);
+        setReviewerId((id) => id === removalTarget.id ? "" : id);
+        try { await reload(); } catch { setError("Member removed, but the list could not refresh. Use Refresh to load the latest data."); }
+        setMessage(`${removalTarget.name} was removed from the organization.`);
+      }} />}
     {confirmation && <IslandConfirm title={confirmation.title} description={confirmation.description} actionLabel={confirmation.action}
       busy={busy} error={error} onCancel={() => setConfirmation(null)} onConfirm={confirmAction} />}
     <ActionToast message={message} onDismiss={() => setMessage("")} />

@@ -8,7 +8,7 @@ const uuidPattern = "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}
 const unavailableItem = "This item is no longer available.";
 const messages: Record<Exclude<NotificationType, "DOCUMENT_SHARED_PERSONAL" | "DOCUMENT_SHARED_GROUP"
   | "PUBLICATION_EXPIRING" | "PUBLICATION_RENEWAL_ON_BEHALF" | "DOCUMENT_SHARED_DIRECT" | "MAINTENANCE_CASE_UPDATED"
-  | "DOCUMENT_INSPECTED" | "PUBLICATION_WITHDRAWN" | "ADMIN_DEPARTMENT_CHANGED">, string> = {
+  | "DOCUMENT_INSPECTED" | "PUBLICATION_WITHDRAWN" | "ADMIN_DEPARTMENT_CHANGED" | "MEMBER_REMOVED">, string> = {
   REVIEW_REQUESTED: "A submission needs your review.",
   REVIEW_APPROVED: "Your request was approved.",
   REVIEW_REJECTED: "Your request was rejected.",
@@ -142,6 +142,12 @@ export function registerNotificationRoutes(app: FastifyInstance, input: {
           if (item.type === "ADMIN_DEPARTMENT_CHANGED") {
             return { id: item.id, type: item.type, createdAt: item.createdAt, readAt: item.readAt,
               message: `${item.sharedByName ?? "An administrator"} changed their own primary department.` };
+          }
+          // Decision 0050: only Root receives this notice, so the member's name and the reason stay theirs to see.
+          if (item.type === "MEMBER_REMOVED") {
+            const reason = item.requestReason ? ` Reason: ${item.requestReason}` : "";
+            return { id: item.id, type: item.type, createdAt: item.createdAt, readAt: item.readAt,
+              message: `${item.sharedByName ?? "An administrator"} removed ${item.publicationTitle ?? "a member"} from the organization.${reason}` };
           }
           if (item.type === "MAINTENANCE_CASE_UPDATED") {
             return { id: item.id, type: item.type, createdAt: item.createdAt, readAt: item.readAt,

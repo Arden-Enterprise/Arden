@@ -45,7 +45,8 @@ class SchemaRecoveryInventoryTests(unittest.TestCase):
         self.assertIn("0115_ask_arden_question_outcomes.sql", migration_names)
         self.assertIn("0116_iam_review_all_submissions.sql", migration_names)
         self.assertIn("0117_single_selected_reader.sql", migration_names)
-        self.assertEqual(self.paths[-1].name, "0118_maintenance_case_discussion.sql")
+        self.assertIn("0118_maintenance_case_discussion.sql", migration_names)
+        self.assertEqual(self.paths[-1].name, "0119_organization_member_removal.sql")
         module.validate_migration_inventory(self.paths)
 
     def test_previous_inventory_missing_catalog_is_rejected(self):
@@ -56,7 +57,7 @@ class SchemaRecoveryInventoryTests(unittest.TestCase):
 
     def test_unreviewed_future_migration_is_rejected(self):
         with self.assertRaises(ValueError):
-            module.validate_migration_inventory(self.paths + [Path("0119_unreviewed.sql")])
+            module.validate_migration_inventory(self.paths + [Path("0120_unreviewed.sql")])
 
     def test_missing_or_duplicate_history_is_rejected(self):
         for paths in (self.paths[:10] + self.paths[11:],

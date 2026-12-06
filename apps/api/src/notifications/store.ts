@@ -143,6 +143,11 @@ export class PgNotificationStore implements NotificationStore {
           requestReason: row.request_reason ?? undefined,
         } : {}),
         ...(row.event_type === "ADMIN_DEPARTMENT_CHANGED" ? { sharedByName: row.shared_by_name ?? undefined } : {}),
+        // Decision 0050: the removed member's name is stored as the notice subject.
+        ...(row.event_type === "MEMBER_REMOVED" ? {
+          publicationTitle: row.publication_title ?? undefined, sharedByName: row.shared_by_name ?? undefined,
+          requestReason: row.request_reason ?? undefined,
+        } : {}),
         ...(row.event_type === "MAINTENANCE_CASE_UPDATED" && row.case_message !== null
           ? {
             maintenance: {
