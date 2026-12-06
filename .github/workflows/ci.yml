@@ -135,7 +135,8 @@ jobs:
         env:
           ARDEN_TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
       - name: Exercise actual PostgreSQL isolation and permission rules after ownership transfer
-        run: pnpm --filter @arden/api test
+        # The migrated database fixtures and their cleanup need room beyond the unit-test deadlines.
+        run: pnpm --filter @arden/api test --testTimeout=30000 --hookTimeout=60000
         env:
           ARDEN_TEST_DATABASE_URL: postgresql://postgres:disposable_ci_only@127.0.0.1:5432/arden_test_ci
       - name: Build API for real startup isolation regression

@@ -228,10 +228,6 @@ like `0116`.
 
 [Migration 0118](../../apps/api/migrations/0118_maintenance_case_discussion.sql) is operator-class. It adds nullable `case_event.details` with `GRANT INSERT (details)` to `arden_runtime`, adds check constraint `ck_case_event_details`, creates the `SECURITY INVOKER` helper `arden.maintenance_discussion_visible(uuid, uuid, text)` (`GRANT EXECUTE` to `arden_runtime`), and adds restrictive discussion policies `maintenance_discussion_read` and `maintenance_discussion_write`. It preserves existing events and adds no table or `SECURITY DEFINER` function. The release receiver requires the migration to be applied to the target ledger before activating PR #210 or a later candidate containing it.
 
-#### Tracked Maintenance corrections migration 0121
-
-[Migration 0121](../../apps/api/migrations/0121_maintenance_correction_lifecycle.sql) is operator-class. Apply the reviewed migration after its predecessors using the trusted bootstrap owner. It adds correction references to existing cases and submissions and five narrow `SECURITY DEFINER` routines. Verify those owners and rehearse the actual maintainer, review, indexing and notification flows after ownership transfer. The prior app remains compatible with the additive schema during the release window. For application rollback, activate the previous approved image and retain the migration ledger and existing case and publication records.
-
 Verify the target, its existing ledger through 0117, its backup and tested restore, and the exact SQL checksum before an authorized application. Rehearse recovery and restricted runtime access on a disposable database. After application, confirm the validated constraint, the two restrictive policies, and the recorded checksum. Then retry the signed staging workflow and compare the running `release.json` with the release commit and tree. Exercise the assigned reviewer, reporter, and excluded actor paths after rollout. The old app can continue reading existing events during the cutover. Preserve the expanded schema and case events if an application rollback is needed.
 
 #### Member removal migration 0120
@@ -243,6 +239,17 @@ reviewed definer inventory. Rehearse authorization and re-invitation using the r
 
 Keep the expanded schema for an application rollback. Restoring the old uniqueness rule would first require reconciling
 historical memberships for re-invited accounts. Removal itself is final. See [ADR 0050](../decisions/0050-organization-member-removal.md).
+
+#### Tracked Maintenance corrections migration 0121
+
+[Migration 0121](../../apps/api/migrations/0121_maintenance_correction_lifecycle.sql) is operator-class. Verify the target
+ledger through `0120`, the registered `0121` checksum, and a current backup with a tested restore before applying it as
+the trusted bootstrap owner. It adds correction references to existing cases and submissions and five narrow
+`SECURITY DEFINER` routines. Verify those owners and rehearse the actual maintainer, review, indexing, and notification
+flows after ownership transfer. Retry the signed staging workflow and verify the running `release.json` against the
+released commit and tree. The prior app remains compatible with the additive schema during the release window. For
+application rollback, activate the previous approved image and retain the migration ledger and existing case and
+publication records.
 
 #### Recovering a lost Root
 
