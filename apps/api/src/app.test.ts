@@ -2288,7 +2288,7 @@ describe("API auth and private draft routes", () => {
     });
 
     it.each([
-      // Decision 0050: one named reader is a complete selection.
+      // Decision 0049: one named reader is a complete selection.
       { mode: "SELECTED_MEMBERS", departmentId: null, memberIds: activeMemberIds.slice(0, 1) },
       { mode: "SELECTED_MEMBERS", departmentId: null,
         memberIds: [activeMemberIds[2], activeMemberIds[0], activeMemberIds[1]] },

@@ -7,7 +7,7 @@ import { PgRootAccessStore, rootAccountEmail } from "../root/store.js";
 import type { IamPermission } from "./permissions.js";
 
 /**
- * Decision 0049 (F02-REM) with real PostgreSQL roles: Root removes anyone listed, an IAM admin with Members removes
+ * Decision 0050 (F02-REM) with real PostgreSQL roles: Root removes anyone listed, an IAM admin with Members removes
  * ordinary members only, removal revokes every grant in one transaction, Root hears about IAM removals, the runtime
  * cannot set LEFT itself, and a re-invited person gets a new membership.
  */
