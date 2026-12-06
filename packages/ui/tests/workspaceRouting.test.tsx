@@ -141,6 +141,59 @@ afterEach(() => {
 });
 
 describe("ArdenShell browser history", () => {
+  it("leaves Home immediately while a Shared publication opens from the tree", async () => {
+    vi.mocked(apiClient.listPublishedKnowledge).mockImplementation(async (_platform, _org, scope) =>
+      scope === "SHARED" ? [departmentPublication] : []);
+    let finish!: (publication: apiClient.PublishedKnowledge) => void;
+    const detail = new Promise<apiClient.PublishedKnowledge>(resolve => { finish = resolve; });
+    const load = vi.spyOn(apiClient, "loadPublishedKnowledge").mockReturnValue(detail);
+    window.history.replaceState(null, "", "/workspace/notes/note-a");
+    await enterWorkspace();
+    await screen.findByDisplayValue("Note A");
+    const nav = within(screen.getByRole("navigation", { name: "Workspace" }));
+    fireEvent.click(nav.getByRole("button", { name: "Home" }));
+    await screen.findByRole("heading", { name: "Home" });
+
+    fireEvent.click(await within(screen.getByRole("region", { name: "Shared items" }))
+      .findByRole("button", { name: departmentPublication.title }));
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("heading", { name: "Home" })).toBeNull();
+    expect(screen.getByText("Opening shared document…")).toBeTruthy();
+    await waitFor(() => expect(window.location.pathname).toBe("/workspace/shared/restricted-policy"));
+
+    finish(departmentPublication);
+    await screen.findByRole("heading", { name: departmentPublication.title });
+    window.history.back();
+    await screen.findByRole("heading", { name: "Home" });
+    window.history.back();
+    await screen.findByDisplayValue("Note A");
+  });
+
+  it("cancels a pending Shared publication when Back returns to the Private note", async () => {
+    vi.mocked(apiClient.listPublishedKnowledge).mockImplementation(async (_platform, _org, scope) =>
+      scope === "SHARED" ? [departmentPublication] : []);
+    let finish!: (publication: apiClient.PublishedKnowledge) => void;
+    const detail = new Promise<apiClient.PublishedKnowledge>(resolve => { finish = resolve; });
+    const load = vi.spyOn(apiClient, "loadPublishedKnowledge").mockReturnValue(detail);
+    window.history.replaceState(null, "", "/workspace/notes/note-a");
+    await enterWorkspace();
+    await screen.findByDisplayValue("Note A");
+
+    fireEvent.click(await within(screen.getByRole("region", { name: "Shared items" }))
+      .findByRole("button", { name: departmentPublication.title }));
+    await screen.findByText("Opening shared document…");
+    await waitFor(() => expect(window.location.pathname).toBe("/workspace/shared/restricted-policy"));
+    const signal = load.mock.calls[0]?.[3];
+    window.history.back();
+    await screen.findByDisplayValue("Note A");
+    expect(screen.queryByRole("heading", { name: "Home" })).toBeNull();
+    expect(signal?.aborted).toBe(true);
+    finish(departmentPublication);
+    await detail;
+    expect(window.location.pathname).toBe("/workspace/notes/note-a");
+    expect(screen.queryByRole("heading", { name: departmentPublication.title })).toBeNull();
+  });
+
   it("reloads a Shared publication and returns to the workspace branch in Strict Mode", async () => {
     vi.spyOn(apiClient, "loadPublishedKnowledge").mockResolvedValue(departmentPublication);
     window.history.replaceState(null, "", "/workspace/shared/restricted-policy");
@@ -176,7 +229,7 @@ describe("ArdenShell browser history", () => {
       fireEvent.click(department);
       await screen.findByRole("heading", { name: published.title });
       await waitFor(() => expect(window.location.pathname).toBe("/workspace/shared/restricted-policy"));
-      expect(getPublished).toHaveBeenCalledWith("web", "org-1", published.id);
+      expect(getPublished).toHaveBeenCalledWith("web", "org-1", published.id, expect.any(AbortSignal));
       const directShare = branch.getByRole("button", { name: direct.title });
       expect(directShare.dataset.tooltip).toBe("Shared by Maya Chen");
       expect(branch.queryByText("Shared by Maya Chen")).toBeNull();
@@ -198,7 +251,7 @@ describe("ArdenShell browser history", () => {
     await enterWorkspace();
     await screen.findByText("This document is unavailable in Shared with me.");
     expect(screen.queryByRole("heading", { name: organizationPublication.title })).toBeNull();
-    expect(load).toHaveBeenCalledWith("web", "org-1", organizationPublication.id);
+    expect(load).toHaveBeenCalledWith("web", "org-1", organizationPublication.id, expect.any(AbortSignal));
     await waitFor(() => expect(window.location.pathname).toBe("/workspace/shared"));
   });
 

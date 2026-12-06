@@ -762,8 +762,8 @@ export async function listPublishedKnowledge(platform: Platform, organizationId:
   return result.items;
 }
 
-export function loadPublishedKnowledge(platform: Platform, organizationId: string, publishedVersionId: string): Promise<PublishedKnowledge> {
-  return request(platform, `${knowledgePath(organizationId)}/published/${publishedVersionId}`);
+export function loadPublishedKnowledge(platform: Platform, organizationId: string, publishedVersionId: string, signal?: AbortSignal): Promise<PublishedKnowledge> {
+  return request(platform, `${knowledgePath(organizationId)}/published/${publishedVersionId}`, { signal });
 }
 
 /** Fetches the authorized Knowledge Graph projection for the active organization. */
