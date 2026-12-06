@@ -331,12 +331,17 @@ class MigrationBaselineTests(unittest.TestCase):
         maintenance = repair[repair.index("expected_maintenance_signatures text[] := ARRAY["):]
         maintenance = maintenance[:maintenance.index("];")]
         signatures = set(re.findall(r"'([^']+)'", maintenance))
-        self.assertEqual(len(signatures), 14)
+        self.assertEqual(len(signatures), 19)
         self.assertIn("enqueue_maintenance_case_notice(uuid, uuid, uuid, text, text)", signatures)
         self.assertIn("maintenance_auto_link_similar_cases(uuid)", signatures)
         self.assertIn("maintenance_versions_expired(uuid[])", signatures)
         self.assertIn("list_closed_publication_reports()", signatures)
         self.assertIn("list_closed_publication_reports(uuid)", signatures)
+        self.assertIn("list_maintenance_correction_tasks(uuid)", signatures)
+        self.assertIn("lock_maintenance_correction(uuid, uuid, boolean)", signatures)
+        self.assertIn("read_maintenance_correction(uuid)", signatures)
+        self.assertIn("maintenance_handoff_open(uuid, uuid, uuid)", signatures)
+        self.assertIn("notify_maintenance_correction_transition()", signatures)
 
 if __name__ == "__main__":
     unittest.main()

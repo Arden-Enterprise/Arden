@@ -10,6 +10,8 @@ This is an evidence-backed map of **22 feature groups**, not a claim that the pr
 
 Use the [product flow index and 54-table ERDs](flows/README.md) to trace the current flow numbering, stable sequence steps, and derived data model. Flow 4 is [AI-assisted Knowledge Maintenance](flows/flow-4-maintenance.md). See the [dev-1 review refinements](../features/knowledge-maintenance/SPEC.md#maintenance-review-refinements-from-dev-1) for report routing, evidence and discussions, review actions, and the PDF correction preview.
 
+[Tracked Maintenance corrections](flows/flow-4-maintenance.md#f4-05-and-f4-06--decide-hand-off-and-close) cover the Owner Department task, its Publishing submission and the reviewer's verified outcome.
+
 Find its group below, read the linked owning sources and actual applicable source/tests, then select the required acceptance IDs. Record the brainstorm originator and decision owner from real evidence; the owner responsible for delivery need not be either person. Historical attribution is incomplete here: public ADRs often identify only the project lead/task owner, and no more precise identity is inferred. Resolve unknown attribution privately with the team before relying on it for a conflicting decision.
 
 Each group document distinguishes current main, branch-only alternatives, observed source boundaries and remaining evidence. Linear owns live assignment and scheduling. Do not duplicate all tickets here or create an issue for every acceptance row.

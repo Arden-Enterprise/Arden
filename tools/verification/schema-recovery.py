@@ -1,4 +1,4 @@
-"""Rehearse the publication reset, 0022-0120 forward upgrade and scoped restore on a disposable CI DB.
+"""Rehearse the publication reset, 0022-0121 forward upgrade and scoped restore on a disposable CI DB.
 
 This is verification, not a release/migration command. It accepts only the
 GitHub job's PostgreSQL service and creates its own unpredictable test database.
@@ -14,7 +14,7 @@ import subprocess
 import uuid
 
 
-REVIEWED_FORWARD_MIGRATION = 120
+REVIEWED_FORWARD_MIGRATION = 121
 
 
 def validate_migration_inventory(migrations):

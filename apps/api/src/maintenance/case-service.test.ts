@@ -484,6 +484,9 @@ describe("publication proof", () => {
     expect(linked.reporterStatus).toBe("In Progress");
     if (linked.kind !== "assigned") throw new Error("expected the linked case to stay assigned");
     expect(linked.publicationLinkVersionId).toBe(versionId);
+    expect(linked.canCloseWithoutChanges).toBe(false);
+    await expect(serviceFor(memory, reviewer).decideNoChange(reviewer.userId, org, claim.caseId, linked.revision,
+      "No change needed.", "Close this case.", randomUUID())).rejects.toMatchObject({ code: "CONFLICT" });
     const resolved = await serviceFor(memory, reviewer).confirmPublication(reviewer.userId, org, claim.caseId, linked.revision,
       "The correction is published.", "Matched the replacement.", versionId, randomUUID());
     expect(resolved.reporterStatus).toBe("Resolved");
@@ -1285,26 +1288,31 @@ describe("Flow 4 T-21 hybrid similar Maintenance case linking", () => {
 
     // Long notes truncate cleanly to <= 200 characters without leaking case IDs, and zero-recipient outcomes are reported.
     const longNote = "Update\n  step 3 " + "x".repeat(240);
-    let returnZero = true;
     const zeroPort: MaintenancePort = {
       transaction: (userId, organizationId, work) => {
         const actor = userId === reporter.userId ? reporter : reviewer;
         return memory.transaction(userId, organizationId, (tx) => work({
           ...tx,
+          readCorrection: async () => ({ ownerName: null, hasMaintainer: false, submissionId: null,
+            submissionStatus: null, publicationState: null, publishedVersionId: null }),
           notifyOwnerDepartmentHandoff: async (caseId, key, message) => {
             handoffCalls.push({ caseId, key, message });
-            return returnZero ? 0 : 1;
+            return 0;
           },
         }), actor);
       },
     };
     const zeroSvc = new MaintenanceCaseService(zeroPort);
-    const zeroResult = await zeroSvc.handoffToOwnerDepartment(reviewer.userId, org, created.caseId, 3, longNote, randomUUID());
+    await expect(zeroSvc.decideNoChange(reviewer.userId, org, created.caseId, 3, "No changes.", "Review note.", randomUUID()))
+      .rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(zeroSvc.handoffToOwnerDepartment(reviewer.userId, org, created.caseId, 3, longNote, randomUUID()))
+      .rejects.toMatchObject({ code: "CONFLICT" });
+    await zeroSvc.withdrawCorrection(reviewer.userId, org, created.caseId, 3, "Correction requested in error.", randomUUID());
+    const zeroResult = await zeroSvc.handoffToOwnerDepartment(reviewer.userId, org, created.caseId, 4, longNote, randomUUID());
     expect(zeroResult.handoffNotifiedCount).toBe(0);
     expect(handoffCalls[1]?.message.startsWith("Update requested: Update step 3 ")).toBe(true);
     expect(handoffCalls[1]?.message.length).toBeLessThanOrEqual(200);
     expect(handoffCalls[1]?.message).not.toContain(created.caseId);
-    returnZero = false;
   });
 
   it("records Root document view on anchored intake, lowercases anchor versionId, and avoids concurrent canDiscuss queries", async () => {

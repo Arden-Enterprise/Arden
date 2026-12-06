@@ -240,6 +240,17 @@ reviewed definer inventory. Rehearse authorization and re-invitation using the r
 Keep the expanded schema for an application rollback. Restoring the old uniqueness rule would first require reconciling
 historical memberships for re-invited accounts. Removal itself is final. See [ADR 0050](../decisions/0050-organization-member-removal.md).
 
+#### Tracked Maintenance corrections migration 0121
+
+[Migration 0121](../../apps/api/migrations/0121_maintenance_correction_lifecycle.sql) is operator-class. Verify the target
+ledger through `0120`, the registered `0121` checksum, and a current backup with a tested restore before applying it as
+the trusted bootstrap owner. It adds correction references to existing cases and submissions and five narrow
+`SECURITY DEFINER` routines. Verify those owners and rehearse the actual maintainer, review, indexing, and notification
+flows after ownership transfer. Retry the signed staging workflow and verify the running `release.json` against the
+released commit and tree. The prior app remains compatible with the additive schema during the release window. For
+application rollback, activate the previous approved image and retain the migration ledger and existing case and
+publication records.
+
 #### Recovering a lost Root
 
 Members and Organization admins use the normal email password-reset flow. Root uses the isolated `arden_system` identity rather than Supabase Auth and has no email reset, so a forgotten Root password or lost Root account must be reset with the server recovery command on the API host, using the same `ARDEN_SYSTEM_AUTH_DATABASE_URL` the API uses; holding that secret is the proof of owning the installation. Pass the new password on standard input so it stays out of the process list and shell history:

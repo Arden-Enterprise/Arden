@@ -1,5 +1,5 @@
 %% Flow 4 — Knowledge Maintenance, Unified Notifications & Audit (8 Flow 4 tables + anchors).
-%% Derived from SQL migrations through 0118 (staging 58c63cba, 2026-12-05). Migration 0118 adds typed case_event details and restrictive discussion read/write policies. No new tables.
+%% Derived through migration 0121 (staging base ae7d69e9, 2026-12-06). Correction requests reuse case_event and review_submission.
 %% Specs and SQL migrations are the source of truth; this ERD is a derived view.
 %% Render monochrome PNG/SVG with ../mermaid-erd-style.json.
 erDiagram
@@ -25,6 +25,7 @@ erDiagram
     }
     review_submission {
         uuid id PK
+        uuid correction_request_id FK, UK "nullable"
     }
     review_decision {
         uuid id PK
@@ -50,6 +51,9 @@ erDiagram
         text outcome "nullable; NO_CHANGE_NEEDED, UPDATED, WITHDRAWN"
         uuid remedy_version_id FK "nullable"
         uuid remedy_request_id FK "nullable"
+        uuid correction_request_id FK "nullable; current handoff"
+        uuid correction_owner_id FK "nullable; eligible maintainer"
+        boolean correction_was_published
         integer revision
     }
     case_event {
@@ -128,6 +132,9 @@ erDiagram
     department ||--o{ maintenance_case : "routes to"
     membership |o--o{ maintenance_case : "reports, authors or claims"
     maintenance_case ||--o{ case_event : "records history"
+    case_event |o--o{ maintenance_case : "current correction request"
+    case_event |o--o| review_submission : "binds to replacement"
+    membership |o--o{ maintenance_case : "owns correction"
     membership |o--o{ case_event : "acts in"
     maintenance_case ||--o{ case_analysis : "runs analysis"
     maintenance_case ||--o{ case_link : "links related cases"

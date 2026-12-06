@@ -23,7 +23,7 @@ export type TargetReaders = { mode: "ORGANIZATION" | "DEPARTMENT" | "SELECTED_ME
 export type MaintenanceCorrectionLocation = { page: number; offset: number; length: number; contentHash: string };
 export type NotificationTarget = { view: "review-queue"; id: string } | { view: "knowledge"; publicationId?: string }
   /** Decision 0032/0044: Submissions or direct draft editor when `openDraft` is set (Owner Dept handoff). */
-  | { view: "contribution"; documentId: string; openDraft?: boolean; correction?: MaintenanceCorrectionLocation }
+  | { view: "contribution"; documentId: string; openDraft?: boolean; correction?: MaintenanceCorrectionLocation; correctionRequestId?: string }
   /** Decision 0034: a private item shared directly with this member. */
   | { view: "shared-item"; itemId: string }
   | { view: "reported-case"; caseId: string }
@@ -590,8 +590,9 @@ export async function findKnowledgeReaders(platform: Platform, organizationId: s
 }
 
 export function submitKnowledgeDraft(platform: Platform, organizationId: string, draftId: string,
-  version: number, idempotencyKey: string): Promise<KnowledgeSubmission> {
-  return request(platform, `${knowledgePath(organizationId)}/drafts/${draftId}/submit`, {
+  version: number, idempotencyKey: string, correctionRequestId?: string): Promise<KnowledgeSubmission> {
+  const correction = correctionRequestId ? `/${encodeURIComponent(correctionRequestId)}` : "";
+  return request(platform, `${knowledgePath(organizationId)}/drafts/${draftId}/submit${correction}`, {
     method: "POST", headers: { "If-Match": `"${version}"`, "Idempotency-Key": idempotencyKey },
   });
 }

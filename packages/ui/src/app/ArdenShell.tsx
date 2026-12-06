@@ -1007,6 +1007,7 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
         openDraftRoute(target.documentId, notice?.type === "MAINTENANCE_CASE_UPDATED" ? {
           instruction: notice.message,
           location: target.correction,
+          requestId: target.correctionRequestId,
         } : undefined);
       } else {
         setRequestedReviewId(null);

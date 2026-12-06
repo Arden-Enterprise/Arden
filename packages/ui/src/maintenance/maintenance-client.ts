@@ -3,6 +3,11 @@ import type { Platform } from "../shared/types";
 import type { DiffRow } from "@arden/domain";
 
 export type ReporterStatus = "Submitted" | "In Progress" | "Resolved";
+export type CorrectionStatus = "WAITING_FOR_OWNER" | "EDITING" | "NO_ELIGIBLE_MAINTAINER" | "IN_REVIEW"
+  | "PREPARING" | "FAILED" | "REJECTED" | "SUBMISSION_WITHDRAWN" | "PUBLISHED" | "SUPERSEDED" | "NEEDS_ELIGIBLE_REVIEWER";
+export type CorrectionTask = {
+  requestId: string; instruction: string; page: number | null; contentHash: string; owned: boolean; canClaim: boolean;
+};
 export type MaintenanceCase = {
   kind: "minimal" | "reporter" | "queue" | "assigned";
   caseId: string;
@@ -36,6 +41,10 @@ export type MaintenanceCase = {
   analysisAvailable?: boolean;
   /** The linked evidence names the applicable outcome; the confirmation write uses the same rule. */
   publicationReady?: boolean;
+  canCloseWithoutChanges?: boolean;
+  publicationNeedsReviewer?: boolean;
+  correction?: { status: CorrectionStatus; ownerName: string | null; canWithdraw: boolean; canRequestAgain: boolean };
+  resolution?: { outcome: "UPDATED" | "WITHDRAWN" | "NO_CHANGE_NEEDED"; version?: { publishedVersionId: string; label: string } };
   activityAvailable?: true;
   discussionAvailable?: true;
   hasReporter?: boolean;
@@ -160,6 +169,19 @@ export function resolveMaintenanceCase(platform: Platform, organizationId: strin
   return apiRequest(platform, `${base(organizationId)}/cases/${caseId}/decisions`, {
     method: "POST", headers: { "Idempotency-Key": idempotencyKey }, body: JSON.stringify(input),
   });
+}
+
+export function withdrawMaintenanceCorrection(platform: Platform, organizationId: string, caseId: string,
+  input: { expectedRevision: number; reason: string }, idempotencyKey: string): Promise<MaintenanceCase> {
+  return apiRequest(platform, `${base(organizationId)}/cases/${caseId}/correction-withdrawal`, {
+    method: "POST", headers: { "Idempotency-Key": idempotencyKey }, body: JSON.stringify(input),
+  });
+}
+
+export function maintenanceCorrectionTasks(platform: Platform, organizationId: string, draftId: string, requestId?: string):
+Promise<{ items: CorrectionTask[] }> {
+  const url = `/api/v1/organizations/${organizationId}/knowledge/drafts/${draftId}/corrections`;
+  return requestId ? apiRequest(platform, `${url}/${requestId}/claim`, { method: "POST" }) : apiRequest(platform, url);
 }
 
 export type RelatedCase = {

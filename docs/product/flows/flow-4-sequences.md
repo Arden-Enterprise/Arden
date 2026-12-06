@@ -182,20 +182,22 @@ sequenceDiagram
 ```mermaid
 flowchart TD
     A["F4-05a · Record reviewer decision and reporter explanation"] --> K{"What did the reviewer decide?"}
-    K -->|"No change needed"| F["F4-06b · Human confirms case resolution"]
+    K -->|"No change needed and no active or applied correction"| F["F4-06b · Human confirms case resolution"]
     K -->|"An existing version already fixes it"| L["F4-05c · Link exact applicable version and relevant passage"]
-    K -->|"Request update or withdrawal"| B["F4-05b · Give author action in My Contributions"]
-    B -->|"Author unavailable"| G["Org Admin locates eligible owner"]
+    K -->|"Request correction"| B["F4-05b · Ask the Owner Department to take the draft task"]
+    B -->|"No eligible maintainer"| G["Org Admin locates eligible owner"]
     G --> B
-    B -->|"Update"| U["Flow 2 · Submit replacement for review"]
-    B -->|"Withdrawal"| W["Flow 2 · Submit publication withdrawal request"]
+    B -->|"Maintainer takes task"| U["Flow 2 · Submit replacement with the correction reference"]
+    B -->|"Withdraw an unfulfilled task"| K
+    K -->|"Publication withdrawal"| W["Flow 2 · Submit publication withdrawal request"]
     U --> V{"F4-06a · Verify linked Flow 2 outcome"}
     W -->|"Flow 2 T6.2 approves and applies withdrawal"| T["F4-06c · Read applied state on the exact target"]
     T --> V
     L --> V
     V -->|"Rejected, not ready, upcoming or superseded"| H["Keep In Progress, show next action"]
     H -->|"Revisit or relink"| A
-    V -->|"Applicable correction or actual withdrawal confirmed"| F
+    V -->|"Exact correction applies and reviewer confirms"| F
+    V -->|"Correction needs more work"| B
     F --> O["F4-07a · Append outcome, notify and update My reports"]
 ```
 

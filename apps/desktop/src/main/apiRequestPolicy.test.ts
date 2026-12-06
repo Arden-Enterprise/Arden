@@ -843,6 +843,24 @@ describe("desktop API request allowlist", () => {
     }
   });
 
+  it("scopes correction task requests, claims and submissions to the exact draft and request", () => {
+    for (const prefix of ["/api/v1/organizations", "/api/v1/root/organizations"]) {
+      const knowledge = `${prefix}/${organizationId}/knowledge`;
+      const draft = `${knowledge}/drafts/${sourcePrivateVersionId}`;
+      const claim = { path: `${draft}/corrections/${idempotencyKey}/claim`, method: "POST" as const };
+      const submit = { path: `${draft}/submit/${idempotencyKey}`, method: "POST" as const, ifMatch: '"1"', idempotencyKey };
+      const withdraw = { path: `${knowledge}/maintenance/cases/${sourcePrivateVersionId}/correction-withdrawal`, method: "POST" as const,
+        idempotencyKey, body: JSON.stringify({ expectedRevision: 1, reason: "Use the current version." }) };
+      assert.equal(validateDesktopApiRequest({ path: `${draft}/corrections`, method: "GET" }), true);
+      assert.equal(validateDesktopApiRequest(claim), true);
+      assert.equal(validateDesktopApiRequest({ ...claim, body: "{}" }), false);
+      assert.equal(validateDesktopApiRequest(submit), true);
+      assert.equal(validateDesktopApiRequest({ ...submit, path: `${draft}/submit/not-a-request` }), false);
+      assert.equal(validateDesktopApiRequest(withdraw), true);
+      assert.equal(validateDesktopApiRequest({ ...withdraw, idempotencyKey: undefined }), false);
+    }
+  });
+
   it("allows GET /knowledge/graph only with strictly validated query parameters and 1 MiB response budget", () => {
     const graph = `/api/v1/organizations/${organizationId}/knowledge/graph`;
     const deptId = "44444444-4444-4444-8444-444444444444";

@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import {
   type ActorRecord, type AnchorRecord, type AuditItem, type CaseActivityFeed, type CaseEventDetails, type CaseEventRecord,
   type CaseLinkRecord, type CaseProjection, type CaseRecord, type DiscussionAnchor, type DiscussionAudience, type DiscussionInput, type DiscussionItem, type DiscussionRecipient,
-  type HistoryPage, type IntakeInput, type LinkableCaseItem, type MaintenanceCasePage, type MaintenanceVersionItem,
+    type CorrectionProgress, type CorrectionStatus, type CorrectionTask, type HistoryPage, type IntakeInput, type LinkableCaseItem,
+    type MaintenanceCasePage, type MaintenanceVersionItem, type Resolution,
   type NotificationRecord, type PublicationSubmission, type RelatedCaseItem, type SuggestedCaseItem,
   MaintenanceError, assertUuid, commandHash, intakeHash, legacyRequestKey,
 } from "./contracts.js";
@@ -66,6 +67,10 @@ export interface MaintenanceTx {
   canDiscuss?(caseId: string, audience: DiscussionAudience): Promise<boolean>;
   discussionRecipientName?(membershipId: string): Promise<string | null>;
   saveCase(row: CaseRecord): Promise<void>;
+  listCorrectionTasks?(documentId: string): Promise<CorrectionTask[]>;
+  takeCorrection?(documentId: string, requestId: string): Promise<boolean>;
+  readCorrection?(caseId: string): Promise<CorrectionProgress | null>;
+  readResolutionVersion?(documentId: string, versionId: string): Promise<Resolution["version"]>;
   insertNotification(notice: NotificationRecord): Promise<void>;
   eligibleReviewers(row: CaseRecord): Promise<Array<{ membershipId: string; displayName: string }>>;
   membershipHasGrant(membershipId: string, row: CaseRecord): Promise<boolean>;
@@ -82,6 +87,7 @@ export interface MaintenanceTx {
   >;
   listDocumentVersions(documentId: string, pinnedVersionId: string): Promise<Array<Omit<MaintenanceVersionItem, "versionLabel" | "expirationDate"> & { versionLabel?: string | null; expirationDate?: string | null }>>;
   readPublicationProof(documentId: string, publishedVersionId: string): Promise<PublicationProof>;
+  canReadPublicationVersion?(publishedVersionId: string): Promise<boolean>;
   readPublicationSubmission(submissionId: string): Promise<PublicationSubmission | null>;
   listPublicationRequests?(caseId: string): Promise<Array<{
     submissionId: string;
@@ -118,13 +124,50 @@ export interface MaintenancePort {
 
 /** The linked version or request names exactly the applicable publication outcome. */
 function publicationEvidenceMatches(row: CaseRecord, proof: PublicationProof, submission: PublicationSubmission | null,
-  evidence: string | null): boolean {
+  evidence: string | null, correction: CorrectionProgress | null = null): boolean {
   if (proof.state !== "applicable" || !proof.outcome || !evidence || proof.publishedVersionId !== evidence) return false;
   const approvedWithdrawal = submission?.requestType === "WITHDRAWAL" && submission.status === "APPROVED"
     && submission.targetPublishedVersionId === evidence && proof.outcome === "WITHDRAWN";
   const linkedRequest = !!submission && submission.documentId === row.documentId
     && (submission.producedVersionId === evidence || approvedWithdrawal);
-  return row.publicationLinkVersionId === evidence || linkedRequest;
+  return row.publicationLinkVersionId === evidence || linkedRequest || correction?.publishedVersionId === evidence;
+}
+
+function correctionStatus(progress: CorrectionProgress, proof: PublicationProof, restricted: boolean): CorrectionStatus {
+  if (restricted) return "NEEDS_ELIGIBLE_REVIEWER";
+  if (progress.publishedVersionId) {
+    return progress.publishedVersionId === proof.publishedVersionId && proof.outcome === "UPDATED" ? "PUBLISHED" : "SUPERSEDED";
+  }
+  if (progress.submissionStatus === "WITHDRAWN") return "SUBMISSION_WITHDRAWN";
+  if (progress.submissionStatus === "REJECTED") return "REJECTED";
+  if (progress.publicationState === "FAILED") return "FAILED";
+  if (progress.publicationState === "SUPERSEDED") return "SUPERSEDED";
+  if (progress.submissionStatus === "APPROVED") return "PREPARING";
+  if (progress.submissionStatus === "PENDING_REVIEW") return "IN_REVIEW";
+  if (progress.ownerName) return "EDITING";
+  return progress.hasMaintainer ? "WAITING_FOR_OWNER" : "NO_ELIGIBLE_MAINTAINER";
+}
+
+function mayReplaceCorrection(progress: CorrectionProgress): boolean {
+  return progress.publishedVersionId !== null || progress.submissionStatus === "REJECTED"
+    || progress.submissionStatus === "WITHDRAWN" || progress.publicationState === "FAILED"
+    || progress.publicationState === "SUPERSEDED";
+}
+
+function mayWithdrawCorrection(row: CaseRecord, progress: CorrectionProgress): boolean {
+  return !row.publicationLinkVersionId && !progress.publishedVersionId
+    && progress.submissionStatus !== "PENDING_REVIEW" && progress.publicationState !== "PREPARING";
+}
+
+function publicationBlocksNoChange(submission: PublicationSubmission | null): boolean {
+  return !submission || submission.status === "PENDING_REVIEW" || submission.publicationState === "PREPARING"
+    || publicationWasApplied(submission);
+}
+
+function publicationWasApplied(submission: PublicationSubmission | null): boolean {
+  return Boolean(submission?.producedVersionId || submission?.publicationState === "ACTIVE"
+    || submission?.publicationState === "SUPERSEDED"
+    || (submission?.requestType === "WITHDRAWAL" && submission.status === "APPROVED"));
 }
 
 export class MaintenanceCaseService {
@@ -569,12 +612,21 @@ export class MaintenanceCaseService {
       ["publication-link", String(expectedRevision), publishedVersionId ?? "", submissionId ?? "", cleanReason], async (tx, actor, row) => {
         if (row.assigneeMembershipId !== actor.membershipId || !(await this.canActorReview(tx, actor, row))) throw new MaintenanceError("DENIED");
         if (row.revision !== expectedRevision || row.reporterStatus === "Resolved") throw new MaintenanceError("CONFLICT");
+        if (!await tx.lockDocument(row.documentId)) throw new MaintenanceError("CONFLICT");
+        const prior = row.publicationLinkSubmissionId ? await tx.readPublicationSubmission(row.publicationLinkSubmissionId) : null;
+        const correction = row.correctionRequestId ? await tx.readCorrection?.(caseId) : null;
+        const priorUnavailable = Boolean(row.publicationLinkSubmissionId && !prior);
+        if ((row.correctionRequestId || priorUnavailable) && !publishedVersionId) throw new MaintenanceError("CONFLICT");
+        row.correctionWasPublished = Boolean(row.correctionWasPublished || row.publicationLinkVersionId
+          || publicationWasApplied(prior) || priorUnavailable);
         if (publishedVersionId) {
-          if (!(await tx.lockDocument(row.documentId))) throw new MaintenanceError("CONFLICT");
           const proof = await tx.readPublicationProof(row.documentId, row.publishedVersionId);
           const source = await tx.readVersionText(publishedVersionId);
           if (proof.state !== "applicable" || proof.publishedVersionId !== publishedVersionId
             || !source || source.documentId !== row.documentId) throw new MaintenanceError("CONFLICT");
+          if (row.correctionRequestId && proof.outcome === "UPDATED" && !correction?.publishedVersionId) {
+            throw new MaintenanceError("CONFLICT");
+          }
           row.publicationLinkVersionId = publishedVersionId;
           row.publicationLinkSubmissionId = null;
         } else {
@@ -588,7 +640,7 @@ export class MaintenanceCaseService {
         row.revision += 1;
         await tx.saveCase(row);
         await this.append(tx, row, actor.membershipId, "MESSAGE", "REVIEWER",
-          publishedVersionId ? `Linked publication ${publishedVersionId}.` : `Linked publication request ${submissionId}.`, new Date().toISOString(),
+          publishedVersionId ? "Linked the published version." : "Linked the Publishing request.", new Date().toISOString(),
           await tx.supportsActivity?.() ? { kind: "PUBLICATION_LINK" } : undefined);
       });
   }
@@ -621,6 +673,39 @@ export class MaintenanceCaseService {
     });
   }
 
+  correctionTasks(userId: string, organizationId: string, documentId: string, takeRequestId?: string): Promise<{ items: CorrectionTask[] }> {
+    assertUuid(organizationId);
+    assertUuid(documentId);
+    if (takeRequestId) assertUuid(takeRequestId);
+    return this.port.transaction(userId, organizationId, async (tx) => {
+      await this.requireActor(tx, organizationId);
+      if (takeRequestId && !await tx.takeCorrection?.(documentId, takeRequestId)) throw new MaintenanceError("CONFLICT");
+      return { items: await tx.listCorrectionTasks?.(documentId) ?? [] };
+    });
+  }
+
+  withdrawCorrection(userId: string, organizationId: string, caseId: string, expectedRevision: number,
+    reason: string, commandKey: string): Promise<CaseProjection> {
+    const note = reason.trim();
+    if (note.length < 1 || note.length > 2000) throw new MaintenanceError("INVALID");
+    return this.withCommand(userId, organizationId, caseId, commandKey, ["withdraw-correction", String(expectedRevision), note],
+      async (tx, actor, row) => {
+        if (row.assigneeMembershipId !== actor.membershipId || !await this.canActorReview(tx, actor, row)) throw new MaintenanceError("DENIED");
+        if (row.revision !== expectedRevision) throw new MaintenanceError("STALE");
+        if (!row.correctionRequestId || row.reporterStatus === "Resolved" || !await tx.lockDocument(row.documentId)) {
+          throw new MaintenanceError("CONFLICT");
+        }
+        const progress = await tx.readCorrection?.(caseId);
+        if (!progress || !mayWithdrawCorrection(row, progress)) throw new MaintenanceError("CONFLICT");
+        row.correctionRequestId = null;
+        row.correctionOwnerId = null;
+        row.revision += 1;
+        await tx.saveCase(row);
+        await this.append(tx, row, actor.membershipId, "MESSAGE", "REVIEWER",
+          `Correction request withdrawn: ${note.slice(0, 1970)}`, new Date().toISOString());
+      });
+  }
+
   handoffToOwnerDepartment(userId: string, organizationId: string, caseId: string, expectedRevision: number,
     note: string, commandKey: string, selection?: DiscussionAnchor): Promise<CaseProjection & { handoffNotifiedCount?: number }> {
     const cleanNote = note.trim();
@@ -636,18 +721,37 @@ export class MaintenanceCaseService {
         if (row.revision !== expectedRevision || row.reporterStatus === "Resolved") {
           throw new MaintenanceError("CONFLICT");
         }
+        if (row.correctionRequestId || row.publicationLinkSubmissionId || row.publicationLinkVersionId) {
+          if (!await tx.lockDocument(row.documentId)) throw new MaintenanceError("CONFLICT");
+        }
+        if (row.correctionRequestId) {
+          const progress = await tx.readCorrection?.(caseId);
+          if (!progress || !mayReplaceCorrection(progress)) throw new MaintenanceError("CONFLICT");
+          row.correctionWasPublished = Boolean(row.correctionWasPublished || progress.publishedVersionId);
+        }
+        const prior = row.publicationLinkSubmissionId ? await tx.readPublicationSubmission(row.publicationLinkSubmissionId) : null;
+        if (row.publicationLinkSubmissionId && (!prior || prior.status === "PENDING_REVIEW" || prior.publicationState === "PREPARING")) {
+          throw new MaintenanceError("CONFLICT");
+        }
+        row.correctionWasPublished = Boolean(row.correctionWasPublished || row.publicationLinkVersionId || publicationWasApplied(prior));
+        row.publicationLinkVersionId = null;
+        row.publicationLinkSubmissionId = null;
+        row.publicationLinkReason = null;
         const offset = anchor ? await this.verifyDiscussionAnchor(tx, row, anchor) : null;
         // The notice carries a locator. The recipient can read the passage from the authorized PDF.
         const locator = anchor ? `:v${anchor.versionId}:p${anchor.page}:o${offset ?? 0}:n${offset === null ? 0 : anchor.passage?.length ?? 0}` : "";
+        const requestId = randomUUID();
         row.revision += 1;
-        await tx.saveCase(row);
         await this.append(tx, row, actor.membershipId, "MESSAGE", "REVIEWER",
-          `Requested Owner Department update: ${cleanNote}`, new Date().toISOString(),
-          await tx.supportsActivity?.() ? { kind: "OWNER_HANDOFF", body: cleanNote, ...(anchor ? { anchor } : {}) } : undefined);
+          `Requested Owner Department update: ${cleanNote.slice(0, 1965)}`, new Date().toISOString(),
+          { kind: "OWNER_HANDOFF", body: cleanNote, tracked: true, ...(anchor ? { anchor } : {}) }, requestId);
+        row.correctionRequestId = requestId;
+        row.correctionOwnerId = null;
+        await tx.saveCase(row);
         if (tx.notifyOwnerDepartmentHandoff) {
           notifiedCount = await tx.notifyOwnerDepartmentHandoff(
             row.caseId,
-            `${row.caseId}:r${row.revision}${locator}`,
+            `${row.caseId}:r${row.revision}:c${requestId}${locator}`,
             formatOwnerDepartmentHandoffMessage(cleanNote),
           );
         }
@@ -671,8 +775,13 @@ export class MaintenanceCaseService {
         if (!(await tx.lockDocument(row.documentId))) throw new MaintenanceError("CONFLICT");
         const proof = await tx.readPublicationProof(row.documentId, row.publishedVersionId);
         const submission = row.publicationLinkSubmissionId ? await tx.readPublicationSubmission(row.publicationLinkSubmissionId) : null;
-        if (!publicationEvidenceMatches(row, proof, submission, evidencePublishedVersionId) || !proof.outcome) {
+        const correction = row.correctionRequestId ? await tx.readCorrection?.(caseId) ?? null : null;
+        if (!publicationEvidenceMatches(row, proof, submission, evidencePublishedVersionId, correction) || !proof.outcome) {
           throw new MaintenanceError("CONFLICT");
+        }
+        if (proof.outcome === "UPDATED" && tx.canReadPublicationVersion
+            && !await tx.canReadPublicationVersion(evidencePublishedVersionId)) {
+          throw new MaintenanceError("DENIED");
         }
         const isRoot = await tx.isRoot?.() ?? false;
         const canSelfApprove = await tx.canSelfApprove?.() ?? false;
@@ -682,6 +791,9 @@ export class MaintenanceCaseService {
         const now = new Date().toISOString();
         row.reporterStatus = "Resolved";
         row.outcome = proof.outcome;
+        row.publicationLinkVersionId = evidencePublishedVersionId;
+        row.publicationLinkSubmissionId = null;
+        row.publicationLinkReason ??= "Reviewer confirmed the applied publication.";
         row.reporterExplanation = explanation;
         row.reviewerRationale = rationale;
         row.resolvedAt = now;
@@ -712,6 +824,14 @@ export class MaintenanceCaseService {
         if (row.assigneeMembershipId !== actor.membershipId || !(await this.canActorReview(tx, actor, row))) throw new MaintenanceError("DENIED");
         if (row.revision !== expectedRevision) throw new MaintenanceError("STALE");
         if (row.reporterStatus === "Resolved") throw new MaintenanceError("CONFLICT");
+        if (row.correctionRequestId || row.correctionWasPublished) throw new MaintenanceError("CONFLICT");
+        if (row.publicationLinkVersionId || row.publicationLinkSubmissionId) {
+          if (!await tx.lockDocument(row.documentId)) throw new MaintenanceError("CONFLICT");
+          const linked = row.publicationLinkSubmissionId ? await tx.readPublicationSubmission(row.publicationLinkSubmissionId) : null;
+          if (row.publicationLinkVersionId || publicationBlocksNoChange(linked)) {
+            throw new MaintenanceError("CONFLICT");
+          }
+        }
         const proof = await tx.readPublicationProof(row.documentId, row.publishedVersionId);
         if (proof.pinnedExpired) throw new MaintenanceError("EXPIRED");
         const now = new Date().toISOString();
@@ -756,7 +876,10 @@ export class MaintenanceCaseService {
       }
       const page = visible.slice(0, 20);
       return {
-        items: page.map((event) => ({ sequence: event.sequence, eventType: event.eventType, message: event.message, occurredAt: event.occurredAt })),
+        items: page.map((event) => ({
+          sequence: event.sequence, eventType: event.eventType, occurredAt: event.occurredAt,
+          message: /^Linked publication (?:request )?[a-f0-9-]{36}\.$/i.test(event.message) ? "Publication evidence linked." : event.message,
+        })),
         nextCursor: visible.length > 20 ? String(page[page.length - 1]?.sequence ?? after) : null,
       };
     });
@@ -1555,10 +1678,10 @@ export class MaintenanceCaseService {
   }
 
   private async append(tx: MaintenanceTx, row: CaseRecord, actorMembershipId: string, eventType: CaseEventRecord["eventType"],
-    audience: CaseEventRecord["audience"], message: string, occurredAt: string, details?: CaseEventDetails): Promise<number> {
+    audience: CaseEventRecord["audience"], message: string, occurredAt: string, details?: CaseEventDetails, eventId = randomUUID()): Promise<number> {
     const sequence = await tx.nextSequence(row.caseId);
     await tx.insertEvent({
-      eventId: randomUUID(), organizationId: row.organizationId, caseId: row.caseId,
+      eventId, organizationId: row.organizationId, caseId: row.caseId,
       sequence, actorMembershipId, eventType, audience, message, occurredAt, ...(details ? { details } : {}),
     });
     return sequence;
@@ -1588,6 +1711,12 @@ export class MaintenanceCaseService {
     const access = await this.accessFor(tx, row);
     const view = projectCase(row, actor, access);
     if (!view) throw new MaintenanceError("DENIED");
+    const resolution = (view.kind === "reporter" || view.kind === "assigned") && row.outcome
+      ? {
+        outcome: row.outcome,
+        ...(row.outcome === "UPDATED" && row.publicationLinkVersionId
+          ? { version: await tx.readResolutionVersion?.(row.documentId, row.publicationLinkVersionId) } : {}),
+      } : undefined;
     const activity = view.kind !== "minimal" && await tx.supportsActivity?.()
       ? {
         activityAvailable: true as const,
@@ -1596,17 +1725,39 @@ export class MaintenanceCaseService {
       } : {};
     if (view.kind === "reporter") {
       const pinnedVersionExpired = await tx.isVersionExpired?.(row.publishedVersionId) ?? false;
-      return { ...view, ...activity, ...(pinnedVersionExpired ? { pinnedVersionExpired: true } : {}) };
+      return { ...view, ...activity, ...(resolution ? { resolution } : {}),
+        ...(pinnedVersionExpired ? { pinnedVersionExpired: true } : {}) };
     }
     if (view.kind !== "assigned") return { ...view, ...activity };
+    if (row.reporterStatus === "Resolved") return { ...view, ...activity, ...(resolution ? { resolution } : {}) };
     const proof = await tx.readPublicationProof(row.documentId, row.publishedVersionId);
-    const submission = row.publicationLinkSubmissionId ? await tx.readPublicationSubmission(row.publicationLinkSubmissionId) : null;
+    const progress = row.correctionRequestId ? await tx.readCorrection?.(row.caseId) ?? null : null;
+    const linkedId = row.publicationLinkSubmissionId ?? progress?.submissionId;
+    const submission = linkedId ? await tx.readPublicationSubmission(linkedId) : null;
+    const versionId = proof.publishedVersionId;
+    const restricted = Boolean(versionId && versionId !== row.publishedVersionId
+      && tx.canReadPublicationVersion && !await tx.canReadPublicationVersion(versionId));
+    const linkedVersion = row.publicationLinkVersionId;
+    const linkedVersionReadable = linkedVersion === versionId ? !restricted
+      : !linkedVersion || !tx.canReadPublicationVersion || await tx.canReadPublicationVersion(linkedVersion);
+    const isCorrectionAuthor = proof.outcome === "UPDATED" && proof.currentAuthorId === actor.membershipId
+      && !access.isRoot && !access.canSelfApprove;
+    const publicationNeedsReviewer = restricted || isCorrectionAuthor;
+    const state = restricted || (proof.state === "rejected" && submission?.status !== "REJECTED") ? "pending" : proof.state;
     return {
       ...view, ...activity,
+      ...(progress ? { correction: { status: correctionStatus(progress, proof, publicationNeedsReviewer),
+        ownerName: progress.ownerName, canWithdraw: mayWithdrawCorrection(row, progress),
+        canRequestAgain: !publicationNeedsReviewer && mayReplaceCorrection(progress) } } : {}),
       ...(proof.pinnedExpired ? { pinnedVersionExpired: true } : {}),
-      publicationProof: proof,
+      publicationProof: { state, outcome: restricted ? null : proof.outcome, publishedVersionId: restricted ? null : versionId },
+      publicationLinkSubmissionId: submission ? linkedId ?? null : null,
+      publicationLinkVersionId: linkedVersionReadable ? linkedVersion : null,
+      publicationNeedsReviewer,
+      canCloseWithoutChanges: !proof.pinnedExpired && !row.correctionRequestId && !row.correctionWasPublished && !row.publicationLinkVersionId
+        && (!row.publicationLinkSubmissionId || !publicationBlocksNoChange(submission)),
       analysisAvailable: this.isAnalysisAvailable(row.organizationId),
-      publicationReady: row.reporterStatus !== "Resolved" && publicationEvidenceMatches(row, proof, submission, proof.publishedVersionId),
+      publicationReady: !publicationNeedsReviewer && publicationEvidenceMatches(row, proof, submission, versionId, progress),
     };
   }
 

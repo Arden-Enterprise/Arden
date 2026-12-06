@@ -1764,11 +1764,12 @@ export function buildApp(dependencies: AppDependencies) {
       }
     });
 
-  app.post<{ Params: { organizationId: string; draftId: string } }>(
-    "/api/v1/organizations/:organizationId/knowledge/drafts/:draftId/submit", {
+  app.post<{ Params: { organizationId: string; draftId: string; correctionRequestId?: string } }>(
+    "/api/v1/organizations/:organizationId/knowledge/drafts/:draftId/submit/:correctionRequestId?", {
       schema: {
         params: { type: "object", required: ["organizationId", "draftId"], properties: {
           organizationId: { type: "string", pattern: uuidPattern }, draftId: { type: "string", pattern: uuidPattern },
+          correctionRequestId: { type: "string", pattern: uuidPattern },
         } },
         headers: { type: "object", required: ["idempotency-key"], properties: {
           "idempotency-key": { type: "string", pattern: uuidPattern },
@@ -1804,7 +1805,9 @@ export function buildApp(dependencies: AppDependencies) {
         }
         const result = await dependencies.repository.submitKnowledgeDraft(context.userId,
           request.params.organizationId, request.params.draftId, expectedVersion,
-          request.headers["idempotency-key"] as string, request.id);
+          request.headers["idempotency-key"] as string, request.id, request.params.correctionRequestId?.toLowerCase());
+        if (result.kind === "correction-conflict") return reply.code(409).send(safeError(
+          "CORRECTION_CONFLICT", "This correction request changed. Reopen the draft to check its status.", request.id));
         if (result.kind === "not-found") return reply.code(404).send(resourceNotAvailable(request.id));
         if (result.kind === "conflict") return reply.code(409).send(safeError("SUBMISSION_CONFLICT", "Reload this draft and its review status.", request.id));
         if (result.kind === "locked") {
@@ -2083,6 +2086,8 @@ export function buildApp(dependencies: AppDependencies) {
           "This failure cannot be fixed by trying again.", request.id));
         if (result.kind === "superseded") return reply.code(409).send(safeError("PUBLICATION_SUPERSEDED",
           "A newer version of this document is already published.", request.id));
+        if (result.kind === "correction-ended") return reply.code(409).send(safeError("CORRECTION_ENDED",
+          "The maintenance correction ended. Open the draft to check for a new request.", request.id));
         reply.header("Cache-Control", "no-store");
         return representSubmission(result.submission);
       } catch (error) {

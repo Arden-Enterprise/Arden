@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../shared/Icon";
-import type { DiscussionAnchor, EligibleReviewer, LinkableCase, MaintenanceCase, MaintenanceHistory, MaintenancePublicationRequest, RelatedCase, SuggestedCase } from "./maintenance-client";
+import type { CorrectionStatus, DiscussionAnchor, EligibleReviewer, LinkableCase, MaintenanceCase, MaintenanceHistory, MaintenancePublicationRequest, RelatedCase, SuggestedCase } from "./maintenance-client";
 import { CaseDecision, type CaseDecisionAction } from "./CaseDecision";
 import { CaseHistory } from "./CaseHistory";
 import { NoteField } from "./CaseFields";
@@ -28,6 +28,7 @@ export type CaseRailProps = {
   onAsk?: (message: string) => void | Promise<void>;
   activity?: ReactNode;
   onHandoffToOwnerDepartment?: (note: string, anchor?: DiscussionAnchor) => void | Promise<void>;
+  onWithdrawCorrection?: (reason: string) => void | Promise<void>;
   handoffAnchor?: DiscussionAnchor;
   onConfirmPublication?: (explanation: string, rationale: string) => void;
   onLinkPublication?: () => void;
@@ -77,12 +78,26 @@ function Conversation({ label, placeholder, help, actionLabel, busy, onSend, anc
   </section>;
 }
 
-type ReviewerAction = CaseDecisionAction | "ask" | "handoff";
+type ReviewerAction = CaseDecisionAction | "ask" | "handoff" | "withdraw-correction";
 
-function ReviewerActions({ item, busy, publicationRequests, onAsk, onHandoffToOwnerDepartment, handoffAnchor, onResolve,
+const correctionLabels: Record<CorrectionStatus, string> = {
+  WAITING_FOR_OWNER: "Waiting for an Owner Department maintainer",
+  NO_ELIGIBLE_MAINTAINER: "No eligible Owner Department maintainer",
+  EDITING: "Correction in progress",
+  IN_REVIEW: "Replacement in review",
+  PREPARING: "Preparing the approved replacement",
+  FAILED: "The approved replacement could not go live",
+  REJECTED: "Replacement rejected in Publishing",
+  SUBMISSION_WITHDRAWN: "Replacement withdrawn in Publishing",
+  PUBLISHED: "Ready to verify",
+  SUPERSEDED: "A newer version superseded the correction. Compare the current version.",
+  NEEDS_ELIGIBLE_REVIEWER: "Needs an eligible reviewer",
+};
+
+function ReviewerActions({ item, busy, publicationRequests, onAsk, onHandoffToOwnerDepartment, onWithdrawCorrection, handoffAnchor, onResolve,
   onConfirmPublication, onLinkPublication, onLinkPublicationRequest }: Pick<CaseRailProps,
     "item" | "busy" | "publicationRequests" | "onAsk" | "onHandoffToOwnerDepartment" | "handoffAnchor" | "onResolve"
-    | "onConfirmPublication" | "onLinkPublication" | "onLinkPublicationRequest">) {
+  | "onConfirmPublication" | "onLinkPublication" | "onLinkPublicationRequest" | "onWithdrawCorrection">) {
   const optionsId = useId();
   const actionId = useId();
   const optionsTrigger = useRef<HTMLButtonElement>(null);
@@ -92,17 +107,24 @@ function ReviewerActions({ item, busy, publicationRequests, onAsk, onHandoffToOw
   const [action, setAction] = useState<ReviewerAction | null>(null);
   const canConfirm = Boolean(onConfirmPublication && item.publicationReady
     && item.publicationProof?.state === "applicable" && item.publicationProof.publishedVersionId);
-  const canLinkEffectiveChange = Boolean(onLinkPublication && item.publicationProof?.state === "applicable"
+  const correction = item.correction;
+  const canRequestCorrection = Boolean(onHandoffToOwnerDepartment && (!correction || correction.canRequestAgain));
+  const handoffLabel = correction ? "Needs more work" : "Request a correction";
+  const canLinkEffectiveChange = Boolean(!item.publicationNeedsReviewer && (!correction || correction.status === "SUPERSEDED"
+    || item.publicationProof?.outcome === "WITHDRAWN") && onLinkPublication && item.publicationProof?.state === "applicable"
     && item.publicationProof.publishedVersionId);
   const linkedRequest = publicationRequests?.find(request => request.submissionId === item.publicationLinkSubmissionId);
-  const waitingMessage = linkedRequest?.status === "PENDING_REVIEW"
+  const waitingMessage = correction ? correctionLabels[correction.status]
+    : item.publicationNeedsReviewer ? "Needs an eligible reviewer" : linkedRequest?.status === "PENDING_REVIEW"
     ? linkedRequest.requestType === "WITHDRAWAL" ? "Withdrawal in review" : "Replacement in review"
     : linkedRequest?.status === "APPROVED" && linkedRequest.publicationState === "PREPARING"
-      ? "Waiting for the update to go live" : null;
-  const primaryAction = canConfirm ? { action: "confirm", label: "Confirm resolution" } as const
+      ? "Waiting for the update to go live" : linkedRequest?.publicationState === "FAILED" ? correctionLabels.FAILED
+        : linkedRequest?.publicationState === "SUPERSEDED" ? correctionLabels.SUPERSEDED
+          : linkedRequest?.status === "REJECTED" ? correctionLabels.REJECTED : null;
+  const primaryAction = canConfirm ? { action: "confirm", label: correction ? "Confirm fix" : "Confirm resolution" } as const
     : canLinkEffectiveChange ? { action: "publication", label: item.publicationProof?.outcome === "WITHDRAWN"
       ? "Link the withdrawal" : "Link the published update" } as const
-      : !waitingMessage && onHandoffToOwnerDepartment ? { action: "handoff", label: "Request a correction" } as const
+      : canRequestCorrection && (!waitingMessage || correction?.canRequestAgain) ? { action: "handoff", label: handoffLabel } as const
         : null;
   const showAction = !choosing && action !== null;
 
@@ -125,7 +147,9 @@ function ReviewerActions({ item, busy, publicationRequests, onAsk, onHandoffToOw
     <div className="maintenance-next-actions">
       {primaryAction && <button ref={primaryTrigger} type="button" className="primary-button" aria-controls={actionId}
         aria-expanded={showAction && action === primaryAction.action} onClick={() => select(primaryAction.action)}>{primaryAction.label}</button>}
-      {!primaryAction && waitingMessage && <p className="maintenance-rail-copy" role="status">{waitingMessage}</p>}
+      {waitingMessage && (correction || !primaryAction) && <p className="maintenance-rail-copy" role="status">
+        {waitingMessage}{correction?.ownerName && <> · {correction.ownerName}</>}
+      </p>}
       <button ref={optionsTrigger} type="button" className="maintenance-text-button maintenance-more-actions"
         aria-expanded={choosing} aria-controls={optionsId} onClick={() => setChoosing(!choosing)}>
         More actions<Icon name="chevron" size={12} />
@@ -134,11 +158,16 @@ function ReviewerActions({ item, busy, publicationRequests, onAsk, onHandoffToOw
     <div id={optionsId} hidden={!choosing}>
       <div className="maintenance-step-options" role="group" aria-label="Available case actions">
         {onAsk && <button type="button" className="secondary-button" onClick={() => select("ask")}>Ask reporter</button>}
-        {onHandoffToOwnerDepartment && primaryAction?.action !== "handoff"
-          && <button type="button" className="secondary-button" onClick={() => select("handoff")}>Request a correction</button>}
-        {primaryAction?.action !== "publication" && (onLinkPublication || onLinkPublicationRequest || item.publicationProof)
+        {canRequestCorrection && primaryAction?.action !== "handoff"
+          && <button type="button" className="secondary-button" onClick={() => select("handoff")}>{handoffLabel}</button>}
+        {!item.publicationNeedsReviewer && (!correction || canLinkEffectiveChange)
+          && primaryAction?.action !== "publication" && (onLinkPublication || onLinkPublicationRequest || item.publicationProof)
           && <button type="button" className="secondary-button" onClick={() => select("publication")}>Link a replacement or withdrawal</button>}
-        <button type="button" className="secondary-button" onClick={() => select("no-change")}>Close without changes</button>
+        {correction?.canWithdraw && onWithdrawCorrection &&
+          <button type="button" className="secondary-button" onClick={() => select("withdraw-correction")}>Withdraw correction request</button>}
+        {correction?.status === "IN_REVIEW" && <p className="maintenance-rail-copy">Withdraw the submission in Publishing before withdrawing the correction.</p>}
+        {item.canCloseWithoutChanges !== false &&
+          <button type="button" className="secondary-button" onClick={() => select("no-change")}>Close without changes</button>}
       </div>
     </div>
     <div id={actionId} ref={actionPanel} hidden={!showAction} tabIndex={-1} role="region" aria-label="Selected case action">
@@ -151,7 +180,10 @@ function ReviewerActions({ item, busy, publicationRequests, onAsk, onHandoffToOw
           help="Eligible Owner Department maintainers receive this request." actionLabel="Send correction request"
           busy={busy} onSend={onHandoffToOwnerDepartment} anchor={handoffAnchor} />
       </div>}
-      <CaseDecision action={action === "ask" || action === "handoff" ? null : action}
+      {action === "withdraw-correction" && correction?.canWithdraw && onWithdrawCorrection &&
+        <Conversation label="Reason for withdrawing" placeholder="Why is the correction no longer needed?"
+          actionLabel="Withdraw correction request" busy={busy} onSend={onWithdrawCorrection} />}
+      <CaseDecision action={action === "ask" || action === "handoff" || action === "withdraw-correction" ? null : action}
         item={item} publicationRequests={publicationRequests} busy={busy} onResolve={onResolve}
         onConfirmPublication={onConfirmPublication} onLinkPublication={onLinkPublication} onLinkPublicationRequest={onLinkPublicationRequest} />
       <button type="button" className="maintenance-text-button maintenance-action-close" onClick={closeAction}>Close action</button>
@@ -272,7 +304,7 @@ function RelatedCases({
 }
 
 export function CaseRail({ item, history, busy, reviewers, relatedCases, suggestedCases, linkableCases, publicationRequests, actionError, onClaim, onResolve, onReassign, onMoreHistory, onRetry, onAsk, activity,
-  onHandoffToOwnerDepartment, handoffAnchor, onConfirmPublication, onLinkPublication, onLinkPublicationRequest, onOpenRelated, onLinkRelated, onConfirmRelatedLink, onDismissRelatedLink }: CaseRailProps) {
+  onHandoffToOwnerDepartment, onWithdrawCorrection, handoffAnchor, onConfirmPublication, onLinkPublication, onLinkPublicationRequest, onOpenRelated, onLinkRelated, onConfirmRelatedLink, onDismissRelatedLink }: CaseRailProps) {
   const open = item.reporterStatus !== "Resolved";
   const reviewerView = item.kind === "assigned" || item.kind === "queue";
   return <aside className="case-aside" aria-label="Case actions">
@@ -287,7 +319,7 @@ export function CaseRail({ item, history, busy, reviewers, relatedCases, suggest
     </div>}
     {open && item.canDecide && <ReviewerActions item={item} busy={busy} publicationRequests={publicationRequests}
       onAsk={onAsk} onHandoffToOwnerDepartment={onHandoffToOwnerDepartment} handoffAnchor={handoffAnchor} onResolve={onResolve} onConfirmPublication={onConfirmPublication}
-      onLinkPublication={onLinkPublication} onLinkPublicationRequest={onLinkPublicationRequest} />}
+      onLinkPublication={onLinkPublication} onLinkPublicationRequest={onLinkPublicationRequest} onWithdrawCorrection={onWithdrawCorrection} />}
     {open && onAsk && item.kind === "reporter" && <Conversation label="Reply" placeholder="Write a reply to the reviewer…" actionLabel="Send reply" busy={busy} onSend={onAsk} />}
     {open && item.canReassign && <CaseDisclosure label="Reassign reviewer">
       <Reassign reviewers={reviewers} busy={busy} onReassign={onReassign} />

@@ -59,7 +59,7 @@ export function projectCase(row: CaseRecord, actor: ActorRecord, access: CaseAcc
     ...(canClaim ? { canClaim: true } : {}),
     needsReassignment: assignee && !canReview,
     canReassign: canTriage, unread: false,
-    publicationLinkVersionId: row.publicationLinkVersionId,
-    publicationLinkSubmissionId: row.publicationLinkSubmissionId,
+    publicationLinkVersionId: null,
+    publicationLinkSubmissionId: null,
   };
 }

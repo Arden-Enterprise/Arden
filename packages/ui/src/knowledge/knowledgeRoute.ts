@@ -37,7 +37,7 @@ export type KnowledgeRouteRequest = {
   navigationId: string;
   focusDocumentId?: string;
   draftSource?: string;
-  maintenanceCorrection?: { instruction: string; location?: MaintenanceCorrectionLocation };
+  maintenanceCorrection?: { instruction: string; location?: MaintenanceCorrectionLocation; requestId?: string };
   history?: "push";
 };
 

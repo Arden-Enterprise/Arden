@@ -1,7 +1,7 @@
 import type { PoolClient } from "pg";
 import type {
   ActorRecord, AnchorRecord, CaseEventRecord, CaseLinkRecord, CaseRecord, DiscussionAudience, MaintenanceVersionItem,
-  NotificationRecord, PublicationProof, PublicationSubmission,
+  CorrectionProgress, CorrectionTask, NotificationRecord, PublicationProof, PublicationSubmission, Resolution,
 } from "./contracts.js";
 import { publicationProofFromPointer, type PublicationPointer } from "./publication-proof.js";
 import type { AnalysisFinding, AnalysisRun, AnalysisState } from "./analysis.js";
@@ -21,6 +21,7 @@ type CaseRow = {
   author_id: string; assignee_id: string | null; reporter_status: CaseRecord["reporterStatus"];
   outcome: CaseRecord["outcome"]; reporter_explanation: string | null; reviewer_rationale: string | null;
   remedy_version_id: string | null; remedy_request_id: string | null; remedy_reason: string | null;
+  correction_request_id: string | null; correction_owner_id: string | null; correction_was_published: boolean;
   revision: number; first_claimed_at: Date | null; created_at: Date; created_at_cursor?: string; resolved_at: Date | null;
 };
 
@@ -47,6 +48,8 @@ function mapCase(row: CaseRow): CaseRecord {
     reporterExplanation: row.reporter_explanation, reviewerRationale: row.reviewer_rationale,
     publicationLinkVersionId: row.remedy_version_id, publicationLinkSubmissionId: row.remedy_request_id,
     publicationLinkReason: row.remedy_reason,
+    correctionRequestId: row.correction_request_id, correctionOwnerId: row.correction_owner_id,
+    correctionWasPublished: row.correction_was_published,
     revision: row.revision,
     firstClaimedAt: row.first_claimed_at?.toISOString() ?? null,
     createdAt: row.created_at_cursor ?? row.created_at.toISOString(),
@@ -58,7 +61,8 @@ const caseColumns = `id, organization_id, origin, reporter_id, document_id, publ
   content_hash, title, description, anchor_page, anchor_passage, review_department_id, classification, author_id, assignee_id, reporter_status, outcome, reporter_explanation,
   reviewer_rationale, remedy_version_id, remedy_request_id, remedy_reason, revision, first_claimed_at, created_at, resolved_at`;
 
-const caseSelectColumns = `${caseColumns}, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_cursor`;
+const caseSelectColumns = `${caseColumns}, correction_request_id, correction_owner_id, correction_was_published,
+  to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_cursor`;
 
 export type VersionContentReader = {
   read(sourceUri: string, expectedHash: string): Promise<string>;
@@ -428,10 +432,46 @@ class PgMaintenanceTx implements MaintenanceTx {
     await this.client.query(`UPDATE maintenance_case SET assignee_id = $3, reporter_status = $4,
       outcome = $5, reporter_explanation = $6, reviewer_rationale = $7, remedy_version_id = $8,
       remedy_request_id = $9, remedy_reason = $10, revision = $11, first_claimed_at = $12,
-      resolved_at = $13 WHERE id = $1 AND organization_id = $2`,
+      resolved_at = $13, correction_request_id = $14, correction_owner_id = $15, correction_was_published = $16
+      WHERE id = $1 AND organization_id = $2`,
     [row.caseId, row.organizationId, row.assigneeMembershipId, row.reporterStatus, row.outcome,
       row.reporterExplanation, row.reviewerRationale, row.publicationLinkVersionId, row.publicationLinkSubmissionId,
-      row.publicationLinkReason, row.revision, row.firstClaimedAt, row.resolvedAt]);
+      row.publicationLinkReason, row.revision, row.firstClaimedAt, row.resolvedAt, row.correctionRequestId ?? null,
+      row.correctionOwnerId ?? null, row.correctionWasPublished ?? false]);
+  }
+
+  async listCorrectionTasks(documentId: string): Promise<CorrectionTask[]> {
+    const result = await this.client.query<{
+      request_id: string; instruction: string; page: number | null; content_hash: string; owned: boolean; can_claim: boolean;
+    }>(`SELECT * FROM list_maintenance_correction_tasks($1)`, [documentId]);
+    return result.rows.map(row => ({ requestId: row.request_id, instruction: row.instruction, page: row.page,
+      contentHash: row.content_hash, owned: row.owned, canClaim: row.can_claim }));
+  }
+
+  async takeCorrection(documentId: string, requestId: string): Promise<boolean> {
+    const result = await this.client.query<{ taken: boolean }>(
+      `SELECT lock_maintenance_correction($1, $2, true) AS taken`, [documentId, requestId]);
+    return result.rows[0]?.taken === true;
+  }
+
+  async readCorrection(caseId: string): Promise<CorrectionProgress | null> {
+    const result = await this.client.query<{
+      owner_name: string | null; has_maintainer: boolean; submission_id: string | null;
+      submission_status: string | null; publication_state: string | null; published_version_id: string | null;
+    }>(`SELECT * FROM read_maintenance_correction($1)`, [caseId]);
+    const row = result.rows[0];
+    return row ? { ownerName: row.owner_name, hasMaintainer: row.has_maintainer, submissionId: row.submission_id,
+      submissionStatus: row.submission_status, publicationState: row.publication_state,
+      publishedVersionId: row.published_version_id } : null;
+  }
+
+  async readResolutionVersion(documentId: string, versionId: string): Promise<Resolution["version"]> {
+    const result = await this.client.query<{ id: string; label: string }>(`
+      SELECT pv.id, COALESCE(NULLIF(pv.metadata->>'version', ''), pv.version_no::text) AS label
+        FROM published_version pv
+       WHERE pv.id = $2 AND pv.id IN (SELECT id FROM readable_document_versions($1))`, [documentId, versionId]);
+    const row = result.rows[0];
+    return row ? { publishedVersionId: row.id, label: row.label } : undefined;
   }
 
   async insertNotification(notice: NotificationRecord) {
@@ -554,7 +594,8 @@ class PgMaintenanceTx implements MaintenanceTx {
       published_at: Date; is_current: boolean; expiration_date: string | Date | null;
     }>(
       `SELECT published_version_id, version_no, version_label, published_at, is_current, expiration_date
-         FROM list_maintenance_document_versions($1, $2)`,
+         FROM list_maintenance_document_versions($1, $2) AS v
+        WHERE EXISTS (SELECT 1 FROM maintenance_version_source(v.published_version_id))`,
       [documentId, pinnedVersionId]);
     return result.rows.map((row) => ({
       publishedVersionId: row.published_version_id,
@@ -571,20 +612,26 @@ class PgMaintenanceTx implements MaintenanceTx {
   async readPublicationSubmission(submissionId: string): Promise<PublicationSubmission | null> {
     const result = await this.client.query<{
       document_id: string; request_type: PublicationSubmission["requestType"]; status: string;
-      produced_version_id: string | null; target_published_version_id: string | null; withdrawn: boolean;
+      produced_version_id: string | null; target_published_version_id: string | null; publication_state: string;
     }>(`
       SELECT s.document_id AS document_id, s.request_type, s.status, s.target_published_version_id,
              (SELECT pv.id AS published_version_id FROM published_version pv
                WHERE pv.review_submission_id = s.id ORDER BY pv.version_no DESC LIMIT 1) AS produced_version_id,
-             s.publication_state = 'WITHDRAWN' AS withdrawn
+             s.publication_state
         FROM review_submission s
        WHERE s.id = $1 AND s.organization_id = $2`, [submissionId, this.organizationId]);
     const row = result.rows[0];
     return row ? {
       documentId: row.document_id, requestType: row.request_type, status: row.status,
       producedVersionId: row.produced_version_id, targetPublishedVersionId: row.target_published_version_id,
-      withdrawn: row.withdrawn,
+      withdrawn: row.publication_state === "WITHDRAWN", publicationState: row.publication_state,
     } : null;
+  }
+
+  async canReadPublicationVersion(versionId: string): Promise<boolean> {
+    const result = await this.client.query<{ readable: boolean }>(
+      `SELECT EXISTS (SELECT 1 FROM maintenance_version_source($1)) AS readable`, [versionId]);
+    return result.rows[0]?.readable === true;
   }
 
   async readPublicationProof(documentId: string, publishedVersionId: string): Promise<PublicationProof> {
@@ -754,8 +801,10 @@ class PgMaintenanceTx implements MaintenanceTx {
       version_label: string | null;
       title: string;
       submitted_at: Date;
-    }>(`SELECT submission_id, request_type, status, publication_state, version_label, title, submitted_at
-        FROM list_maintenance_publication_requests($1::uuid)`, [caseId]);
+    }>(`SELECT r.submission_id, r.request_type, r.status, r.publication_state, r.version_label, r.title, r.submitted_at
+        FROM list_maintenance_publication_requests($1::uuid) r
+        JOIN review_submission s ON s.id = r.submission_id
+       WHERE s.organization_id = $2`, [caseId, this.organizationId]);
     return result.rows.map((row) => ({
       submissionId: row.submission_id,
       requestType: row.request_type,
