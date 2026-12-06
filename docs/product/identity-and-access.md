@@ -82,14 +82,14 @@ The maintainer accepted the Root-only deletion workflow and requested its specif
 
 ### F02-REM Member removal (accepted 4 December 2026)
 
-- Spec revision/date: 2 / 2026-12-06. Decision state: accepted ([ADR 0050](../decisions/0050-organization-member-removal.md)). Originator and decision owner: the requesting project maintainer. Record author: coding agent. The maintainer confirmed the 4 December plan for documents and permitted removal of the last Organization admin. Integration baseline: staging `fcc8c79a`, main `fdaba40c`.
+- Spec revision/date: 2 / 2026-12-06. Decision state: accepted ([ADR 0050](../decisions/0050-organization-member-removal.md)). Originator and decision owner: the requesting project maintainer. Record author: coding agent. The maintainer confirmed the 4 December plan for documents and permitted removal of the last Organization admin. Integration baseline: staging `b45e425f`, main `fdaba40c`.
 - **Goal and path:** An administrator opens Administration → Members, opens a member, chooses **Remove from organization**, enters a reason and confirms. The member disappears from the list and loses access to the organization at their next request. Root uses the same page inside the Root workspace.
 - **Who acts:** Root removes any active listed member, including the last Organization admin. An Organization admin with the Members permission removes ordinary members only. The server refuses self-removal and removal of the hidden Root membership.
 - **Effect:** in one transaction the membership becomes `LEFT` with `left_at`, its active role assignments (department and IAM roles) are revoked, its department memberships are removed and its active reviewer grants become inactive. A removal is final. The account and its other organizations are unaffected.
 - **Audit and notice:** the reason (1–1000 characters) is required and stored in an `ORGANIZATION_MEMBER_REMOVED` audit event. When an IAM admin removes a member, Root receives a `MEMBER_REMOVED` notice naming the administrator, the member and the reason. The removed person receives no email.
 - **Re-invitation:** the person can be invited again. Accepting creates a new membership with only what the invitation grants; nothing from the removed membership returns.
 - **API:** `POST /api/v1/organizations/:organizationId/members/:membershipId/remove` with `{ "reason": string }`; `200 { membershipId, status: "removed" }`. `400 INVALID_REASON` for a blank or over-long reason; `404 RESOURCE_NOT_AVAILABLE` when the actor lacks the Members permission or the member is not an active, listed member of the organization; `409 MEMBER_REMOVAL_NOT_ALLOWED` for self-removal or an IAM admin removed by an IAM admin. The administration payload adds `canRemove` per member.
-- **Delivery (2026-12-06):** local branch `feat/member-removal-staging` adapts the 4 December implementation to staging `fcc8c79a`. Migration `0119` supports the routine, API action, Root notice, Web and Desktop Administration UI. Integration and deployment are pending.
+- **Delivery (2026-12-06):** PR #220 adapts the 4 December implementation to staging `b45e425f`. Migration `0120` supports the routine, API action, Root notice, Web and Desktop Administration UI. Integration and deployment are pending.
 - **Out of scope (separate work by another contributor):** moving published documents and pending submissions to a new author, and keeping private items 30 days before deleting them. Removal leaves those rows untouched so that work can act on them. Suspension and restoration remain undecided under F02-AC3.
 
 | Acceptance ID | Complete path to verify | Evidence / remaining |
@@ -104,7 +104,10 @@ The maintainer accepted the Root-only deletion workflow and requested its specif
 Local verification on 6 December covered API requests, shared UI, Desktop IPC and disposable PostgreSQL 17 after
 the full-schema ownership handoff. Forward migration through `0119`, repeated migration, and the scoped backup/restore
 rehearsal passed. The PostgreSQL suite includes removing the last Organization admin and confirms that concurrent requests
-create a single removal audit event. Deployment requires the [operator migration](../engineering/operations.md#member-removal-migration-0119).
+create a single removal audit event. After staging added organization purge, verification through `0120` passed the
+forward migration, repeat, scoped restore, ownership handoff, and 21 focused API tests for member removal, organization
+deletion, and notices. Workspace typecheck and 32 focused UI tests also passed. Deployment requires the
+[operator migration](../engineering/operations.md#member-removal-migration-0120).
 
 ### F02 invitation email presentation
 

@@ -1548,7 +1548,7 @@ export class ArdenRepository implements ArdenDataRepository {
 
   async changePrimaryDepartment(userId: string, organizationId: string, membershipId: string, departmentId: string, requestId: string): Promise<boolean> {
     return (await this.withOrganizationAdmin(userId, organizationId, "MEMBERS", async (client, actorMembershipId) => {
-      // Coordinate the active membership check and writes with member removal (0119).
+      // Coordinate the active membership check and writes with member removal (0120).
       await client.query("SELECT pg_advisory_xact_lock(hashtext(($1::uuid)::text), hashtext(($2::uuid)::text))",
         [organizationId, membershipId]);
       const member = await client.query<{ current_department_id: string | null }>(`

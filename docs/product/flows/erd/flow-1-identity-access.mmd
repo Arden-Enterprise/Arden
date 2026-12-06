@@ -1,7 +1,7 @@
 %% Flow 1 — Identity, Access, Private Workspace, Direct Share & Isolated System Admin (21 tables).
-%% Derived visual reference from SQL migrations 0001-0119 (2026-12-06).
+%% Derived visual reference from SQL migrations 0001-0120 (2026-12-06).
 %% Migration 0111 (F02-DEL slice 1, ADR 0044) adds the organization deletion journal and two states.
-%% Migration 0119 (F02-REM, ADR 0050, 2026-12-06, based on staging fcc8c79a): one non-LEFT membership per account and organization; a re-invited
+%% Migration 0120 (F02-REM, ADR 0050, 2026-12-06, based on staging b45e425f): one non-LEFT membership per account and organization; a re-invited
 %% person gets a new membership row and earlier LEFT rows stay as history.
 %% The requesting Root id is stored without a cross-schema foreign key.
 %% Migration 0119 records DELETED in arden_system administration_event and expires it after six months.

@@ -9,10 +9,9 @@ The maintainer approved member removal, a mandatory audit reason and a fresh mem
 retention plan and explicitly kept the original plan. The later confirmation keeps handover and retention in the
 separate contributor's scope. The maintainer permits removal of the last Organization admin.
 
-The original local implementation was based on staging `249294ff` (main `fdaba40c`). The integration starts
-at staging `fcc8c79a` on `feat/member-removal-staging`. The original branch recorded this decision as 0049
-and its SQL as 0117. Staging already uses those numbers for single selected readership, so this decision is
-0050 and its migration is 0119.
+The original local implementation was based on staging `249294ff` (main `fdaba40c`). PR #220 adapts it to
+staging `b45e425f` on `feat/member-removal-staging`. Staging uses ADR 0049 and migration 0117 for single selected
+readership and migration 0119 for organization purge. Member removal uses ADR 0050 and migration 0120.
 
 ## Decision
 
@@ -35,11 +34,11 @@ and its SQL as 0117. Staging already uses those numbers for single selected read
 
 ## Implementation and rollout
 
-Migration `0119` adds no table. The reviewed `arden.remove_organization_member` routine checks the current
+Migration `0120` adds no table. The reviewed `arden.remove_organization_member` routine checks the current
 organization and actor, serializes with department assignments, reviewer grants and Root permission updates, and
 commits removal with its audit and notice. Runtime callers cannot update a membership to `LEFT` directly.
 The [ownership inventories](../../deploy/release/security-definer-owner-repair.sql) preserve the routine's
-trusted executor. The migration is operator-class. See [operations](../engineering/operations.md#member-removal-migration-0119).
+trusted executor. The migration is operator-class. See [operations](../engineering/operations.md#member-removal-migration-0120).
 
 The [F02-REM spec](../product/identity-and-access.md#f02-rem-member-removal-accepted-4-december-2026) owns the API,
 Web and Desktop paths and verification status. The [Flow 1 ERD](../product/flows/erd/flow-1-identity-access.mmd)

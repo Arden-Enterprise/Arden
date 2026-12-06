@@ -26,9 +26,9 @@ Organization deletion update, 1–2 December 2026: [ADR 0044](../../decisions/00
 
 Member removal update, 6 December 2026: [ADR 0050](../../decisions/0050-organization-member-removal.md) and
 [F02-REM](../identity-and-access.md#f02-rem-member-removal-accepted-4-december-2026) define the transition to `LEFT` and
-fresh membership upon re-invitation. Migration `0119` applies the partial membership uniqueness shown in the Flow 1 ERD.
+fresh membership upon re-invitation. Migration `0120` applies the partial membership uniqueness shown in the Flow 1 ERD.
 
-**Source-of-truth rule:** Product specifications, accepted ADRs, and SQL migrations (`apps/api/migrations/0001`–`0119`) are the source of truth. Mermaid ERDs are derived visual references — never treat an ERD as authority over a spec or migration.
+**Source-of-truth rule:** Product specifications, accepted ADRs, and SQL migrations (`apps/api/migrations/0001`–`0120`) are the source of truth. Mermaid ERDs are derived visual references — never treat an ERD as authority over a spec or migration.
 
 Whenever a new feature or spec change adds, removes, renames, or alters entities, keys, or relationships, update the matching ERD under `docs/product/flows/erd/` in the same PR using Arden's classic monochrome style config ([`mermaid-erd-style.json`](mermaid-erd-style.json)):
 
