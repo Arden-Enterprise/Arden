@@ -190,17 +190,17 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const [editor, setEditor] = useState<EditorValues | null>(null);
   const [replacementPdf, setReplacementPdf] = useState<File | null>(null);
   const [correction, setCorrection] = useState<(NonNullable<KnowledgeRouteRequest["maintenanceCorrection"]> & { draftId: string }) | null>(null);
-  const [correctionVersion, setCorrectionVersion] = useState<number | null>(null);
+  const [correctionTarget, setCorrectionTarget] = useState<{ draftId: string; version: number } | null>(null);
   const [correctionEditorDirty, setCorrectionEditorDirty] = useState(false);
   const correctionSessionEpoch = useRef(0);
   const closeCorrectionEditor = () => {
     correctionSessionEpoch.current += 1;
-    setCorrectionVersion(null);
+    setCorrectionTarget(null);
     setCorrectionEditorDirty(false);
   };
-  const openCorrectionEditor = (version: number) => {
+  const openCorrectionEditor = (draftId: string, version: number) => {
     correctionSessionEpoch.current += 1;
-    setCorrectionVersion(version);
+    setCorrectionTarget({ draftId, version });
   };
   const lastDiscardEpoch = useRef(discardEpoch);
   const [replacementError, setReplacementError] = useState("");
@@ -1541,7 +1541,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     && (savedVersion.trim() || (draft.management?.type && draft.targetReaders)));
   const readersOutOfSync = Boolean(draft?.targetReaders?.mode === "DEPARTMENT" && ownerDepartmentId
     && draft.targetReaders.departmentId !== ownerDepartmentId);
-  const pdfCorrectionDirty = screen === "editor" && correctionVersion !== null && correctionEditorDirty;
+  const pdfCorrectionDirty = screen === "editor" && correctionTarget !== null && correctionEditorDirty;
   const unsaved = (screen === "create" && creationDirty) || (screen === "editor" && (dirty || pdfCorrectionDirty)) || Boolean(review && comment.trim());
   useEffect(() => { onDirtyChange?.(unsaved); }, [unsaved, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
@@ -1892,7 +1892,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     && !managingCatalog && caseSurface === "reports" && showingMaintenanceCase;
   const showingSharedInventory = view === "knowledge" && screen === "library" && librarySection === "shared";
   const canUsePdfCorrection = Boolean(active && platform === "web" && screen === "editor" && draft
-    && correction?.draftId === draft.id && draft.hasPublishedVersion && draft.currentVersion.mimeType === "application/pdf"
+    && draft.currentVersion.mimeType === "application/pdf"
     && draft.pdfBase64 && !draft.hasPendingSubmission && !lockedByOther);
   const pdfCorrectionAvailable = usePdfCorrectionAvailable(canUsePdfCorrection);
   const Wrapper: "div" | "main" = embedded ? "div" : "main";
@@ -2386,7 +2386,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
               </button>}
               {pdfCorrectionAvailable && canUsePdfCorrection && <button type="button" className="primary-button"
                   disabled={busy || dirty || autosave.state === "saving"}
-                  onClick={() => openCorrectionEditor(draft.currentVersion.version)}>Edit PDF</button>}
+                  onClick={() => openCorrectionEditor(draft.id, draft.currentVersion.version)}>Edit PDF</button>}
               {draft.currentVersion.mimeType === "application/pdf" && <label className="km-replace-pdf secondary-button">
                 {replacementPdf ? replacementPdf.name : "Replace PDF"}<input type="file" accept=".pdf,application/pdf" disabled={busy || lockedByOther}
                   aria-label="Replace PDF" aria-invalid={Boolean(replacementError) || undefined}
@@ -2424,18 +2424,22 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
                   onChange={(body) => setEditor({ ...editor, body })} /></Suspense>
               </div>}
             </div>
-            {correctionVersion !== null && correction?.draftId === draft.id && draft.pdfBase64
+            {correctionTarget !== null && correctionTarget.draftId === draft.id && platform === "web"
+              && draft.currentVersion.mimeType === "application/pdf" && draft.pdfBase64
               && !draft.hasPendingSubmission && !lockedByOther && <Suspense fallback={<DocumentSurfaceLoading />}>
               <CorrectionPdfEditor title={draft.title} base64={draft.pdfBase64} active={active}
-                location={correction.location?.contentHash === draft.currentVersion.contentHash ? correction.location : undefined}
+                location={correction?.draftId === draft.id && correction.location?.contentHash === draft.currentVersion.contentHash
+                  ? correction.location : undefined}
                 onDirtyChange={setCorrectionEditorDirty}
                 onClose={closeCorrectionEditor} onSave={async file => {
                   const current = latestDraft.current;
-                  if (current?.id !== correction.draftId || current.currentVersion.version !== correctionVersion
+                  if (current?.id !== correctionTarget.draftId || current.currentVersion.version !== correctionTarget.version
                     || current.hasPendingSubmission || savingDraft.current || latestPdf.current) return false;
                   const saveSession = correctionSessionEpoch.current;
                   const saved = await persistDraft(false, file);
-                  if (saved && correctionSessionEpoch.current === saveSession) setCorrectionVersion(saved.currentVersion.version);
+                  if (saved && correctionSessionEpoch.current === saveSession) {
+                    setCorrectionTarget({ draftId: saved.id, version: saved.currentVersion.version });
+                  }
                   return saved !== null;
                 }} />
             </Suspense>}

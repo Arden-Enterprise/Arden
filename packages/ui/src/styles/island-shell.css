@@ -358,7 +358,7 @@
   display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border: 1px solid var(--arden-border); border-radius: 6px;
   color: var(--arden-text-secondary); background: var(--arden-surface-raised); font-size: 12px; font-weight: 600; white-space: nowrap;
 }
-.island-chip.has-dot::before { content: ""; width: 6px; height: 6px; border-radius: 999px; background: currentColor; }
+.island-chip.has-dot::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 999px; background: currentColor; }
 .island-chip.tone-success { color: var(--arden-success); border-color: var(--arden-success-border); background: var(--arden-success-subtle); }
 .island-chip.tone-warning { color: var(--arden-warning); border-color: var(--arden-warning-border); background: var(--arden-warning-subtle); }
 .island-chip.tone-danger { color: var(--arden-danger); border-color: var(--arden-danger-border); background: var(--arden-danger-subtle); }
@@ -403,7 +403,8 @@
   display: flex; align-items: center; gap: 12px; min-width: 0; padding: 6px 0; border: 0; border-radius: 8px;
   color: inherit; background: transparent; text-align: left; cursor: pointer;
 }
-.island-row-name > span:last-child { display: grid; min-width: 0; line-height: 1.35; }
+.island-row-name > span:last-child:not(.island-chip) { display: grid; min-width: 0; line-height: 1.35; }
+.island-row-name > .island-chip { flex: none; }
 .island-row-name strong { font-weight: 600; overflow-wrap: anywhere; }
 .island-row-name:hover strong { text-decoration: underline; text-underline-offset: 3px; }
 .island-row-name small, .island-row small { color: var(--arden-text-secondary); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
