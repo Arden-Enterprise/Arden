@@ -69,6 +69,33 @@ async function writeNotes() {
 }
 
 describe("maintenance case actions", () => {
+  it("loads the live correction comparison and hides the no-change path", async () => {
+    const { getCase, openCase, versions } = openReviews();
+    const v1 = { publishedVersionId: "v1", versionNo: 1, publishedAt: "2026-12-01T00:00:00Z", current: true };
+    versions.mockResolvedValue({ items: [v1], currentPublishedVersionId: "v1" });
+    getCase.mockResolvedValue({ ...assigned, canCloseWithoutChanges: false,
+      correction: { status: "IN_REVIEW", ownerName: "Synthetic maintainer", canRequestAgain: false, canWithdraw: false } });
+    vi.spyOn(maintenance, "listMaintenanceLinkSuggestions").mockResolvedValue({ suggestions: [], linkableCases: [] });
+    vi.spyOn(maintenance, "listMaintenancePublicationRequests").mockResolvedValue({ items: [] });
+    const compare = vi.spyOn(maintenance, "compareMaintenanceCase").mockResolvedValue({
+      unavailable: false, fromVersionId: "v1", toVersionId: "v2", rows: [],
+    });
+    await openCase();
+    expect(await screen.findByText(/one published version/)).toBeTruthy();
+    getCase.mockResolvedValue({ ...assigned, canCloseWithoutChanges: false, publicationReady: true,
+      publicationProof: { state: "applicable", outcome: "UPDATED", publishedVersionId: "v2" },
+      correction: { status: "PUBLISHED", ownerName: "Synthetic maintainer", canRequestAgain: true, canWithdraw: false } });
+    versions.mockResolvedValue({ items: [{ ...v1, current: false }, { ...v1, versionNo: 2, publishedVersionId: "v2" }],
+      currentPublishedVersionId: "v2" });
+    await act(async () => { for (const listener of liveChanges.listeners) listener(); });
+    expect(await screen.findByRole("button", { name: "Confirm fix" })).toBeTruthy();
+    await waitFor(() => expect(compare).toHaveBeenCalledWith("web", "org", caseId, "v1", "v2"));
+    expect(screen.queryByText(/one published version/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.getByRole("button", { name: "Needs more work" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Close without changes" })).toBeNull();
+  });
+
   it("reconciles history beyond the first page and keeps earlier messages", async () => {
     const { openCase } = openReviews();
     await openCase(); await writeNotes();

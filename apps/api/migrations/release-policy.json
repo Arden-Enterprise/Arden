@@ -720,6 +720,12 @@
       "filename": "0120_organization_member_removal.sql",
       "sha256": "71551ea9268c626f88e808554f89f2a6a7501f18cdfa8091f2e5f87650ec6a8b",
       "rollout": "operator"
+    },
+    {
+      "id": "0121",
+      "filename": "0121_maintenance_correction_lifecycle.sql",
+      "sha256": "9ba1438a361f6fa8cd214b010d72ae4802733b8cda7af22bd0f2f1619db76c1f",
+      "rollout": "operator"
     }
   ]
 }

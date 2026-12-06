@@ -1,5 +1,9 @@
 # Flow 4 architecture
 
+## Tracked correction requests
+
+[ADR 0051](../../decisions/0051-tracked-maintenance-corrections.md) binds a case's current handoff event to an eligible maintainer and one immutable Publishing submission. Core locks the case before the working document when submitting or closing. Publishing sends transition notices without locking or closing the case. Case events preserve earlier instructions. The draft task projection returns instructions and a verified locator for the current source. Case and version projections check exact evidence and current permission before returning replacement details.
+
 ## Discussion, audit, and correction handoff
 
 The dev-1 workflow integrated in [PR #210](https://github.com/Arden-Enterprise/Arden/pull/210) reuses the case ledger. Migration [0118](../../../apps/api/migrations/0118_maintenance_case_discussion.sql) adds nullable `case_event.details` for comments, publication links, and update handoffs. The migration preserves existing event rows, adds no tables, and uses caller-scoped row policies. Core checks the actor, active assignment and exact source independently on case operations.

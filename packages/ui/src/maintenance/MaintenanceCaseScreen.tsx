@@ -28,6 +28,7 @@ export type MaintenanceCaseScreenProps = Omit<CaseRailProps, "item" | "reviewers
   original?: MaintenanceOriginalView;
   onOpenOriginal?: VersionOriginalOpener;
   onOpenReported?: () => void;
+  onOpenResolvedVersion?: (publishedVersionId: string) => void;
   relatedCases?: CaseRailProps["relatedCases"];
   reviewers?: CaseRailProps["reviewers"];
   onStartAnalysis?: () => void;
@@ -53,7 +54,7 @@ function AnalysisAction({ run, busy, onStart, onCancel }: { run: AnalysisRun | n
 }
 
 export function MaintenanceCaseScreen({ item, platform, organizationId, onOpenDiscussionAnchor, onDiscussionStale, loading, error, onBack, comparison = null, versionPair = null, onVersionPair, original = null,
-  onOpenOriginal, onOpenReported, relatedCases = [], reviewers = [], onStartAnalysis, onCancelAnalysis, onOpenCitation, analysis = null, ...rail }: MaintenanceCaseScreenProps) {
+  onOpenOriginal, onOpenReported, onOpenResolvedVersion, relatedCases = [], reviewers = [], onStartAnalysis, onCancelAnalysis, onOpenCitation, analysis = null, ...rail }: MaintenanceCaseScreenProps) {
   const [discussionRequest, setDiscussionRequest] = useState<DiscussionRequest | null>(null);
   const [activityView, setActivityView] = useState<CaseActivityView>("discussion");
   const [previewAnchor, setPreviewAnchor] = useState<DiscussionAnchor>();
@@ -88,6 +89,11 @@ export function MaintenanceCaseScreen({ item, platform, organizationId, onOpenDi
       onOpenDiscussionAnchor(anchor);
     } : undefined} onPreviewAnchor={setPreviewAnchor} onStale={onDiscussionStale} /> : undefined;
   const canAnnotate = Boolean(activity && item.discussionAvailable && item.canDecide && open);
+  const resolutionVersion = item.resolution?.version;
+  const outcomeLabel = item.resolution?.outcome === "UPDATED"
+    ? (resolutionVersion ? `Updated in v${resolutionVersion.label}` : "Updated")
+    : item.resolution?.outcome === "WITHDRAWN" ? "Publication withdrawn"
+      : item.resolution?.outcome === "NO_CHANGE_NEEDED" ? "No change needed" : "Outcome";
   return <div className="case-view" data-discussion={Boolean(activity && item.discussionAvailable)}>
     <article className="case-main" aria-labelledby="maintenance-case-title">
       <header className="case-header">
@@ -102,12 +108,14 @@ export function MaintenanceCaseScreen({ item, platform, organizationId, onOpenDi
       {item.pinnedVersionExpired && open && <p className="island-note is-warning" role="status">
         <Icon name="warning" size={14} />Original version expired. Renew the document, link an unexpired replacement, or confirm withdrawal to resolve this case.
       </p>}
-      {item.reporterExplanation && <section className="case-outcome" aria-label="Outcome">
+      {(item.reporterExplanation || item.resolution) && <section className="case-outcome" aria-label="Outcome">
         <span className="case-outcome-mark" aria-hidden="true"><Icon name="check" size={16} /></span>
         <div>
-          <p className="case-outcome-title">Outcome</p>
-          <p className="case-outcome-text">{item.reporterExplanation}</p>
-          {activity && item.reviewerRationale && <details className="maintenance-decision-rationale">
+          <p className="case-outcome-title">{outcomeLabel}</p>
+          {item.reporterExplanation && <p className="case-outcome-text">{item.reporterExplanation}</p>}
+          {resolutionVersion && onOpenResolvedVersion && <button type="button" className="island-link-button"
+            onClick={() => onOpenResolvedVersion(resolutionVersion.publishedVersionId)}>Open corrected version</button>}
+          {activity && item.reviewerRationale && item.reviewerRationale !== item.reporterExplanation && <details className="maintenance-decision-rationale">
             <summary>Reviewer rationale</summary>
             <p>{item.reviewerRationale}</p>
           </details>}

@@ -1,5 +1,7 @@
 # Lasting decisions and rules maintenance
 
+[0051 · Track maintenance corrections through publication](0051-tracked-maintenance-corrections.md) defines correction ownership, exact submission binding and reviewer confirmation.
+
 [0027: Remove knowledge Topics](0027-remove-knowledge-topics.md) retires Topic schema,
 authoring/API fields and source context after the flat Collection contract in0026.
 Frozen historical JSON remains untouched. Source integration and live operator

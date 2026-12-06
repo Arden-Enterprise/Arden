@@ -311,6 +311,8 @@
 @media (prefers-reduced-motion: reduce) { .arden-app-shell :is(.draft-document, .arden-document-field, .note-rich-body) .arden-text-size-menu { animation: none; } }
 .draft-document { display: flex; flex: 999 1 520px; flex-direction: column; gap: 12px; min-width: 0; padding-bottom: 18px; }
 .draft-document > .knowledge-notice { margin: 0 18px; }
+.draft-correction-instruction { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
+.draft-correction-status { display: block; margin-block-start: 6px; }
 .draft-document-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 54px; padding: 8px 14px; border-bottom: 1px solid var(--arden-border); }
 .draft-document-toolbar h2 { margin: 0 auto 0 0; font-size: 16px !important; }
 .draft-document-toolbar .km-replace-pdf { margin-left: 0; }

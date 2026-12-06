@@ -1,5 +1,7 @@
 # Implementation status and rollout boundaries
 
+**Maintenance correction lifecycle** · [F4-05 through F4-07](../product/flows/flow-4-maintenance.md#f4-05-and-f4-06--decide-hand-off-and-close) and [ADR 0051](../decisions/0051-tracked-maintenance-corrections.md) use migration `0121` for task ownership, immutable replacement binding, gated resolution and transition notices. The operator migration and staging release receipt are separate rollout steps.
+
 ## Session, Reviews and Maintenance freshness — 5 December 2026
 
 `feat/workspace-live-updates`, based on staging `a947f6d`, adds notification/reconnect invalidation and 15-second visible reconciliation for session department/roles, pending-publication count (including outside Reviews), the Reviews board/detail, and visible Maintenance lists/cases/analysis. Root IAM writes add a recipient-only data-free `session-changed` hint with additive desktop IPC. Core remains authoritative; no schema, new infrastructure or dependency changes. Owning acceptance: F01-LIVE, F09-LIVE, KM-LIVE. PR evidence records executed checks; live multi-session Realtime/provider/native acceptance, staging merge and deployment are not implied.

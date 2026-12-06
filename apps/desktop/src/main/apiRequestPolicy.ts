@@ -38,7 +38,9 @@ const uploadedPdfDelete = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/u
 const knowledgeDraftItem = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}$`);
 const knowledgeDraftVersions = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/versions(?:/${uuid})?$`);
 const knowledgeDraftVersionItem = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/versions/${uuid}$`);
-const knowledgeDraftSubmit = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/submit$`);
+const knowledgeDraftSubmit = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/submit(?:/${uuid})?$`);
+const knowledgeCorrections = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/corrections$`);
+const knowledgeCorrectionClaim = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/corrections/${uuid}/claim$`);
 const knowledgeDraftDelete = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/(delete|discard-update)$`);
 const knowledgeDraftSummary = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/drafts/${uuid}/summary-draft$`);
 const knowledgeSubmissionWithdraw = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/submissions/${uuid}/(withdraw|publication-retry)$`);
@@ -77,7 +79,7 @@ const maintenanceLinkSuggestions = new RegExp(`^/api/v1/organizations/${uuid}/kn
 const maintenanceLinkAction = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/links/${uuid}/(confirm|dismiss)$`);
 const maintenanceAnalysis = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/analysis$`);
 const maintenanceCompare = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/compare$`);
-const maintenanceCommand = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/(claim|reassign|decisions|compare|messages|discussion|handoff|publication-confirmation|publication-link|links|analysis|analysis-cancellation)$`);
+const maintenanceCommand = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/maintenance/cases/${uuid}/(claim|reassign|decisions|compare|messages|discussion|handoff|correction-withdrawal|publication-confirmation|publication-link|links|analysis|analysis-cancellation)$`);
 const closedReportQuery = new RegExp(`^/api/v1/organizations/${uuid}/knowledge/reports$`);
 const aiAnswerPath = new RegExp(`^/api/v1/organizations/${uuid}/ai/answers$`);
 const writingActionPath = new RegExp(`^/api/v1/organizations/${uuid}/ai/writing-actions$`);
@@ -597,10 +599,13 @@ function isAllowedRequest(request: DesktopApiRequest): boolean {
     && request.body === "{}";
   const maintenanceWrite = (maintenanceCommand.test(url.pathname) || maintenanceLinkAction.test(url.pathname)) && request.method === "POST"
     && Boolean(request.body) && Boolean(request.idempotencyKey) && !request.ifMatch && !url.search;
+  const correctionTask = !request.body && !request.ifMatch && !request.idempotencyKey && !url.search
+    && ((request.method === "GET" && knowledgeCorrections.test(url.pathname))
+      || (request.method === "POST" && knowledgeCorrectionClaim.test(url.pathname)));
   return (uploadedPdfRequest || privateOrganizationRequest || placementGet || placementPatch || catalogGet || catalogPost || catalogPatch || otherRequest || sharedDraftCreate || knowledgeGet || knowledgeGraphGet || knowledgeDocumentRelationshipCreate || knowledgeDocumentRelationshipRemove || knowledgeCreate || knowledgePdfCreate || knowledgePatch
     || knowledgeSubmit || knowledgeDelete || knowledgeDecision || knowledgeWithdraw || knowledgeChange || knowledgeRenewalsGet || knowledgeRenewalPost || governanceAllowed || grantCreate || grantDeactivate || aiAnswer || writingAction || guidedForm || reviewAi || draftSummaryAi || aiConversationListGet || aiConversationItemGet || aiFeedback || readerSummary || adminGet
     || adminPost || adminAction || accountPost || invitationGet
-    || maintenanceList || maintenanceCreate || maintenanceRead || maintenanceWrite
+    || maintenanceList || maintenanceCreate || maintenanceRead || maintenanceWrite || correctionTask
     || systemConsoleGet || systemAuthRequest || systemAiFeedback
     || notificationsGet || notificationReadRequest || notificationReadAllRequest)
     && (!url.search || queryAllowed || catalogQuery || notificationsGet || publicationScopeQuery || maintenanceList || maintenanceRead

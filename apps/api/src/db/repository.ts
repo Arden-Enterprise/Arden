@@ -248,6 +248,7 @@ export type SubmitKnowledgeDraftResult =
   | { kind: "replayed"; submission: SharedKnowledgeSubmission }
   | { kind: "not-found" }
   | { kind: "conflict" }
+  | { kind: "correction-conflict" }
   | { kind: "locked"; activeEditorDisplayName: string | null; activeEditorUpdatedAt: string | null; activeEditorStale: boolean }
   | { kind: "not-ready" };
 export type GovernanceReaderMode = "ORGANIZATION" | "DEPARTMENT" | "SELECTED_MEMBERS";
@@ -278,7 +279,8 @@ export type RetryKnowledgePublicationResult =
   | { kind: "not-found" }
   | { kind: "not-failed" }
   | { kind: "not-retryable" }
-  | { kind: "superseded" };
+  | { kind: "superseded" }
+  | { kind: "correction-ended" };
 export type WithdrawKnowledgeSubmissionResult =
   | { kind: "withdrawn"; submission: SharedKnowledgeSubmission }
   | { kind: "replayed"; submission: SharedKnowledgeSubmission }
@@ -557,6 +559,7 @@ function mapSharedDraft(
   };
 }
 type SharedSubmissionRow = ReaderSelectionColumns & ApprovedReaderColumns & {
+  correction_request_id?: string | null;
   base_published_version_id: string | null;
   base_published_version_recorded: boolean;
   management: KnowledgeMetadata | null;
@@ -596,7 +599,7 @@ type SharedSubmissionRow = ReaderSelectionColumns & ApprovedReaderColumns & {
 const submissionSelect = `
   SELECT s.id AS submission_id, s.document_id AS shared_draft_id, s.working_version_id AS shared_draft_version_id,
          s.metadata AS management, s.base_published_version_id, s.base_published_version_recorded,
-         s.snapshot_version_no,
+         s.snapshot_version_no, s.correction_request_id,
          s.title, s.classification, s.owner_department_id AS responsible_department_id, s.target_scope AS target_scope_type,
          s.target_department_id, s.content_hash, s.file_uri AS content_uri,
          s.mime_type, s.status, s.publication_state, s.submitted_at, s.submitted_by_id AS submitted_by_membership_id,
@@ -894,7 +897,7 @@ export interface ArdenDataRepository {
   updateKnowledgeDraft(userId: string, organizationId: string, draftId: string, expectedVersion: number,
     patch: SharedDraftPatch, content: StoredContentFields | null, requestId: string): Promise<UpdateSharedDraftResult>;
   submitKnowledgeDraft(userId: string, organizationId: string, draftId: string, expectedVersion: number,
-    idempotencyKey: string, requestId: string): Promise<SubmitKnowledgeDraftResult>;
+    idempotencyKey: string, requestId: string, correctionRequestId?: string): Promise<SubmitKnowledgeDraftResult>;
   listKnowledgeSubmissions(userId: string, organizationId: string, page?: KnowledgeListPage): Promise<SharedKnowledgeSubmission[] | null>;
   listOwnedKnowledgeSubmissionIds(userId: string, organizationId: string,
     submissionIds: readonly string[]): Promise<string[] | null>;
@@ -2295,16 +2298,25 @@ export class ArdenRepository implements ArdenDataRepository {
   }
 
   async submitKnowledgeDraft(userId: string, organizationId: string, draftId: string, expectedVersion: number,
-    idempotencyKey: string, requestId: string): Promise<SubmitKnowledgeDraftResult> {
+    idempotencyKey: string, requestId: string, correctionRequestId?: string): Promise<SubmitKnowledgeDraftResult> {
     return this.withActorContext(userId, organizationId, async (client) => {
       const actorMembershipId = await this.activeActorMembership(client, userId, organizationId);
       if (!actorMembershipId) return { kind: "not-found" };
+      await client.query(`SELECT pg_advisory_xact_lock(hashtextextended('knowledge-submit:' || $1::uuid::text || ':' || $2::uuid::text, 0))`,
+        [actorMembershipId, idempotencyKey]);
       const replay = await client.query<SharedSubmissionRow>(`${submissionSelect}
-        WHERE s.organization_id = $1 AND s.submit_request_id = $2`, [organizationId, idempotencyKey]);
-      if (replay.rows[0]) return replay.rows[0].shared_draft_id === draftId
+        WHERE s.organization_id = $1 AND s.submit_request_id = $2 AND s.submitted_by_id = $3`,
+      [organizationId, idempotencyKey, actorMembershipId]);
+      if (replay.rows[0]) return replay.rows[0].shared_draft_id === draftId.toLowerCase()
         && replay.rows[0].snapshot_version_no === expectedVersion
+        && (replay.rows[0].correction_request_id ?? undefined) === correctionRequestId?.toLowerCase()
         ? { kind: "replayed", submission: mapSharedSubmission(replay.rows[0]) }
         : { kind: "conflict" };
+      if (correctionRequestId) {
+        const correction = await client.query<{ locked: boolean }>(
+          `SELECT lock_maintenance_correction($1, $2, false) AS locked`, [draftId, correctionRequestId]);
+        if (!correction.rows[0]?.locked) return { kind: "correction-conflict" };
+      }
       const locked = await client.query(`SELECT id FROM company_document
         WHERE organization_id = $1 AND id = $2 AND status = 'ACTIVE' FOR UPDATE`, [organizationId, draftId]);
       if (!locked.rowCount) return { kind: "not-found" };
@@ -2400,16 +2412,16 @@ export class ArdenRepository implements ArdenDataRepository {
           snapshot_version_no,
           submitted_by_id, target_scope, target_department_id,
           owner_department_id, title, classification,
-          policy_version, file_uri, mime_type, content_hash, submit_request_id, proposed_reader_policy_id)
+          policy_version, file_uri, mime_type, content_hash, submit_request_id, proposed_reader_policy_id, correction_request_id)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-          1, $11, $12, $13, $14, $15::uuid)
+          1, $11, $12, $13, $14, $15::uuid, $16::uuid)
         RETURNING id AS submission_id`, [organizationId, draftId, row.shared_draft_version_id,
         row.current_version_no, actorMembershipId, reviewScope,
         reviewScope === "DEPARTMENT" ? row.responsible_department_id : null,
         row.responsible_department_id, row.title, row.classification,
         row.content_uri, row.mime_type, row.content_hash, idempotencyKey,
         // T1.4: the draft selection is frozen as the proposed readers; selections are immutable rows.
-        row.readers_selection_id]);
+        row.readers_selection_id, correctionRequestId ?? null]);
       const submissionId = submitted.rows[0]?.submission_id;
       if (!submissionId) throw new Error("Submission insert returned no identifier");
       await client.query(`INSERT INTO audit_event (organization_id, actor_id, event_type,
@@ -2594,7 +2606,7 @@ export class ArdenRepository implements ArdenDataRepository {
    */
   async retryKnowledgePublication(userId: string, organizationId: string, submissionId: string):
     Promise<RetryKnowledgePublicationResult> {
-    return this.withActorContext(userId, organizationId, async (client) => {
+    return this.withActorContext<RetryKnowledgePublicationResult>(userId, organizationId, async (client) => {
       const outcome = await client.query<{ outcome: string }>(
         "SELECT retry_knowledge_publication($1) AS outcome", [submissionId]);
       switch (outcome.rows[0]?.outcome) {
@@ -2609,6 +2621,12 @@ export class ArdenRepository implements ArdenDataRepository {
         WHERE s.id = $1`, [submissionId]);
       if (!result.rows[0]) throw new Error("Retried submission is not readable");
       return { kind: "preparing", submission: mapSharedSubmission(result.rows[0]) };
+    }).catch((error: unknown) => {
+      if (error instanceof Error && "code" in error && error.code === "23514"
+        && "constraint" in error && error.constraint === "ck_maintenance_correction_retry_active") {
+        return { kind: "correction-ended" };
+      }
+      throw error;
     });
   }
 

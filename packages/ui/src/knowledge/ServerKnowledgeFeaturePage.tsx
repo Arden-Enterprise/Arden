@@ -55,6 +55,7 @@ import { ReportIssueDialog } from "../maintenance/ReportIssueDialog";
 import { MyReports } from "../maintenance/MyReports";
 import { MaintenanceQueue } from "../maintenance/MaintenanceQueue";
 import { MaintenanceCaseScreen, type MaintenanceOriginalView } from "../maintenance/MaintenanceCaseScreen";
+import { maintenanceCorrectionTasks, withdrawMaintenanceCorrection, type CorrectionTask } from "../maintenance/maintenance-client";
 import { caseLoadVisible, startCaseLoad } from "../maintenance/case-load";
 import { useLiveRefresh } from "../shared/useLiveRefresh";
 import { useNotifications } from "../notifications/NotificationProvider";
@@ -190,6 +191,11 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const [editor, setEditor] = useState<EditorValues | null>(null);
   const [replacementPdf, setReplacementPdf] = useState<File | null>(null);
   const [correction, setCorrection] = useState<(NonNullable<KnowledgeRouteRequest["maintenanceCorrection"]> & { draftId: string }) | null>(null);
+  const [draftCorrections, setDraftCorrections] = useState<{ draftId: string; items: CorrectionTask[] } | null>(null);
+  const [correctionError, setCorrectionError] = useState("");
+  const [correctionRetry, setCorrectionRetry] = useState(0);
+  const [chosenCorrection, setChosenCorrection] = useState<{ draftId: string; requestId: string } | null>(null);
+  const correctionReadEpoch = useRef(0);
   const [correctionTarget, setCorrectionTarget] = useState<{ draftId: string; version: number } | null>(null);
   const [correctionEditorDirty, setCorrectionEditorDirty] = useState(false);
   const correctionSessionEpoch = useRef(0);
@@ -286,6 +292,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const [caseSurface, setCaseSurface] = useState<"reviews" | "reports">("reviews");
   const claimKey = useRef<CommandKey | null>(null);
   const decisionKey = useRef<CommandKey | null>(null);
+  const correctionWithdrawalKey = useRef<CommandKey | null>(null);
   const publicationKey = useRef<CommandKey | null>(null);
   const publicationLinkKey = useRef<CommandKey | null>(null);
   const publicationRequestKey = useRef<CommandKey | null>(null);
@@ -337,7 +344,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const [discardAction, setDiscardAction] = useState<(() => void) | null>(null);
   /** T6.4: the change the author is asking a reviewer to make to a published document. */
   const [changeRequest, setChangeRequest] = useState<{ type: PublicationChangeType; id: string; title: string } | null>(null);
-  const submitRequestKey = useRef<string | null>(null);
+  const submitRequestKey = useRef<{ draftId: string; version: number; correctionId?: string; key: string } | null>(null);
   const decisionRequest = useRef<{ action: "APPROVE" | "REJECT"; readers: string; key: string } | null>(null);
   const openedCitationId = useRef<string | null>(null);
   const requestedReviewHandled = useRef<string | null>(null);
@@ -580,6 +587,23 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       if (current()) setMaintenanceComparison({ unavailable: true });
     }
   }, [platform, organizationId]);
+  const refreshVersionComparison = useCallback(async (item: MaintenanceCase, request: number, isCurrent: () => boolean = () => true) => {
+    const current = () => isCurrent() && caseLoad.current.request === request;
+    try {
+      const { items } = await listMaintenanceVersions(platform, organizationId, item.caseId);
+      if (!current()) return;
+      maintenanceVersions.current = items;
+      const reported = items.findIndex(version => version.publishedVersionId === item.publishedVersionId);
+      const applicable = item.publicationProof?.state === "applicable" && item.publicationProof.outcome === "UPDATED"
+        ? items.findIndex(version => version.publishedVersionId === item.publicationProof?.publishedVersionId) : -1;
+      const start = reported >= 0 && reported < items.length - 1 ? reported : Math.max(0, reported - 1);
+      await applyVersionPair(item.caseId, items, start, request, item.publishedVersionId, applicable > start ? applicable : start + 1);
+    } catch {
+      if (!current()) return;
+      setVersionPair(null);
+      setMaintenanceComparison({ unavailable: true });
+    }
+  }, [platform, organizationId, applyVersionPair]);
   const moveVersionPair = useCallback((action: "previous" | "next" | "current") => {
     if (!maintenanceCase) return;
     const items = maintenanceVersions.current;
@@ -747,18 +771,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             setAnalysisRun(null);
           }
         }
-        try {
-          const versions = await listMaintenanceVersions(platform, organizationId, loaded.item.caseId);
-          if (caseLoad.current.request !== request) return;
-          maintenanceVersions.current = versions.items;
-          const reported = versions.items.findIndex((version) => version.publishedVersionId === loaded.item.publishedVersionId);
-          const start = reported >= 0 && reported < versions.items.length - 1 ? reported : Math.max(0, reported - 1);
-          await applyVersionPair(loaded.item.caseId, versions.items, start, request, loaded.item.publishedVersionId);
-        } catch {
-          if (caseLoad.current.request !== request) return;
-          setVersionPair(null);
-          setMaintenanceComparison({ unavailable: true });
-        }
+        await refreshVersionComparison(loaded.item, request);
       }
       if (caseLoad.current.request !== request) return;
       if (!loaded.item.canReassign) setReviewerChoices([]);
@@ -775,7 +788,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     } catch (caught) {
       if (caseLoad.current.request === request) setMaintenanceError(errorMessage(caught));
     } finally { if (caseLoad.current.request === request) setMaintenanceLoading(false); }
-  }, [platform, organizationId, applyVersionPair, followAnalysis, clearMaintenanceCaseView]);
+  }, [platform, organizationId, refreshVersionComparison, followAnalysis, clearMaintenanceCaseView]);
   /** Applies a write's result only while its own case is still open; `request` is captured when the write starts. */
   const refreshMaintenance = useCallback(async (next: MaintenanceCase, request: number) => {
     if (caseLoad.current.request !== request || next.caseId !== requestedCaseId.current) return;
@@ -902,6 +915,21 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         setMaintenanceCase(loaded.item); setMaintenanceHistory(loaded.history);
         setMaintenanceActionError("");
         if (item.kind === "assigned" || item.kind === "queue") {
+          const versionId = item.publicationProof?.publishedVersionId;
+          const proofChanged = versionId !== previous.publicationProof?.publishedVersionId
+            || item.publicationProof?.state !== previous.publicationProof?.state;
+          const comparisonMissing = Boolean(versionId && item.publicationProof?.state === "applicable"
+            && item.publicationProof.outcome === "UPDATED"
+            && !maintenanceVersions.current.some(version => version.current && version.publishedVersionId === versionId));
+          if (item.kind === "assigned" && (proofChanged || comparisonMissing)) {
+            comparisonRequest.current++;
+            originalRequest.current++;
+            maintenanceVersions.current = [];
+            setMaintenanceOriginal(null);
+            setVersionPair(null);
+            setMaintenanceComparison({ unavailable: true });
+            void refreshVersionComparison(item, request, () => isCurrent() && !liveCase.current.busy);
+          }
           const [links, suggestions, publications, analysis, reviewers] = await Promise.allSettled([
             listMaintenanceLinks(platform, organizationId, caseId), listMaintenanceLinkSuggestions(platform, organizationId, caseId),
             listMaintenancePublicationRequests(platform, organizationId, caseId), item.kind === "assigned"
@@ -938,16 +966,28 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
       }
     }, subscribeChanges);
   /** One case write: stale results and errors never reach a different case opened meanwhile. */
-  const runCaseWrite = (write: () => Promise<MaintenanceCase>, after?: (next: MaintenanceCase, request: number) => Promise<void>) => {
+  const runCaseWrite = async (write: () => Promise<MaintenanceCase>, after?: (next: MaintenanceCase, request: number) => Promise<void>) => {
     const request = caseLoad.current.request;
     setBusy(true);
     setMaintenanceActionError("");
-    void write()
-      .then(async (next) => { await refreshMaintenance(next, request); await after?.(next, request); })
-      .catch((caught) => {
-        if (caseLoad.current.request === request) void reloadMaintenanceInPlace(request, caseActionError(caught));
-      })
-      .finally(() => setBusy(false));
+    try {
+      const next = await write();
+      try {
+        await refreshMaintenance(next, request);
+        await after?.(next, request);
+      } catch {
+        if (caseLoad.current.request === request) {
+          setMaintenanceCase(next);
+          setMaintenanceActionError("The change was saved. Some case details could not refresh.");
+        }
+      }
+      return true;
+    } catch (caught) {
+      if (caseLoad.current.request === request) void reloadMaintenanceInPlace(request, caseActionError(caught));
+      return false;
+    } finally {
+      setBusy(false);
+    }
   };
   const sendMaintenanceMessage = useCallback(async (text: string) => {
     if (!maintenanceCase?.revision) return;
@@ -1024,6 +1064,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
     draftSessionEpoch.current += 1;
     const loaded = await loadKnowledgeDraft(platform, organizationId, id);
     setCorrection(draftOptions?.correction ? { ...draftOptions.correction, draftId: id } : null);
+    setChosenCorrection(null);
     closeCorrectionEditor();
     if (screen !== "editor") setEditorBack(backTo ?? (screen === "submissions" || embedded ? "submissions" : "drafts"));
     setReplacementPdf(null); setReplacementError(""); setSubmitAttempted(false); setSubmitError(null);
@@ -1109,6 +1150,62 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   // Decision 0040: the editor saves itself and Submit is the author's only action. A save overwrites the
   // draft's open version, so frequent saves add no versions; a save never resets what was typed meanwhile.
   const latestDraft = useRef(draft); latestDraft.current = draft;
+  const correctionDraftId = draft?.hasPublishedVersion ? draft.id : undefined;
+  const loadCorrectionTasks = useCallback(async (id: string, isCurrent: () => boolean) => {
+    const read = ++correctionReadEpoch.current;
+    const current = () => isCurrent() && read === correctionReadEpoch.current && latestDraft.current?.id === id;
+    try {
+      const result = await maintenanceCorrectionTasks(platform, organizationId, id);
+      if (current()) {
+        setDraftCorrections({ draftId: id, items: result.items ?? [] });
+        setCorrectionError("");
+      }
+    } catch (cause) {
+      if (current()) {
+        if (cause instanceof ApiError && [401, 403, 404].includes(cause.status)) setDraftCorrections(null);
+        setCorrectionError(errorMessage(cause));
+      }
+    }
+  }, [platform, organizationId]);
+  useEffect(() => {
+    if (!correctionDraftId) return;
+    let live = true;
+    setCorrectionError("");
+    void loadCorrectionTasks(correctionDraftId, () => live);
+    return () => { live = false; };
+  }, [loadCorrectionTasks, correctionDraftId, correctionRetry]);
+  useLiveRefresh(active && screen === "editor" && correctionDraftId ? `${organizationId}:correction:${correctionDraftId}` : null,
+    async isCurrent => {
+      if (!busy && correctionDraftId) await loadCorrectionTasks(correctionDraftId, isCurrent);
+    }, subscribeChanges);
+  const correctionTasks = draftCorrections && draftCorrections.draftId === draft?.id ? draftCorrections.items : [];
+  const chosenRequestId = chosenCorrection?.draftId === draft?.id ? chosenCorrection?.requestId : undefined;
+  const routeCorrectionId = correction?.draftId === draft?.id ? correction?.requestId : undefined;
+  const requestedCorrectionId = chosenRequestId ?? routeCorrectionId;
+  const selectedCorrection = correctionTasks.find(task => task.owned && task.requestId === requestedCorrectionId);
+  const correctionLocation = selectedCorrection?.page && draft?.currentVersion.contentHash === selectedCorrection.contentHash
+    ? (correction?.requestId === selectedCorrection.requestId && correction.location?.contentHash === selectedCorrection.contentHash
+      ? correction.location : { page: selectedCorrection.page, contentHash: selectedCorrection.contentHash, offset: 0, length: 0 })
+    : !correction?.requestId && correction?.draftId === draft?.id && correction?.location?.contentHash === draft?.currentVersion.contentHash
+      ? correction?.location : undefined;
+
+  const chooseCorrection = (task: CorrectionTask) => {
+    if (!draft) return;
+    const { id } = draft;
+    setSubmitError(null);
+    submitRequestKey.current = null;
+    if (task.owned) { setChosenCorrection({ draftId: id, requestId: task.requestId }); return; }
+    correctionReadEpoch.current++;
+    setBusy(true);
+    setCorrectionError("");
+    void maintenanceCorrectionTasks(platform, organizationId, id, task.requestId).then(result => {
+      if (latestDraft.current?.id !== id) return;
+      setDraftCorrections({ draftId: id, items: result.items });
+      setChosenCorrection({ draftId: id, requestId: task.requestId });
+    }).catch(cause => {
+      if (latestDraft.current?.id === id) setCorrectionError(errorMessage(cause));
+    }).finally(() => setBusy(false));
+  };
   const latestEditor = useRef(editor); latestEditor.current = editor;
   const latestPdf = useRef(replacementPdf); latestPdf.current = replacementPdf;
   const savingDraft = useRef<Promise<KnowledgeDraftRecord | null> | null>(null);
@@ -1275,6 +1372,14 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
   const submitDraft = () => {
     if (!draft || !editor || summarizingDraft || (draft.hasPublishedVersion && draft.activeEditor && !draft.activeEditor.isSelf)) return;
     setSubmitError(null);
+    const attempted = submitRequestKey.current;
+    const replaying = submitError?.recovery === "retry" && attempted?.draftId === draft.id
+      && attempted.version === draft.currentVersion.version && attempted.correctionId === requestedCorrectionId
+      && !dirty && !detailsOutOfSync && !savingDraft.current;
+    if (requestedCorrectionId && !selectedCorrection && !replaying) {
+      setSubmitError({ message: "Take or select the correction this submission addresses.", recovery: "blocked" });
+      return;
+    }
     setSubmitAttempted(true);
     if (!ownerDepartmentId || invalidMetadata || dateError || titleError || typeError || versionError || changeNoteError || readerError || !hasContent || replacementError) {
       setDraftDetailsOpen(true);
@@ -1291,18 +1396,30 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         if (!saved) return;
         current = saved;
       }
-      const key = submitRequestKey.current ?? crypto.randomUUID();
-      submitRequestKey.current = key;
+      const correctionId = replaying ? attempted?.correctionId : selectedCorrection?.requestId;
+      const key = replaying ? attempted.key : crypto.randomUUID();
+      submitRequestKey.current = { draftId: current.id, version: current.currentVersion.version, correctionId, key };
       try {
-        const submission = await submitKnowledgeDraft(platform, organizationId, current.id, current.currentVersion.version, key);
+        const version = current.currentVersion.version;
+        const submission = correctionId
+          ? await submitKnowledgeDraft(platform, organizationId, current.id, version, key, correctionId)
+          : await submitKnowledgeDraft(platform, organizationId, current.id, version, key);
         submitRequestKey.current = null;
+        setChosenCorrection(null);
+        setCorrection(null);
         setSubmitAttempted(false);
         setDraft({ ...current, hasPendingSubmission: true, activeEditor: null });
+        if (correctionId) setCorrectionRetry(value => value + 1);
         setMessage(statusLabel(submission.status));
         await refreshContributions();
       } catch (cause) {
+        if (cause instanceof ApiError && cause.status >= 400 && cause.status < 500
+          && cause.status !== 408 && cause.status !== 429) submitRequestKey.current = null;
         if (cause instanceof ApiError && cause.code === "DRAFT_LOCKED") {
           setAutosave({ state: "conflict", message: cause.message || "Another teammate is currently editing this document." });
+        } else if (cause instanceof ApiError && cause.code === "CORRECTION_CONFLICT") {
+          setCorrectionRetry(value => value + 1);
+          setSubmitError({ message: cause.message, recovery: "blocked" });
         } else if (cause instanceof ApiError && (cause.code === "SUBMISSION_CONFLICT" || cause.status === 412)) {
           setAutosave({ state: "conflict", message: "This draft changed in another window." });
         } else if (cause instanceof ApiError && cause.code === "DRAFT_NOT_READY") {
@@ -1977,6 +2094,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
           onOpenDiscussionAnchor={(anchor) => openExactOriginal(anchor.versionId, "Reported version", anchor.passage, anchor.page)}
           comparison={maintenanceComparison} versionPair={versionPair} onVersionPair={moveVersionPair}
           original={maintenanceOriginal} onOpenOriginal={openOriginal} onOpenReported={openReported}
+          onOpenResolvedVersion={id => void openExactOriginal(id, "Corrected version")}
           loading={maintenanceLoading} error={maintenanceError} actionError={maintenanceActionError} busy={busy} reviewers={reviewerChoices}
           analysis={analysisRun}
           onStartAnalysis={() => {
@@ -2020,6 +2138,18 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
           suggestedCases={suggestedCases}
           linkableCases={linkableCases}
           publicationRequests={maintenancePublicationRequests}
+          onWithdrawCorrection={async (reason) => {
+            if (!maintenanceCase?.revision) return;
+            const { caseId, revision } = maintenanceCase;
+            const key = commandKey(correctionWithdrawalKey, caseId, String(revision), reason);
+            const saved = await runCaseWrite(async () => {
+              const next = await withdrawMaintenanceCorrection(platform, organizationId, caseId,
+                { expectedRevision: revision, reason }, key);
+              correctionWithdrawalKey.current = null;
+              return next;
+            });
+            if (!saved) throw new Error("The correction request could not be withdrawn.");
+          }}
           onHandoffToOwnerDepartment={async (note, anchor) => {
             if (!maintenanceCase?.revision) return;
             const { caseId, revision } = maintenanceCase;
@@ -2393,9 +2523,9 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             )}
             {!embedded && !draft.hasPendingSubmission && !lockedByOther && <button type="button" className="secondary-button" disabled={busy}
               onClick={cancelEditing}>Save draft</button>}
-            <button type="button" className="primary-button" disabled={busy || summarizingDraft || draft.hasPendingSubmission || lockedByOther
+            <button type="button" className="primary-button" disabled={busy || summarizingDraft || lockedByOther
               || !options || !contributions.data || !ownerDepartmentId || autosave.state === "conflict"
-              || submitError?.recovery === "blocked" || alreadySubmitted}
+              || submitError?.recovery === "blocked" || ((draft.hasPendingSubmission || alreadySubmitted) && submitError?.recovery !== "retry")}
               aria-busy={pendingAction === "submit-draft" || undefined}
               aria-describedby={submitError ? `${draftFieldId}-submit` : undefined} onClick={submitDraft}>
               {pendingAction === "submit-draft" ? "Submitting…" : submitError?.recovery === "retry" ? "Retry submission" : "Submit for review"}
@@ -2417,9 +2547,21 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         </header>
         <div ref={draftWorkspace} className="draft-workspace knowledge-flow-enter" data-details-open={draftDetailsOpen}>
           <article className="island draft-document" aria-label="Draft">
-            {correction?.draftId === draft.id && <KnowledgeNotice title="Maintenance update request">
+            {correction?.draftId === draft.id && !correction.requestId && <KnowledgeNotice title="Maintenance update request">
               {correction.instruction}
             </KnowledgeNotice>}
+            {correctionTasks.map(task => <KnowledgeNotice title="Maintenance correction" key={task.requestId}>
+              <span className="draft-correction-instruction">{task.instruction}</span>
+              {task.page && <span> · Page {task.page}</span>}
+              {task.requestId === selectedCorrection?.requestId ? <span className="draft-correction-status" role="status">This submission will link to the maintenance case.</span>
+                : task.owned || task.canClaim ? <button type="button" className="secondary-button" disabled={busy}
+                  onClick={() => chooseCorrection(task)}>{task.owned ? "Use for this submission" : "Take correction"}</button>
+                : <span className="draft-correction-status">Another maintainer owns this correction.</span>}
+            </KnowledgeNotice>)}
+            {correctionError && (correction?.requestId || correctionTasks.length > 0) &&
+              <KnowledgeNotice title="Correction request unavailable" tone="danger">
+                {correctionError} <button type="button" className="secondary-button" onClick={() => setCorrectionRetry(value => value + 1)}>Retry</button>
+              </KnowledgeNotice>}
             <div className="draft-document-toolbar">
               <h2>{draft.currentVersion.mimeType === "application/pdf" ? "PDF" : "Document text"}</h2>
               {draft.currentVersion.mimeType === "application/pdf" && draft.pdfBase64 && <button type="button"
@@ -2470,8 +2612,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
               && draft.currentVersion.mimeType === "application/pdf" && draft.pdfBase64
               && !draft.hasPendingSubmission && !lockedByOther && <Suspense fallback={<DocumentSurfaceLoading />}>
               <CorrectionPdfEditor title={draft.title} base64={draft.pdfBase64} active={active}
-                location={correction?.draftId === draft.id && correction.location?.contentHash === draft.currentVersion.contentHash
-                  ? correction.location : undefined}
+                location={correctionLocation}
                 onDirtyChange={setCorrectionEditorDirty}
                 onClose={closeCorrectionEditor} onSave={async file => {
                   const current = latestDraft.current;
@@ -2716,6 +2857,7 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
         {!managingCatalog && librarySection === "reports" && <section aria-label="My reports">{showingReportedCase
           ? <MaintenanceCaseScreen key={maintenanceCase?.caseId ?? "report-case"} item={maintenanceCase} history={maintenanceHistory} loading={maintenanceLoading} error={maintenanceError} actionError={maintenanceActionError} busy={busy}
             platform={platform} organizationId={organizationId} onDiscussionStale={reloadDiscussionCase}
+            onOpenResolvedVersion={id => void openPublished(id)}
             onBack={leaveMaintenanceCase}
             onRetry={() => retryMaintenanceCase(loadReports)}
             reviewers={reviewerChoices}

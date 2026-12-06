@@ -87,6 +87,11 @@ DECLARE
         'maintenance_membership_can_review_version(uuid, uuid)',
         'maintenance_next_event_sequence(uuid)',
         'maintenance_publication_proof(uuid, uuid)',
+        'list_maintenance_correction_tasks(uuid)',
+        'lock_maintenance_correction(uuid, uuid, boolean)',
+        'read_maintenance_correction(uuid)',
+        'maintenance_handoff_open(uuid, uuid, uuid)',
+        'notify_maintenance_correction_transition()',
         'maintenance_version_source(uuid)',
         'maintenance_versions_expired(uuid[])'];
 BEGIN

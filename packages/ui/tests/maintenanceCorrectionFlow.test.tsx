@@ -8,6 +8,7 @@ import { ArdenShell } from "../src/app/ArdenShell";
 import { ServerKnowledgeFeaturePage } from "../src/knowledge/ServerKnowledgeFeaturePage";
 import { NotificationBell } from "../src/notifications/NotificationBell";
 import * as api from "../src/shared/api-client";
+import * as maintenance from "../src/maintenance/maintenance-client";
 import * as directShareApi from "../src/shared/direct-share-api";
 import * as privateApi from "../src/shared/private-workspace-api";
 import { installTestDialogs } from "./dialogTestSupport";
@@ -397,6 +398,42 @@ describe("maintenance PDF correction navigation and discard guards", () => {
     }));
     await waitFor(() => expect(vi.mocked(api.loadKnowledgeDraft)).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole("button", { name: "Edit PDF" })).toBeNull();
+  });
+
+  it("requires the correction named in the notification instead of binding another owned task", async () => {
+    vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const owned = { requestId: "owned", instruction: "Clarify the warning.", page: null,
+      contentHash: pdfDraft.currentVersion.contentHash, owned: true, canClaim: false };
+    const requested = { ...owned, requestId: "requested", instruction: "Correct the procedure.", owned: false, canClaim: true };
+    let submitted = false;
+    const tasks = vi.spyOn(maintenance, "maintenanceCorrectionTasks").mockImplementation(async (_platform, _org, _draft, requestId) => ({
+      items: submitted ? [owned] : [owned, requestId ? { ...requested, owned: true, canClaim: false } : requested],
+    }));
+    const submit = vi.spyOn(api, "submitKnowledgeDraft").mockImplementationOnce(async () => {
+      submitted = true;
+      throw new Error("Response lost after submit");
+    }).mockResolvedValue({ id: "submission", status: "PENDING_REVIEW" } as api.KnowledgeSubmission);
+    render(createElement(ServerKnowledgeFeaturePage, {
+      platform: "web", organizationId: "org-1", organizationName: "Test Org", view: "knowledge",
+      active: true, contextOpen: false, onToggleContext: vi.fn(),
+      routeRequest: { location: { kind: "draft", id: pdfDraft.id }, navigationId: "requested-correction",
+        maintenanceCorrection: { instruction: requested.instruction, requestId: requested.requestId } },
+    }));
+    expect(await screen.findByText(requested.instruction)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Submit for review" }));
+    expect(submit).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Take correction" }));
+    await screen.findByText("This submission will link to the maintenance case.");
+    expect(tasks).toHaveBeenCalledWith("web", "org-1", pdfDraft.id, requested.requestId);
+    fireEvent.click(screen.getByRole("button", { name: "Submit for review" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledWith("web", "org-1", pdfDraft.id,
+      pdfDraft.currentVersion.version, expect.any(String), requested.requestId));
+    const retry = await screen.findByRole("button", { name: "Retry submission" });
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.queryByText(requested.instruction)).toBeNull());
+    fireEvent.click(retry);
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
+    expect(submit.mock.calls[1]).toEqual(submit.mock.calls[0]);
   });
 
   it("keeps status chips inside draft row buttons single-line instead of grid-stacked", () => {

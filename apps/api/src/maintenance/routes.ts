@@ -205,6 +205,30 @@ export function registerMaintenanceRoutes(app: FastifyInstance, service: Mainten
     return service!.decideNoChange(userId, request.params.organizationId, request.params.caseId, request.body.expectedRevision,
       request.body.reporterExplanation, request.body.reviewerRationale, requestKey);
   }));
+  app.post<{ Params: { organizationId: string; caseId: string }; Body: { expectedRevision: number; reason: string } }>(
+    `${base}/cases/:caseId/correction-withdrawal`, {
+      schema: { params: caseParams, body: { type: "object", additionalProperties: false,
+        required: ["expectedRevision", "reason"], properties: {
+          expectedRevision: { type: "integer", minimum: 1 }, reason: { type: "string", minLength: 1, maxLength: 2000 },
+        } } },
+    }, (request, reply) => run(request, reply, (userId) => {
+      const requestKey = command(request);
+      if (!requestKey) return Promise.resolve(reply.code(400).send({ error: { code: "INVALID_REQUEST", message: "An idempotency key is required." } }));
+      return service!.withdrawCorrection(userId, request.params.organizationId, request.params.caseId,
+        request.body.expectedRevision, request.body.reason, requestKey);
+    }));
+  const corrections = "/api/v1/organizations/:organizationId/knowledge/drafts/:documentId/corrections";
+  const correctionParams = { organizationId: { type: "string", pattern: uuid }, documentId: { type: "string", pattern: uuid } };
+  app.get<{ Params: { organizationId: string; documentId: string } }>(corrections, {
+    schema: { params: { type: "object", required: ["organizationId", "documentId"], properties: correctionParams } },
+  }, (request, reply) => run(request, reply, (userId) => service!.correctionTasks(
+    userId, request.params.organizationId, request.params.documentId)));
+  app.post<{ Params: { organizationId: string; documentId: string; requestId: string } }>(`${corrections}/:requestId/claim`, {
+    schema: { params: { type: "object", required: ["organizationId", "documentId", "requestId"], properties: {
+      ...correctionParams, requestId: { type: "string", pattern: uuid },
+    } } },
+  }, (request, reply) => run(request, reply, (userId) => service!.correctionTasks(
+    userId, request.params.organizationId, request.params.documentId, request.params.requestId)));
   app.get<{ Params: { organizationId: string; caseId: string } }>(`${base}/cases/:caseId/versions`, { schema: { params: caseParams } },
     (request, reply) => run(request, reply, (userId) => service!.listVersions(userId, request.params.organizationId, request.params.caseId)));
   app.get<{ Params: { organizationId: string; caseId: string } }>(`${base}/cases/:caseId/publication-requests`, { schema: { params: caseParams } },

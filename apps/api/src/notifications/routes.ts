@@ -152,10 +152,11 @@ export function registerNotificationRoutes(app: FastifyInstance, input: {
           if (item.type === "MAINTENANCE_CASE_UPDATED") {
             return { id: item.id, type: item.type, createdAt: item.createdAt, readAt: item.readAt,
               message: item.maintenance?.message ?? unavailableItem,
-              ...(item.maintenance ? {
+              ...(item.maintenance && (item.maintenance.documentHandoff || item.resourceType === "MAINTENANCE_CASE") ? {
                 target: item.maintenance.documentHandoff
                   ? { view: "contribution", documentId: item.resourceId, openDraft: true,
-                    ...(item.maintenance.correction ? { correction: item.maintenance.correction } : {}) }
+                    ...(item.maintenance.correction ? { correction: item.maintenance.correction } : {}),
+                    ...(item.maintenance.correctionRequestId ? { correctionRequestId: item.maintenance.correctionRequestId } : {}) }
                   : { view: item.maintenance.reporter ? "reported-case" : "maintenance-case", caseId: item.resourceId },
               } : {}) };
           }

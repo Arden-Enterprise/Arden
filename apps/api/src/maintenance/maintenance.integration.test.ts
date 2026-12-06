@@ -5,6 +5,7 @@ import { ArdenRepository } from "../db/repository.js";
 import { MaintenanceCaseService } from "./case-service.js";
 import { MaintenanceError } from "./contracts.js";
 import { comparisonPdf } from "../knowledge/pdf-text.test-support.js";
+import { PgIndexGenerationStore } from "../indexing/store.js";
 
 // Requires a disposable, fully migrated arden_test_* database reached by its owner login (CI's
 // ARDEN_TEST_DATABASE_URL). The service runs through a restricted login created for this file only.
@@ -595,4 +596,152 @@ describe.skipIf(!adminUrl)("maintenance manual path on disposable PostgreSQL", (
     expect(await service.listRelated(reviewer.userId, org, sim2.caseId))
       .toContainEqual(expect.objectContaining({ caseId: sim1.caseId, linkOrigin: "MANUAL" }));
   }, 30_000);
+
+  it("tracks a claimed correction through an immutable submission, publication and reviewer closure", async () => {
+    const repository = new ArdenRepository(pool!);
+    const indexing = new PgIndexGenerationStore(adminPool!);
+    const created = await repository.createNewKnowledgeDraft(author.userId, org, {
+      actorMembershipId: author.membershipId, title: "Synthetic correction guide", classification: "INTERNAL",
+      idempotencyKey: randomUUID(), requestId: "correction-fixture",
+      content: { sourceUri: "arden-private-object://correction-v1", mimeType: "text/plain", contentHash: hash },
+    });
+    if (created.kind !== "created") throw new Error(`Draft creation failed: ${created.kind}`);
+    const draftId = created.draft.id;
+    async function saveUpdate(currentVersion: number, version: string, scope: "ORGANIZATION" | "DEPARTMENT" = "ORGANIZATION") {
+      const saved = await repository.updateKnowledgeDraft(author.userId, org, draftId, currentVersion, {
+        management: { type: "Guide", version, expirationDate: null, changeNote: "Clarify the guide." },
+        targetReaders: scope === "ORGANIZATION" ? { mode: scope } : { mode: scope, departmentId: department },
+      }, null, "correction-save");
+      if (saved.kind !== "updated") throw new Error(`Draft save failed: ${saved.kind}`);
+      return saved.draft.currentVersion;
+    }
+    async function prepare(submission: Awaited<ReturnType<typeof repository.submitKnowledgeDraft>>, approver = reviewer) {
+      if (submission.kind !== "submitted") throw new Error(`Submission failed: ${submission.kind}`);
+      const snapshot = submission.submission;
+      const approved = await repository.decideReview(approver.userId, org, snapshot.id, "APPROVE", snapshot.snapshotVersionId,
+        snapshot.contentHash, null, randomUUID(), "correction-approve");
+      if (approved.kind !== "decided") throw new Error(`Approval failed: ${approved.kind}`);
+      const worker = randomUUID();
+      const job = await indexing.claim(worker, 90);
+      if (!job || job.submissionId !== snapshot.id) throw new Error("Unexpected publication job");
+      return { job, worker };
+    }
+    async function publish(submission: Awaited<ReturnType<typeof repository.submitKnowledgeDraft>>, approver = reviewer) {
+      const { job, worker } = await prepare(submission, approver);
+      return indexing.complete(job, worker, { contractVersion: 1, usageContractVersion: 1, usageEvents: [],
+        jobId: job.jobId, generationId: job.generationId, snapshotVersionId: job.snapshotVersionId,
+        snapshotContentHash: job.snapshotContentHash, compilerVersion: "semantic-markdown-v1",
+        chunkingVersion: "langchain-section-token-v1", embeddingModel: "text-embedding-3-small", embeddingDimensions: 1536,
+        markdownContentHash: "d".repeat(64), chunksDigest: "e".repeat(64), chunks: [{ chunkId: "f".repeat(64), ordinal: 0,
+          contentHash: "1".repeat(64), startOffset: 0, endOffset: 10, sourceBlockIds: ["body"], parentSectionBlockId: null }] });
+    }
+    const initialDraft = await saveUpdate(created.draft.currentVersion, "1.0");
+    const original = await publish(await repository.submitKnowledgeDraft(author.userId, org, draftId, initialDraft, randomUUID(), "original"));
+    const item = await service.createCase(reporter.userId, org, {
+      origin: "READER_REPORT", documentId: draftId, publishedVersionId: original, description: "The guide needs clarification.",
+    }, randomUUID());
+    const claim = await service.claimCase(reviewer.userId, org, item.caseId, 1, randomUUID());
+    if (claim.kind !== "assigned") throw new Error("Expected an assigned case");
+    const instruction = "Please clarify the first step.\n" + "Keep this instruction available. ".repeat(12).trim();
+    const requested = await service.handoffToOwnerDepartment(reviewer.userId, org, item.caseId, claim.revision, instruction, randomUUID());
+    if (requested.kind !== "assigned") throw new Error("Expected an assigned case after handoff");
+    expect(requested).toMatchObject({ correction: { status: "WAITING_FOR_OWNER" }, canCloseWithoutChanges: false });
+    const tasks = await service.correctionTasks(author.userId, org, draftId);
+    expect(tasks.items).toHaveLength(1);
+    const task = tasks.items[0]!;
+    expect(task).toMatchObject({ instruction, canClaim: true, owned: false });
+    expect((await service.correctionTasks(reporter.userId, org, draftId)).items).toEqual([]);
+    await expect(service.correctionTasks(reporter.userId, org, draftId, task.requestId)).rejects.toMatchObject({ code: "CONFLICT" });
+    expect((await service.correctionTasks(author.userId, org, draftId, task.requestId)).items[0]?.owned).toBe(true);
+    const owned = await service.getCase(reviewer.userId, org, item.caseId);
+    if (owned.kind !== "assigned") throw new Error("Expected a claimed correction");
+    const cancelled = await service.withdrawCorrection(reviewer.userId, org, item.caseId, owned.revision, "Use the revised instructions.", randomUUID());
+    if (cancelled.kind !== "assigned") throw new Error("Expected a cancelled correction");
+    expect(cancelled.canCloseWithoutChanges).toBe(true);
+    expect((await service.correctionTasks(author.userId, org, draftId)).items).toEqual([]);
+    await service.handoffToOwnerDepartment(reviewer.userId, org, item.caseId, cancelled.revision, instruction, randomUUID());
+    const replacementTask = (await service.correctionTasks(author.userId, org, draftId)).items[0]!;
+    expect(replacementTask.requestId).not.toBe(task.requestId);
+    await service.correctionTasks(author.userId, org, draftId, replacementTask.requestId);
+
+    const revisedDraft = await saveUpdate(initialDraft, "2.0");
+    const submitKey = randomUUID();
+    await expect(repository.submitKnowledgeDraft(author.userId, org, draftId, revisedDraft, randomUUID(), "old task", task.requestId))
+      .resolves.toMatchObject({ kind: "correction-conflict" });
+    const replacement = await repository.submitKnowledgeDraft(author.userId, org, draftId, revisedDraft, submitKey, "replacement", replacementTask.requestId);
+    if (replacement.kind !== "submitted") throw new Error(`Expected a replacement: ${replacement.kind}`);
+    await expect(repository.submitKnowledgeDraft(author.userId, org, draftId.toUpperCase(), revisedDraft, submitKey.toUpperCase(), "retry",
+      replacementTask.requestId.toUpperCase()))
+      .resolves.toMatchObject({ kind: "replayed", submission: { id: replacement.submission.id } });
+    await expect(repository.submitKnowledgeDraft(author.userId, org, draftId, revisedDraft, submitKey, "changed intent"))
+      .resolves.toMatchObject({ kind: "conflict" });
+    const reviewing = await service.getCase(reviewer.userId, org, item.caseId);
+    if (reviewing.kind !== "assigned") throw new Error("Expected a case in review");
+    expect(reviewing).toMatchObject({ publicationLinkSubmissionId: replacement.submission.id,
+      correction: { status: "IN_REVIEW", canWithdraw: false }, reporterStatus: "In Progress" });
+    await expect(service.withdrawCorrection(reviewer.userId, org, item.caseId, reviewing.revision, "Withdraw.", randomUUID()))
+      .rejects.toMatchObject({ code: "CONFLICT" });
+    const published = await publish(replacement);
+    const ready = await service.getCase(reviewer.userId, org, item.caseId);
+    if (ready.kind !== "assigned") throw new Error("Expected published correction evidence");
+    expect(ready).toMatchObject({ publicationReady: true, correction: { status: "PUBLISHED" }, reporterStatus: "In Progress" });
+    const reviewerNotices = await repository.notifications.list(reviewer.userId, org, { cursor: null, unreadOnly: false, limit: 30, visibleReviewIds: [] });
+    expect(reviewerNotices?.items.some(notice => notice.resourceId === item.caseId && notice.maintenance?.message.includes("ready to verify"))).toBe(true);
+    await expect(service.decideNoChange(reviewer.userId, org, item.caseId, ready.revision, "No change.", "Reviewed.", randomUUID()))
+      .rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(service.confirmPublication(reviewer.userId, org, item.caseId, ready.revision,
+      "The correction is live.", "Checked the exact replacement.", published, randomUUID())).resolves.toMatchObject({ reporterStatus: "Resolved" });
+    await expect(service.getCase(reporter.userId, org, item.caseId)).resolves.toMatchObject({
+      kind: "reporter", resolution: { outcome: "UPDATED", version: { publishedVersionId: published, label: "2.0" } },
+    });
+    const authorNotices = await repository.notifications.list(author.userId, org, { cursor: null, unreadOnly: false, limit: 30, visibleReviewIds: [] });
+    expect(authorNotices?.items.some(notice => notice.resourceId === draftId && notice.maintenance?.documentHandoff)).toBe(false);
+    expect(authorNotices?.items.some(notice => notice.resourceId === draftId && notice.maintenance?.message.includes("was resolved"))).toBe(true);
+    const closedNotices = await repository.notifications.list(reviewer.userId, org, { cursor: null, unreadOnly: false, limit: 30, visibleReviewIds: [] });
+    expect(closedNotices?.items.some(notice => notice.resourceId === item.caseId && notice.maintenance?.message.includes("ready to verify"))).toBe(false);
+
+    const second = await service.createCase(reporter.userId, org, {
+      origin: "READER_REPORT", documentId: draftId, publishedVersionId: published, description: "Correct another instruction.",
+    }, randomUUID());
+    const secondClaim = await service.claimCase(reviewer.userId, org, second.caseId, 1, randomUUID());
+    if (secondClaim.kind !== "assigned") throw new Error("Expected an assigned second case");
+    await service.handoffToOwnerDepartment(reviewer.userId, org, second.caseId, secondClaim.revision, "Please correct step 2.", randomUUID());
+    const restrictedTask = (await service.correctionTasks(author.userId, org, draftId)).items[0]!;
+    await service.correctionTasks(author.userId, org, draftId, restrictedTask.requestId);
+    const restrictedDraft = await saveUpdate(revisedDraft, "3.0", "DEPARTMENT");
+    const failingSubmission = await repository.submitKnowledgeDraft(author.userId, org, draftId, restrictedDraft,
+      randomUUID(), "restricted correction", restrictedTask.requestId);
+    if (failingSubmission.kind !== "submitted") throw new Error(`Expected a restricted submission: ${failingSubmission.kind}`);
+    await adminPool!.query(`INSERT INTO arden.reviewer_grant (organization_id, reviewer_id, granted_by_id, classifications, scope, department_id)
+      VALUES ($1, $2, $3, ARRAY['INTERNAL'], 'DEPARTMENT', $4)`, [org, next.membershipId, admin.membershipId, department]);
+    const failed = await prepare(failingSubmission, next);
+    await expect(indexing.fail(failed.job, failed.worker, "AI_SERVICE_UNAVAILABLE", false)).resolves.toBe("FAILED");
+    const failedCase = await service.getCase(reviewer.userId, org, second.caseId);
+    if (failedCase.kind !== "assigned") throw new Error("Expected an assigned failed correction");
+    expect(failedCase.correction).toMatchObject({ status: "FAILED", canWithdraw: true });
+    const ended = await service.withdrawCorrection(reviewer.userId, org, second.caseId, failedCase.revision,
+      "The author will submit a fresh correction.", randomUUID());
+    await expect(repository.retryKnowledgePublication(author.userId, org, failingSubmission.submission.id))
+      .resolves.toMatchObject({ kind: "correction-ended" });
+    if (ended.kind !== "assigned") throw new Error("Expected an ended correction");
+    await service.handoffToOwnerDepartment(reviewer.userId, org, second.caseId, ended.revision, "Try the correction again.", randomUUID());
+    const newTask = (await service.correctionTasks(author.userId, org, draftId)).items[0]!;
+    await service.correctionTasks(author.userId, org, draftId, newTask.requestId);
+    const newDraft = await saveUpdate(restrictedDraft, "3.1", "DEPARTMENT");
+    const restrictedSubmission = await repository.submitKnowledgeDraft(author.userId, org, draftId, newDraft,
+      randomUUID(), "new restricted correction", newTask.requestId);
+    if (restrictedSubmission.kind !== "submitted") throw new Error(`Expected a restricted submission: ${restrictedSubmission.kind}`);
+    const restrictedVersion = await publish(restrictedSubmission, next);
+    const restrictedCase = await service.getCase(reviewer.userId, org, second.caseId);
+    if (restrictedCase.kind !== "assigned") throw new Error("Expected a case that needs an eligible reviewer");
+    expect(restrictedCase).toMatchObject({ publicationNeedsReviewer: true, publicationReady: false,
+      publicationLinkSubmissionId: null, publicationProof: { publishedVersionId: null }, correction: { status: "NEEDS_ELIGIBLE_REVIEWER" } });
+    expect((await service.listPublicationRequests(reviewer.userId, org, second.caseId)).items.some(
+      request => request.submissionId === restrictedSubmission.submission.id)).toBe(false);
+    expect((await service.listVersions(reviewer.userId, org, second.caseId)).items.some(
+      version => version.publishedVersionId === restrictedVersion)).toBe(false);
+    await expect(service.confirmPublication(reviewer.userId, org, second.caseId, restrictedCase.revision,
+      "The correction is live.", "Checked the exact replacement.", restrictedVersion, randomUUID())).rejects.toMatchObject({ code: "DENIED" });
+    await expect(service.getCase(reporter.userId, org, second.caseId)).resolves.toMatchObject({ kind: "minimal" });
+  }, 60_000);
 });

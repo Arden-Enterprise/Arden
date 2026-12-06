@@ -19,6 +19,8 @@ type NotificationRow = {
   event_key: string;
   handoff_version_id: string | null;
   handoff_content_hash: string | null;
+  active_handoff: boolean;
+  correction_request_id: string | null;
   submission_title: string | null;
   submission_document_id: string | null;
   readers_narrowed: boolean;
@@ -28,7 +30,7 @@ type NotificationRow = {
 
 function correctionLocation(row: NotificationRow): MaintenanceCorrectionLocation | undefined {
   if (row.resource_type !== "DOCUMENT" || !row.case_message || !row.handoff_content_hash) return;
-  const match = /^maintenance:handoff:[\da-f-]{36}:r\d+:v([\da-f-]{36}):p(\d{1,3}):o(\d{1,6}):n(\d{1,3})$/i.exec(row.event_key);
+  const match = /^maintenance:handoff:[\da-f-]{36}:r\d+(?::c[\da-f-]{36})?:v([\da-f-]{36}):p(\d{1,3}):o(\d{1,6}):n(\d{1,3})$/i.exec(row.event_key);
   if (!match || !row.handoff_version_id || match[1]?.toLowerCase() !== row.handoff_version_id) return;
   const [, , page, offset, length] = match;
   return { page: Number(page), offset: Number(offset), length: Number(length), contentHash: row.handoff_content_hash };
@@ -74,9 +76,15 @@ export class PgNotificationStore implements NotificationStore {
           n.resource_type, n.resource_id, n.publication_title, n.shared_by_name, n.event_key,
           to_char(n.expires_on, 'YYYY-MM-DD') AS expires_on, n.request_reason, n.created_at, n.read_at,
           CASE
-            WHEN cd.id IS NOT NULL AND actor_can_maintain_published_document(cd.id) THEN n.message
-            WHEN c.id IS NOT NULL THEN n.message
+            WHEN document_notice.active_handoff THEN n.message
+            WHEN cd.id IS NOT NULL AND n.event_key LIKE 'maintenance:correction-%'
+              AND actor_can_maintain_published_document(cd.id) THEN n.message
+            WHEN c.id IS NOT NULL AND (n.event_key NOT LIKE 'maintenance:correction:%'
+              OR (c.reporter_status = 'In Progress' AND c.assignee_id = n.recipient_membership_id
+                AND c.correction_request_id::text = split_part(n.event_key, ':', 3)
+                AND maintenance_actor_can_review_version(c.published_version_id))) THEN n.message
           END AS case_message,
+          document_notice.active_handoff, handoff.ids[2] AS correction_request_id,
           cp.published_version_id AS handoff_version_id, pv.content_hash AS handoff_content_hash,
           COALESCE(c.reporter_id = n.recipient_membership_id, false) AS case_reporter,
           s.title AS submission_title, s.document_id AS submission_document_id,
@@ -107,6 +115,12 @@ export class PgNotificationStore implements NotificationStore {
         LEFT JOIN company_document cd ON n.event_type = 'MAINTENANCE_CASE_UPDATED'
           AND n.resource_type = 'DOCUMENT'
           AND cd.id = n.resource_id AND cd.organization_id = n.organization_id AND cd.status = 'ACTIVE'
+        LEFT JOIN LATERAL (
+          SELECT regexp_match(n.event_key, '^maintenance:handoff:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):r[0-9]+(?::c([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}))?(?::v|$)') AS ids
+        ) handoff ON cd.id IS NOT NULL
+        LEFT JOIN LATERAL (
+          SELECT maintenance_handoff_open(cd.id, handoff.ids[1]::uuid, handoff.ids[2]::uuid) AS active_handoff
+        ) document_notice ON handoff.ids IS NOT NULL
         LEFT JOIN current_publication cp ON cp.document_id = cd.id AND cp.organization_id = cd.organization_id
         LEFT JOIN published_version pv ON pv.id = cp.published_version_id AND pv.document_id = cp.document_id
         LEFT JOIN review_submission s ON n.event_type = 'REVIEW_APPROVED'
@@ -153,7 +167,8 @@ export class PgNotificationStore implements NotificationStore {
             maintenance: {
               message: row.case_message,
               reporter: row.case_reporter,
-              ...(row.resource_type === "DOCUMENT" ? { documentHandoff: true } : {}),
+              ...(row.active_handoff ? { documentHandoff: true,
+                ...(row.correction_request_id ? { correctionRequestId: row.correction_request_id } : {}) } : {}),
               ...(correction ? { correction } : {}),
             },
           }

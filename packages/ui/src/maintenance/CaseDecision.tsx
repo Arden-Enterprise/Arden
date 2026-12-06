@@ -24,8 +24,11 @@ function proofMessage(proof: Proof) {
 
 function requestSummaryLabel(request: MaintenancePublicationRequest): string {
   const kind = request.requestType === "WITHDRAWAL" ? "Withdrawal" : request.versionLabel ? `v${request.versionLabel}` : "Update";
+  const publicationLabels: Record<string, string> = {
+    ACTIVE: "Published", PREPARING: "Preparing", FAILED: "Failed to publish", SUPERSEDED: "Superseded", WITHDRAWN: "Withdrawn",
+  };
   const status = request.status === "PENDING_REVIEW" ? "Pending review"
-    : request.status === "APPROVED" ? (request.publicationState === "ACTIVE" ? "Published" : "Approved") : "Rejected";
+    : request.status === "APPROVED" ? (publicationLabels[request.publicationState] ?? "Approved") : "Rejected";
   return `${kind} · ${status}`;
 }
 
@@ -109,25 +112,28 @@ export function CaseDecision({ action, item, publicationRequests, busy, onResolv
       onLinkPublication={onLinkPublication} onLinkPublicationRequest={onLinkPublicationRequest} />
   </div>;
 
-  const notesReady = Boolean(explanation.trim() && rationale.trim());
+  const internal = item.hasReporter === false;
+  const notesReady = Boolean(rationale.trim() && (internal || explanation.trim()));
   const proof = item.publicationProof;
   const expiredPin = Boolean(item.pinnedVersionExpired || proof?.pinnedExpired);
   const confirming = action === "confirm";
   const linked = Boolean(proof?.state === "applicable" && proof.publishedVersionId && item.publicationReady);
-  const canRecord = confirming ? linked && Boolean(onConfirmPublication) : !expiredPin;
+  const canRecord = confirming ? linked && Boolean(onConfirmPublication) : !expiredPin && item.canCloseWithoutChanges !== false;
   const help = confirming && !linked ? "Link the applicable publication, or an approved request that produced it, before recording the outcome."
     : !confirming && expiredPin ? "The original version has expired. Renew it, link an unexpired replacement, or confirm withdrawal."
-      : !notesReady ? `Add both notes before recording ${confirming ? "the outcome" : "no change"}.`
+      : !confirming && item.canCloseWithoutChanges === false ? "The correction must be resolved or withdrawn first."
+      : !notesReady ? (internal ? "Add a resolution note." : `Add both notes before recording ${confirming ? "the outcome" : "no change"}.`)
         : "This closes the case.";
   const record = confirming ? onConfirmPublication : onResolve;
   return <section className="maintenance-rail-section" aria-labelledby={headingId}>
-    <h3 id={headingId}>{confirming ? "Confirm resolution" : "Close without changes"}</h3>
-    <NoteField label="Reporter explanation" placeholder="What the reporter will read" help="Visible to the reporter."
-      value={explanation} onChange={setExplanation} maxLength={2000} required />
-    <NoteField label="Reviewer rationale" placeholder="Evidence and reasoning for reviewers" help="Only reviewers see this." value={rationale} onChange={setRationale} maxLength={2000} required />
+    <h3 id={headingId}>{confirming ? (item.correction ? "Confirm fix" : "Confirm resolution") : "Close without changes"}</h3>
+    {!internal && <NoteField label="Reporter explanation" placeholder="What the reporter will read" help="Visible to the reporter."
+      value={explanation} onChange={setExplanation} maxLength={2000} required />}
+    <NoteField label={internal ? "Resolution note" : "Reviewer rationale"} placeholder="Evidence and reasoning for reviewers"
+      help="Only reviewers see this." value={rationale} onChange={setRationale} maxLength={2000} required />
     <div className="maintenance-decision-actions">
       <button type="button" className="primary-button" disabled={busy || !notesReady || !canRecord} aria-describedby={helpId}
-        onClick={() => record?.(explanation.trim(), rationale.trim())}>{confirming ? "Record published outcome" : "No change needed"}</button>
+        onClick={() => record?.(internal ? rationale.trim() : explanation.trim(), rationale.trim())}>{confirming ? "Record published outcome" : "No change needed"}</button>
       <small id={helpId}>{help}</small>
     </div>
   </section>;
