@@ -922,7 +922,11 @@ function ConnectedKnowledgePage({ platform, organizationId, organizationName, au
             && [401, 403, 404].includes(analysis.reason.status) && analysisEpoch.current === analysisRequest) {
             analysisEpoch.current++; setAnalysisRun(null);
           }
-          if ([links, suggestions, publications, analysis, reviewers].some(result => result.status === "rejected")) {
+          // A case with no analysis run returns MAINTENANCE_UNAVAILABLE from the optional analysis lookup.
+          const analysisReadFailed = analysis.status === "rejected"
+            && !(analysis.reason instanceof ApiError && analysis.reason.status === 404
+              && analysis.reason.code === "MAINTENANCE_UNAVAILABLE");
+          if (analysisReadFailed || [links, suggestions, publications, reviewers].some(result => result.status === "rejected")) {
             setMaintenanceActionError("Some case updates could not be loaded. Updates will retry automatically.");
           }
         }
