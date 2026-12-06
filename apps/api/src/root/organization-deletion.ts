@@ -4,6 +4,7 @@ import type { PoolClient } from "pg";
 import type { SystemAuthDatabase } from "../system-auth/database.js";
 import type { SystemPasswordConfirmer } from "../system-auth/confirmation.js";
 import type { SystemActor, SystemActorResolver } from "../system-auth/routes.js";
+import type { DeletionLedgerEntry, OrganizationDeletionLedger } from "./organization-deletion-ledger.js";
 import { recordSystemAdministrationEvent } from "../system-auth/store.js";
 
 /**
@@ -61,7 +62,13 @@ export class OrganizationDeletionError extends Error {
 /** The Root administrator and the server-side session a lifecycle change is made under. */
 export type RootSessionActor = { adminId: string; sessionId: string };
 
+export type OrganizationDeletionReceipt = {
+  organizationId: string; operationId: string; completedAt: Date; backupExpiresAt: Date;
+};
+
 export interface OrganizationDeletionStore {
+  receipts?(adminId: string, operationId: string | null): Promise<OrganizationDeletionReceipt[]>;
+  retry?(actor: RootSessionActor, organizationId: string, operationId: string, requestId: string): Promise<void>;
   preview(adminId: string, organizationId: string, requestId: string): Promise<OrganizationDeletionPreview>;
   state(adminId: string, organizationId: string): Promise<OrganizationDeletionState>;
   schedule(actor: RootSessionActor, organizationId: string, input: { confirmationName: string; reason: string;
@@ -90,7 +97,7 @@ function translate(error: unknown): never {
 }
 
 export class PgOrganizationDeletionStore implements OrganizationDeletionStore {
-  constructor(private readonly database: SystemAuthDatabase) {}
+  constructor(private readonly database: SystemAuthDatabase, private readonly ledger?: OrganizationDeletionLedger) {}
 
   private run<T>(adminId: string, work: Parameters<SystemAuthDatabase["transaction"]>[2]): Promise<T> {
     return this.database.transaction("session", { actorId: adminId }, work as never) as Promise<T>;
@@ -166,11 +173,34 @@ export class PgOrganizationDeletionStore implements OrganizationDeletionStore {
     } catch (error) { return translate(error); }
   }
 
+  async receipts(adminId: string, operationId: string | null): Promise<OrganizationDeletionReceipt[]> {
+    try {
+      return await this.run<OrganizationDeletionReceipt[]>(adminId, async client => {
+        const { rows } = await client.query<{ organization_id: string; operation_id: string;
+          completed_at: Date; backup_expires_at: Date }>(
+          "SELECT * FROM arden_system.organization_deletion_receipts($1, $2)", [adminId, operationId]);
+        return rows.map(row => ({
+          organizationId: row.organization_id, operationId: row.operation_id,
+          completedAt: row.completed_at, backupExpiresAt: row.backup_expires_at,
+        }));
+      });
+    } catch (error) { return translate(error); }
+  }
+
+  async retry(actor: RootSessionActor, organizationId: string, operationId: string, requestId: string): Promise<void> {
+    try {
+      await this.runInSession(actor, client => client.query(
+        "SELECT arden_system.retry_organization_purge($1, $2, $3, $4)",
+        [actor.adminId, organizationId, operationId, requestId]));
+    } catch (error) { return translate(error); }
+  }
+
   async schedule(actor: RootSessionActor, organizationId: string, input: { confirmationName: string; reason: string;
     expectedRevision: string; idempotencyKey: string }, requestId: string) {
     const { adminId } = actor;
     try {
-      return await this.runInSession<ScheduledOrganizationDeletion>(actor, async (client) => {
+      let entry: DeletionLedgerEntry | undefined;
+      const result = await this.runInSession<ScheduledOrganizationDeletion>(actor, async (client) => {
         const row = (await client.query<{ operation_id: string; organization_status: string; requested_at: Date;
           delete_after: Date; replayed: boolean }>(
           "SELECT * FROM arden_system.schedule_organization_deletion($1, $2, $3, $4, $5, $6, $7)",
@@ -179,37 +209,62 @@ export class PgOrganizationDeletionStore implements OrganizationDeletionStore {
         if (!row) throw new Error("Scheduling returned no operation");
         const status = row.organization_status === "CANCELLED" || row.organization_status === "DELETED"
           ? row.organization_status : lifecycleStatus(row.organization_status);
+        if (this.ledger && (status === "PENDING_DELETION" || status === "PURGING")) {
+          entry = {
+            organizationId: organizationId.toLowerCase(), operationId: row.operation_id, rootId: adminId,
+            requestedAt: row.requested_at.toISOString(), deleteAfter: row.delete_after.toISOString(),
+          };
+          await this.ledger.record("SCHEDULED", entry);
+        }
         return { operationId: row.operation_id, status, requestedAt: row.requested_at, deleteAfter: row.delete_after,
           replayed: row.replayed };
       });
+      if (entry) await this.ledger?.record("CONFIRMED", entry);
+      return result;
     } catch (error) { return translate(error); }
   }
 
   async cancel(actor: RootSessionActor, organizationId: string, operationId: string, requestId: string) {
     const { adminId } = actor;
     try {
-      return await this.runInSession<{ status: OrganizationLifecycleStatus; replayed: boolean }>(actor, async (client) => {
+      const result = await this.runInSession(actor, async (client) => {
+        let entry: DeletionLedgerEntry | undefined;
+        if (this.ledger) {
+          const record = (await client.query<{ root_id: string; requested_at: Date; delete_after: Date }>(
+            "SELECT * FROM arden_system.organization_deletion_ledger_entry($1, $2, $3)",
+            [adminId, organizationId, operationId])).rows[0];
+          if (record) entry = {
+            organizationId: organizationId.toLowerCase(), operationId: operationId.toLowerCase(), rootId: record.root_id,
+            requestedAt: record.requested_at.toISOString(), deleteAfter: record.delete_after.toISOString(),
+          };
+        }
         const row = (await client.query<{ organization_status: string; replayed: boolean }>(
           "SELECT * FROM arden_system.cancel_organization_deletion($1, $2, $3, $4)",
           [adminId, organizationId, operationId, requestId])).rows[0];
         if (!row) throw new Error("Cancellation returned no state");
-        return { status: lifecycleStatus(row.organization_status), replayed: row.replayed };
+        if (entry) await this.ledger?.record("CANCELLING", entry);
+        return { entry, status: lifecycleStatus(row.organization_status), replayed: row.replayed };
       });
+      if (result.entry) await this.ledger?.record("CANCELLED", result.entry);
+      return { status: result.status, replayed: result.replayed };
     } catch (error) { return translate(error); }
   }
 }
 
 /**
- * Whether this installation may schedule deletion. Purge and the AI write fence are not built yet, so production keeps
- * `schedulingEnabled` off; only tests enable it until those slices land. Members must be told outside the locked
- * workspace, so scheduling also needs the lifecycle mail worker (SMTP and the notification worker login).
+ * Scheduling requires cleanup readiness and an external lifecycle mail worker.
  */
-export type OrganizationDeletionCapability = { schedulingEnabled: boolean; lifecycleMailAvailable: boolean };
+export type OrganizationDeletionCapability = {
+  schedulingEnabled: boolean; lifecycleMailAvailable: boolean; checkCleanup?: () => Promise<boolean>;
+};
 
-function schedulingAvailability(capability: OrganizationDeletionCapability):
-  { available: true } | { available: false; reason: "CLEANUP_NOT_AVAILABLE" | "MAIL_NOT_CONFIGURED" } {
+async function schedulingAvailability(capability: OrganizationDeletionCapability): Promise<
+  { available: true } | { available: false; reason: "CLEANUP_NOT_AVAILABLE" | "MAIL_NOT_CONFIGURED" }> {
   if (!capability.schedulingEnabled) return { available: false, reason: "CLEANUP_NOT_AVAILABLE" };
   if (!capability.lifecycleMailAvailable) return { available: false, reason: "MAIL_NOT_CONFIGURED" };
+  if (capability.checkCleanup && !await capability.checkCleanup().catch(() => false)) {
+    return { available: false, reason: "CLEANUP_NOT_AVAILABLE" };
+  }
   return { available: true };
 }
 
@@ -232,6 +287,7 @@ export function registerOrganizationDeletionRoutes(app: FastifyInstance, options
 
   async function rootActor(request: FastifyRequest, reply: FastifyReply):
     Promise<{ actor: SystemActor; store: OrganizationDeletionStore } | null> {
+    reply.header("Cache-Control", "no-store");
     const actor = await systemActor(request, reply);
     if (!actor) return null;
     if (!store) {
@@ -310,7 +366,7 @@ export function registerOrganizationDeletionRoutes(app: FastifyInstance, options
     try {
       const preview = await root.store.preview(root.actor.adminId, request.params.organizationId, request.id);
       return reply.send({ ...preview, recoveryWindowHours: organizationDeletionRecoveryWindowHours,
-        scheduling: schedulingAvailability(capability) });
+        scheduling: await schedulingAvailability(capability) });
     } catch (error) { return failure(error, request, reply); }
   });
 
@@ -356,7 +412,7 @@ export function registerOrganizationDeletionRoutes(app: FastifyInstance, options
         return reply.code(400).send(safeError("INVALID_CONFIRMATION",
           `Enter a reason of up to ${organizationDeletionReasonMaxLength} characters.`, request.id));
       }
-      const availability = schedulingAvailability(capability);
+      const availability = await schedulingAvailability(capability);
       if (!availability.available) {
         return reply.code(503).send(safeError("DELETION_SCHEDULING_UNAVAILABLE",
           availability.reason === "MAIL_NOT_CONFIGURED"
@@ -394,4 +450,47 @@ export function registerOrganizationDeletionRoutes(app: FastifyInstance, options
           replayed: cancelled.replayed });
       } catch (error) { return failure(error, request, reply); }
     });
+
+  app.post<{ Params: { organizationId: string }; Body: { operationId: string; password: string } }>(
+    "/api/v1/root/organizations/:organizationId/deletion/retry", {
+      schema: {
+        params: organizationParams,
+        body: { type: "object", additionalProperties: false, required: ["operationId", "password"], properties: {
+          operationId: { type: "string", pattern: uuid },
+          password: { type: "string", minLength: 1, maxLength: accountPasswordMaximumLength },
+        } },
+      },
+    }, async (request, reply) => {
+      const root = await rootActor(request, reply);
+      if (!root) return;
+      if (!root.store.retry) return reply.code(503).send(safeError("CLEANUP_NOT_AVAILABLE",
+        "Organization cleanup is unavailable.", request.id));
+      if (!await passwordConfirmed(root.actor, request.body.password, request, reply)) return;
+      try {
+        await root.store.retry(root.actor, request.params.organizationId, request.body.operationId, request.id);
+        return reply.code(202).send({ operationId: request.body.operationId });
+      } catch (error) { return failure(error, request, reply); }
+    });
+
+  app.get("/api/v1/root/organization-deletion-receipts", async (request, reply) => {
+    const root = await rootActor(request, reply);
+    if (!root) return;
+    try {
+      return reply.send({ receipts: await root.store.receipts?.(root.actor.adminId, null) ?? [] });
+    } catch (error) { return failure(error, request, reply); }
+  });
+
+  app.get<{ Params: { operationId: string } }>("/api/v1/root/organization-deletion-receipts/:operationId", {
+    schema: { params: { type: "object", required: ["operationId"], properties: {
+      operationId: { type: "string", pattern: uuid },
+    } } },
+  }, async (request, reply) => {
+    const root = await rootActor(request, reply);
+    if (!root) return;
+    try {
+      const [receipt] = await root.store.receipts?.(root.actor.adminId, request.params.operationId.toLowerCase()) ?? [];
+      if (!receipt) return reply.code(404).send(safeError("RESOURCE_NOT_AVAILABLE", "This receipt is unavailable.", request.id));
+      return reply.send({ receipt });
+    } catch (error) { return failure(error, request, reply); }
+  });
 }

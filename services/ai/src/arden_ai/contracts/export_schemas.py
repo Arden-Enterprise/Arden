@@ -27,6 +27,10 @@ from arden_ai.contracts.maintenance_similarity import (
     MaintenanceSimilarityRequest,
     MaintenanceSimilarityResponse,
 )
+from arden_ai.contracts.organization_purge import (
+    OrganizationPurgeRequest,
+    OrganizationPurgeResponse,
+)
 from arden_ai.contracts.passage_reranking import PassageRerankRequest, PassageRerankResponse
 from arden_ai.contracts.question_routing import QuestionRoutingRequest, QuestionRoutingResponse
 from arden_ai.contracts.reader import (
@@ -70,6 +74,11 @@ def build_schemas() -> dict[str, dict[str, object]]:
         title="Arden answer contract v1",
     )
     return {
+        "organization-purge-v1.schema.json": models_json_schema(
+            [(OrganizationPurgeRequest, "validation"), (OrganizationPurgeResponse, "validation")],
+            by_alias=True,
+            title="Arden organization purge contract v1",
+        )[1],
         "draft-summary-v1.schema.json": models_json_schema(
             [
                 (DraftSummaryRequest, "validation"),

@@ -668,15 +668,36 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
     privateNotes.reset();
   };
 
+  const showWorkspaceSelector = () => {
+    historyTarget.current = null;
+    if (routing && currentBrowserPath(window.location) !== workspacesPath) { try { window.history.replaceState(null, "", workspacesPath); } catch {} }
+    setKnowledgeDirty(false);
+    setKnowledgeBlockingDirty(false);
+    setServerOrganizationId(null);
+    setGraphSearch("");
+    setReportIssueTarget(null);
+    setReportIssueBusy(false);
+    setGovernanceAction(null);
+    graphIntentBus.clear();
+    companyChat.reset();
+    privateNotes.reset();
+    setNavOpen(false);
+    setContextOpen(false);
+    setEntryView("workspace-select");
+  };
+
   const refreshLiveSession = useLiveSession(platform, serverSession?.actor.id ?? null, serverOrganizationId,
     (current) => {
       setServerSession(current);
       const membership = current.memberships.find(item => item.organization.id === serverOrganizationId);
       if (serverOrganizationId && membership?.status !== "active") {
         setAssignedReviewCount(undefined);
-        setServerOrganizationId(null);
-        privateNotes.reset();
-        setEntryView("workspace-select");
+        setKnowledgeCitationTarget(null);
+        setRequestedAdminInspection(null);
+        setRequestedAdminTab(undefined);
+        setOrganizationDirty(false);
+        setPendingAction(null);
+        showWorkspaceSelector();
       }
     }, finishSignOut);
 
@@ -1033,24 +1054,6 @@ function ArdenShellContent({ platform, graphIntentBus: injectedGraphIntentBus, r
       return;
     }
     finishSignOut();
-  };
-
-  const showWorkspaceSelector = () => {
-    historyTarget.current = null;
-    if (routing && currentBrowserPath(window.location) !== workspacesPath) { try { window.history.replaceState(null, "", workspacesPath); } catch {} }
-    setKnowledgeDirty(false);
-    setKnowledgeBlockingDirty(false);
-    setServerOrganizationId(null);
-    setGraphSearch("");
-    setReportIssueTarget(null);
-    setReportIssueBusy(false);
-    setGovernanceAction(null);
-    graphIntentBus.clear();
-    companyChat.reset();
-    privateNotes.reset();
-    setNavOpen(false);
-    setContextOpen(false);
-    setEntryView("workspace-select");
   };
 
   const openWorkspaceSelector = () => {

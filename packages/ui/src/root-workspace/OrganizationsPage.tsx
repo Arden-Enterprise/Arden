@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type Keybo
 import { ApiError, createRootOrganization, type RootOrganization } from "../shared/api-client";
 import type { Platform } from "../shared/types";
 import { Icon } from "../shared/Icon";
-import { DeleteOrganizationDialog, DeletionStatusDialog, deletionStatuses, OrganizationActions } from "./OrganizationDeletion";
+import { DeleteOrganizationDialog, DeletionReceiptsDialog, DeletionStatusDialog, deletionStatuses, OrganizationActions } from "./OrganizationDeletion";
 
 type Filter = "all" | "needs-root" | "no-iam-admin" | "suspended" | "archived" | "deletion";
 type Props = {
@@ -54,6 +54,7 @@ function footnote(item: RootOrganization): string {
 export function OrganizationsPage({ platform, organizations, onOpen, onCreated, onLifecycleChanged }: Props) {
   const [filter, setFilter] = useState<Filter>("all");
   const [creating, setCreating] = useState(false);
+  const [showReceipts, setShowReceipts] = useState(false);
   const [lifecycle, setLifecycle] = useState<{ kind: "delete" | "status"; organization: RootOrganization } | null>(null);
   const grid = useRef<HTMLUListElement>(null);
   const visible = useMemo(() => {
@@ -84,6 +85,7 @@ export function OrganizationsPage({ platform, organizations, onOpen, onCreated, 
           className={filter === item.id ? "is-active" : ""} onClick={() => setFilter(item.id)}>
           {item.label} <span>{organizations.filter(item.test).length}</span>
         </button>)}
+        {filter === "deletion" && <button type="button" onClick={() => setShowReceipts(true)}>Deletion receipts</button>}
       </div>
       {organizations.length === 0 ? <div className="root-empty">
         <p>No organizations yet.</p>
@@ -95,6 +97,7 @@ export function OrganizationsPage({ platform, organizations, onOpen, onCreated, 
             onViewDeletion={() => setLifecycle({ kind: "status", organization: item })} />)}
         </ul>}
     </>}
+    {showReceipts && <DeletionReceiptsDialog platform={platform} onClose={() => setShowReceipts(false)} />}
     {creating && <CreateOrganizationDialog platform={platform} onClose={() => setCreating(false)}
       onCreated={async (created) => { setCreating(false); await onCreated(created); }} />}
     {lifecycle?.kind === "delete" && <DeleteOrganizationDialog platform={platform} organization={lifecycle.organization}

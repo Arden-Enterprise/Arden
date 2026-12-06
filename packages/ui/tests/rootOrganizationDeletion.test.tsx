@@ -12,6 +12,8 @@ const api = vi.hoisted(() => ({
   getOrganizationDeletionState: vi.fn(),
   scheduleOrganizationDeletion: vi.fn(),
   cancelOrganizationDeletion: vi.fn(),
+  listOrganizationDeletionReceipts: vi.fn(),
+  retryOrganizationDeletion: vi.fn(),
 }));
 vi.mock("../src/shared/api-client", async () => ({ ...(await vi.importActual("../src/shared/api-client")), ...api }));
 
@@ -59,6 +61,41 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe("Root organization deletion (ADR 0044 slice 1)", () => {
+  it("retries a failed purge without offering cancellation and clears the password", async () => {
+    const purging = org(pending.id, "Pending Co", "PURGING");
+    const state = { organization: { id: pending.id, name: pending.name, status: "PURGING" }, revision: "rev",
+      operation: { id: operationId, requestedAt: "2026-11-30T00:00:00.000Z", deleteAfter: "2026-12-30T00:00:00.000Z",
+        previousStatus: "ACTIVE", stage: "FAILED", canCancel: false }, checkedAt: "2026-12-31T00:00:00.000Z" };
+    api.getOrganizationDeletionState.mockResolvedValueOnce(state).mockResolvedValueOnce({
+      ...state, operation: { ...state.operation, stage: "FILES" },
+    });
+    api.retryOrganizationDeletion.mockResolvedValue(undefined);
+    renderPage([purging]);
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Pending Co" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "View deletion" }));
+    const dialog = await screen.findByRole("dialog", { name: "Deletion of Pending Co" });
+    expect(await within(dialog).findByText(/cleanup paused after several attempts/i)).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: "Cancel deletion" })).toBeNull();
+    fireEvent.change(within(dialog).getByLabelText("Your Root password"), { target: { value: "synthetic" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Retry cleanup" }));
+    expect(await within(dialog).findByText("Removing stored files")).toBeTruthy();
+    expect(api.retryOrganizationDeletion).toHaveBeenCalledWith("web", pending.id, operationId, "synthetic");
+    expect(within(dialog).queryByLabelText("Your Root password")).toBeNull();
+  });
+
+  it("shows a receipt after the last organization has gone", async () => {
+    api.listOrganizationDeletionReceipts.mockResolvedValue([{
+      organizationId: acmeId, operationId, completedAt: "2026-12-30T00:00:00.000Z",
+      backupExpiresAt: "2027-06-30T00:00:00.000Z",
+    }]);
+    renderPage([]);
+    fireEvent.click(screen.getByRole("button", { name: /^Deletion 0$/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Deletion receipts" }));
+    const dialog = await screen.findByRole("dialog", { name: "Deletion receipts" });
+    expect(await within(dialog).findByText("Last backup expires by")).toBeTruthy();
+    expect(within(dialog).getByText(operationId)).toBeTruthy();
+  });
+
   it("offers deletion from a labelled Actions menu and closes it with Escape", () => {
     renderPage();
     const trigger = screen.getByRole("button", { name: "Actions for Acme" });

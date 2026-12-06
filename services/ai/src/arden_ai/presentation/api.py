@@ -19,6 +19,7 @@ from arden_ai import __version__
 from arden_ai.application import GenerationIndexer, PermissionAwareAnswerer
 from arden_ai.application.governed import GovernedAnswerer
 from arden_ai.application.governed_v3 import GovernedV3Answerer
+from arden_ai.application.organization_purge import OrganizationFenced, OrganizationPurgeFence
 from arden_ai.application.reader_question import UnsupportedReaderQuestion
 from arden_ai.application.reader_sources import prepare_reader_source, resolve_reader_citation
 from arden_ai.application.reader_summary import ReaderSummarizer, UnsupportedSummary
@@ -65,6 +66,10 @@ from arden_ai.contracts.maintenance_similarity import (
     MaintenanceSimilarityRequest,
     MaintenanceSimilarityResponse,
     MaintenanceSimilaritySuggestions,
+)
+from arden_ai.contracts.organization_purge import (
+    OrganizationPurgeRequest,
+    OrganizationPurgeResponse,
 )
 from arden_ai.contracts.passage_reranking import PassageRerankRequest, PassageRerankResponse
 from arden_ai.contracts.question_routing import (
@@ -163,6 +168,10 @@ async def score_until_disconnect(
 def create_api(
     *,
     service_token: SecretStr | None,
+    organization_fence: OrganizationPurgeFence | None = None,
+    erase_organization_vectors: Callable[[str], Awaitable[None]] | None = None,
+    organization_purge_health: Callable[[], Awaitable[None]] | None = None,
+    environment: str = "development",
     indexer: GenerationIndexer | None = None,
     indexer_factory: Callable[[], GenerationIndexer] | None = None,
     answerer: PermissionAwareAnswerer | None = None,
@@ -188,6 +197,17 @@ def create_api(
 
     @asynccontextmanager
     async def lifespan(_application: FastAPI) -> AsyncIterator[None]:
+        if organization_fence is not None:
+            organization_fence.start()
+        try:
+            async with reranker_lifespan():
+                yield
+        finally:
+            if organization_fence is not None:
+                await organization_fence.close()
+
+    @asynccontextmanager
+    async def reranker_lifespan() -> AsyncIterator[None]:
         nonlocal score_passages
         if passage_reranker_factory is None:
             yield
@@ -1005,6 +1025,49 @@ def create_api(
     async def ready() -> dict[str, str]:
         return {"status": "ready", "version": __version__}
 
+    @application.get("/v1/organization-purge", dependencies=[Depends(authorize_service)])
+    async def organization_purge_capability() -> dict[str, object]:
+        if (
+            organization_fence is None
+            or not organization_fence.ready
+            or erase_organization_vectors is None
+        ):
+            raise HTTPException(status_code=503, detail="Organization purge unavailable")
+        if organization_purge_health is not None:
+            try:
+                await organization_purge_health()
+            except Exception as error:
+                raise HTTPException(
+                    status_code=503, detail="Organization purge unavailable"
+                ) from error
+        return {"contractVersion": 1, "environment": environment}
+
+    @application.post(
+        "/v1/organization-purge",
+        response_model=OrganizationPurgeResponse,
+        dependencies=[Depends(authorize_service)],
+    )
+    async def purge_organization(request: OrganizationPurgeRequest) -> OrganizationPurgeResponse:
+        await organization_purge_capability()
+        if request.environment != environment:
+            raise HTTPException(status_code=409, detail="Organization purge environment mismatch")
+        assert organization_fence is not None and erase_organization_vectors is not None
+        try:
+            await organization_fence.drain(request.organization_id, request.operation_id)
+            await erase_organization_vectors(str(request.organization_id))
+        except OrganizationFenced as error:
+            raise HTTPException(
+                status_code=409, detail="Organization purge operation mismatch"
+            ) from error
+        except Exception as error:
+            logger.warning(
+                "Organization purge unavailable", extra={"error_type": type(error).__name__}
+            )
+            raise HTTPException(status_code=503, detail="Organization purge unavailable") from error
+        return OrganizationPurgeResponse.model_validate(
+            {**request.model_dump(by_alias=True), "result": "FENCED_AND_EMPTY"}
+        )
+
     @application.post(
         "/v1/index-generations",
         response_model=IndexGenerationManifest,
@@ -1028,6 +1091,10 @@ def create_api(
                 if layout is not None:
                     manifest = manifest.model_copy(update={"form_layout": layout})
             return manifest
+        except OrganizationFenced as error:
+            raise HTTPException(
+                status_code=409, detail="Organization indexing is closed"
+            ) from error
         except ValueError as error:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,

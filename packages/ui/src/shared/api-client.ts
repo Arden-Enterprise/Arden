@@ -1226,6 +1226,29 @@ export async function cancelOrganizationDeletion(platform: Platform, organizatio
   return { status: result.organization.status };
 }
 
+export type OrganizationDeletionReceipt = {
+  organizationId: string; operationId: string; completedAt: string; backupExpiresAt: string;
+};
+
+export async function listOrganizationDeletionReceipts(platform: Platform): Promise<OrganizationDeletionReceipt[]> {
+  const result = await request<{ receipts: OrganizationDeletionReceipt[] }>(platform,
+    "/api/v1/root/organization-deletion-receipts");
+  if (!Array.isArray(result?.receipts) || result.receipts.some(receipt =>
+    !receipt || typeof receipt.organizationId !== "string" || typeof receipt.operationId !== "string"
+    || !validInstant(receipt.completedAt) || !validInstant(receipt.backupExpiresAt))) {
+    throw new ApiError(0, "Could not load deletion receipts.");
+  }
+  return result.receipts;
+}
+
+export async function retryOrganizationDeletion(platform: Platform, organizationId: string, operationId: string,
+  password: string): Promise<void> {
+  const result = await request<{ operationId: string }>(platform, organizationDeletionPath(organizationId, "deletion/retry"), {
+    method: "POST", body: JSON.stringify({ operationId, password }),
+  });
+  if (result?.operationId !== operationId) throw new ApiError(0, "Could not confirm the retry.");
+}
+
 export async function listNotifications(platform: Platform, organizationId: string, input: {
   cursor?: string | null; unreadOnly?: boolean; limit?: number;
 } = {}): Promise<NotificationPage> {
