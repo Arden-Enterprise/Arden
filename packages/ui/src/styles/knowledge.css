@@ -212,8 +212,7 @@
 .knowledge-dialog .knowledge-notice p { font-size: 13px; }
 .organize-note-preview { display: flex; min-height: 0; flex-direction: column; gap: 10px; }
 .organize-note-preview[data-showing-diff="true"] { flex: 1; }
-.organize-note-preview[data-showing-diff="true"] ~ :is(.arden-format-toolbar, .arden-editor-surface),
-.improve-note-diff ~ :is(.arden-format-toolbar, .arden-editor-surface) { display: none; }
+.organize-note-preview[data-showing-diff="true"] ~ :is(.arden-format-toolbar, .arden-editor-surface) { display: none; }
 .organize-note-bar {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
   padding: 0 0 8px; border-bottom: 1px solid var(--arden-control-border); color: var(--arden-text-secondary);
@@ -224,6 +223,13 @@
 .organize-note-summary h3 { margin: 0; font-size: 13px; line-height: 1.4; font-weight: 600; color: var(--arden-text-primary); }
 .organize-note-summary h3:focus { outline: none; }
 .organize-note-summary p { margin: 0; font-size: 12px; }
+.note-organization-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.note-organization-options label { display: grid; gap: 3px; font-size: 11px; }
+.note-organization-options select {
+  min-height: 32px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--arden-control-border);
+  background: var(--arden-surface); color: var(--arden-text-primary); font: inherit;
+}
+.note-organization-options select:focus-visible { outline: 1px solid var(--arden-accent); outline-offset: 1px; }
 .organize-note-diff { min-height: 0; flex: 1; }
 .organize-note-diff [data-note-change="removed"] { --suggestion-color: var(--arden-danger); }
 .organize-note-diff [data-note-change="added"] { --suggestion-color: var(--arden-success); }

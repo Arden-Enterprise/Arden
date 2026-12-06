@@ -34,12 +34,14 @@ it("shows a suggestion and changes the text only after explicit Replace", async 
   expect(onApply).toHaveBeenCalledWith("revised", "IMPROVE");
 });
 
-it("hands off Note Improve Writing to the document preview instead of starting a popup request", () => {
+it("shows scoped Note rewrite independently of the legacy text limit and hides both legacy actions", () => {
   const run = vi.spyOn(api, "runWritingAction");
-  const onImprove = vi.fn();
-  panel({ onImprove });
-  fireEvent.click(screen.getByRole("button", { name: "Improve Writing" }));
-  expect(onImprove).toHaveBeenCalledOnce();
+  const onRewrite = vi.fn();
+  panel({ legacyWriting: false, onRewrite, text: "x".repeat(25_000) });
+  expect(screen.queryByRole("button", { name: "Improve Writing" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Reformat" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Rewrite…" }));
+  expect(onRewrite).toHaveBeenCalledOnce();
   expect(run).not.toHaveBeenCalled();
   expect(screen.queryByText("Preparing suggestion…")).toBeNull();
 });
