@@ -75,6 +75,23 @@ describe("Ask Arden sources panel", () => {
     fireEvent.click(within(await screen.findByRole("alertdialog", { name: "Start a new chat?" })).getByRole("button", { name: "New chat" }));
     expect(screen.queryByRole("complementary", { name: "Sources" })).toBeNull();
   });
+
+  it("keeps identical Note quotes at different canonical offsets separate", async () => {
+    const excerpt = "Prepare a rollback plan.";
+    const first = { ...policy, excerpt, startOffset: 20, endOffset: 20 + excerpt.length };
+    const second = { ...first, startOffset: 80, endOffset: 80 + excerpt.length };
+    vi.spyOn(api, "askArden").mockResolvedValue({ status: "ANSWERED", conversationId: "c1", revision: 1,
+      citations: [first, second, { ...first, blockId: "old-hint" }], answer: "Prepare a rollback plan." });
+    const onOpenCitation = vi.fn();
+    render(createElement(AskArdenPage, { platform: "web", organizationId: "org", onOpenCitation }));
+    send("What was the lesson?");
+    fireEvent.click(await screen.findByRole("button", { name: "View sources" }));
+    const sources = within(screen.getByRole("complementary", { name: "Sources" }));
+    const open = sources.getAllByRole("button", { name: /at this passage/ });
+    expect(open).toHaveLength(2);
+    fireEvent.click(open[1]!);
+    expect(onOpenCitation).toHaveBeenCalledWith(second);
+  });
 });
 
 describe("Ask Arden answer actions", () => {

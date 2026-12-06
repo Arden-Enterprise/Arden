@@ -10,6 +10,13 @@ export type KnowledgeCitationReference = {
 
 export type KnowledgeNavigationTarget = KnowledgeCitationReference & { navigationId: string };
 
+export type NoteCitationAnchor = {
+  blockId: string;
+  startOffset: number;
+  endOffset: number;
+  text: string;
+};
+
 export type KnowledgeReaderTarget = KnowledgeNavigationTarget | {
   kind: "publication";
   versionId: string;

@@ -21,6 +21,7 @@ import { registerAnswerRoutes } from "./answers/routes.js";
 import type { JevRerankConfig } from "./answers/jev-rerank.js";
 import { registerReaderSummaryRoutes } from "./reader-ai/routes.js";
 import { registerReaderQuestionRoutes } from "./reader-ai/question-routes.js";
+import { registerReaderCitationRoutes } from "./reader-ai/citation-routes.js";
 import { registerPrivateNoteQuestion } from "./private-notes/question.js";
 import { privateFeedbackTickets, registerPrivateFeedbackRoute } from "./private-notes/feedback.js";
 import { registerWritingRoutes } from "./writing/routes.js";
@@ -177,6 +178,8 @@ export function buildApp(dependencies: AppDependencies) {
       guidedForms: { storage: dependencies.storage, secret: sessionKey } });
   registerReaderQuestionRoutes(app, dependencies.repository, dependencies.storage, dependencies.askArden ?? null,
     requestActor, uuidPattern, dependencies.jevRerank);
+  registerReaderCitationRoutes(app, dependencies.repository, dependencies.storage, dependencies.askArden ?? null,
+    requestActor, uuidPattern);
   // Decision 0010 (2026-11-27): System Admin routes accept only the isolated System Admin
   // session; an ordinary member session never reaches them.
   const systemServices = dependencies.systemAdministration ?? null;

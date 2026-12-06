@@ -133,7 +133,7 @@ describe("Reader Summary orchestration", () => {
     h.input.response.chunks[0].sourceBlockIds = ["pdf-page-7-body", "pdf-page-8-body"];
     h.record.manifest.chunks[0].sourceBlockIds = [...h.input.response.chunks[0].sourceBlockIds];
     const citation = (await h.run()).points[0].citations[0];
-    expect(citation.page).toBeUndefined(); expect(citation.blockId).toBe("s0h");
+    expect(citation.page).toBeUndefined(); expect(citation.blockId).toBeUndefined();
     expect(citation.startOffset).toBe(15); // exact canonical range remains available for reader mapping
   });
 });

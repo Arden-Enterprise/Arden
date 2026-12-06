@@ -3,14 +3,12 @@ import { knowledgeTypeLabel, type DocumentContributor } from "@arden/domain";
 import { Icon } from "../shared/Icon";
 import type { ActiveEditorState } from "../shared/api-client";
 import type { KnowledgeCitationReference } from "./knowledgeCitation";
-import { clearHighlight, paintHighlight, quoteRanges } from "./citationHighlight";
+import { useNoteCitationHighlight } from "./useNoteCitationHighlight";
 import { useReaderSummary, type ReaderSummaryOptions } from "./useReaderSummary";
 import { ReaderSummaryPanel } from "./ReaderSummaryPanel";
 import { ReaderQuestionPanel } from "./ReaderQuestionPanel";
 import { ardenAiMark, ReaderAiPanel, readerAiPanelId, readerAiTabId, type ReaderAiTask } from "./ReaderAiPanel";
 import { useReaderAccess } from "./useReaderAccess";
-
-const citationHighlightName = "arden-citation";
 
 export type ReaderDocumentStatus = "EFFECTIVE" | "EXPIRING" | "EXPIRED";
 
@@ -110,7 +108,6 @@ export function KnowledgeDocumentDetail({ metadata, content, formatTag, surfaceA
   const [compact, setCompact] = useState(false);
   const [informationCollapsed, setInformationCollapsed] = useState(readInformationCollapsed);
   const [informationOverlayOpen, setInformationOverlayOpen] = useState(false);
-  const [unhighlightedCitation, setUnhighlightedCitation] = useState<KnowledgeCitationReference | null>(null);
   const informationOverlays = compact || aiOpen;
   const informationHidden = informationOverlays ? !informationOverlayOpen : informationCollapsed;
   useLayoutEffect(() => {
@@ -167,43 +164,8 @@ export function KnowledgeDocumentDetail({ metadata, content, formatTag, surfaceA
   const canChooseVersion = Boolean(onVersionChange) && metadata.versions.length > 1;
   const visibleFocus = focusTarget?.versionId === activeVersion?.id ? focusTarget : null;
 
-  useEffect(() => {
-    const root = readerRef.current?.querySelector<HTMLElement>(".knowledge-reader-content");
-    if (!root || !visibleFocus) return;
-    const { blockId, excerpt } = visibleFocus;
-    const hasExcerpt = Boolean(excerpt.trim());
-    if (!blockId) {
-      if (hasExcerpt) setUnhighlightedCitation(visibleFocus);
-      return;
-    }
-    let highlighted: HTMLElement | null = null;
-    const reveal = () => {
-      const candidates = root.querySelectorAll<HTMLElement>("[data-id], [data-source-block-id]");
-      const match = Array.from(candidates).find((element) => element.dataset.id === blockId || element.dataset.sourceBlockId === blockId);
-      if (!match) return false;
-      // The rich-text view owns its DOM and reverts class or markup changes, so the quote is painted
-      // with the CSS Custom Highlight API instead. The block outline is the fallback without that API.
-      const ranges = hasExcerpt ? quoteRanges(match, excerpt) : [];
-      const exactHighlight = paintHighlight(citationHighlightName, ranges);
-      if (!exactHighlight) { highlighted = match; match.classList.add("is-citation-source"); }
-      setUnhighlightedCitation(hasExcerpt && !exactHighlight ? visibleFocus : null);
-      const anchor = ranges[0]?.startContainer.parentElement ?? match;
-      anchor.scrollIntoView?.({ block: "center", behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-      return true;
-    };
-    const clear = () => { clearHighlight(citationHighlightName); highlighted?.classList.remove("is-citation-source"); };
-    if (reveal()) return clear;
-    const observer = new MutationObserver(() => {
-      if (reveal()) { observer.disconnect(); window.clearTimeout(timeout); }
-    });
-    observer.observe(root, { childList: true, subtree: true });
-    const timeout = window.setTimeout(() => {
-      observer.disconnect();
-      if (hasExcerpt) setUnhighlightedCitation(visibleFocus);
-    }, 15_000);
-    return () => { observer.disconnect(); window.clearTimeout(timeout); clear(); };
-    // A new citation request (even for the same passage) has a new identity and highlights again.
-  }, [visibleFocus]);
+  const unhighlightedCitation = useNoteCitationHighlight(readerRef, visibleFocus ?? null,
+    summaryOptions?.platform, summaryOptions?.context.organizationId);
 
   if (!activeVersion) return null;
 
@@ -299,7 +261,7 @@ export function KnowledgeDocumentDetail({ metadata, content, formatTag, surfaceA
               {surfaceActions}
             </div>}
           </div>
-          {visibleFocus && unhighlightedCitation === visibleFocus && <span role="status" className="island-meta">
+          {unhighlightedCitation && <span role="status" className="island-meta">
             Couldn’t highlight the exact passage.
           </span>}
         </header>

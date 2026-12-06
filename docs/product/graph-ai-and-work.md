@@ -398,6 +398,22 @@ the same target and use the existing conversation request ID and revision rules
 to avoid duplicate turns. Empty results and clarification turns have no
 document actions. **Summarize** stays off the Company starter row.
 
+#### Published Note citation anchors
+
+Ask Arden, Reader Question and Reader Summary open the cited published version.
+When the reader opens a Note citation, Core checks access, loads the immutable
+snapshot and validates its hash and index manifest. Arden-AI verifies the
+canonical Markdown quote and its Unicode codepoint offsets before projecting
+the quote onto one or more visible block ranges. The Reader verifies each
+range against its rendered text before highlighting it. Formatting markers,
+escaped punctuation and URL destinations are excluded from the highlight.
+
+If the text cannot be verified, the Reader stays on the cited version and
+shows a short notice. The first block in a retrieval chunk and the enclosing
+heading are no longer used as substitutes for the cited passage. The lookup
+runs without model inference or reindexing. PDF citations still use their
+cited page and the PDF text layer.
+
 ### F13 Explicit document focus
 
 **Accepted, 3 December 2026.** The requesting maintainer made document focus
