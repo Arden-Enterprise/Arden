@@ -2,6 +2,7 @@ import type { Pool } from "pg";
 import { PgSystemConsoleStore, type SystemConsoleStore } from "../system-console/store.js";
 import { PgRootAccessStore, type RootAccessStore } from "../root/store.js";
 import { PgOrganizationDeletionStore, type OrganizationDeletionStore } from "../root/organization-deletion.js";
+import type { OrganizationDeletionLedger } from "../root/organization-deletion-ledger.js";
 import { SystemAuthDatabase } from "./database.js";
 import { PgSystemAuthStore, type SystemAuthStore } from "./store.js";
 
@@ -15,12 +16,12 @@ export type SystemAdministrationServices = {
   organizationDeletion?: OrganizationDeletionStore;
 };
 
-export function createSystemAdministrationServices(pool: Pool): SystemAdministrationServices {
+export function createSystemAdministrationServices(pool: Pool, ledger?: OrganizationDeletionLedger): SystemAdministrationServices {
   const database = new SystemAuthDatabase(pool);
   return {
     auth: new PgSystemAuthStore(database),
     console: new PgSystemConsoleStore(database),
     root: new PgRootAccessStore(database),
-    organizationDeletion: new PgOrganizationDeletionStore(database),
+    organizationDeletion: new PgOrganizationDeletionStore(database, ledger),
   };
 }

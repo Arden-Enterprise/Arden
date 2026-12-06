@@ -56,6 +56,14 @@ describe("desktop API request allowlist", () => {
     assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/deletion/cancel`, method: "POST", body: "{}" }), true);
     assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/deletion/cancel`, method: "GET" }), false);
     assert.equal(validateDesktopApiRequest({ path: `${root}/${organizationId}/deletion-preview`, method: "POST", body: "{}" }), false);
+    const retry = `${root}/${organizationId}/deletion/retry`;
+    const receipts = "/api/v1/root/organization-deletion-receipts";
+    assert.equal(validateDesktopApiRequest({ path: retry, method: "POST", body: "{}" }), true);
+    assert.equal(validateDesktopApiRequest({ path: retry, method: "GET" }), false);
+    assert.equal(validateDesktopApiRequest({ path: receipts, method: "GET" }), true);
+    assert.equal(validateDesktopApiRequest({ path: `${receipts}/${organizationId}`, method: "GET" }), true);
+    assert.equal(validateDesktopApiRequest({ path: `${receipts}/${organizationId}?force=1`, method: "GET" }), false);
+    assert.equal(validateDesktopApiRequest({ path: receipts, method: "POST", body: "{}" }), false);
     for (const method of ["GET", "POST"] as const) {
       const member = { path: `/api/v1/organizations/${organizationId}/administration`, method };
       assert.equal(validateDesktopApiRequest({ ...member, path: `${root}/${organizationId}/administration` }),

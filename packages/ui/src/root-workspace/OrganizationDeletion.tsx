@@ -4,6 +4,9 @@ import {
   cancelOrganizationDeletion,
   getOrganizationDeletionPreview,
   getOrganizationDeletionState,
+  listOrganizationDeletionReceipts,
+  retryOrganizationDeletion,
+  type OrganizationDeletionReceipt,
   scheduleOrganizationDeletion,
   type OrganizationDeletionPreview,
   type OrganizationDeletionState,
@@ -255,36 +258,111 @@ export function DeleteOrganizationDialog({ platform, organization, onClose, onSc
   </Dialog>;
 }
 
+const purgeStageLabels: Record<string, string> = {
+  FENCE: "Removing search and AI index data",
+  FILES: "Removing stored files",
+  FINALIZE: "Finalizing deletion",
+  RETRYING: "Cleanup paused. Arden will try again automatically.",
+  FAILED: "Cleanup paused after several attempts. You can retry.",
+};
+
+function ReceiptDetails({ receipt }: { receipt: OrganizationDeletionReceipt }) {
+  return <dl className="root-deletion-facts">
+    <dt>Organization ID</dt><dd>{receipt.organizationId}</dd>
+    <dt>Operation ID</dt><dd>{receipt.operationId}</dd>
+    <dt>Operational deletion completed</dt><dd>{formatDeadline(receipt.completedAt)}</dd>
+    <dt>Last backup expires by</dt><dd>{formatDeadline(receipt.backupExpiresAt)}</dd>
+  </dl>;
+}
+
+export function DeletionReceiptsDialog({ platform, onClose }: { platform: Platform; onClose: () => void }) {
+  const titleId = useId();
+  const [receipts, setReceipts] = useState<OrganizationDeletionReceipt[] | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let current = true;
+    void listOrganizationDeletionReceipts(platform).then(
+      items => { if (current) setReceipts(items); },
+      () => { if (current) setLoadError(true); },
+    );
+    return () => { current = false; };
+  }, [platform, attempt]);
+  return <Dialog titleId={titleId} onClose={onClose} canClose>
+    <h2 id={titleId}>Deletion receipts</h2>
+    {loadError ? <p role="alert" className="system-console-error">Could not load deletion receipts.</p>
+      : receipts === null ? <p role="status">Loading deletion receipts…</p>
+        : receipts.length === 0 ? <p>There are no retained deletion receipts.</p>
+          : receipts.map(receipt => <details key={receipt.operationId} className="root-deletion-state">
+            <summary>{formatDeadline(receipt.completedAt)} · {receipt.organizationId.slice(0, 8)}</summary>
+            <ReceiptDetails receipt={receipt} />
+          </details>)}
+    <span className="root-deletion-actions">
+      <button type="button" onClick={onClose}>Close</button>
+      {loadError && <button type="button" onClick={() => {
+        setLoadError(false); setAttempt(previous => previous + 1);
+      }}>Try again</button>}
+    </span>
+  </Dialog>;
+}
+
 export function DeletionStatusDialog({ platform, organization, onClose, onCancelled }: { platform: Platform;
   organization: RootOrganization; onClose: () => void; onCancelled: () => Promise<void> | void }) {
   const titleId = useId();
   const [state, setState] = useState<OrganizationDeletionState | null>(null);
+  const [receipt, setReceipt] = useState<OrganizationDeletionReceipt | null>(null);
+  const loadSequence = useRef(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>({ kind: "idle" });
 
   const load = useCallback(async (): Promise<OrganizationDeletionState | null> => {
+    const sequence = ++loadSequence.current;
     setLoadError(null);
     try {
       const loaded = await getOrganizationDeletionState(platform, organization.id);
+      if (sequence !== loadSequence.current) return null;
       setState(loaded);
       return loaded;
     } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 404) {
+        const receipts = await listOrganizationDeletionReceipts(platform).catch(() => []);
+        if (sequence !== loadSequence.current) return null;
+        const completed = receipts.find(item => item.organizationId === organization.id);
+        if (completed) { setReceipt(completed); return null; }
+      }
+      if (sequence !== loadSequence.current) return null;
       setLoadError(errorMessage(cause, "Couldn’t load the deletion status."));
       return null;
     }
   }, [platform, organization.id]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+    return () => { loadSequence.current++; };
+  }, [load]);
+  useEffect(() => {
+    if (!state?.operation || receipt || submitting) return;
+    const poll = window.setTimeout(() => { void load(); }, 5_000);
+    return () => window.clearTimeout(poll);
+  }, [state, receipt, submitting, load]);
 
   const operation = state?.operation ?? null;
+  const canRetry = operation?.stage === "FAILED";
   const due = operation !== null && !operation.canCancel && state?.organization.status === "PENDING_DELETION";
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!operation?.canCancel || !password || submitting) return;
+    if (!operation || (!operation.canCancel && !canRetry) || !password || submitting) return;
     setSubmitting(true);
     setOutcome({ kind: "idle" });
     try {
+      if (canRetry) {
+        await retryOrganizationDeletion(platform, organization.id, operation.id, password);
+        setPassword("");
+        await load();
+        setSubmitting(false);
+        return;
+      }
       await cancelOrganizationDeletion(platform, organization.id, operation.id, password);
       setPassword("");
       await onCancelled();
@@ -294,18 +372,22 @@ export function DeletionStatusDialog({ platform, organization, onClose, onCancel
       if (cause instanceof ApiError && cause.status === 0) {
         const reloaded = await load();
         // The cancellation committed although its response was lost: refresh the list like a confirmed cancel.
-        if (reloaded && !deletionStatuses.has(reloaded.organization.status)) { await onCancelled(); return; }
+        if (canRetry && reloaded?.operation?.stage !== "FAILED" && reloaded) return;
+        if (!canRetry && reloaded && !deletionStatuses.has(reloaded.organization.status)) { await onCancelled(); return; }
         setOutcome({ kind: "uncertain" });
         return;
       }
-      setOutcome({ kind: "error", message: errorMessage(cause, "Couldn’t cancel the deletion.") });
+      setOutcome({ kind: "error", message: errorMessage(cause, canRetry ? "Could not retry cleanup." : "Couldn’t cancel the deletion.") });
       await load();
     }
   };
 
   return <Dialog titleId={titleId} onClose={onClose} canClose={!submitting} onSubmit={submit}>
     <h2 id={titleId}>Deletion of {organization.name}</h2>
-    {state === null ? loadError
+    {receipt ? <>
+      <ReceiptDetails receipt={receipt} />
+      <span className="root-deletion-actions"><button type="button" onClick={() => void onCancelled()}>Done</button></span>
+    </> : state === null ? loadError
       ? <section className="root-deletion-state"><p role="alert" className="system-console-error">{loadError}</p>
         <span className="root-deletion-actions"><button type="button" onClick={onClose}>Close</button>
           <button type="button" onClick={() => void load()}>Try again</button></span></section>
@@ -315,15 +397,18 @@ export function DeletionStatusDialog({ platform, organization, onClose, onCancel
         <span className="root-deletion-actions"><button type="button" onClick={onClose}>Close</button></span>
       </> : <>
         <dl className="root-deletion-facts">
-          <dt>Status</dt><dd>{state.organization.status === "PURGING" ? "Deleting now — this can’t be cancelled"
-            : due ? "Deletion due — cleanup hasn’t started yet" : "Scheduled — members can’t open it"}</dd>
+          <dt>Status</dt><dd>{state.organization.status === "PURGING"
+            ? (purgeStageLabels[operation.stage ?? ""] ?? "Deleting")
+            : due ? "Deletion due — cleanup hasn’t started yet" : "Scheduled. Members cannot open it."}</dd>
           <dt>Requested</dt><dd>{formatDeadline(operation.requestedAt)}</dd>
           <dt>{due || state.organization.status === "PURGING" ? "Recovery window ended" : "Erased after"}</dt>
           <dd>{formatDeadline(operation.deleteAfter)}</dd>
-          <dt>If cancelled</dt><dd>Returns to {operation.previousStatus.toLowerCase()}; revoked invitations stay revoked.</dd>
+          {operation.canCancel && <><dt>If cancelled</dt><dd>Returns to {operation.previousStatus.toLowerCase()}; revoked invitations stay revoked.</dd></>}
           {state.notices && <><dt>Member emails</dt><dd>{noticeSummary(state.notices)}</dd></>}
         </dl>
-        {operation.canCancel ? <fieldset className="root-deletion-fields" disabled={submitting}>
+        {canRetry && <p>This resumes the same deletion. Access will stay closed.</p>}
+        {loadError && <p role="alert" className="system-console-error">{loadError}</p>}
+        {(operation.canCancel || canRetry) ? <fieldset className="root-deletion-fields" disabled={submitting}>
           <label>Your Root password
             <input type="password" value={password} autoComplete="current-password"
               onChange={(event) => setPassword(event.target.value)} />
@@ -331,11 +416,12 @@ export function DeletionStatusDialog({ platform, organization, onClose, onCancel
         </fieldset> : <p>The 30-day recovery window has ended, so deletion can no longer be cancelled.</p>}
         {outcome.kind === "error" && <p role="alert" className="system-console-error">{outcome.message}</p>}
         {outcome.kind === "uncertain" && <p role="alert" className="system-console-error">We couldn’t confirm the
-          cancellation. The status above was refreshed; check it before trying again.</p>}
+          {canRetry ? "retry" : "cancellation"}. Check the current status before trying again.</p>}
         <span className="root-deletion-actions">
           <button type="button" onClick={onClose} disabled={submitting}>Close</button>
-          {operation.canCancel && <button type="submit" className="is-primary" disabled={!password || submitting}>
-            {submitting ? "Cancelling…" : "Cancel deletion"}</button>}
+          {(operation.canCancel || canRetry) && <button type="submit" className="is-primary" disabled={!password || submitting}>
+            {canRetry ? (submitting ? "Retrying…" : "Retry cleanup") : (submitting ? "Cancelling…" : "Cancel deletion")}
+          </button>}
         </span>
       </>}
   </Dialog>;

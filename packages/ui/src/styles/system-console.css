@@ -206,9 +206,9 @@
 .root-deletion-fields :disabled { color: var(--arden-text-muted); cursor: not-allowed; }
 .root-deletion-fields small { color: var(--arden-text-muted); font-size: 11.5px; }
 .root-deletion-fields .root-deletion-check { display: flex; gap: 8px; align-items: flex-start; color: var(--arden-text-primary); font-size: 13px; }
-.root-deletion-facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0 0 14px; font-size: 13px; }
+.root-deletion-facts { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 6px 14px; margin: 0 0 14px; font-size: 13px; }
 .root-deletion-facts dt { color: var(--arden-text-muted); }
-.root-deletion-facts dd { margin: 0; color: var(--arden-text-primary); }
+.root-deletion-facts dd { margin: 0; color: var(--arden-text-primary); overflow-wrap: anywhere; }
 .root-deletion-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .root-confirm button.is-danger { border-color: var(--arden-danger-border); color: var(--arden-text-primary); background: var(--arden-danger-subtle); }
 .root-confirm button:disabled { color: var(--arden-text-muted); border-color: var(--arden-border); background: transparent; cursor: not-allowed; }

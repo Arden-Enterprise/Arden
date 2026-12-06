@@ -1,6 +1,6 @@
 # F02-DEL: Organization deletion
 
-- Spec revision/date: 3 / 2026-12-02; product approval recorded 2026-12-01; retention, audit and AI-topology follow-up decided 2026-12-02.
+- Spec revision/date: 8 / 2026-12-06; product approval recorded 2026-12-01; retention, audit and AI-topology follow-up decided 2026-12-02.
 - Decision state: **accepted product workflow; proposed engineering design**. Proposed protocol details below are not accepted guarantees; the retention values are decided.
 - Originator: requesting maintainer asked for an organization-deletion flow based on current staging and comparable knowledge systems; the coding agent proposed the workflow.
 - Decision owner: requesting maintainer; personal identity is not inferred from Git configuration.
@@ -155,14 +155,14 @@ No hidden transfer of private items to Root or another organization. Private ite
 1. **One access predicate.** Core/RLS require an available organization for member and Root content access. Apply it to reads/writes, uploads/downloads, exports, search/graph counts, AI context/results/history, invitations, review, activation and delayed work. New lifecycle endpoints are narrowly authorized exceptions, never content bypasses.
 2. **Commit boundary.** Work that began earlier rechecks before protected response emission and canonical mutation/activation. Serialize conflicting canonical writes with scheduling so they finish before the lock transition or are refused afterward. Already delivered bytes cannot be recalled; connected clients clear scoped UI/cache on learning the revocation. Offline/cache limits stay explicit.
 3. **Reversible window.** Do not destructively purge org data while pending. Fence/pause ordinary work, including private-trash retention, without losing its original deadlines or immutable review history. Non-lifecycle notices cannot continue disclosing content while locked.
-4. **No late resurrection.** Before purging derivatives, stop new dispatch and establish an acknowledged drain/write fence for every writer, including AI candidate writes that timed out at Core. A lease timeout, one empty Chroma query or final Core activation denial alone is insufficient proof of physical erasure. The fence must survive AI/Core restart. Version 1 supports exactly one AI service replica; any other topology keeps scheduling disabled. Keep the operation incomplete until that protocol is proven and acknowledged. Proposed protocol work is a release dependency in the plan, not an existing AI capability.
+4. **No late resurrection.** Before purging derivatives, stop new dispatch and establish an acknowledged drain/write fence for every writer, including AI candidate writes that timed out at Core. A lease timeout, one empty Chroma query or final Core activation denial alone is insufficient proof of physical erasure. The fence must survive AI/Core restart. Version 1 supports exactly one AI service replica; any other topology keeps scheduling disabled. Keep the operation incomplete until that protocol is proven and acknowledged. The local AI fence requires a single persistent writer volume and the installation readiness checks before rollout.
 5. **Durable cleanup.** Persist operation, lease, stage, bounded cursor and pending object references before removing the rows needed to find them. Remove objects in validated bounded batches; missing objects are idempotent success, inaccessible objects are failures. Do not lose the ability to retry after a process dies between object removal and SQL commit. Storage reference checks include any retained copy outside the deleted scope.
-6. **Ownership-safe SQL.** Discover actual post-`0108` dependencies and cyclic constraints, delete in verified order, and protect global identities/system roles. Use a dedicated non-bypass worker login with EXECUTE on reviewed lifecycle routines, not arbitrary table reads/deletes. Keep FORCE RLS and trusted SECURITY DEFINER owners; test after the full DDL ownership handoff.
+6. **Ownership-safe SQL.** Use the current migration dependency inventory and cyclic constraints, delete in verified order, and protect global identities/system roles. Use a dedicated non-bypass worker login with EXECUTE on reviewed lifecycle routines, not arbitrary table reads/deletes. Keep FORCE RLS and trusted SECURITY DEFINER owners; test after the full DDL ownership handoff.
 7. **Finalization.** Verify database/file/index completion and commit the minimal completion receipt in the transaction that removes the org. If receipt persistence fails, finalization fails and resumes from durable progress. Query terminal status through installation identity, not a deleted membership.
 
-## Proposed engineering contract
+## Engineering contract
 
-Slice 1 (migration `0111`) implements the lifecycle fields, preview, status, schedule and cancel routes below; retry and receipt routes remain proposed. Implementation may refine names while preserving requirements and updating this spec/ERD together.
+Migration `0111` implements the lifecycle fields, preview, status, schedule and cancel routes. Local migration `0119` adds the worker, Root retry, and installation-level receipt routes.
 
 ### Root lifecycle API
 
@@ -175,6 +175,7 @@ Explicit routes under the isolated Root session are required; do not pass them t
 | `POST /api/v1/root/organizations/:id/deletion` | Name, reason, current password, private-data acknowledgement and expected revision; `Idempotency-Key`; returns committed operation/deadline |
 | `POST /api/v1/root/organizations/:id/deletion/cancel` | Operation ID, current password, expected revision and idempotency key; restores the saved state only before the deadline |
 | `POST /api/v1/root/organizations/:id/deletion/retry` | Same-operation retry of failed due cleanup; Root confirmation; no new deadline or force-delete |
+| `GET /api/v1/root/organization-deletion-receipts` | Latest 100 retained installation receipts |
 | `GET /api/v1/root/organization-deletion-receipts/:operationId` | Installation-level minimal status after tenant removal |
 
 Suggested results: `202` for committed scheduling/retry; `200` for preview/status/cancellation/receipt; `400` for invalid confirmation; current auth convention for absent/invalid credentials; `404` for unavailable scope; `409` for stale revision, incompatible idempotency reuse or cancellation too late; `429` for throttling; `503` for unavailable required capability. A transport timeout is an uncertain outcome, not proof of rollback. Replays return the original operation without persisting a password or its digest. No endpoint may accept client-selected file paths, SQL table names or arbitrary cleanup IDs.
@@ -225,6 +226,42 @@ Decided by the maintainer on 2026-12-02:
 - Backups may still contain org data until their documented expiry. A completion receipt says operational deletion complete and states the date by which the last backup containing the org expires (completion + 6 months). It does not say every historical copy is erased.
 - Restore into an isolated target, reconcile against a deletion ledger newer than the backup, and deny/reapply deletion for affected orgs before any API, worker or AI service serves them. Losing that ledger or having an unknown AI write outcome blocks reopening; it does not reactivate tenants.
 - Existing downloaded/exported data and provider retention cannot be revoked by deleting the org. This feature does not add external provider erasure promises.
+
+## Purge implementation on staging base dbf4f701
+
+Migration `0119` claims only due operations and gives a separate worker role narrowly scoped
+execution grants. Each claim leases one stage or a batch of up to 32 file references. The
+organization journal holds the lease, stage, cursor and retry state. A stale lease cannot advance
+the journal. File removal validates the existing private-object URI, treats an absent object as
+success, and preserves references owned by another organization. Five consecutive failures pause
+the current stage until Root retries. Cleanup closes the organization until finalization.
+
+| Data | Tenant scope and cleanup |
+| --- | --- |
+| Identity and access | Organization ID on invitations, role, department, access scope, reviewer grant and membership; membership join for assignments, department memberships and private workspaces. Global account, permission, anonymous private AI vote and price definitions survive. |
+| Private files | Versions join through the private item and workspace to the membership. Inspect both `file_uri` and `text_uri`, including trash and sealed versions. Shared and converted PDFs are included through the same reference inventory. |
+| Governance and knowledge | Organization ID on drafts, review submissions, current publication, indexes, inspections and history-bearing relations; verify publication and working-version ownership through the document. Legacy review rows use the submitter's membership when their stored organization is absent. |
+| AI and collaboration | Organization ID on conversation, turn, display source, evidence, answer history/feedback, usage, maintenance case/event/analysis/link/intake, notification and outbox. Chroma uses the organization UUID in chunk metadata for all generations, including orphans. |
+| Audit and completion | Delete tenant audit and organization-scoped installation events. In the same transaction, remove the organization and insert one minimal installation receipt. Receipt expiry is six calendar months in UTC and the worker cleans expired receipts in bounded batches. |
+
+The PostgreSQL file view runs with invoker privileges so its worker definer still sees the full
+inventory after the DDL ownership handoff. Four existing foreign keys keep their ordinary immediate
+checks and defer only during finalization. Narrow delete exceptions in the immutability guards
+require the trusted executor and match the row to the already locked organization. RLS stays enabled.
+
+`GET/POST /v1/organization-purge` uses the existing service bearer token and deployment
+environment. The single Python writer process locks its persistent SQLite volume at startup. It
+records Chroma mutations before dispatch and commits a fence before awaiting admitted writers.
+An uncertain mutation leaves a durable marker and blocks completion. An authenticated purge
+removes and verifies only the matching Chroma records without embedding. Core records the
+installation's recovery ledger before starting irreversible cleanup. The [operations procedure](../../engineering/operations.md#organization-deletion-adr-0044)
+defines how to reconcile a backup and how uncertainty keeps the restored target closed.
+
+Root can open **Deletion → Deletion receipts** after the organization card disappears. The
+operation dialog displays file/index stages, automatic retry, paused cleanup, and a terminal
+receipt with the backup expiry date. Retry uses the same operation and the existing Root
+password/session boundary. Core rechecks the tenant state before emitting successful organization
+responses, and the existing live session refresh clears the selected workspace when access ends.
 
 ## Acceptance and evidence
 
@@ -278,13 +315,10 @@ Scheduling is refused by the server (`503 DELETION_SCHEDULING_UNAVAILABLE`, prev
 - 2026-12-02, revision 4: merged with staging `a4a3619`, which had already taken migration `0109` (self-approval) and ADR number `0042` (workspace publishing). This work moved to migration `0110` and ADR `0044` without behavior changes.
 - 2026-12-02, revision 3: slice 1 implemented on `feat/organization-deletion` (migration `0111`, Root lifecycle routes, shared UI). Field `deletion_progress_json` is named `deletion_progress` to match the post-`0092` naming, and the requester id has no cross-schema foreign key.
 - 2026-12-02, revision 2: the maintainer decided that the org's audit history is erased with the org, the receipt and backups are kept 6 months, and no Linear tracking is needed. The maintainer also confirmed the coding agent's proposals the same day: v1 supports a single AI replica; pending invitees are not notified; missing mail transport disables scheduling; the 30-day window is never shortened, including on staging (tests use controlled clocks).
-- Open engineering prerequisites: restart-safe AI fence/drain on the single replica; complete foreign-key/file-reference inventory; operator configuration of 6-month backup expiry. No implementation may hide these behind a completed checkbox.
-- Implementation, verification, publication, merge and deployment are separate. No PR, merge or deployment is authorized by the documentation request.
+- 2026-12-06, revision 8: the purge slice adds migration `0119`, the single-replica AI fence, file-reference checks, the Root retry and receipt screens, and recovery-ledger reconciliation. See the [purge implementation](#purge-implementation-on-staging-base-dbf4f701) and [verification evidence](PLAN.md#resume-checkpoint).
 
 ### Resume checkpoint
 
-- Task owner: requesting maintainer; implementation assignees unknown. No Linear tracking required.
-- Original checkout `feat/root-notices-and-recovery` / `09dbfdbb8831b1fb233a6b50d634b25514069042` was clean and is preserved. Documentation branch `docs/organization-deletion-spec` starts at inspected staging `41b5a79e`; fetched main SHA is recorded above.
-- Current authorization: slice 1 was published as PR #161 and merged into staging; the maintainer asked for slice 2 on 2026-12-02. No deployment, enabled scheduling, real email to members or real deletion is authorized.
-- Progress/evidence: see [plan documentation verification](PLAN.md#documentation-verification-and-handoff). The [slice 1 evidence](#slice-1-evidence-2026-12-02) table records what slices 1 and 2 cover and what is partial; purge, the AI fence, the receipt and restore are not implemented.
-- Next: the remaining slices (purge, AI fence, receipt, restore rehearsal), each after its engineering prerequisite is settled. Preserve unrelated work and refresh main/staging if their baseline changes. This checkpoint does not grant authority.
+- The local purge implementation targets staging `dbf4f701` on `feat/organization-deletion-purge`. The inspected main baseline is `fdaba40c`.
+- The maintainer authorized opening the feature PR into staging. The [plan](PLAN.md#resume-checkpoint) records local verification and the remaining rollout checks.
+- Before enabling scheduling, verify the target installation's six-month backup expiry, restore reconciliation, configured mail transport and AI topology. Interactive web/Windows walkthroughs and representative demo-load timing remain outstanding. Merge and deployment require their own authorization.

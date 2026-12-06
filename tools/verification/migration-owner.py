@@ -10,8 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "deploy" / "release
 from management import migration_role_name, migration_role_probe_sql, valid_migration_role_probe
 
 
-REVIEWED_FULL_SCHEMA_MIGRATION_COUNT = 118
-REVIEWED_BASELINE_DEFINER_COUNT = 64
+REVIEWED_FULL_SCHEMA_MIGRATION_COUNT = 119
+REVIEWED_BASELINE_DEFINER_COUNT = 65
 # Isolated System Admin executors (0072/0074). They stay superuser-owned and outside the transfer.
 REVIEWED_SYSTEM_DEFINERS = {
     "console_report(uuid, text, uuid, timestamp with time zone, timestamp with time zone, text, text, integer, integer)",
@@ -33,6 +33,16 @@ REVIEWED_SYSTEM_DEFINERS = {
     "cancel_organization_deletion(uuid, uuid, uuid, text)",
     # ADR 0044 lifecycle notice delivery summary (0113).
     "organization_deletion_notice_summary(uuid, uuid)",
+    # ADR 0044 purge worker and Root receipt/retry (0119).
+    "claim_organization_purge()",
+    "prepare_organization_purge_files(uuid, uuid, uuid)",
+    "advance_organization_purge(uuid, uuid, uuid, text)",
+    "finalize_organization_purge(uuid, uuid, uuid)",
+    "expire_organization_deletion_receipts()",
+    "organization_deletion_receipts(uuid, uuid)",
+    "organization_deletion_ledger_entry(uuid, uuid, uuid)",
+    "organization_restore_matches_ledger(jsonb)",
+    "retry_organization_purge(uuid, uuid, uuid, text)",
 }
 REVIEWED_GRAPH_DEFINERS = {
     "current_readable_document_ids()",
@@ -105,6 +115,7 @@ def verify_full_schema(container):
         "transfer_document_owner_department(uuid, uuid, text, text)",
         "update_organization_direct_share_settings(uuid, boolean, integer, text)",
         "organization_is_locked(uuid)",
+        "organization_response_closed(uuid)",
         "private_workspace_is_locked(uuid)",
         "share_organization_lifecycle_lock(uuid)",
         "enqueue_organization_lifecycle_notices()",
