@@ -38,6 +38,8 @@ from arden_ai.contracts.submission_review import (
     SubmissionReviewResponseV2,
 )
 from arden_ai.contracts.writing import (
+    NoteRewriteRequest,
+    NoteRewriteResponse,
     OrganizeNoteRequest,
     OrganizeNoteResponse,
     RewriteRequest,
@@ -110,6 +112,7 @@ def build_schemas() -> dict[str, dict[str, object]]:
                 (WritingRequest, "validation"), (WritingResponse, "validation"),
                 (RewriteRequest, "validation"),
                 (OrganizeNoteRequest, "validation"), (OrganizeNoteResponse, "validation"),
+                (NoteRewriteRequest, "validation"), (NoteRewriteResponse, "validation"),
             ],
             by_alias=True,
             title="Arden writing action contract v1",

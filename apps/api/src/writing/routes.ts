@@ -1,8 +1,9 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { NOTE_ORGANIZATION_LIMITS, NOTE_ORGANIZATION_SOURCE_PATTERN, noteOrganizationWithinBudget,
+import { NOTE_ORGANIZATION_LIMITS, NOTE_ORGANIZATION_GUIDED_LIMIT, NOTE_ORGANIZATION_SOURCE_PATTERN, noteOrganizationWithinBudget,
   parseNoteOrganizationResult, type NoteOrganizationRequest, REWRITE_INSTRUCTION_LIMIT, REWRITE_TEXT_LIMIT,
-  isInlineRewriteText } from "@arden/domain";
-import { ArdenAiAnswerError, type AskArdenClient } from "../answers/ai-client.js";
+  isInlineRewriteText, NOTE_REWRITE_LIMITS, NOTE_REWRITE_SEGMENT_PATTERN, noteRewriteWithinBudget,
+  parseNoteRewriteResult, type NoteRewriteInput } from "@arden/domain";
+import { ArdenAiAnswerError, watchRequestDisconnect, type AskArdenClient } from "../answers/ai-client.js";
 import type { ArdenDataRepository } from "../db/repository.js";
 import { ReaderAdmission } from "../reader-ai/admission.js";
 import { ReaderSummaryError } from "../reader-ai/summary-contracts.js";
@@ -45,7 +46,8 @@ export function registerWritingRoutes(app: FastifyInstance,
   uuidPattern: string, enabledOrganizations: ReadonlySet<string>) {
   const admission = new ReaderAdmission(Date.now, 10_000);
   const uuid = { type: "string", pattern: uuidPattern };
-  app.post<{ Params: { organizationId: string }; Body: Body | NoteOrganizationRequest }>("/api/v1/organizations/:organizationId/ai/writing-actions", {
+  app.post<{ Params: { organizationId: string }; Body: Body | NoteOrganizationRequest | NoteRewriteInput }>("/api/v1/organizations/:organizationId/ai/writing-actions", {
+    bodyLimit: 512 * 1024,
     onRequest: async (_request, reply) => { reply.header("Cache-Control", "no-store"); },
     schema: {
       params: { type: "object", required: ["organizationId"], additionalProperties: false, properties: { organizationId: uuid } },
@@ -63,10 +65,24 @@ export function registerWritingRoutes(app: FastifyInstance,
         } },
         { type: "object", additionalProperties: false, required: ["requestId", "action", "sources"], properties: {
           requestId: uuid, action: { type: "string", const: "ORGANIZE" },
+          goal: { type: "string", enum: ["TOPICS", "STEPS", "TEMPLATE"] },
+          title: { type: "string", maxLength: 200 },
+          templateHeadings: { type: "array", minItems: 1, maxItems: 12, uniqueItems: true,
+            items: { type: "string", minLength: 1, maxLength: NOTE_ORGANIZATION_LIMITS.heading, pattern: "\\S" } },
           sources: { type: "array", minItems: 1, maxItems: NOTE_ORGANIZATION_LIMITS.sources,
             items: { type: "object", additionalProperties: false, required: ["id", "text"], properties: {
               id: { type: "string", pattern: NOTE_ORGANIZATION_SOURCE_PATTERN },
-              text: { type: "string", maxLength: NOTE_ORGANIZATION_LIMITS.text },
+              text: { type: "string", maxLength: NOTE_ORGANIZATION_GUIDED_LIMIT },
+            } } },
+        } },
+        { type: "object", additionalProperties: false, required: ["requestId", "action", "scope", "instruction", "segments"], properties: {
+          requestId: uuid, action: { type: "string", const: "REWRITE_NOTE" }, scope: { type: "string", enum: ["SELECTION", "PAGE"] },
+          instruction: { type: "string", minLength: 1, maxLength: REWRITE_INSTRUCTION_LIMIT, pattern: "\\S" },
+          title: { type: "string", maxLength: 200 }, context: { type: "string", maxLength: NOTE_REWRITE_LIMITS.context },
+          segments: { type: "array", minItems: 1, maxItems: NOTE_REWRITE_LIMITS.segments,
+            items: { type: "object", additionalProperties: false, required: ["id", "text", "editable"], properties: {
+              id: { type: "string", pattern: NOTE_REWRITE_SEGMENT_PATTERN },
+              text: { type: "string", minLength: 1, maxLength: NOTE_REWRITE_LIMITS.segment }, editable: { type: "boolean" },
             } } },
         } },
       ] },
@@ -77,6 +93,8 @@ export function registerWritingRoutes(app: FastifyInstance,
     const { organizationId } = request.params;
     const fail = (status: number, code: string, message: string) =>
       reply.code(status).send({ error: { code, message, requestId: request.id } });
+    const transport = request.body.action === "REWRITE_NOTE" || request.body.action === "ORGANIZE" && request.body.goal
+      ? watchRequestDisconnect(reply.raw) : undefined;
     try {
       if (!await repository.requireActiveMembership(context.userId, organizationId)) {
         return fail(404, "RESOURCE_NOT_AVAILABLE", "This organization is unavailable.");
@@ -88,7 +106,11 @@ export function registerWritingRoutes(app: FastifyInstance,
       }
       if (!ai?.writing) return fail(503, "WRITING_UNAVAILABLE", "Writing assistant is unavailable.");
       const input = request.body;
-      if (input.action === "ORGANIZE" && !noteOrganizationWithinBudget(input.sources)) {
+      if (input.action === "REWRITE_NOTE" && !noteRewriteWithinBudget(input.segments)) {
+        return fail(422, "WRITING_UNSUPPORTED", "Select a smaller passage with editable text.");
+      }
+      if (input.action === "ORGANIZE" && (!noteOrganizationWithinBudget(input.sources, Boolean(input.goal))
+        || (input.goal === "TEMPLATE") !== Boolean(input.templateHeadings))) {
         return fail(422, "WRITING_UNSUPPORTED", "This note cannot be organized within the writing limits.");
       }
       if (input.action === "REWRITE" && (!isInlineRewriteText(input.text) || input.instruction.length > REWRITE_INSTRUCTION_LIMIT)) {
@@ -97,7 +119,9 @@ export function registerWritingRoutes(app: FastifyInstance,
       const lease = admission.reserve(context.userId, organizationId, "writing");
       try {
         lease.dispatch();
-        const result = await ai.writing({ contractVersion: 1, ...input });
+        const payload = { contractVersion: 1, ...input };
+        const result = transport ? await ai.writing(payload, transport.signal) : await ai.writing(payload);
+        if (transport?.signal.aborted) return reply.hijack();
         if (!await repository.requireActiveMembership(context.userId, organizationId)) {
           return fail(409, "ACCESS_CHANGED", "Your access changed. Try again.");
         }
@@ -106,10 +130,19 @@ export function registerWritingRoutes(app: FastifyInstance,
           if (!sections) throw new Error("InvalidWritingResponse");
           return { contractVersion: 1, requestId: input.requestId, action: input.action, sections };
         }
+        if (input.action === "REWRITE_NOTE") {
+          const changes = parseNoteRewriteResult(result, input);
+          const originals = new Map(input.segments.map(segment => [segment.id, JSON.stringify(protectedSegments(segment.text))]));
+          if (!changes || changes.some(change => originals.get(change.id) !== JSON.stringify(protectedSegments(change.text)))) {
+            throw new Error("InvalidWritingResponse");
+          }
+          return { contractVersion: 1, requestId: input.requestId, action: input.action, changes };
+        }
         if (!validResult(result, input)) throw new Error("InvalidWritingResponse");
         return result;
       } finally { lease.release(); }
     } catch (error) {
+      if (transport?.signal.aborted) return reply.hijack();
       if (error instanceof ReaderSummaryError && error.code === "BUSY") {
         reply.header("Retry-After", String(error.retryAfterSeconds ?? 10));
         return fail(429, "WRITING_BUSY", "Please wait before trying again.");
@@ -119,6 +152,6 @@ export function registerWritingRoutes(app: FastifyInstance,
       }
       request.log.warn({ requestId: request.id, errorType: error instanceof Error ? error.name : "Unknown" }, "Writing action failed");
       return fail(503, "WRITING_UNAVAILABLE", "Writing assistant is unavailable.");
-    }
+    } finally { transport?.dispose(); }
   });
 }

@@ -7,6 +7,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from arden_ai.contracts.writing import (
     NoteOrganizationPlan,
+    NoteRewriteChange,
+    NoteRewritePlan,
+    NoteRewriteRequest,
+    NoteRewriteResponse,
     OrganizeNoteRequest,
     OrganizeNoteResponse,
     RewriteRequest,
@@ -72,6 +76,7 @@ class WritingOutput(WritingTextOutput):
 class WritingProvider(Protocol):
     async def generate(self, request: WritingRequest | RewriteRequest) -> object: ...
     async def organize(self, request: OrganizeNoteRequest) -> object: ...
+    async def rewrite_note(self, request: NoteRewriteRequest) -> object: ...
 
 
 class InvalidWritingOutput(ValueError):
@@ -95,6 +100,30 @@ class Writer:
     def __init__(self, provider: WritingProvider) -> None:
         self._provider = provider
 
+    async def rewrite_note(self, request: NoteRewriteRequest) -> NoteRewriteResponse:
+        raw = await self._provider.rewrite_note(request)
+        try:
+            plan = NoteRewritePlan.model_validate(raw)
+        except ValueError as error:
+            raise InvalidWritingOutput("invalid note rewrite") from error
+        editable = {segment.id: segment.text for segment in request.segments if segment.editable}
+        changes: list[NoteRewriteChange] = []
+        for change in plan.changes:
+            original = editable.pop(change.id, None)
+            if original is None or not change.text.strip() or re.search(
+                r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", change.text
+            ):
+                raise InvalidWritingOutput("invalid note rewrite segment")
+            if _protected(original) != _protected(change.text):
+                raise InvalidWritingOutput("protected rewrite text changed")
+            if change.text != original:
+                changes.append(change)
+        if sum(len(change.text.encode("utf-16-le")) // 2 for change in changes) > 100_000:
+            raise InvalidWritingOutput("note rewrite output exceeds the note budget")
+        return NoteRewriteResponse.model_validate({
+            "requestId": request.request_id, "action": request.action, "changes": changes,
+        })
+
     async def organize(self, request: OrganizeNoteRequest) -> OrganizeNoteResponse:
         raw = await self._provider.organize(request)
         try:
@@ -104,6 +133,11 @@ class Writer:
         if plan.sections:
             remaining = {source.id for source in request.sources}
             for section in plan.sections:
+                if section.layout == "NUMBERED" and request.goal != "STEPS":
+                    raise InvalidWritingOutput("numbered layout requires a steps goal")
+                if (request.goal == "TEMPLATE" and section.heading is not None
+                        and section.heading not in (request.template_headings or [])):
+                    raise InvalidWritingOutput("unrecognized template section")
                 for source_id in section.source_ids:
                     if source_id not in remaining:
                         raise InvalidWritingOutput("unknown or duplicate organization source")

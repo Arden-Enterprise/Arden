@@ -16,6 +16,7 @@ from arden_ai.application.writing import (
     WritingTextOutput,
 )
 from arden_ai.contracts.writing import (
+    NoteRewritePlan,
     OrganizeNoteRequest,
     RewriteRequest,
     WritingRequest,
@@ -57,6 +58,55 @@ def test_organize_note_contract_on_the_writing_route() -> None:
     )
     assert response.status_code == 200
     assert response.json() == fixture["response"]
+
+
+def test_long_note_rewrite_batches_cover_every_segment_and_use_own_output_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    batches: list[dict] = []
+
+    class Model:
+        def __init__(self, **kwargs: object) -> None:
+            assert kwargs["max_completion_tokens"] == 4_096
+
+        def model_copy(self, *, update: dict) -> "Model":
+            assert update["max_tokens"] == 12_288
+            return self
+
+        def with_structured_output(self, schema: type, **kwargs: object) -> "Model":
+            assert kwargs["strict"] is True
+            return self
+
+        async def ainvoke(self, messages: list) -> NoteRewritePlan:
+            batch = json.loads(messages[1].content)
+            batches.append(batch)
+            return NoteRewritePlan.model_validate({
+                "changes": [
+                    {"id": segment["id"], "text": "Nội dung đã chỉnh."}
+                    for segment in batch["passages"] if segment["editable"]
+                ],
+            })
+
+    monkeypatch.setattr("arden_ai.infrastructure.writing.ChatOpenAI", Model)
+    service = Writer(OpenAIWritingProvider(Settings(openai_api_key=SecretStr("local"))))
+    client = TestClient(create_api(service_token=SecretStr("secret"), writer=service))
+    segments = [
+        {"id": f"R{index}", "text": "Xác nhận quy trình khôi phục. " * 120, "editable": index != 1}
+        for index in range(1, 12)
+    ]
+    response = client.post("/v1/writing-actions", headers={"Authorization": "Bearer secret"}, json={
+        "requestId": str(uuid4()), "action": "REWRITE_NOTE", "scope": "PAGE",
+        "title": "Ghi chú bắt đầu ca", "instruction": "Viết dễ hiểu hơn.", "segments": segments,
+    })
+    assert response.status_code == 200
+    assert len(batches) > 1
+    assert [item["id"] for batch in batches for item in batch["passages"]] == [
+        item["id"] for item in segments
+    ]
+    assert all(batch["title"] == "Ghi chú bắt đầu ca" for batch in batches)
+    assert [item["id"] for item in response.json()["changes"]] == [
+        item["id"] for item in segments if item["editable"]
+    ]
 
 
 @pytest.mark.parametrize("source_ids", [["S1"], ["S1", "S1"], ["S1", "S3"]])

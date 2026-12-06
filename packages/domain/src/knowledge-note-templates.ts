@@ -1,5 +1,6 @@
 import type { KnowledgeType } from "./knowledge-metadata.js";
-import { markdownToSemanticDocument, parseSemanticDocument, serializeSemanticDocument } from "./semantic-document.js";
+import { markdownToSemanticDocument, parseSemanticDocument, serializeSemanticDocument,
+  type SemanticDocument } from "./semantic-document.js";
 
 type TemplateSection = readonly [heading: string, markdown: string];
 type KnowledgeNoteTemplate = {
@@ -83,17 +84,42 @@ export type KnowledgeNoteTemplateId = keyof typeof knowledgeNoteTemplates;
 
 export function createKnowledgeNoteBody(templateId: KnowledgeNoteTemplateId): string {
   const markdown = knowledgeNoteTemplates[templateId].sections.map(([heading, body]) => `## ${heading}\n${body}`).join("\n\n");
-  return serializeSemanticDocument(markdownToSemanticDocument(markdown, index => `template-${index}`));
+  return serializeSemanticDocument(markdownToSemanticDocument(markdown, index => `template-${templateId}-${index}`));
+}
+
+/** Recover the starter blocks from stable block IDs, including previously saved templates. */
+export function noteTemplateContent(document: SemanticDocument) {
+  const ids = Object.keys(knowledgeNoteTemplates) as KnowledgeNoteTemplateId[];
+  const template = ids.find(id => document.blocks.some(block => block.id.startsWith(`template-${id}-`)))
+    ?? (document.blocks.some(block => /^template-\d+$/.test(block.id)) ? matchingTemplate(document) : undefined);
+  const untouched = new Set<string>();
+  if (template) {
+    const starter = parseSemanticDocument(createKnowledgeNoteBody(template));
+    if (!starter.ok) throw new Error("Invalid note template");
+    const byId = new Map(starter.document.blocks.map((block, index) => [block.id, { block, index }]));
+    for (const current of document.blocks) {
+      const legacyIndex = /^template-(\d+)$/.exec(current.id)?.[1];
+      const original = byId.get(current.id)?.block
+        ?? (legacyIndex === undefined ? undefined : starter.document.blocks[Number(legacyIndex)]);
+      if (original && current.type === original.type && JSON.stringify(current.props) === JSON.stringify(original.props)
+        && JSON.stringify(current.content) === JSON.stringify(original.content)) untouched.add(current.id);
+    }
+  }
+  return { template, untouched };
+}
+
+function matchingTemplate(document: SemanticDocument) {
+  const headings = document.blocks.flatMap(block => block.type === "heading" && block.props.level === 2
+    ? [block.content.map(part => part.type === "text" ? part.text : part.content.map(text => text.text).join("")).join("").trim()]
+    : []);
+  return (Object.keys(knowledgeNoteTemplates) as KnowledgeNoteTemplateId[]).find(id =>
+    knowledgeNoteTemplates[id].sections.every(([heading], index) => heading === headings[index]));
 }
 
 /** A matching set of starter headings suggests an editable Type when an owned note is copied to a draft. */
 export function suggestedKnowledgeType(body: string): KnowledgeType | null {
   const parsed = parseSemanticDocument(body);
   if (!parsed.ok) return null;
-  const headings = parsed.document.blocks.flatMap(block => block.type === "heading" && block.props.level === 2
-    ? [block.content.map(part => part.type === "text" ? part.text : part.content.map(text => text.text).join("")).join("").trim()]
-    : []);
-  const template = Object.values(knowledgeNoteTemplates).find(candidate =>
-    candidate.sections.every(([heading], index) => heading === headings[index]));
-  return template?.type ?? null;
+  const template = matchingTemplate(parsed.document);
+  return template ? knowledgeNoteTemplates[template].type : null;
 }
