@@ -28,7 +28,7 @@ export interface AskArdenClient extends QuestionRouter {
   rerankPassages?(request: PassageRerankRequest, signal?: AbortSignal): Promise<unknown>;
   generate(request: GenerationRequest, signal?: AbortSignal): Promise<GenerationResponse>;
   generateV3?(request: GenerationV3Request, signal?: AbortSignal): Promise<GenerationV3Response>;
-  writing?(request: unknown): Promise<unknown>;
+  writing?(request: unknown, signal?: AbortSignal): Promise<unknown>;
   reviewSubmission?(request: unknown): Promise<unknown>;
   summarizeDraft?(request: unknown): Promise<unknown>;
 }
@@ -93,8 +93,11 @@ export class HttpAskArdenClient implements AskArdenClient {
     );
   }
 
-  async writing(request: unknown): Promise<unknown> {
-    return this.post("/v1/writing-actions", request, 64 * 1024, 65_000);
+  async writing(request: unknown, signal?: AbortSignal): Promise<unknown> {
+    const wholeNote = typeof request === "object" && request !== null && "action" in request
+      && request.action === "REWRITE_NOTE";
+    return this.post("/v1/writing-actions", request, wholeNote ? 512 * 1024 : 64 * 1024,
+      wholeNote ? 125_000 : 65_000, signal);
   }
 
   async reviewSubmission(request: unknown): Promise<unknown> {

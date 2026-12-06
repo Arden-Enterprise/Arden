@@ -50,6 +50,21 @@ it("forwards a bounded selection and returns a validated suggestion without edit
   expect(h.membership).toHaveBeenCalledTimes(2);
 });
 
+it("accepts a long scoped Note rewrite and rejects edits to locked text", async () => {
+  const h = harness();
+  const payload = { requestId: h.payload.requestId, action: "REWRITE_NOTE", scope: "PAGE",
+    title: "Training note", instruction: "Make it clearer.", segments: Array.from({ length: 6 }, (_, i) => ({
+      id: `R${i + 1}`, text: "Đoạn đang cần sửa. ".repeat(270), editable: i > 0,
+    })) };
+  const response = { contractVersion: 1, requestId: payload.requestId, action: payload.action,
+    changes: [{ id: "R2", text: "Đoạn đã chỉnh." }] };
+  h.writing.mockResolvedValueOnce(response);
+  expect((await h.run({ payload })).json()).toEqual(response);
+  const invalid = harness();
+  invalid.writing.mockResolvedValueOnce({ ...response, changes: [{ id: "R1", text: "Locked text changed" }] });
+  expect((await invalid.run({ payload })).statusCode).toBe(503);
+});
+
 it("rejects extra fields, invalid scope and oversized content before inference", async () => {
   const h = harness();
   for (const payload of [

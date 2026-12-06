@@ -82,6 +82,8 @@ from arden_ai.contracts.submission_review import (
 )
 from arden_ai.contracts.usage import ProviderOutputRejectedError, UsageEvent
 from arden_ai.contracts.writing import (
+    NoteRewriteRequest,
+    NoteRewriteResponse,
     OrganizeNoteRequest,
     OrganizeNoteResponse,
     RewriteRequest,
@@ -661,17 +663,19 @@ def create_api(
 
     @application.post(
         "/v1/writing-actions",
-        response_model=WritingResponse | OrganizeNoteResponse,
+        response_model=WritingResponse | OrganizeNoteResponse | NoteRewriteResponse,
         dependencies=[Depends(authorize_service)],
         tags=["writing-v1"],
     )
     async def writing_action(
-        request: WritingRequest | OrganizeNoteRequest | RewriteRequest,
+        request: WritingRequest | OrganizeNoteRequest | RewriteRequest | NoteRewriteRequest,
         service: Annotated[Writer, Depends(runtime_writer)],
-    ) -> WritingResponse | OrganizeNoteResponse:
+    ) -> WritingResponse | OrganizeNoteResponse | NoteRewriteResponse:
         started = time.monotonic()
         try:
-            async with asyncio.timeout(60):
+            async with asyncio.timeout(120 if isinstance(request, NoteRewriteRequest) else 60):
+                if isinstance(request, NoteRewriteRequest):
+                    return await service.rewrite_note(request)
                 if isinstance(request, OrganizeNoteRequest):
                     return await service.organize(request)
                 return await service.run(request)

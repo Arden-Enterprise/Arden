@@ -24,15 +24,20 @@ it("holds the source intact until Apply and regenerates from the edited body", a
   const props = { platform, organizationId, measure, maxLength: 100_000, onClose, onApply,
     renderDiff: (before: string, after: string) => <p>{before}{after}</p> };
   const view = render(<OrganizeNotePreview {...props} body={body} />);
+  expect(organize).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText("Organization goal"), { target: { value: "STEPS" } });
+  fireEvent.click(screen.getByRole("button", { name: "Preview layout" }));
   expect((await screen.findByRole("region", { name: "Proposed changes" })).textContent).toContain("Kế hoạch");
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(organize.mock.calls[0]![2]).toHaveLength(3);
+  expect(organize.mock.calls[0]![4]).toMatchObject({ goal: "STEPS" });
   expect(onApply).not.toHaveBeenCalled();
 
   const changed = note("Đào tạo thứ Sáu.");
   view.rerender(<OrganizeNotePreview {...props} body={changed} />);
   expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Regenerate preview" }));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh note" }));
+  fireEvent.click(screen.getByRole("button", { name: "Preview layout" }));
   expect((await screen.findByRole("region", { name: "Proposed changes" })).textContent).toContain("Lịch mới");
   fireEvent.click(screen.getByRole("button", { name: "Apply" }));
   expect(onApply).toHaveBeenCalledWith(changed, expect.stringContaining("Đào tạo thứ Sáu."));

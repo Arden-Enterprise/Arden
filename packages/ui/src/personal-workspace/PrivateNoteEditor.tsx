@@ -159,7 +159,8 @@ export function PrivateNoteEditor({
               </> : <Suspense fallback={<p className="island-meta" role="status">Loading editor…</p>}>
                   <ArdenRichTextEditor key={instance.key} instanceKey={instance.key} body={instance.editorBody} selectionFormatting
                     maxLength={NOTE_BODY_MAX_BYTES} measure={utf8Bytes} pageWriting
-                    noteActions={{ content: actions, dialogOpen: templatesOpen && canApplyTemplate }} platform={assistantEnabled ? platform : undefined} organizationId={assistantEnabled ? organizationId : undefined}
+                    noteActions={{ content: actions, dialogOpen: templatesOpen && canApplyTemplate, title: draftTitle }}
+                    platform={assistantEnabled ? platform : undefined} organizationId={assistantEnabled ? organizationId : undefined}
                     onChange={(next) => { instance.accept(next); onBodyChange(next); }} />
                 </Suspense>}
             </div>

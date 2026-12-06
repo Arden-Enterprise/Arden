@@ -122,6 +122,55 @@ UI, Core, Electron bridge and Arden-AI tests cover stale responses, cancellation
 invalid scope, request bounds and multiline output. Live inference remains a
 staging acceptance check.
 
+## Private Note Rewrite and guided organization · 6 December 2026
+
+**Accepted.** The requesting project maintainer defined and approved the
+replacement in the 6 December implementation request. Decision record author
+is Codex. Inspected main `fdaba40c` and implementation base staging `f29a0057`.
+For Private Notes, this replaces the inline-only Rewrite rule from Phase 4
+and the standalone Improve Writing and Reformat entries. Publishing text
+drafts and clients using the existing writing contracts keep their actions.
+
+- **F22-RW-AC1/AC3.** Rewrite requires the author's plain-language instruction.
+  The entry shows Selected text or Whole note. Selection can cross blocks
+  and style boundaries, and a caret opens Whole note. Stable segment IDs map
+  changes back to the editable source, preserving unselected content, inline
+  marks, links and code. Arden-AI returns replacements only. A custom title
+  and the selection's heading are optional context. The default Untitled
+  title is omitted. Apply only against the exact document from the preview.
+- **F22-ORG-AC1/AC2.** Organize provides Group by topic, Turn into steps, and
+  Use a template before preview. Existing templates suggest their own template.
+  With template mapping, declared headings receive source material, unused
+  headings stay empty or retain their existing placeholders, and unmatched
+  content remains visible. Other organization goals retain existing template
+  sections. Source references cover the input exactly once. Original words
+  and all content outside a selected section are preserved.
+- **F22-RW/ORG empty states.** Notes without authored text and untouched starter
+  templates do not send an AI request. Template blocks retain stable IDs so
+  their unchanged headings and prompts can be distinguished from authored
+  content, including already saved templates with their original headings.
+- **Budgets.** Rewrite uses a 24,000 character and source-token batching
+  threshold, with a completion cap of 12,288 tokens per provider call.
+  Longer Notes are processed in bounded batches and return a single preview.
+  The instruction remains capped at 1,000 characters. Guided Organization
+  keeps a 4,096 completion cap and can organize up to 24,000 source characters
+  at a time. It groups nearby passages for high block counts and can work on
+  selected blocks in longer Notes. The existing 100,000-byte storage limit
+  is checked on the proposed full Note before Apply.
+- **F22-RW/ORG preview.** The editor shows a document diff and explicit Apply
+  and Cancel actions, followed by Undo after application. Cancel and stale
+  requests leave the saved contents intact. The existing organization opt-in
+  and active membership are checked on the Core route before inference and
+  access is checked again before returning results.
+
+Local Web verification in Edge exercised multiple selected blocks, a
+33,219-character Vietnamese Note, unchanged and partially filled starters,
+all organization goals, and Apply, Cancel and Undo. The browser used
+deterministic AI responses. Core and Arden-AI tests verified request
+validation, protected segments, batching and output limits separately.
+Live provider evaluation remains open. The maintainer deferred Electron
+verification. This change requires no database migration.
+
 ## December 4 refinement · Improve Writing across blocks
 
 The requesting maintainer reported that **Improve Writing** was unavailable on a

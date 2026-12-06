@@ -1,5 +1,6 @@
 import { parseNoteOrganizationResult, type NoteOrganizationRequest, type NoteOrganizationSection,
-  type NoteOrganizationSource, isInlineRewriteText } from "@arden/domain";
+  type NoteOrganizationSource, isInlineRewriteText, parseNoteRewriteResult,
+  type NoteRewriteInput, type NoteRewriteChange } from "@arden/domain";
 import { ApiError, apiRequest } from "./api-client";
 import type { Platform } from "./types";
 
@@ -7,8 +8,9 @@ export type WritingAction = "IMPROVE" | "REFORMAT" | "EXPLAIN";
 export type WritingResult = { status: "CHANGED" | "UNCHANGED" | "EXPLAINED"; text: string; sourceQuote: string };
 
 export async function runNoteOrganization(platform: Platform, organizationId: string,
-  sources: NoteOrganizationSource[], signal: AbortSignal): Promise<NoteOrganizationSection[]> {
-  const input: NoteOrganizationRequest = { action: "ORGANIZE", requestId: crypto.randomUUID(), sources };
+  sources: NoteOrganizationSource[], signal: AbortSignal,
+  options?: Pick<NoteOrganizationRequest, "goal" | "title" | "templateHeadings">): Promise<NoteOrganizationSection[]> {
+  const input: NoteOrganizationRequest = { action: "ORGANIZE", requestId: crypto.randomUUID(), sources, ...options };
   const result = await apiRequest<unknown>(platform, `/api/v1/organizations/${organizationId}/ai/writing-actions`, {
     method: "POST", body: JSON.stringify(input), signal,
   });
@@ -25,6 +27,17 @@ export async function runWritingAction(platform: Platform, organizationId: strin
 export function runRewrite(platform: Platform, organizationId: string, text: string, instruction: string,
   signal: AbortSignal): Promise<WritingResult> {
   return requestWriting(platform, organizationId, { action: "REWRITE", text, scope: "SELECTION", instruction }, signal);
+}
+
+export async function runNoteRewrite(platform: Platform, organizationId: string,
+  input: Omit<NoteRewriteInput, "requestId" | "action">, signal: AbortSignal): Promise<NoteRewriteChange[]> {
+  const request = { ...input, requestId: crypto.randomUUID(), action: "REWRITE_NOTE" as const };
+  const result = await apiRequest<unknown>(platform, `/api/v1/organizations/${organizationId}/ai/writing-actions`, {
+    method: "POST", body: JSON.stringify(request), signal,
+  });
+  const changes = parseNoteRewriteResult(result, request);
+  if (!changes) throw new ApiError(502, "Writing assistant returned an invalid result.");
+  return changes;
 }
 
 async function requestWriting(platform: Platform, organizationId: string,
