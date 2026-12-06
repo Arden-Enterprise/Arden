@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { createElement, useEffect, useRef, useState } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -318,5 +320,88 @@ describe("maintenance PDF correction navigation and discard guards", () => {
     await savePromise;
     expect(editorSpy.mounts).toBe(1);
     expect(screen.queryByRole("dialog", { name: /Stub PDF editor/ })).toBeNull();
+  });
+
+  it("exposes Edit PDF and saves edits when a PDF draft is opened directly from Publishing Drafts without a notification", async () => {
+    const unpublishedPdfDraft = { ...pdfDraft, hasPublishedVersion: false };
+    vi.mocked(api.listKnowledgeDrafts).mockResolvedValue([{
+      id: unpublishedPdfDraft.id,
+      title: unpublishedPdfDraft.title,
+      mimeType: "application/pdf",
+      updatedAt: unpublishedPdfDraft.updatedAt,
+      hasPublishedVersion: false,
+      hasPendingSubmission: false,
+      canDelete: true,
+      activeEditor: { isSelf: true, displayName: "Admin", stale: false },
+    } as unknown as api.KnowledgeDraftSummary]);
+    vi.mocked(api.loadKnowledgeDraft).mockResolvedValue(unpublishedPdfDraft);
+    const replaceSpy = vi.spyOn(api, "replaceKnowledgePdf").mockResolvedValue({
+      ...unpublishedPdfDraft,
+      currentVersion: { ...unpublishedPdfDraft.currentVersion, version: 3 },
+    });
+
+    render(createElement(ServerKnowledgeFeaturePage, {
+      platform: "web",
+      organizationId: "org-1",
+      organizationName: "Test Org",
+      view: "knowledge",
+      active: true,
+      contextOpen: false,
+      onToggleContext: vi.fn(),
+      routeRequest: { location: { kind: "drafts" }, navigationId: "open-drafts-direct" },
+    }));
+
+    expect(await screen.findByText("Editing: You")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^Safety Handbook/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit PDF" }));
+    expect(await screen.findByRole("dialog", { name: "Stub PDF editor for Safety Handbook" })).toBeTruthy();
+
+    const editedFile = new File([new Uint8Array([0x25, 0x50, 0x44, 0x46])], "safety.pdf", { type: "application/pdf" });
+    await expect(editorSpy.onSave!(editedFile)).resolves.toBe(true);
+    expect(replaceSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides Edit PDF when a PDF draft has a pending submission or is locked by another editor", async () => {
+    vi.mocked(api.loadKnowledgeDraft).mockResolvedValue({
+      ...pdfDraft,
+      activeEditor: { isSelf: false, displayName: "Teammate", stale: false },
+    } as unknown as api.KnowledgeDraftRecord);
+
+    const view = render(createElement(ServerKnowledgeFeaturePage, {
+      platform: "web",
+      organizationId: "org-1",
+      organizationName: "Test Org",
+      view: "knowledge",
+      active: true,
+      contextOpen: false,
+      onToggleContext: vi.fn(),
+      routeRequest: { location: { kind: "draft", id: pdfDraft.id }, navigationId: "open-locked-draft" },
+    }));
+
+    expect(await screen.findByText(/Currently being edited by Teammate/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Edit PDF" })).toBeNull();
+
+    vi.mocked(api.loadKnowledgeDraft).mockResolvedValue({
+      ...pdfDraft,
+      hasPendingSubmission: true,
+    } as unknown as api.KnowledgeDraftRecord);
+    view.rerender(createElement(ServerKnowledgeFeaturePage, {
+      platform: "web",
+      organizationId: "org-1",
+      organizationName: "Test Org",
+      view: "knowledge",
+      active: true,
+      contextOpen: false,
+      onToggleContext: vi.fn(),
+      routeRequest: { location: { kind: "draft", id: pdfDraft.id }, navigationId: "open-pending-draft" },
+    }));
+    await waitFor(() => expect(vi.mocked(api.loadKnowledgeDraft)).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("button", { name: "Edit PDF" })).toBeNull();
+  });
+
+  it("keeps status chips inside draft row buttons single-line instead of grid-stacked", () => {
+    const css = readFileSync(resolve(import.meta.dirname, "../src/styles/island-shell.css"), "utf8");
+    expect(css).toContain(".island-row-name > span:last-child:not(.island-chip) { display: grid;");
+    expect(css).toContain(".island-row-name > .island-chip { flex: none; }");
   });
 });
